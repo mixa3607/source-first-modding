@@ -1,0 +1,25 @@
+layers:
+  - from: /original/layer.yaml
+  - from: /mods/BepInEx--BepInEx/layer.yaml
+  - name: BepInEx-config
+    operations:
+      - mode: bepinexConfigSet
+        path: /BepInEx/config/BepInEx.cfg
+        bepinexConfigSet:
+          Logging.Console:
+            Enabled: "false"
+  - from: /mods/mixa3607--UnityExplorer/layer.yaml
+  - name: UnityExplorer-config
+    operations:
+      - mode: bepinexConfigSet
+        path: /BepInEx/config/com.sinai.unityexplorer.cfg
+        bepinexConfigSet:
+          UnityExplorer:
+            Hide On Startup: "true"
+            MCP Enabled: "true"
+            MCP Transport Mode: "StreamableHTTP"
+            MCP Insecure: "true"
+            MCP Read Only: "false"
+            MCP Allow Dangerous Operations: "true"
+  - from: /mods/mixa3607--SfmMods/src/Shared/Sfm.Mods.Shared/layer.yaml
+  - from: /mods/mixa3607--SfmMods/src/Mods.ConfigReloader/Sfm.Mods.ConfigReloader/layer.yaml

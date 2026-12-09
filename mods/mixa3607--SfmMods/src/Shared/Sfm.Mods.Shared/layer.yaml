@@ -1,0 +1,5 @@
+name: sfm-mods-shared
+root: /mods/mixa3607--SfmMods/src/Shared/Sfm.Mods.Shared/bin/publish
+operations:
+  - mode: copy
+    path: /

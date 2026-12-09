@@ -1,0 +1,6 @@
+*
+!sources/
+!sources/**
+sources/.git
+sources/**/bin/
+sources/**/obj/

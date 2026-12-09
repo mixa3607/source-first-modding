@@ -1,0 +1,628 @@
+{
+  "tools": [
+    {
+      "name": "get_status",
+      "title": "Get UnityExplorer bridge status",
+      "description": "Check whether the game-side bridge is alive and return game, Unity, scene, and capability metadata.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_scenes",
+      "title": "List Unity scenes",
+      "description": "List loaded Unity scenes. include_unloaded adds scenes present in the build but not loaded; include_special adds the DontDestroyOnLoad and HideAndDontSave synthetic scenes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_unloaded": {
+            "type": "boolean"
+          },
+          "include_special": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search_objects",
+      "title": "Search game objects",
+      "description": "Search Unity objects and return stable handles for later calls. kind selects the coarse search type (gameobject, component, scriptableobject, asset) when type is omitted. path filters by hierarchy path substring; scene filters by scene name or handle; exact matches the name exactly; include_inactive=false hides objects inactive in the hierarchy; include_explorer=true also returns UnityExplorer's own UI objects.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "include_inactive": {
+            "type": "boolean"
+          },
+          "include_explorer": {
+            "type": "boolean"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_object",
+      "title": "Inspect an object",
+      "description": "Read an object summary, hierarchy, components, and members. Pass object_id for an instance, or type alone for a static view of a class (the Inspector's [S] tab). GameObjects include children (with siblingIndex), componentCount/components, parentId and path. memberInfo describes each member (kind, declaredType, declaredBy, static).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "include_members": {
+            "type": "boolean"
+          },
+          "include_methods": {
+            "type": "boolean"
+          },
+          "include_static": {
+            "type": "boolean"
+          },
+          "member_filter": {
+            "type": "string"
+          },
+          "max_collection_items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_member",
+      "title": "Read an object member",
+      "description": "Read one field, property, or nested member path. Pass object_id for an instance, or type for a static member.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "member_path": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "max_items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          }
+        },
+        "required": [
+          "member_path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_methods",
+      "title": "List callable methods",
+      "description": "List callable instance/static methods and signatures. Pass object_id for an instance, or type for statics only. Set include_constructors to also list constructors, and include_inherited=false to hide inherited members.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "name_filter": {
+            "type": "string"
+          },
+          "include_non_public": {
+            "type": "boolean"
+          },
+          "include_inherited": {
+            "type": "boolean"
+          },
+          "include_static": {
+            "type": "boolean"
+          },
+          "include_constructors": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_member",
+      "title": "Set an object member",
+      "description": "Set a field/property or nested member path. value_type optionally states the member's expected type and is validated against it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "member_path": {
+            "type": "string"
+          },
+          "value": {},
+          "value_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "member_path",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_transform",
+      "title": "Set object transform",
+      "description": "Set world/local Transform values or change an object's parent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "local_position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "rotation": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z",
+              "w"
+            ],
+            "additionalProperties": false
+          },
+          "local_rotation": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z",
+              "w"
+            ],
+            "additionalProperties": false
+          },
+          "euler_angles": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "local_euler_angles": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "local_scale": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "additionalProperties": false
+          },
+          "parent_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "world_position_stays": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_enabled",
+      "title": "Set object enabled state",
+      "description": "Enable or disable a GameObject, Behaviour, or writable enabled member.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "object_id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "create_object",
+      "title": "Create a game object",
+      "description": "Create an empty or primitive GameObject and optionally add Components.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "primitive": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "world_position_stays": {
+            "type": "boolean"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "destroy_object",
+      "title": "Destroy a game object",
+      "description": "Destroy a UnityEngine.Object by stable handle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "immediate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "invoke_method",
+      "title": "Invoke an object method",
+      "description": "Invoke an instance or static method with JSON arguments converted to CLR values. overload selects a specific overload by signature or parameter type list; generic_type_arguments supplies type arguments to close a generic method.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "array",
+            "items": {}
+          },
+          "generic_type_arguments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overload": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "execute_batch",
+      "title": "Execute a bridge batch",
+      "description": "Execute multiple non-batch bridge operations in order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operations": {
+            "type": "array",
+            "items": {}
+          },
+          "atomic": {
+            "type": "boolean"
+          },
+          "stop_on_error": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "execute_csharp",
+      "title": "Execute arbitrary C# code",
+      "description": "Compile and execute arbitrary C# code in the running Unity game context via the C# Console REPL. Pass code inline or set file to a script path (absolute, or relative to the game root / BepInEx Scripts folder). The value of the last expression is returned; `return value;` is not valid because the REPL body is compiled as void. Interactive helpers like Log(obj), Inspect(obj), CurrentTarget, AllTargets are available. Set fresh=true to reset the REPL (drops variables/classes) before compiling.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "fresh": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

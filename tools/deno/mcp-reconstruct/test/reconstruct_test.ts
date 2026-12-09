@@ -1,0 +1,276 @@
+import { assert, assertEquals, assertFalse, assertMatch, assertRejects, assertStringIncludes } from "@std/assert";
+import { join } from "@std/path";
+import { readBatchConfig } from "../config.ts";
+import { createCSharpReference } from "../csharp.ts";
+import { describeTypedValue, isAddress } from "../game_image.ts";
+import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../hexrays.ts";
+
+Deno.test("C# lookup searches code queries with leading dots or regex punctuation without crashing", async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-cs-" }));
+  try {
+    await Deno.mkdir(join(root, "Game", "Player"), { recursive: true });
+    await Deno.writeTextFile(
+      join(root, "Game", "Player", "Closet.cs"),
+      "namespace Game.Player;\nclass Closet {\n  void Run() { state.SetClosetMode(true); TransStage(1); }\n}\n",
+    );
+
+    const reference = createCSharpReference(root);
+    const dotQuery = await reference.lookup(".SetClosetMode(");
+    assertStringIncludes(dotQuery, "Closet.cs");
+    assertStringIncludes(dotQuery, ".SetClosetMode(true)");
+
+    const parenQuery = await reference.lookup("TransStage(");
+    assertStringIncludes(parenQuery, "TransStage(1)");
+
+    const fileQuery = await reference.lookup("Closet");
+    assertStringIncludes(fileQuery, "class Closet");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("cleanHexRays preserves commented assignments, decodes hex _mm_shuffle_ps, and strips inline write barriers", () => {
+  const raw = [
+    "void __fastcall Foo(void *a1)",
+    "{",
+    "  float v1; // xmm0_4",
+    "  void (__fastcall *v2)(void *); // rax",
+    "",
+    "  v1 = flt_180001000; // initial value",
+    "  do {",
+    "    _m_prefetchw(a1);",
+    "    _InterlockedCompareExchange64(a1, 1, 0);",
+    "  } while ( v1 != 0 );",
+    "  v3 = _mm_shuffle_ps(a, b, 0xE4);",
+    "}",
+  ].join("\n");
+
+  const cleaned = cleanHexRays(
+    raw,
+    () => undefined,
+    (address, kind) => (address === 0x180001000 && kind === "flt" ? "float(1.5f)" : null),
+  );
+
+  assertFalse(cleaned.includes("float v1; // xmm0_4"));
+  assertFalse(cleaned.includes("void (__fastcall *v2)"));
+  assertStringIncludes(cleaned, "v1 = flt_180001000 /* float(1.5f) */; // initial value");
+  assertFalse(cleaned.includes("do {"));
+  assertFalse(cleaned.includes("_m_prefetchw"));
+  assertStringIncludes(cleaned, "/* sse.lanes imm=228: (a.x, a.y, b.z, b.w) */");
+});
+
+Deno.test("cleanHexRays applies configurable helpers and degrades cleanly when helpers are empty", () => {
+  const raw = [
+    "void __fastcall Foo(void *a1)",
+    "{",
+    "  if ( byte_182000001 == 0 )",
+    "  {",
+    "    sub_180001110(&TypeInfo);",
+    "    byte_182000001 = 1;",
+    "  }",
+    "  if ( dword_182000010 != 0 )",
+    "  {",
+    "    _m_prefetchw(a1);",
+    "    _InterlockedCompareExchange64(a1, 1, 0);",
+    "  }",
+    "  sub_180002220(a1);",
+    "  sub_180002230(a1);",
+    "}",
+  ].join("\n");
+
+  const withHelpers = cleanHexRays(raw, () => undefined, () => null, {
+    metadataInit: "sub_180001110",
+    nullReference: "sub_180002220",
+    indexOutOfRange: "sub_180002230",
+    gcWriteBarrierGlobals: [0x182000010],
+  });
+  assertFalse(withHelpers.includes("sub_180001110"));
+  assertFalse(withHelpers.includes("dword_182000010"));
+  assertStringIncludes(withHelpers, "/* throw NullRef */;");
+  assertStringIncludes(withHelpers, "/* throw IndexOutOfRange */;");
+
+  const withoutHelpers = cleanHexRays(raw, () => undefined, () => null);
+  assertStringIncludes(withoutHelpers, "sub_180001110");
+  assertStringIncludes(withoutHelpers, "sub_180002220");
+  assertStringIncludes(withoutHelpers, "sub_180002230");
+});
+
+Deno.test("resolveHexRaysHelpers reports auto-detected, config-matched, missing, and mismatched helpers", () => {
+  const detected = {
+    metadataInit: "sub_180001110",
+    nullReference: "sub_180002220",
+    indexOutOfRange: null,
+    gcWriteBarrierGlobals: [0x182000020, 0x182000010],
+  };
+
+  // 1. Empty config uses auto-detected values and warns when auto-detection finds nothing.
+  const autoOnly = resolveHexRaysHelpers(emptyHexRaysHelpers, detected);
+  assertEquals(autoOnly.helpers.metadataInit, "sub_180001110");
+  assertEquals(autoOnly.helpers.nullReference, "sub_180002220");
+  assertEquals(autoOnly.helpers.indexOutOfRange, null);
+  assertEquals(autoOnly.helpers.gcWriteBarrierGlobals, [0x182000010, 0x182000020]);
+  assert(autoOnly.logs.some((l) => l.level === "info" && l.message.includes("auto-detected sub_180001110")));
+  assert(autoOnly.logs.some((l) => l.level === "warn" && l.message.includes("indexOutOfRange: not configured")));
+
+  // 2. Config overrides auto-detection, logs matches at info, and warns on discrepancies.
+  const mixed = resolveHexRaysHelpers(
+    {
+      metadataInit: "sub_180001110",
+      nullReference: "sub_180009999",
+      indexOutOfRange: "sub_180003330",
+      gcWriteBarrierGlobals: [0x182000010, 0x182000030],
+    },
+    detected,
+  );
+  assertEquals(mixed.helpers.metadataInit, "sub_180001110");
+  assertEquals(mixed.helpers.nullReference, "sub_180009999");
+  assertEquals(mixed.helpers.indexOutOfRange, "sub_180003330");
+  assertEquals(mixed.helpers.gcWriteBarrierGlobals, [0x182000010, 0x182000030]);
+  assert(
+    mixed.logs.some((l) =>
+      l.level === "info" && l.message.includes("metadataInit: sub_180001110 (from config, matches")
+    ),
+  );
+  assert(
+    mixed.logs.some((l) =>
+      l.level === "warn" &&
+      l.message.includes("nullReference: config=sub_180009999 differs from auto-detected=sub_180002220")
+    ),
+  );
+  assert(
+    mixed.logs.some((l) =>
+      l.level === "info" &&
+      l.message.includes("indexOutOfRange: sub_180003330 (from config; auto-detection found no match)")
+    ),
+  );
+  assert(
+    mixed.logs.some((l) =>
+      l.level === "warn" &&
+      l.message.includes(
+        "gcWriteBarrierGlobals: config=[0x182000010, 0x182000030] differs from auto-detected=[0x182000010, 0x182000020]",
+      )
+    ),
+  );
+});
+
+Deno.test("isAddress rejects alphabetic identifiers and accepts 64-bit hex addresses", () => {
+  assertFalse(isAddress("FadeA"));
+  assertFalse(isAddress("Added"));
+  assert(isAddress("0x00000001804b1680"));
+  assert(isAddress("1804b1680"));
+  assert(isAddress("0x10"));
+});
+
+Deno.test("describeTypedValue respects explicit symbol widths and short section tails", () => {
+  const buf = new ArrayBuffer(16);
+  const view = new DataView(buf);
+  view.setFloat32(0, 1.5, true);
+  view.setUint32(4, 0x7fc00000, true); // NaN in trailing bytes
+  assertEquals(describeTypedValue(new DataView(buf, 0, 4), "flt"), "float(1.5f)");
+
+  const shortBuf = new ArrayBuffer(8);
+  new DataView(shortBuf).setFloat64(0, 3.25, true);
+  assertEquals(describeTypedValue(new DataView(shortBuf), "dbl"), "double(3.25)");
+  assertEquals(describeTypedValue(new DataView(shortBuf), "xmmword"), "double(3.25)");
+});
+
+Deno.test("readBatchConfig rejects escaping candidate directories and accepts inline config with overrides", async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-config-" }));
+  try {
+    const workspace = join(root, "workspace");
+    const taskDir = join(workspace, "task");
+    const outsideDir = join(root, "outside");
+    await Deno.mkdir(taskDir, { recursive: true });
+    await Deno.mkdir(outsideDir, { recursive: true });
+    await Deno.writeTextFile(join(taskDir, "Candidate.cs"), "class Candidate {}\n");
+    await Deno.writeTextFile(join(outsideDir, "Candidate.cs"), "class Secret {}\n");
+    await Deno.symlink(outsideDir, join(workspace, "linked"));
+    const checkerDll = join(root, "checker.dll");
+    await Deno.writeTextFile(checkerDll, "");
+
+    const config = await readBatchConfig({
+      inline: {
+        checkerDll,
+        workspaceRoot: workspace,
+        workRoot: join(root, "work"),
+        tasks: [{ fullType: "Example.Candidate", directory: "task" }],
+      },
+      overrides: [["mcpReconstruct.tasks[0].fullType", "Example.Other"]],
+    });
+    assertEquals(config.idaUrl.href, "http://127.0.0.1:8737/mcp");
+    assertEquals(config.workspaceRoot, workspace);
+    assertEquals(config.workRoot, join(root, "work"));
+    assertEquals(config.tasks[0].fullType, "Example.Other");
+    assertEquals(config.tasks[0].sourcePath, join(taskDir, "Candidate.cs"));
+    assert(config.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Assembly-CSharp"));
+
+    // Defaults checkerDll to Sfm.Tools.dll and derives sourceRoot from datasets.decompiledRoot + assembly.
+    const defaultDerived = await readBatchConfig({
+      inline: {
+        assembly: "Example.Plugin",
+        workspaceRoot: workspace,
+        tasks: [{ fullType: "Example.Candidate", directory: "task" }],
+      },
+      overrides: [
+        ["mcpReconstruct.hexraysHelpers.metadataInit", "sub_180001110"],
+        ["mcpReconstruct.hexraysHelpers.gcWriteBarrierGlobals", ["0x182000010"]],
+      ],
+    });
+    assert(defaultDerived.checkerDll.endsWith("/Sfm.Tools.dll"));
+    assert(defaultDerived.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Example.Plugin"));
+    assertEquals(defaultDerived.hexraysHelpers.metadataInit, "sub_180001110");
+    assertEquals(defaultDerived.hexraysHelpers.gcWriteBarrierGlobals, [0x182000010]);
+
+    await assertRejects(
+      () =>
+        readBatchConfig({
+          inline: {
+            checkerDll,
+            workspaceRoot: workspace,
+            tasks: [{ fullType: "Example.Candidate", directory: "../outside" }],
+          },
+        }),
+      Error,
+      "real subdirectory",
+    );
+
+    await assertRejects(
+      () =>
+        readBatchConfig({
+          inline: {
+            checkerDll,
+            workspaceRoot: workspace,
+            tasks: [{ fullType: "Example.Candidate", directory: "linked" }],
+          },
+        }),
+      Error,
+      "real subdirectory",
+    );
+
+    await Deno.symlink(join(outsideDir, "Candidate.cs"), join(workspace, "symlink-file-dir-target.cs"));
+    const symlinkFileTask = join(workspace, "symlink-file-task");
+    await Deno.mkdir(symlinkFileTask);
+    await Deno.symlink(join(outsideDir, "Candidate.cs"), join(symlinkFileTask, "Candidate.cs"));
+    await assertRejects(
+      () =>
+        readBatchConfig({
+          inline: {
+            checkerDll,
+            workspaceRoot: workspace,
+            tasks: [{ fullType: "Example.Candidate", directory: "symlink-file-task" }],
+          },
+        }),
+      Error,
+    );
+
+    // Ensure non-empty error messages on missing required fields
+    await assertRejects(
+      () => readBatchConfig(),
+      Error,
+      "workspaceRoot and tasks",
+    );
+    assertMatch(config.tasks[0].sourcePath, /Candidate\.cs$/);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

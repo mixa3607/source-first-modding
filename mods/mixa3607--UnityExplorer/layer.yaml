@@ -1,0 +1,5 @@
+name: unity-explorer
+root: /mods/mixa3607--UnityExplorer/output/payload
+operations:
+  - mode: copy
+    path: /

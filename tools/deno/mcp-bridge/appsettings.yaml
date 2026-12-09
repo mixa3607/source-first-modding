@@ -1,0 +1,7 @@
+mcpBridge:
+  instance: null
+  timeouts:
+    connectMs: 15000
+    listMs: 3000
+    callMs: 30000
+  instances: {}

@@ -1,0 +1,12 @@
+mcpReconstruct:
+  assembly: Assembly-CSharp
+  checkerDll: null
+  sourceRoot: null
+  workRoot: tools/deno/mcp-reconstruct
+  workspaceRoot: null
+  tasks: null
+  hexraysHelpers:
+    metadataInit: null
+    nullReference: null
+    indexOutOfRange: null
+    gcWriteBarrierGlobals: []

@@ -1,0 +1,64 @@
+# Deno conventions
+
+## Workspace and dependencies
+
+All repository-owned supported Deno tools live in one Deno workspace under
+[`tools/deno/`](../tools/deno/README.md), sharing pinned imports, formatting
+rules, and one frozen lockfile in [`tools/deno/deno.json`](../tools/deno/deno.json).
+Experiments under `research/` reuse that workspace configuration via
+`--config ../../tools/deno/deno.json` instead of maintaining separate lockfiles.
+
+Use these accepted libraries in repository-owned Deno code rather than
+alternatives or handwritten reimplementations:
+
+| Purpose | Library |
+| --- | --- |
+| Tests (only where a component needs them) | `Deno.test` + `jsr:@std/assert` |
+| Command-line argument parsing | `jsr:@std/cli/parse-args` |
+| Path manipulation | `jsr:@std/path` |
+| Filesystem traversal and helpers | `jsr:@std/fs` |
+| YAML parsing and serialization | `jsr:@std/yaml` |
+| Markdown front matter extraction | `jsr:@std/front-matter` |
+| Object deep merging | `jsr:@std/collections/deep-merge` |
+| Concurrency limiting and async helpers | `jsr:@std/async` |
+| Stream conversion helpers | `jsr:@std/streams` |
+| Diagnostic logging | `jsr:@std/log` |
+| Schema validation | `npm:zod` |
+| SQLite access | `node:sqlite` (`DatabaseSync`) |
+| Model Context Protocol | `npm:@modelcontextprotocol/sdk` |
+
+Do not use `@std/cache`'s `memoize` for async operations that can fail
+transiently (it caches rejected promises permanently); use
+[`memoizeAsync`](../tools/deno/lib/cache.ts) instead.
+
+## Configuration and CLI
+
+Every Deno CLI uses [the shared config loader](../tools/deno/lib/config.ts) (`loadRepoToolConfig`) and
+[CLI helper](../tools/deno/lib/cli.ts):
+
+- Base repository layers are resolved through `Sfm.Tools config dump --tool <name> --format json` (see
+  [`tools/Sfm.Tools/docs/config.md`](../tools/Sfm.Tools/docs/config.md#layer-precedence) for the 5-layer order). Tool
+  defaults live in `tools/deno/<tool>/appsettings.yaml` under a `camelCase` section matching the tool name; shared
+  sections (`game`, `mcp`, `datasets`, `opencode`) live in [`game.yaml`](../game.yaml) and gitignored `game.local.yaml`.
+- Modes or actions (when a tool has more than one) are positional subcommands.
+- Options are limited to repeatable `--config <path>`, repeatable
+  `--set <path=value>`, and `-h`/`--help`. Do not add per-field CLI flags or
+  environment-variable config layers.
+- Precedence is the 5 repository layers from `Sfm.Tools config dump` → `--config` files (in argument order) →
+  `--set` assignments (in argument order) → strict `zod` schema validation.
+- Objects merge by key and whole arrays replace earlier arrays. `--set` accepts
+  YAML values (including `null`, numbers, booleans, and whole lists such as
+  `classReconstruct.types=[A, B]`) as well as indexed element edits (`classReconstruct.types[0]=A`).
+- Relative paths in repository layers resolve from the repository root (the directory containing `game.yaml`). Relative
+  paths in a `--config` file resolve from that file's directory. Relative paths in `--set` resolve from `Deno.cwd()`.
+- Secrets and provider definitions belong in gitignored root `game.local.yaml`
+  (see [`game.local.example.yaml`](../game.local.example.yaml)), with optional fallback to process environment
+  variables. Domain modules receive validated configuration and never read
+  `Deno.args` or `Deno.env` directly.
+
+## Logging and signals
+
+Configure `@std/log` through [`runCli`](../tools/deno/lib/cli.ts) at the entry
+point (never at module top level) and route diagnostics to `stderr`. Keep
+machine-readable `stdout`, CLI usage, and argument errors separate from
+diagnostic logs. Handle `SIGINT`/`SIGTERM` with `withSignalAbort`.

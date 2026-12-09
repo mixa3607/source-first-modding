@@ -1,0 +1,24 @@
+[submodule "vendor/asset-ripper/sources"]
+	path = vendor/asset-ripper/sources
+	url = https://github.com/AssetRipper/AssetRipper.git
+	branch = master
+[submodule "vendor/cpp2il/sources"]
+	path = vendor/cpp2il/sources
+	url = https://github.com/mixa3607/Cpp2IL.git
+	branch = development
+[submodule "vendor/il2cpp-dumper/sources"]
+	path = vendor/il2cpp-dumper/sources
+	url = https://github.com/c01ns/Il2CppDumper.git
+	branch = master
+[submodule "mods/BepInEx--BepInEx/sources"]
+	path = mods/BepInEx--BepInEx/sources
+	url = https://github.com/BepInEx/BepInEx.git
+	branch = master
+[submodule "mods/mixa3607--UnityExplorer/sources"]
+	path = mods/mixa3607--UnityExplorer/sources
+	url = https://github.com/mixa3607/UnityExplorer.git
+	branch = master
+[submodule "vendor/ilspy/sources"]
+	path = vendor/ilspy/sources
+	url = https://github.com/icsharpcode/ILSpy.git
+	branch = master

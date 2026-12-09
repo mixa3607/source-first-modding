@@ -1,0 +1,51 @@
+<Project>
+  <PropertyGroup>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('Windows'))">win</_BuildHost>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_BuildHost>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_BuildHost>
+
+    <BaseOutputPath>bin/$(_BuildHost)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>obj/$(_BuildHost)/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Any warning breaks the build: agent-generated code must not slip in with warnings. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Required for IDE0005 to be reported during build. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <!-- Required code style check. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <!-- Code style checks -->
+  <PropertyGroup>
+    <AnalysisModeRoslynDiagnosticsDesign>AllDisabledByDefault</AnalysisModeRoslynDiagnosticsDesign>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Roslyn.Diagnostics.Analyzers" Version="5.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- CI/CD build -->
+  <PropertyGroup Condition="'$(CI)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+
+  <!-- Inject build info -->
+  <PropertyGroup>
+    <BUILD_DATE>$([System.DateTime]::Now.ToString())</BUILD_DATE>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>BUILD_DATE</_Parameter1>
+      <_Parameter2>$(BUILD_DATE)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

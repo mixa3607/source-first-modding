@@ -1,0 +1,178 @@
+import { DatabaseSync } from "node:sqlite";
+import { assertEquals, assertExists, assertMatch } from "@std/assert";
+import { join } from "@std/path";
+import { openEvidence } from "../evidence.ts";
+import { resolveAssemblyType } from "../il2cpp.ts";
+
+async function createSyntheticEvidence() {
+  const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-evidence-" }));
+  const il2cppDatabase = join(root, "il2cpp.sqlite");
+  const unityDatabase = join(root, "unity-assets.sqlite");
+  const sourceRoot = join(root, "src");
+  await Deno.mkdir(sourceRoot, { recursive: true });
+
+  {
+    using db = new DatabaseSync(il2cppDatabase);
+    db.exec(`
+      CREATE TABLE types (
+        id INTEGER PRIMARY KEY,
+        typedef_index INTEGER UNIQUE NOT NULL,
+        image TEXT NOT NULL,
+        namespace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        declaration TEXT NOT NULL,
+        dump_line INTEGER NOT NULL
+      );
+      CREATE TABLE fields (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type_name TEXT NOT NULL,
+        offset INTEGER,
+        offset_hex TEXT,
+        is_static INTEGER NOT NULL,
+        is_const INTEGER NOT NULL,
+        declaration TEXT NOT NULL,
+        dump_line INTEGER NOT NULL
+      );
+      CREATE TABLE dump_methods (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type_id INTEGER NOT NULL,
+        rva INTEGER,
+        rva_hex TEXT,
+        file_offset INTEGER,
+        va INTEGER,
+        va_hex TEXT,
+        slot INTEGER,
+        declaration TEXT NOT NULL,
+        dump_line INTEGER NOT NULL
+      );
+      CREATE TABLE script_methods (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rva INTEGER NOT NULL,
+        rva_hex TEXT NOT NULL,
+        va INTEGER NOT NULL,
+        va_hex TEXT NOT NULL,
+        name TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        type_signature TEXT NOT NULL
+      );
+      CREATE TABLE strings (
+        id INTEGER PRIMARY KEY,
+        rva INTEGER NOT NULL,
+        rva_hex TEXT NOT NULL,
+        va INTEGER NOT NULL,
+        va_hex TEXT NOT NULL,
+        value TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
+
+      -- Nested type precedes outer type with empty namespace, matching Il2CppDumper layout.
+      INSERT INTO types VALUES
+        (1, 100, 'Assembly-CSharp.dll', '', 'enum', 'DoorController.SoundState', 'public enum DoorController.SoundState', 10),
+        (2, 101, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController', 'public class DoorController : MonoBehaviour', 20),
+        (3, 102, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'SerializableMap<TKey, TVal>', 'public abstract class SerializableMap<TKey, TVal>', 40),
+        (4, 200, 'Example.Plugin.dll', 'Example.Plugin', 'class', 'Shims', 'public static class Shims', 60);
+
+      INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
+        (2, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Open()', 25);
+
+      INSERT INTO script_methods (rva, rva_hex, va, va_hex, name, signature, type_signature) VALUES
+        (8192, '0x2000', 6442459136, '0x180002000', 'Game.Save.SerializableMap<long, object>$$OnBeforeSerialize', '', ''),
+        (8256, '0x2040', 6442459200, '0x180002040', 'Game.Save.SerializableMap<long, object>$$OnAfterDeserialize', '', ''),
+        (65536, '0x10000', 6442516480, '0x180010000', 'Example.Plugin.Shims$$FindObjectOfType<object>', '', ''),
+        (65648, '0x10070', 6442516592, '0x180010070', 'Example.Plugin.Shims$$FindObjectsOfType<object>', '', '');
+
+      INSERT INTO strings VALUES (1, 16384, '0x4000', 6442467328, '0x180004000', 'door_opened');
+      INSERT INTO fts_strings(fts_strings) VALUES ('rebuild');
+    `);
+  }
+
+  {
+    using db = new DatabaseSync(unityDatabase);
+    db.exec(`
+      CREATE TABLE v_monobehaviours (
+        container_path TEXT NOT NULL,
+        hierarchy_path TEXT NOT NULL,
+        script_name TEXT,
+        yaml_body TEXT
+      );
+
+      INSERT INTO v_monobehaviours VALUES (
+        'Assets/Prefabs/Door.prefab',
+        'DoorRoot/Trigger',
+        'Game.World.DoorController',
+        'MonoBehaviour:\n  m_Enabled: 1\n  openSpeed: 2.5\n'
+      );
+    `);
+  }
+
+  return {
+    layout: { il2cppDatabase, unityDatabase, sourceRoot },
+    cleanup: () => Deno.remove(root, { recursive: true }),
+  };
+}
+
+Deno.test("asset lookup reads MonoBehaviour bindings from the Unity index", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    using evidence = openEvidence(fixture.layout);
+    const compResult = await evidence.lookup("asset", ["DoorController"]);
+    assertMatch(compResult, /MonoBehaviour Game\.World\.DoorController in Assets\/Prefabs\/Door\.prefab/);
+    assertMatch(compResult, /openSpeed: 2\.5/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("resolveAssemblyType resolves both top-level and nested Assembly-CSharp types", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    using database = new DatabaseSync(fixture.layout.il2cppDatabase, { readOnly: true });
+
+    const outer = resolveAssemblyType(database, "Game.World.DoorController");
+    assertExists(outer);
+    assertEquals(outer.namespace, "Game.World");
+    assertEquals(outer.name, "DoorController");
+
+    const nested = resolveAssemblyType(database, "Game.World.DoorController.SoundState");
+    assertExists(nested);
+    assertEquals(nested.namespace, "Game.World");
+    assertEquals(nested.name, "DoorController.SoundState");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("getMethodAddresses resolves closed script_methods for open generic types", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    using evidence = openEvidence(fixture.layout);
+    const fullType = "Game.Save.SerializableMap<TKey, TVal>";
+    const all = evidence.getMethodAddresses(fullType);
+    assertEquals(all.length, 2);
+    const filtered = evidence.getMethodAddresses(fullType, "OnBeforeSerialize");
+    assertEquals(filtered.length, 1);
+    assertMatch(filtered[0].label, /SerializableMap<.*>\$\$OnBeforeSerialize/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("getMethodAddresses resolves closed script_methods for non-generic types with only generic methods", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    using evidence = openEvidence({ ...fixture.layout, assembly: "Example.Plugin" });
+    const fullType = "Example.Plugin.Shims";
+    const all = evidence.getMethodAddresses(fullType);
+    assertEquals(all.map(({ ea }) => ea), ["0x180010000", "0x180010070"]);
+
+    const filtered = evidence.getMethodAddresses(fullType, "FindObjectsOfType");
+    assertEquals(filtered.length, 1);
+    assertEquals(filtered[0].ea, "0x180010070");
+    assertMatch(filtered[0].label, /Example\.Plugin\.Shims\$\$FindObjectsOfType</);
+  } finally {
+    await fixture.cleanup();
+  }
+});

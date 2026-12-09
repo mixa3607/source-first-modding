@@ -1,0 +1,7 @@
+{
+  "tasks": {
+    "run": "deno run --allow-read --allow-write --allow-net --allow-env --allow-run cli.ts",
+    "check": "deno check *.ts test/*.ts",
+    "test": "deno test --allow-read --allow-write --allow-env --allow-net --allow-run test/"
+  }
+}

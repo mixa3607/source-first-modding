@@ -1,0 +1,40 @@
+# Tested Stack and Field Notes
+
+> [!NOTE]
+> This file records configurations verified in practice. It is a practical baseline, not a compatibility guarantee across other game versions, Unity majors, or LLM providers.
+
+## Target game & engine
+
+- **Distribution**: Windows x64 Standalone Unity IL2CPP (`GameAssembly.dll` + `global-metadata.dat`).
+- **Unity line**: **Unity `2022.3 LTS`** (`2022.3.62f2`, C# 9.0, `netstandard2.1`).
+  - [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) specifically lowers C# 10–14 syntax (file-scoped namespaces, primary constructors, C# 14 `field` auto-properties) to C# 9.0 for Unity 2022.3.
+  - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `Il2CppDumper`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
+
+## Native RE and extraction tools
+
+All extraction tools are pinned by commit or release checksum under `vendor/`:
+
+- **IDA Pro `9.5`** with `ida-mcp` (used by `extracted/ida-db`, `extracted/cpp2il` hints export, and `tools/deno/mcp-reconstruct`).
+- **Cpp2IL recovery fork** ([`vendor/cpp2il`](../vendor/cpp2il/README.md)) with `--output-as dll_il_recovery` and `--ida-hints`.
+- **Il2CppDumper**, **ILSpy (`ilspycmd`)**, **AssetRipper**, and **OpenCode** (`vendor/opencode/`, pinned Linux x64 release).
+
+## Workhorse LLM models and tuning
+
+Batch reconstruction and polishing run through the vendored `OpenCode` CLI (`vendor/opencode/install/opencode`) using OpenAI-compatible provider entries in `game.local.yaml` (see [`game.local.example.yaml`](../game.local.example.yaml)):
+
+- **`class-reconstruct` (heavy semantic recovery)**:
+  - Verified workhorse: `deepseek-v4.1-flash` with **`high`** reasoning effort (`opencode-go/deepseek-v4.1-flash#high` or `nous/deepseek/deepseek-v4.1-flash-1017#high`).
+  - Typical settings: `steps: 120`, `timeoutMinutes: 45`, `concurrency: 8` (all workers share one private IDA database copy).
+- **`class-polish` (local/parameter renames + cross-class XML docs)**:
+  - Verified workhorse: `deepseek-v4.1-flash` with **`low`** reasoning effort (`opencode-go/deepseek-v4.1-flash#low`).
+  - Typical settings: `steps: 14`, `timeoutMinutes: 15`, `concurrency: 8–24` with `verifyConcurrency: 4` to cap Roslyn peak memory independently of LLM parallelism.
+
+Any OpenCode-compatible model with reliable tool calling and reasoning support can be declared in `game.local.yaml`; `reconstruct check` and `polish apply` act as deterministic gates regardless of the model used.
+
+## Known boundaries and non-goals
+
+- **No game-version bump workflow**: Stage 0 (`original/files/`) is permanently frozen for a given game version.
+- **No non-IDA disassembler backend**: `ida-db`, `cpp2il --ida-hints`, and `mcp-reconstruct` require IDA Pro 9.5 + `ida-mcp`.
+- **No pure-Linux or pure-Windows host mode**: the supported environment is Windows + WSL2.
+- **No Android / ARM64 `libil2cpp.so` support**: x64 Windows PE (`GameAssembly.dll`) is assumed throughout.
+- **No reverse sync from Unity project to `extracted/`**: once Unity Handoff occurs, `extracted/` stays frozen.

@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsBepinExTarget>true</IsBepinExTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sfm.Mods.Shared.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <BepinExCoreReference
+      Include="BepInEx.Core;BepInEx.Unity.Common;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common;0Harmony" />
+    <BepinExInteropReference
+      Include="Il2Cppmscorlib;UnityEngine;UnityEngine.CoreModule" />
+  </ItemGroup>
+
+</Project>

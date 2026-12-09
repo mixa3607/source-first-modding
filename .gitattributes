@@ -1,0 +1,9 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+
+*.tar filter=lfs diff=lfs merge=lfs -text
+*.i64 filter=lfs diff=lfs merge=lfs -text
+original/files/** filter=lfs diff=lfs merge=lfs -text

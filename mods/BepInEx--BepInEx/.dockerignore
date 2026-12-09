@@ -1,0 +1,7 @@
+*
+!sources/
+!sources/**
+sources/.git
+sources/**/bin/
+sources/**/obj/
+!package.sh

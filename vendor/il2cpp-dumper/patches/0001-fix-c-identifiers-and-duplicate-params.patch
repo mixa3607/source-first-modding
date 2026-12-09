@@ -1,0 +1,110 @@
+--- a/Il2CppDumper/Outputs/StructGenerator.cs
++++ b/Il2CppDumper/Outputs/StructGenerator.cs
+@@ -31,7 +31,14 @@
+         { "klass", "monitor", "register", "_cs", "auto", "friend", "template", "flat", "default", "_ds", "interrupt",
+             "unsigned", "if", "case", "break", "continue", "do", "new", "_", "short", "union", "class", "namespace",
+             "int", "char", "long", "float", "double", "void", "struct", "enum", "typedef", "sizeof", "return",
+-            "goto", "for", "while", "else", "switch", "static", "extern"};
++            "goto", "for", "while", "else", "switch", "static", "extern",
++            "catch", "operator", "this", "not", "or", "and", "xor", "compl",
++            "bitand", "bitor", "and_eq", "or_eq", "xor_eq", "not_eq",
++            "bool", "true", "false", "try", "throw", "delete", "virtual",
++            "explicit", "mutable", "typename", "using", "public", "private",
++            "protected", "nullptr", "export", "typeid", "wchar_t", "alignas",
++            "alignof", "constexpr", "decltype", "noexcept", "static_assert",
++            "thread_local", "char8_t", "char16_t", "char32_t"};
+         //"_name" is still a keyword for these (MSVC/GCC aliases), so wrap it
+         private static readonly HashSet<string> specialKeywords = new(StringComparer.Ordinal)
+         { "near", "far", "signed", "const", "restrict", "cdecl", "stdcall", "fastcall", "vectorcall", "rustcall",
+@@ -113,16 +120,19 @@
+                             methodTypeSignature.Add(methodReturnType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : methodReturnType.type);
+                             var signature = $"{returnType} {FixName(methodFullName)} (";
+                             var parameterStrs = new List<string>();
++                            var parameterNames = new HashSet<string>(StringComparer.Ordinal);
+                             if ((methodDef.flags & METHOD_ATTRIBUTE_STATIC) == 0)
+                             {
+                                 var thisType = ParseType(il2Cpp.types[typeDef.byvalTypeIndex]);
+                                 methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
+                                 parameterStrs.Add($"{thisType} __this");
++                                parameterNames.Add("__this");
+                             }
+                             else if (il2Cpp.Version <= 24)
+                             {
+                                 methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                 parameterStrs.Add($"Il2CppObject* __this");
++                                parameterNames.Add("__this");
+                             }
+                             for (var j = 0; j < methodDef.parameterCount; j++)
+                             {
+@@ -135,10 +145,13 @@
+                                     parameterCType += "*";
+                                 }
+                                 methodTypeSignature.Add(parameterType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : parameterType.type);
+-                                parameterStrs.Add($"{parameterCType} {FixName(parameterName)}");
++                                parameterStrs.Add($"{parameterCType} {UniqueParamName(parameterNames, FixName(parameterName))}");
+                             }
+                             methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+-                            parameterStrs.Add("const MethodInfo* method");
++                            var methodParamName = parameterNames.Contains("method")
++                                ? UniqueParamName(parameterNames, "methodInfo")
++                                : UniqueParamName(parameterNames, "method");
++                            parameterStrs.Add($"const MethodInfo* {methodParamName}");
+                             signature += string.Join(", ", parameterStrs);
+                             signature += ");";
+                             scriptMethod.Signature = signature;
+@@ -177,6 +190,7 @@
+                                     methodTypeSignature.Add(methodReturnType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : methodReturnType.type);
+                                     var signature = $"{returnType} {FixName(methodFullName)} (";
+                                     var parameterStrs = new List<string>();
++                                    var parameterNames = new HashSet<string>(StringComparer.Ordinal);
+                                     if ((methodDef.flags & METHOD_ATTRIBUTE_STATIC) == 0)
+                                     {
+                                         string thisType;
+@@ -204,11 +218,13 @@
+                                             methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
+                                         }
+                                         parameterStrs.Add($"{thisType} __this");
++                                        parameterNames.Add("__this");
+                                     }
+                                     else if (il2Cpp.Version <= 24)
+                                     {
+                                         methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                         parameterStrs.Add($"Il2CppObject* __this");
++                                        parameterNames.Add("__this");
+                                     }
+                                     for (var j = 0; j < methodDef.parameterCount; j++)
+                                     {
+@@ -221,10 +237,13 @@
+                                             parameterCType += "*";
+                                         }
+                                         methodTypeSignature.Add(parameterType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : parameterType.type);
+-                                        parameterStrs.Add($"{parameterCType} {FixName(parameterName)}");
++                                        parameterStrs.Add($"{parameterCType} {UniqueParamName(parameterNames, FixName(parameterName))}");
+                                     }
+                                     methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+-                                    parameterStrs.Add($"const {methodInfoName}* method");
++                                    var methodParamName = parameterNames.Contains("method")
++                                        ? UniqueParamName(parameterNames, "methodInfo")
++                                        : UniqueParamName(parameterNames, "method");
++                                    parameterStrs.Add($"const {methodInfoName}* {methodParamName}");
+                                     signature += string.Join(", ", parameterStrs);
+                                     signature += ");";
+                                     scriptMethod.Signature = signature;
+@@ -531,6 +550,17 @@
+             }
+         }
+ 
++        private static string UniqueParamName(HashSet<string> used, string baseName)
++        {
++            var candidate = baseName;
++            var suffix = 1;
++            while (!used.Add(candidate))
++            {
++                candidate = $"{baseName}_{suffix++}";
++            }
++            return candidate;
++        }
++
+         private static string FixName(string str)
+         {
+             if (keyword.Contains(str))

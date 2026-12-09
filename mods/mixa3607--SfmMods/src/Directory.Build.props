@@ -1,0 +1,60 @@
+<Project>
+  <!-- Win/Linux builds split -->
+  <PropertyGroup>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('Windows'))">win</_BuildHost>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_BuildHost>
+    <_BuildHost Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_BuildHost>
+
+    <BaseOutputPath>bin/$(_BuildHost)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>obj/$(_BuildHost)/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- Unity and BepinEx -->
+  <PropertyGroup>
+    <!-- One language level and one compiler behavior for the plugin and its tests. -->
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <IsPackable>false</IsPackable>
+    <DebugType>portable</DebugType>
+
+    <!-- Nearest ancestor that holds the game baseline, not a fixed ../.. depth. -->
+    <RepoRootPath>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'game.yaml'))</RepoRootPath>
+    <GamePath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
+    <BepinExLibsPath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepinExLibsPath>
+
+    <!-- net6.0 is the plugin runtime on purpose; the end-of-life warning would drown the build. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+  </PropertyGroup>
+
+  <!-- Code style checks -->
+  <PropertyGroup>
+    <AnalysisModeRoslynDiagnosticsDesign>AllDisabledByDefault</AnalysisModeRoslynDiagnosticsDesign>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Roslyn.Diagnostics.Analyzers" Version="5.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- Buildtime options -->
+  <PropertyGroup>
+    <!-- Any warning breaks the build: agent-generated code must not slip in with warnings. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Required for IDE0005 to be reported during build. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <!-- Required code style check. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <!-- CI/CD build -->
+  <PropertyGroup Condition="'$(CI)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>

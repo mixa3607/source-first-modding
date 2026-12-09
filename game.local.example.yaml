@@ -1,0 +1,68 @@
+# Copy to game.local.yaml (gitignored) and fill in machine-local overrides, LLM providers, and API keys.
+
+unityProject:
+  localDir: /mnt/d/Projects/MyGame-unity-project
+
+opencode:
+  env:
+    OPENCODE_API_KEY: "sk-replace-me"
+    NOUS_API_KEY: "sk-replace-me"
+  providers:
+    nous:
+      name: Nous Research
+      env:
+        - NOUS_API_KEY
+      package: "@opencode/ai/providers/openai-compatible"
+      settings:
+        baseURL: https://inference-api.nousresearch.com/v1
+        apiKey: "{env:NOUS_API_KEY}"
+      models:
+        deepseek/deepseek-v4.1-flash-1017:
+          name: DeepSeek V4.1 Flash 1017 (Nous)
+          capabilities:
+            tools: true
+            input:
+              - text
+            output:
+              - text
+            reasoning:
+              supported: true
+              effort:
+                - low
+                - medium
+                - high
+          limit:
+            context: 1048576
+            output: 65536
+          compatibility:
+            reasoningField: reasoning_content
+            maxTokensField: max_tokens
+    opencode-go:
+      name: OpenCode Go
+      env:
+        - OPENCODE_API_KEY
+      package: "@opencode/ai/providers/openai-compatible"
+      settings:
+        baseURL: https://opencode.ai/inference/go/openai/v1
+        apiKey: "{env:OPENCODE_API_KEY}"
+      models:
+        deepseek-v4.1-flash:
+          name: DeepSeek V4.1 Flash 1017 (OpenCode Go)
+          capabilities:
+            tools: true
+            input:
+              - text
+              - image
+            output:
+              - text
+            reasoning:
+              supported: true
+              effort:
+                - low
+                - high
+                - max
+          limit:
+            context: 1000000
+            output: 384000
+          compatibility:
+            reasoningField: reasoning_content

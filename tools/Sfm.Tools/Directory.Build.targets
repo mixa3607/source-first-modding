@@ -1,0 +1,30 @@
+<Project>
+  <!-- NuGet package -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true'">
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <PackageVersion>$(Version)</PackageVersion>
+
+    <PackageId>$(AssemblyName)</PackageId>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="../README.md" Pack="true" Visible="false" PackagePath="docs/" />
+    <None Include="../LICENSE.txt" Pack="true" Visible="false" PackagePath="docs/" />
+    <None Include="./package-icon.png" Pack="true" Visible="false" PackagePath="images/" />
+  </ItemGroup>
+
+  <!-- Log build info -->
+  <PropertyGroup>
+    <DEBUG_MSG>
+      Assembly: $(AssemblyName)
+      Is packable: $(IsPackable)
+      Is sdk: $(UsingMicrosoftNETSdk)
+      Is sdk web: $(UsingMicrosoftNETSdkWeb)
+      OutputType: $(OutputType)
+      BUILD_DATE: $(BUILD_DATE)
+    </DEBUG_MSG>
+  </PropertyGroup>
+  <Target Name="DisplayBuildDebugMessage" AfterTargets="Build">
+    <Message Text="$(DEBUG_MSG)" />
+  </Target>
+</Project>

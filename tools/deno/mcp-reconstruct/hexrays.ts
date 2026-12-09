@@ -1,0 +1,336 @@
+/** Hex-Rays/IDA global names whose value lives at a fixed VA inside the image. */
+const dataSymbolPattern = /\b(xmmword|ymmword|qword|dword|word|byte|flt|dbl|unk|off)_([\da-f]{8,16})\b/gi;
+const stringLiteralPattern = /\bStringLiteral_(\d+)\b/g;
+
+export interface HexRaysHelpers {
+  metadataInit: string | null;
+  nullReference: string | null;
+  indexOutOfRange: string | null;
+  gcWriteBarrierGlobals: readonly number[];
+}
+
+export interface HexRaysHelperLog {
+  level: "info" | "warn";
+  message: string;
+}
+
+export interface ResolvedHexRaysHelpers {
+  helpers: HexRaysHelpers;
+  logs: HexRaysHelperLog[];
+}
+
+export const emptyHexRaysHelpers: HexRaysHelpers = {
+  metadataInit: null,
+  nullReference: null,
+  indexOutOfRange: null,
+  gcWriteBarrierGlobals: [],
+};
+
+function formatHexList(values: readonly number[]): string {
+  return `[${values.map((v) => `0x${v.toString(16).toUpperCase()}`).join(", ")}]`;
+}
+
+function sameAddressSet(a: readonly number[], b: readonly number[]): boolean {
+  const setA = new Set(a);
+  const setB = new Set(b);
+  if (setA.size !== setB.size) return false;
+  for (const addr of setA) {
+    if (!setB.has(addr)) return false;
+  }
+  return true;
+}
+
+function resolveScalarHelper(
+  field: string,
+  configured: string | null,
+  detected: string | null,
+  logs: HexRaysHelperLog[],
+): string | null {
+  if (configured !== null) {
+    if (detected === null) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.${field}: ${configured} (from config; auto-detection found no match)`,
+      });
+    } else if (detected === configured) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.${field}: ${configured} (from config, matches auto-detected)`,
+      });
+    } else {
+      logs.push({
+        level: "warn",
+        message: `hexraysHelpers.${field}: config=${configured} differs from auto-detected=${detected} (using config)`,
+      });
+    }
+    return configured;
+  }
+
+  if (detected !== null) {
+    logs.push({
+      level: "info",
+      message: `hexraysHelpers.${field}: auto-detected ${detected}`,
+    });
+    return detected;
+  }
+
+  logs.push({
+    level: "warn",
+    message: `hexraysHelpers.${field}: not configured and auto-detection found no match`,
+  });
+  return null;
+}
+
+export function resolveHexRaysHelpers(
+  configured: HexRaysHelpers,
+  detected: HexRaysHelpers,
+): ResolvedHexRaysHelpers {
+  const logs: HexRaysHelperLog[] = [];
+  const metadataInit = resolveScalarHelper("metadataInit", configured.metadataInit, detected.metadataInit, logs);
+  const nullReference = resolveScalarHelper("nullReference", configured.nullReference, detected.nullReference, logs);
+  const indexOutOfRange = resolveScalarHelper(
+    "indexOutOfRange",
+    configured.indexOutOfRange,
+    detected.indexOutOfRange,
+    logs,
+  );
+
+  const cfgGlobals = [...new Set(configured.gcWriteBarrierGlobals)].sort((a, b) => a - b);
+  const detGlobals = [...new Set(detected.gcWriteBarrierGlobals)].sort((a, b) => a - b);
+  let gcWriteBarrierGlobals: number[];
+  if (cfgGlobals.length > 0) {
+    if (detGlobals.length === 0) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.gcWriteBarrierGlobals: ${
+          formatHexList(cfgGlobals)
+        } (from config; auto-detection found no match)`,
+      });
+    } else if (sameAddressSet(cfgGlobals, detGlobals)) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.gcWriteBarrierGlobals: ${
+          formatHexList(cfgGlobals)
+        } (from config, matches auto-detected)`,
+      });
+    } else {
+      logs.push({
+        level: "warn",
+        message: `hexraysHelpers.gcWriteBarrierGlobals: config=${
+          formatHexList(cfgGlobals)
+        } differs from auto-detected=${formatHexList(detGlobals)} (using config)`,
+      });
+    }
+    gcWriteBarrierGlobals = cfgGlobals;
+  } else if (detGlobals.length > 0) {
+    logs.push({
+      level: "info",
+      message: `hexraysHelpers.gcWriteBarrierGlobals: auto-detected ${formatHexList(detGlobals)}`,
+    });
+    gcWriteBarrierGlobals = detGlobals;
+  } else {
+    logs.push({
+      level: "warn",
+      message: "hexraysHelpers.gcWriteBarrierGlobals: not configured and auto-detection found no match",
+    });
+    gcWriteBarrierGlobals = [];
+  }
+
+  return {
+    helpers: { metadataInit, nullReference, indexOutOfRange, gcWriteBarrierGlobals },
+    logs,
+  };
+}
+
+function buildGcWriteBarrierGuard(globals: readonly number[]): RegExp {
+  const names = globals.map((addr) => `dword_${addr.toString(16)}`);
+  const branches = [...names, "v\\d+"];
+  return new RegExp(`^if\\s*\\(\\s*(?:${branches.join("|")})\\s*!=\\s*0\\s*\\)$`, "i");
+}
+
+function buildHelperCallPattern(name: string | null): RegExp | null {
+  return name ? new RegExp(`\\b${name}\\([^)]*\\);`, "g") : null;
+}
+
+/**
+ * Collapse the Hex-Rays local-variable declaration preamble (`  type name; // <register>`).
+ * Dropping that block keeps whole methods compact enough to read without pagination noise.
+ */
+function stripDeclarationPreamble(lines: string[]): string[] {
+  const isDecl = (line: string): boolean => {
+    const m = /^ {2}([^;]+);\s*\/\/\s*([A-Za-z0-9_:\s[\]+\-]+)$/.exec(line);
+    if (!m) return false;
+    const stmt = m[1];
+    if (!/[\s*]/.test(stmt.trim())) return false;
+    if (/\b(?:return|break|continue|goto|throw)\b/.test(stmt)) return false;
+    if (stmt.includes("=") || stmt.includes("++") || stmt.includes("--") || stmt.includes("->")) return false;
+    if (stmt.includes("(") && !/\(\s*(?:__[a-z]+\s+)?\*+\s*[A-Za-z_]\w*\s*\)\s*\(/.test(stmt)) return false;
+    return true;
+  };
+
+  const declStart = lines.findIndex((l) => l.trimStart().startsWith("{"));
+  if (declStart < 0) return lines;
+
+  let i = declStart + 1;
+  while (i < lines.length && (lines[i].trim() === "" || isDecl(lines[i]))) i++;
+  return [...lines.slice(0, declStart + 1), "", ...lines.slice(i)];
+}
+
+/** Mark unresolved Hex-Rays indirect-call thunks so they read as callbacks, not normal calls. */
+function annotateIndirectThunks(line: string): string {
+  return line.replace(/\bv\d+\(a1:/g, (m) => `/* indirect */ ${m}`);
+}
+
+/**
+ * Annotate source lanes in the 128-bit result. What gets written back depends on later stores.
+ */
+function annotateLanePacking(line: string): string {
+  if (/_mm_unpacklo_ps\(/.test(line)) {
+    const zeroSecondArg = /,\s*\(__m128i?\)\s*0(?:\.0*)?(?:LL)?\s*\)/.test(line);
+    return `${line} /* sse.lanes: ${zeroSecondArg ? "(a.x, 0, a.y, 0)" : "(a.x, b.x, a.y, b.y)"} */`;
+  }
+  if (/_mm_unpackhi_ps\(/.test(line)) return `${line} /* sse.lanes: (a.z, b.z, a.w, b.w) */`;
+  if (/_mm_movelh_ps\(/.test(line)) return `${line} /* sse.lanes: (a.x, a.y, b.x, b.y) */`;
+  if (/_mm_movehl_ps\(/.test(line)) return `${line} /* sse.lanes: (b.z, b.w, a.z, a.w) */`;
+
+  const sh = /_mm_shuffle_ps\([^,]+,\s*[^,]+,\s*((?:0x[\da-f]+|\d+))u?\s*\)/i.exec(line);
+  if (sh) {
+    const rawImm = sh[1];
+    const imm = Number.parseInt(rawImm, rawImm.toLowerCase().startsWith("0x") ? 16 : 10) & 0xff;
+    const lane = (i: number) => "xyzw"[imm >> i & 3];
+    return `${line} /* sse.lanes imm=${imm}: (a.${lane(0)}, a.${lane(2)}, b.${lane(4)}, b.${lane(6)}) */`;
+  }
+
+  return line;
+}
+
+export function cleanHexRays(
+  raw: string,
+  resolveString: (id: number) => string | undefined,
+  describeConstant: (address: number, kind?: string) => string | null,
+  helpers: HexRaysHelpers = emptyHexRaysHelpers,
+): string {
+  const metadataInit = helpers.metadataInit;
+  const gcWriteBarrierGuard = buildGcWriteBarrierGuard(helpers.gcWriteBarrierGlobals);
+  const nullReferenceCall = buildHelperCallPattern(helpers.nullReference);
+  const indexOutOfRangeCall = buildHelperCallPattern(helpers.indexOutOfRange);
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  const collectBlock = (startIdx: number): { endIdx: number; text: string } | null => {
+    let depth = 0;
+    let seenBrace = false;
+    const buf: string[] = [];
+    for (let j = startIdx; j < lines.length; j++) {
+      const line = lines[j];
+      buf.push(line);
+      for (const ch of line) {
+        if (ch === "{") {
+          depth++;
+          seenBrace = true;
+        } else if (ch === "}") {
+          depth--;
+        }
+      }
+      if (seenBrace && depth <= 0) {
+        return { endIdx: j, text: buf.join("\n") };
+      }
+      if (!seenBrace && j > startIdx && line.trim().endsWith(";")) {
+        return { endIdx: j, text: buf.join("\n") };
+      }
+    }
+    return null;
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. One-time IL2CPP metadata init guard: if ( byte_... == 0 ) { <metadataInit>(...); ... byte_... = 1; }
+    if (metadataInit) {
+      const byteGuard = trimmed.match(/^if\s*\(\s*(byte_[0-9A-Fa-f]+)\s*==\s*0\s*\)$/);
+      if (byteGuard) {
+        const blk = collectBlock(i + 1);
+        if (blk && blk.text.includes(`${byteGuard[1]} = 1;`) && blk.text.includes(metadataInit)) {
+          i = blk.endIdx + 1;
+          continue;
+        }
+      }
+    }
+
+    // 2. Class cctor init check: if ( ...cctor_finished == 0 ) il2cpp_runtime_class_init(...);
+    if (
+      /^if\s*\(.*(?:_2\.cctor_finished|\*\(_DWORD \*\)\(.*\+ 224\))\s*==\s*0\s*\)$/.test(trimmed) &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes("il2cpp_runtime_class_init(")
+    ) {
+      i += 2;
+      continue;
+    }
+
+    // 3. GC write-barrier blocks (dword_182EB5D50 / _InterlockedCompareExchange64 / _m_prefetchw)
+    if (gcWriteBarrierGuard.test(trimmed)) {
+      const blk = collectBlock(i + 1);
+      if (blk && blk.text.includes("_InterlockedCompareExchange64") && blk.text.includes("_m_prefetchw")) {
+        i = blk.endIdx + 1;
+        continue;
+      }
+    }
+
+    // 4. Inline GC write-barrier snippet starting at _m_prefetchw
+    if (trimmed.startsWith("_m_prefetchw(")) {
+      let j = i + 1;
+      let sawCas = false;
+      let stripped = false;
+      while (j < lines.length && j < i + 12) {
+        if (lines[j].includes("_InterlockedCompareExchange64")) sawCas = true;
+        if (lines[j].includes("while (") && sawCas) {
+          while (j < lines.length && !lines[j].trim().endsWith(";")) j++;
+          i = j + 1;
+          stripped = true;
+          break;
+        }
+        j++;
+      }
+      if (stripped) {
+        const prev = out.at(-1)?.trim();
+        if (prev === "do" || prev === "do {") {
+          out.pop();
+        } else if (prev === "{" && out.at(-2)?.trim() === "do") {
+          out.pop();
+          out.pop();
+        }
+        continue;
+      }
+    }
+
+    let cleaned = line
+      .replace(/,\s*method:\s*nullptr\)/g, ")")
+      .replace(/\(\s*method:\s*nullptr\)/g, "()");
+    if (nullReferenceCall) cleaned = cleaned.replace(nullReferenceCall, "/* throw NullRef */;");
+    if (indexOutOfRangeCall) cleaned = cleaned.replace(indexOutOfRangeCall, "/* throw IndexOutOfRange */;");
+    cleaned = cleaned
+      .replace(stringLiteralPattern, (full, idStr) => {
+        const val = resolveString(Number(idStr));
+        return val !== undefined ? `${full} /* ${JSON.stringify(val)} */` : full;
+      })
+      .replace(dataSymbolPattern, (full, kind: string, hex: string) => {
+        const desc = describeConstant(Number.parseInt(hex, 16), kind.toLowerCase());
+        return desc ? `${full} /* ${desc} */` : full;
+      });
+
+    out.push(annotateLanePacking(annotateIndirectThunks(cleaned)));
+    i++;
+  }
+
+  const compacted = stripDeclarationPreamble(out);
+  return compacted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function annotateDisassembly(text: string, resolveString: (id: number) => string | undefined): string {
+  return text.replace(stringLiteralPattern, (match, id: string) => {
+    const value = resolveString(Number(id));
+    return value === undefined ? match : `${match} ; ${JSON.stringify(value)}`;
+  });
+}

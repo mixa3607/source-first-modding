@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "unity-editor": {
+        "type": "local",
+        "command": ["deno", "run", "-A", "cli.ts", "--set", "mcpBridge.instance=unity-editor"],
+        "cwd": "tools/deno/mcp-bridge"
+      },
+      "unity-explorer": {
+        "type": "local",
+        "command": ["deno", "run", "-A", "cli.ts", "--set", "mcpBridge.instance=unity-explorer"],
+        "cwd": "tools/deno/mcp-bridge"
+      },
+      "ida-pro": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8737/mcp"
+      }
+    }
+  },
+  "policies": [
+    { "action": "mcp.use", "resource": "*", "effect": "deny" },
+    { "action": "mcp.use", "resource": "ida-pro", "effect": "allow" },
+    { "action": "mcp.use", "resource": "unity-editor", "effect": "allow" },
+    { "action": "mcp.use", "resource": "unity-explorer", "effect": "allow" }
+  ]
+}

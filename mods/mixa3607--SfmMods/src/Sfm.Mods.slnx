@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/Build/">
+    <File Path="Build/BepInEx.Plugin.targets" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+  </Folder>
+  <Folder Name="/Mods.ConfigReloader/">
+    <Project Path="Mods.ConfigReloader/Sfm.Mods.ConfigReloader/Sfm.Mods.ConfigReloader.csproj" />
+  </Folder>
+  <Folder Name="/Mods.Shared/">
+    <Project Path="Shared/Sfm.Mods.Shared.Tests/Sfm.Mods.Shared.Tests.csproj" />
+    <Project Path="Shared/Sfm.Mods.Shared/Sfm.Mods.Shared.csproj" />
+  </Folder>
+  <Folder Name="/Mods.Template/">
+    <Project Path="_Template/Sfm.Mods.TemplateMod.Tests/Sfm.Mods.TemplateMod.Tests.csproj" />
+    <Project Path="_Template/Sfm.Mods.TemplateMod/Sfm.Mods.TemplateMod.csproj" />
+  </Folder>
+</Solution>

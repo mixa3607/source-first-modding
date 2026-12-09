@@ -1,0 +1,46 @@
+<Project>
+  <PropertyGroup Condition="'$(IsBepinExTarget)' == 'true'">
+    <PublishDir>$(MSBuildProjectDirectory)/bin/publish/</PublishDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <_GameReference Include="@(BepinExCoreReference)">
+      <HintPath>$(BepinExLibsPath)/core/%(Identity).dll</HintPath>
+    </_GameReference>
+    <_GameReference Include="@(BepinExInteropReference)">
+      <HintPath>$(BepinExLibsPath)/interop/%(Identity).dll</HintPath>
+    </_GameReference>
+    <Reference Include="@(_GameReference)">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CleanBepinExPublishDirectory"
+          BeforeTargets="PrepareForPublish"
+          Condition="'$(IsBepinExTarget)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_BepinExBuildDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'bin'))</_BepinExBuildDirectory>
+      <_BepinExBuildOutputDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutputPath)'))</_BepinExBuildOutputDirectory>
+      <_BepinExPublishDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</_BepinExPublishDirectory>
+    </PropertyGroup>
+    <Error
+      Condition="'$(PublishDir)' == ''
+                  Or '$(_BepinExPublishDirectory)' == '$(_BepinExBuildDirectory)'
+                  Or !$([System.String]::Copy('$(_BepinExPublishDirectory)').StartsWith('$(_BepinExBuildDirectory)'))"
+      Text="BepInEx publish output must be a subdirectory of $(MSBuildProjectDirectory)/bin: it is deleted before publishing." />
+    <Error
+      Condition="$([System.String]::Copy('$(_BepinExBuildOutputDirectory)').StartsWith('$(_BepinExPublishDirectory)'))"
+      Text="BepInEx publish output must not contain the build output directory $(OutputPath)." />
+    <RemoveDir Directories="$(_BepinExPublishDirectory)" />
+  </Target>
+
+  <Target Name="NestBepinExPublishFiles"
+          AfterTargets="ComputeFilesToPublish"
+          Condition="'$(IsBepinExTarget)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)">
+        <RelativePath>BepInEx/plugins/$(AssemblyName)/%(ResolvedFileToPublish.RelativePath)</RelativePath>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

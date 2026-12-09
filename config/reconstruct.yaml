@@ -1,0 +1,4 @@
+reconstruct:
+  userAssemblies:
+    - Assembly-CSharp
+  icfAliases: []

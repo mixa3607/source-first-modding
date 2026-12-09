@@ -1,0 +1,8 @@
+mcpBridge:
+  instances:
+    unity-editor:
+      upstreamUrl: http://127.0.0.1:18080/mcp
+      cachePath: .agents/plugins/unity-editor/tools.json
+    unity-explorer:
+      upstreamUrl: http://127.0.0.1:17891/mcp
+      cachePath: .agents/plugins/unity-explorer/tools.json

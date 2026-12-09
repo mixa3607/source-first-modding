@@ -1,0 +1,36 @@
+# BepInEx
+
+Builds the Windows x64 Unity IL2CPP runtime for the repository's game baseline
+from [upstream master](https://github.com/BepInEx/BepInEx/tree/master).
+The source submodule records the exact revision; builds never advance it.
+
+## Build
+
+Requires Git and Docker with Buildx. From the repository root:
+
+```sh
+./mods/BepInEx--BepInEx/build.sh
+```
+
+The build downloads NuGet packages and upstream native/runtime dependencies.
+Tool and dependency pins live in the build recipes and source submodule.
+No host .NET installation or game files are required.
+
+Existing output is refused. Remove it explicitly before rebuilding.
+Source changes or a checkout differing from the recorded submodule revision
+are also refused; stage an intentional submodule update before building it.
+
+## Installation
+
+The generated `output/payload/` is a game-root-relative layer defined in
+[layer.yaml](layer.yaml). Reference it in a profile after the original game
+layer and before plugins that require BepInEx.
+
+Packaging follows upstream's distribution recipe for the one supported target,
+without building other runtimes or platforms. The payload contains the loader,
+Doorstop configuration, native dependencies, and embedded .NET runtime; it does
+not contain generated game interop assemblies or profile-specific settings.
+Those are created in the profile when the game runs.
+
+The payload build has been verified. Injection and plugin loading in the game
+remain unverified; the build does not launch the game.

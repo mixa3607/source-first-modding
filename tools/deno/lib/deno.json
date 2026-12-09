@@ -1,0 +1,6 @@
+{
+  "tasks": {
+    "check": "deno check *.ts test/*.ts",
+    "test": "deno test --allow-read --allow-write test/"
+  }
+}

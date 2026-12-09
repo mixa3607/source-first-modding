@@ -1,0 +1,10 @@
+*
+!sources/
+!sources/**
+sources/.git
+sources/**/.git
+sources/**/bin/
+sources/**/obj/
+sources/Release/
+sources/UniverseLib/Release/
+!package.sh

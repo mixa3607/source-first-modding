@@ -1,0 +1,5 @@
+name: bepinex
+root: /mods/BepInEx--BepInEx/output/payload
+operations:
+  - mode: copy
+    path: /

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+here="$PWD"
+root="$(cd ../.. && pwd)"
+
+if [[ -e output ]]; then
+    echo "output/ already exists; move it aside before extracting again." >&2
+    exit 1
+fi
+
+"$root/original/check.sh"
+
+il2cpp_dir="$root/extracted/il2cpp-metadata/output"
+for file in script.json il2cpp.h dump.cs; do
+    if [[ ! -s "$il2cpp_dir/$file" ]]; then
+        echo "Missing $il2cpp_dir/$file; run ./extracted/il2cpp-metadata/extract.sh first." >&2
+        exit 1
+    fi
+done
+
+game_assembly_rel="$("$root/tools/sfm-tools.sh" config get datasets.gameAssembly)"
+game_assembly="$([[ "$game_assembly_rel" = /* ]] && printf '%s' "$game_assembly_rel" || printf '%s/%s' "$root" "$game_assembly_rel")"
+ida_mcp_url="${IDA_MCP_URL:-$("$root/tools/sfm-tools.sh" config get mcp.idaPro.url)}"
+
+work="$(mktemp -d "$here/.extract.XXXXXX")"
+trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
+
+cp "$game_assembly" "$work/GameAssembly.dll"
+mkdir -p "$work/data"
+
+IDA_MCP_URL="$ida_mcp_url" python3 "$here/build_idb.py" \
+    "$work/GameAssembly.dll" \
+    "$il2cpp_dir/script.json" \
+    "$il2cpp_dir/il2cpp.h" \
+    "$il2cpp_dir/dump.cs" > "$work/extract.log" 2>&1
+
+test -s "$work/GameAssembly.dll.i64"
+mv "$work/GameAssembly.dll.i64" "$work/data/GameAssembly.dll.i64"
+cp "$work/data/GameAssembly.dll.i64" "$work/data/GameAssembly.dll.i64.bak"
+rm -f "$work/GameAssembly.dll"
+mv "$work/extract.log" "$work/data/extract.log"
+mv "$work/data" "$here/output"
+echo "IDA Pro 9.5 database extracted to $here/output/GameAssembly.dll.i64"

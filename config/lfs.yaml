@@ -1,0 +1,5 @@
+lfs:
+  archives:
+    - name: bepinex-libs
+      archive: extracted/bepinex-libs/output.tar
+      source: extracted/bepinex-libs/output

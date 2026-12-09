@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/Assets/">
+    <File Path="../../.editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="Sfm.Tools.Tests/Sfm.Tools.Tests.csproj" />
+    <Project Path="Sfm.Tools/Sfm.Tools.csproj" />
+  </Folder>
+</Solution>

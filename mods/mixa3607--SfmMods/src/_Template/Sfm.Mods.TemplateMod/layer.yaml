@@ -1,0 +1,5 @@
+name: template-mod
+root: /mods/mixa3607--SfmMods/src/_Template/Sfm.Mods.TemplateMod/bin/publish
+operations:
+  - mode: copy
+    path: /

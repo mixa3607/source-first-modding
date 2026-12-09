@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "unity-explorer": {
+      "command": "deno",
+      "args": [
+        "run",
+        "-A",
+        "../../../tools/deno/mcp-bridge/cli.ts",
+        "--set",
+        "mcpBridge.instance=unity-explorer"
+      ]
+    }
+  }
+}

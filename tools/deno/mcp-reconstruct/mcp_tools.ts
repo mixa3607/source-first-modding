@@ -1,0 +1,209 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { formatError } from "../lib/cli.ts";
+import { readFileWithin } from "../lib/paths.ts";
+import type { CheckReport } from "./checker.ts";
+import { type Evidence, lookupKind } from "./evidence.ts";
+import { formatAddress, type readGameImage } from "./game_image.ts";
+import { annotateDisassembly, cleanHexRays, emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
+import type { IdaSession } from "./ida.ts";
+import { formatLines } from "./text.ts";
+
+const pageInput = z.object({ page: z.number().int().min(1).default(1) });
+const lookupInput = pageInput.extend({
+  kind: lookupKind,
+  queries: z.array(z.string().trim().min(1).max(512)).min(1).max(12),
+});
+const nativeInput = pageInput.extend({
+  targets: z.array(z.string().trim().min(1).max(512)).min(1).max(10),
+  mode: z.enum(["pseudocode", "disasm", "both"]).default("pseudocode"),
+  raw: z.boolean().default(false),
+  instructionOffset: z.number().int().min(0).max(1_000_000).default(0),
+  instructionLimit: z.number().int().min(20).max(600).default(180),
+});
+const noteCategory = z.enum(["checker-bug", "mcp-bug", "workaround", "ambiguity"]);
+const noteInput = z.object({
+  category: noteCategory,
+  message: z.string().trim().min(1).max(4_000),
+});
+const pageSize = 48_000;
+
+export type NoteCategory = z.infer<typeof noteCategory>;
+
+export interface TaskNote {
+  timestamp: string;
+  category: NoteCategory;
+  message: string;
+}
+
+interface Candidate {
+  fullType: string;
+  workspaceRoot: string;
+  sourcePath: string;
+  check: () => Promise<CheckReport>;
+  recordNote: (note: TaskNote) => Promise<void>;
+}
+
+interface EvidenceSources {
+  evidence: Evidence;
+  ida: IdaSession;
+  image: Awaited<ReturnType<typeof readGameImage>>;
+  hexraysHelpers?: HexRaysHelpers;
+}
+
+export function createCandidateMcp(candidate: Candidate, sources: EvidenceSources): McpServer {
+  const { fullType, workspaceRoot, sourcePath, check } = candidate;
+  const { evidence } = sources;
+  const server = new McpServer({ name: "reconstruct", version: "1" });
+
+  server.registerTool("get_task_context", {
+    description: "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
+    inputSchema: pageInput.shape,
+  }, async ({ page }: z.infer<typeof pageInput>) => {
+    const source = await readFileWithin(workspaceRoot, sourcePath);
+    return textResult(
+      [
+        `# ${fullType}`,
+        `Editable file: ${sourcePath}`,
+        `Read-only recovered C# reference: ${evidence.sourceRoot}`,
+        ...evidence.summarize(fullType),
+        "\n## Candidate excerpt",
+        formatLines(source, 1, 100),
+      ].join("\n"),
+      page,
+    );
+  });
+
+  server.registerTool(
+    "lookup",
+    {
+      description: "Search the read-only metadata, recovered C#, strings or Unity asset indexes.",
+      inputSchema: lookupInput.shape,
+    },
+    async ({ kind, queries, page }: z.infer<typeof lookupInput>) =>
+      textResult(await evidence.lookup(kind, queries), page),
+  );
+
+  server.registerTool(
+    "get_native",
+    {
+      description: "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
+      inputSchema: nativeInput.shape,
+    },
+    async (query: z.infer<typeof nativeInput>) =>
+      textResult(await describeNative(fullType, query, sources), query.page),
+  );
+
+  server.registerTool("check_candidate", {
+    description: "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
+  }, async () => {
+    const report = await check();
+    return {
+      content: [{ type: "text" as const, text: describeCheck(fullType, report) }],
+      structuredContent: report,
+    };
+  });
+
+  server.registerTool("report_note", {
+    description:
+      "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or native ambiguity. Does not replace passing check_candidate.",
+    inputSchema: noteInput.shape,
+  }, async ({ category, message }: z.infer<typeof noteInput>) => {
+    await candidate.recordNote({ timestamp: new Date().toISOString(), category, message });
+    return { content: [{ type: "text" as const, text: `Recorded ${category} note.` }] };
+  });
+
+  return server;
+}
+
+async function describeNative(
+  fullType: string,
+  query: z.infer<typeof nativeInput>,
+  { evidence, ida, image, hexraysHelpers = emptyHexRaysHelpers }: EvidenceSources,
+): Promise<string> {
+  const { targets, mode, raw, instructionOffset, instructionLimit } = query;
+  const limit = targets.length > 1 ? 2 : 4;
+  const seen = new Set<number>();
+  const sections: string[] = [];
+  for (const target of targets) {
+    const matches = image.isAddress(target)
+      ? [{ ea: target, label: target }]
+      : evidence.getMethodAddresses(fullType, target);
+    if (matches.length === 0) sections.push(`No method matched '${target}'.`);
+    for (const { ea, label } of matches.slice(0, limit)) {
+      let address: number;
+      try {
+        address = image.parseAddress(ea);
+      } catch (error) {
+        sections.push(`### ${label}: ${formatError(error)}`);
+        continue;
+      }
+      const hex = formatAddress(address);
+      if (seen.has(address)) {
+        sections.push(`### ${label}: shares address ${hex} with an earlier match`);
+        continue;
+      }
+      seen.add(address);
+      sections.push(`### ${label} @ ${hex}`);
+      if (mode !== "disasm") {
+        try {
+          const code = await ida.decompile(address);
+          const body = raw
+            ? code.text
+            : cleanHexRays(code.text, evidence.resolveStringLiteral, image.describeConstant, hexraysHelpers);
+          sections.push(`${code.name}\n\`\`\`c\n${body}\n\`\`\``);
+        } catch (error) {
+          sections.push(`Hex-Rays could not decompile ${hex}: ${formatError(error)}`);
+        }
+      }
+      if (mode !== "pseudocode") {
+        try {
+          const disassembly = await ida.disassemble(address, instructionOffset, instructionLimit);
+          if (disassembly.text === "") {
+            sections.push(
+              `${disassembly.name}\nNo instructions at offset ${instructionOffset} (function has ${disassembly.totalInstructions} instructions).`,
+            );
+          } else {
+            const text = annotateDisassembly(disassembly.text, evidence.resolveStringLiteral);
+            sections.push(`${disassembly.name}\n\`\`\`asm\n${text}\n\`\`\``);
+            if (disassembly.nextOffset !== null) {
+              sections.push(`More instructions: set instructionOffset to ${disassembly.nextOffset}.`);
+            }
+          }
+        } catch (error) {
+          sections.push(`Could not disassemble ${hex}: ${formatError(error)}`);
+        }
+      }
+    }
+    if (matches.length > limit) {
+      const extra = matches.slice(limit).map(({ ea, label }) => `${ea} ${label}`).join(", ");
+      sections.push(`More matches (select an address): ${extra}`);
+    }
+  }
+  return sections.join("\n\n");
+}
+
+function describeCheck(fullType: string, report: CheckReport): string {
+  const { artifacts, compileErrors, contractMismatches, semanticMismatches, semanticWarnings, nativeCoverage } = report;
+  const warnSummary = semanticWarnings.length > 0 ? `, ${semanticWarnings.length} warning` : "";
+  return [
+    `STATUS: ${report.passed ? "PASS" : "FAIL"} (${fullType})`,
+    `Issues: ${artifacts.length} artifact, ${compileErrors.length} compile, ` +
+    `${contractMismatches.length} contract, ${semanticMismatches.length} native${warnSummary}.`,
+    `Native method addresses checked: ${nativeCoverage.checkedMethods}/${nativeCoverage.expectedMethods}.`,
+    ...artifacts.slice(0, 30).map(({ line, rule, message }) => `[ARTIFACT] ${line} ${rule}: ${message}`),
+    ...compileErrors.slice(0, 35).map((message) => `[COMPILE] ${message}`),
+    ...contractMismatches.slice(0, 20).map((message) => `[CONTRACT] ${message}`),
+    ...semanticMismatches.slice(0, 20).map((message) => `[NATIVE] ${message}`),
+    ...semanticWarnings.slice(0, 15).map((message) => `[WARN] ${message}`),
+  ].join("\n");
+}
+
+function textResult(text: string, page = 1): { content: [{ type: "text"; text: string }] } {
+  const pages = Math.max(1, Math.ceil(text.length / pageSize));
+  const chunk = page > pages
+    ? `Page ${page} is outside 1–${pages}.`
+    : text.slice((page - 1) * pageSize, page * pageSize);
+  const notice = page < pages ? `\n\n[Page ${page}/${pages}; next page: ${page + 1}]` : "";
+  return { content: [{ type: "text", text: chunk + notice }] };
+}

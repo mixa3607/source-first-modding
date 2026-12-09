@@ -1,0 +1,180 @@
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import { join } from "@std/path";
+import { parseModelRef } from "../../lib/reconstruction.ts";
+import {
+  buildWorkerConfig,
+  credentialEnvNames,
+  loadAgentFiles,
+  type ProvidersMap,
+  resolveProviderCredentials,
+  validateModelSelection,
+} from "../agent.ts";
+
+const toolDirectory = join(import.meta.dirname!, "..");
+const agentDirectory = join(toolDirectory, "agents/reconstruct");
+const model = "nous/deepseek/deepseek-v4.1-flash-1017#high";
+
+const testProviders: ProvidersMap = {
+  nous: {
+    name: "Nous Research",
+    env: ["NOUS_API_KEY"],
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: {
+      baseURL: "https://inference-api.nousresearch.com/v1",
+      apiKey: "{env:NOUS_API_KEY}",
+    },
+    models: {
+      "deepseek/deepseek-v4.1-flash-1017": {
+        capabilities: {
+          reasoning: {
+            supported: true,
+            effort: ["low", "medium", "high"],
+          },
+        },
+      },
+    },
+  },
+};
+
+const testGame = {
+  name: "DemoGame",
+  version: "1.2.3",
+  unityVersion: "2022.3.62f2",
+};
+
+Deno.test("worker config isolates permissions, MCP token, and selected provider only", async () => {
+  const agent = await loadAgentFiles(agentDirectory);
+  assertEquals(agent.agent.name, "reconstruct");
+  const token = "worker-token-123456";
+  const workerConfig = buildWorkerConfig({
+    agent: { ...agent.agent, name: "test-agent" },
+    game: testGame,
+    assembly: "Assembly-CSharp",
+    providers: testProviders,
+    model,
+    steps: 12,
+    connection: {
+      url: "http://127.0.0.1:4321/mcp",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    candidatePath: "/tmp/example/work/Candidate.cs",
+    referenceRoot: "/tmp/example/reference",
+  });
+
+  const providers = workerConfig.providers as Record<string, unknown>;
+  assertEquals(Object.keys(providers), ["nous"]);
+
+  const mcp = workerConfig.mcp as { servers: Record<string, Record<string, unknown>> };
+  const server = mcp.servers.reconstruct;
+  assertEquals(server.type, "remote");
+  assertEquals(server.url, "http://127.0.0.1:4321/mcp");
+  assertEquals(server.oauth, false);
+  assertEquals(server.codemode, false);
+  assertEquals((server.headers as Record<string, string>).Authorization, `Bearer ${token}`);
+
+  const agents = workerConfig.agents as Record<string, { steps: number; system: string; permissions: unknown[] }>;
+  assertEquals(Object.keys(agents), ["test-agent"]);
+  const configuredAgent = agents["test-agent"];
+  assertEquals(configuredAgent.steps, 12);
+  assert(configuredAgent.system.includes("up to 12 model steps"));
+  assert(
+    configuredAgent.system.replaceAll(/\s+/g, " ").includes(
+      "DemoGame v1.2.3 (Unity 2022.3.62f2 IL2CPP, `Assembly-CSharp`)",
+    ),
+  );
+  const permissions = configuredAgent.permissions as { action: string; effect: string }[];
+  assertEquals(permissions[0].action, "*");
+  assertEquals(permissions[0].effect, "deny");
+  for (const action of ["shell", "glob", "grep", "webfetch", "websearch", "skill"]) {
+    assert(!permissions.some((permission) => permission.action === action && permission.effect === "allow"));
+  }
+});
+
+Deno.test("model validation checks provider, model, variant effort, and credentials", () => {
+  const provider = validateModelSelection(testProviders, parseModelRef(model));
+  assertEquals(credentialEnvNames(provider), ["NOUS_API_KEY"]);
+
+  assertThrows(
+    () => validateModelSelection(testProviders, parseModelRef("nous/deepseek/deepseek-v4.1-flash-1017#ultra")),
+    Error,
+    "not supported",
+  );
+  assertThrows(() => parseModelRef("missing-slash"), Error);
+  assertThrows(() => parseModelRef("nous /model"), Error);
+
+  assertEquals(
+    resolveProviderCredentials(provider, { NOUS_API_KEY: "from-config" }, { NOUS_API_KEY: "from-host" }),
+    { NOUS_API_KEY: "from-config" },
+  );
+  assertEquals(
+    resolveProviderCredentials(provider, {}, { NOUS_API_KEY: "from-host" }),
+    { NOUS_API_KEY: "from-host" },
+  );
+  assertThrows(() => resolveProviderCredentials(provider, {}, {}), Error, "NOUS_API_KEY");
+});
+
+Deno.test("CLI supports --config and --set for both whole-array and indexed type overrides", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "class-reconstruct-cli-" });
+  try {
+    const profile = join(directory, "profile.yaml");
+    const checker = join(directory, "missing-checker.dll");
+    await Deno.writeTextFile(
+      profile,
+      [
+        "opencode:",
+        "  env:",
+        "    NOUS_API_KEY: test-key-123456",
+        "  providers:",
+        "    nous:",
+        "      env: [NOUS_API_KEY]",
+        '      package: "@opencode/ai/providers/openai-compatible"',
+        "      settings:",
+        "        baseURL: https://inference-api.nousresearch.com/v1",
+        '        apiKey: "{env:NOUS_API_KEY}"',
+        "      models:",
+        "        deepseek/deepseek-v4.1-flash-1017:",
+        "          capabilities:",
+        "            reasoning:",
+        "              supported: true",
+        "              effort: [low, medium, high]",
+        "classReconstruct:",
+        `  model: ${model}`,
+        "  types: [Example.Type, Example.Type]",
+        "",
+      ].join("\n"),
+    );
+
+    const cases = [
+      [[], "types must be unique"],
+      [["--set", "classReconstruct.types[0]=Example.Type"], "types must be unique"],
+      [["Example.Other"], "Unexpected argument: Example.Other"],
+      [["--set", "classReconstruct.types=[Example.Other]"], checker],
+      [
+        ["--set", "classReconstruct.types[0]=Example.First", "--set", "classReconstruct.types[1]=Example.Second"],
+        checker,
+      ],
+    ] as const;
+    for (const [args, expected] of cases) {
+      const result = await new Deno.Command(Deno.execPath(), {
+        cwd: toolDirectory,
+        args: [
+          "run",
+          "--allow-read",
+          "--allow-env",
+          "--allow-run",
+          "cli.ts",
+          "--config",
+          profile,
+          "--set",
+          `classReconstruct.checkerDll=${checker}`,
+          ...args,
+        ],
+      }).output();
+      const stderr = new TextDecoder().decode(result.stderr);
+      assertEquals(result.code, 2, stderr);
+      assert(stderr.includes(expected), stderr);
+    }
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});

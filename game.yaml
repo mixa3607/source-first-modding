@@ -1,0 +1,28 @@
+game:
+  name: MyGame
+  version: "1.0.0"
+  exeName: MyGame
+  dataDir: MyGame_Data
+  unityVersion: "2022.3.0f1"
+
+mcp:
+  idaPro:
+    url: http://127.0.0.1:8737/mcp
+
+datasets:
+  gameAssembly: original/files/GameAssembly.dll
+  idaDatabase: extracted/ida-db/output/GameAssembly.dll.i64
+  il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
+  unityDatabase: extracted/unity-assets/output/unity-assets.sqlite
+  decompiledRoot: extracted/decompiled-cs/output/cpp2il
+  reconstructedRoot: extracted/reconstructed-cs/output
+
+opencode:
+  binary: vendor/opencode/install/opencode
+  tempRoot: /tmp/opencode
+  env: {}
+  providers: {}
+
+unityProject:
+  repo: null
+  localDir: null

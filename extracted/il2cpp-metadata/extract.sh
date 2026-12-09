@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+here="$PWD"
+root="$(cd ../.. && pwd)"
+
+if [[ -e output ]]; then
+    echo "output/ already exists; move it aside before extracting again." >&2
+    exit 1
+fi
+"$root/original/check.sh"
+
+game_assembly_rel="$("$root/tools/sfm-tools.sh" config get datasets.gameAssembly)"
+game_assembly="$([[ "$game_assembly_rel" = /* ]] && printf '%s' "$game_assembly_rel" || printf '%s/%s' "$root" "$game_assembly_rel")"
+data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
+
+work="$(mktemp -d "$here/.extract.XXXXXX")"
+trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
+
+# Il2CppDumper reads config.json beside its executable; use a private tool copy.
+mkdir "$work/tool"
+cp -a "$root/vendor/il2cpp-dumper/install/." "$work/tool/"
+cp config.json "$work/tool/config.json"
+mkdir "$work/data"
+(
+    cd "$work"
+    ./tool/Il2CppDumper \
+        "$game_assembly" \
+        "$root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" \
+        "$work/data" > extract.log 2>&1
+)
+for file in dump.cs script.json stringliteral.json il2cpp.h DummyDll/Assembly-CSharp.dll; do
+    test -s "$work/data/$file"
+done
+python3 "$here/build_index.py" "$work/data" >> "$work/extract.log" 2>&1
+test -s "$work/data/il2cpp.sqlite"
+mv "$work/extract.log" "$work/data/extract.log"
+mv "$work/data" "$here/output"
+echo "Metadata extracted to $here/output"

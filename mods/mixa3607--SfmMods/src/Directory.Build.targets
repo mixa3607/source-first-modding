@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <IsPublishable Condition="'$(IsTestProject)' == 'true'">false</IsPublishable>
+  </PropertyGroup>
+
+  <Import Project="Build/BepInEx.Plugin.targets"/>
+</Project>
+
