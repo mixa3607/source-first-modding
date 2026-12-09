@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "run": "deno run --allow-read --allow-write --allow-net --allow-env --allow-run=dotnet cli.ts",
+    "run": "deno run --allow-read --allow-write --allow-net --allow-env --allow-run cli.ts",
     "index": "deno task run index",
     "check": "deno check *.ts test/*.ts",
     "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run test/"

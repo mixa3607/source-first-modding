@@ -300,14 +300,18 @@ export class Semaphore {
         signal?.addEventListener("abort", onAbort, { once: true });
         this.#waiters.push(onAcquire);
       });
+    } else {
+      this.#active++;
     }
-    this.#active++;
     try {
       return await fn();
     } finally {
-      this.#active--;
       const next = this.#waiters.shift();
-      if (next) next();
+      if (next) {
+        next();
+      } else {
+        this.#active--;
+      }
     }
   }
 }
@@ -582,6 +586,7 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
     const status = await child.status;
     const [rawStdout, rawStderr] = await Promise.all([stdout, stderr]);
     const metrics = parseWorkerEvents(rawStdout);
+    metrics.errors = metrics.errors.map((entry) => redactSecrets(entry, secrets));
     return {
       started: true,
       exitCode: status.code,

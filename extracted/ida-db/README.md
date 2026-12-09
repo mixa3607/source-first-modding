@@ -7,7 +7,7 @@ Run from the repository root:
 ```
 
 Requires Bash, Python 3.11+, [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md),
-and a running **IDA Pro 9.5** MCP server (`ida-mcp`, endpoint from `mcp.idaPro.url` in [`game.yaml`](../../game.yaml) / `game.local.yaml`, overridable via `IDA_MCP_URL`) with the repository
+and **IDA Pro 9.5**'s built-in MCP server (`ida-mcp`, endpoint from `mcp.idaPro.url` in [`game.yaml`](../../game.yaml) / `game.local.yaml`, overridable via `IDA_MCP_URL`) with the repository
 disk mounted at the same absolute path.
 
 Inputs:

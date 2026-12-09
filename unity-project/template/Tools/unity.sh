@@ -4,31 +4,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-UNITY_VERSION="$(awk -F': ' '/^m_EditorVersion:/ { gsub(/\r/, "", $2); print $2; exit }' "$REPO_ROOT/ProjectSettings/ProjectVersion.txt")"
-if [[ -z "${UNITY_EXE:-}" ]]; then
-  for candidate in \
-    "/mnt/c/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe" \
-    "/mnt/d/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe"; do
-    if [[ -f "$candidate" ]]; then
-      UNITY_EXE="$candidate"
-      break
-    fi
-  done
-fi
-
-if [[ -z "${UNITY_EXE:-}" || ! -f "$UNITY_EXE" ]]; then
-  echo "Unity ${UNITY_VERSION} executable not found. Set UNITY_EXE=/path/to/Unity.exe." >&2
-  exit 1
-fi
-
-WIN_UNITY_EXE="$(wslpath -w "$UNITY_EXE")"
-WIN_PROJECT="$(wslpath -w "$REPO_ROOT")"
-WSL_LOG_DIR="${LOGS_DIR:-$REPO_ROOT/Logs}"
-WIN_LOG_DIR="$(wslpath -w "$WSL_LOG_DIR")"
-WSL_BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/Builds/StandaloneWindows64}"
-WIN_BUILD_DIR="$(wslpath -w "$WSL_BUILD_DIR")"
-MCP_PORT="${UNITY_MCP_PORT:-18080}"
-
 usage() {
   cat <<'EOF'
 Usage: ./Tools/unity.sh <command>
@@ -52,6 +27,43 @@ Environment overrides:
 EOF
 }
 
+cmd="${1:-}"
+case "$cmd" in
+  -h|--help|"")
+    usage
+    [[ -n "$cmd" ]] && exit 0 || exit 2
+    ;;
+esac
+shift || true
+
+UNITY_VERSION="$(awk -F': ' '/^m_EditorVersion:/ { gsub(/\r/, "", $2); print $2; exit }' "$REPO_ROOT/ProjectSettings/ProjectVersion.txt")"
+if [[ -z "${UNITY_EXE:-}" ]]; then
+  for candidate in \
+    "/mnt/c/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe" \
+    "/mnt/d/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe"; do
+    if [[ -f "$candidate" ]]; then
+      UNITY_EXE="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "${UNITY_EXE:-}" || ! -f "$UNITY_EXE" ]]; then
+  echo "Unity ${UNITY_VERSION} executable not found. Set UNITY_EXE=/path/to/Unity.exe." >&2
+  exit 1
+fi
+
+WIN_UNITY_EXE="$(wslpath -w "$UNITY_EXE")"
+WIN_PROJECT="$(wslpath -w "$REPO_ROOT")"
+WSL_LOG_DIR="${LOGS_DIR:-$REPO_ROOT/Logs}"
+WSL_BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/Builds/StandaloneWindows64}"
+MCP_PORT="${UNITY_MCP_PORT:-18080}"
+
+prepare_log_dir() {
+  mkdir -p "$WSL_LOG_DIR"
+  WIN_LOG_DIR="$(wslpath -w "$WSL_LOG_DIR")"
+}
+
 find_unity_pids() {
   local escaped="${WIN_PROJECT//\'/\'\'}"
   powershell.exe -NoProfile -NonInteractive -InputFormat None -Command "
@@ -71,13 +83,10 @@ ensure_editor_stopped() {
   fi
 }
 
-cmd="${1:-}"
-shift || true
-
 case "$cmd" in
   compile)
     ensure_editor_stopped
-    mkdir -p "$WSL_LOG_DIR"
+    prepare_log_dir
     set +e
     (
       cd "$REPO_ROOT"
@@ -101,7 +110,7 @@ case "$cmd" in
     ;;
   verify-shaders)
     ensure_editor_stopped
-    mkdir -p "$WSL_LOG_DIR"
+    prepare_log_dir
     set +e
     (
       cd "$REPO_ROOT"
@@ -121,7 +130,7 @@ case "$cmd" in
     ;;
   audit)
     ensure_editor_stopped
-    mkdir -p "$WSL_LOG_DIR"
+    prepare_log_dir
     set +e
     (
       cd "$REPO_ROOT"
@@ -141,7 +150,7 @@ case "$cmd" in
     ;;
   smoke-test)
     ensure_editor_stopped
-    mkdir -p "$WSL_LOG_DIR"
+    prepare_log_dir
     set +e
     (
       cd "$REPO_ROOT"
@@ -168,8 +177,9 @@ case "$cmd" in
       build_log_name="build-win64.log"
       target_wsl_build_dir="$WSL_BUILD_DIR"
     fi
+    prepare_log_dir
+    mkdir -p "$target_wsl_build_dir"
     target_win_build_dir="$(wslpath -w "$target_wsl_build_dir")"
-    mkdir -p "$WSL_LOG_DIR" "$target_wsl_build_dir"
     set +e
     (
       cd "$REPO_ROOT"
@@ -194,13 +204,16 @@ case "$cmd" in
       echo "Unity Editor is already running for $WIN_PROJECT (PID: $pids)."
       exit 0
     fi
-    mkdir -p "$WSL_LOG_DIR"
+    prepare_log_dir
+    ps_win_project="${WIN_PROJECT//\'/\'\'}"
+    ps_win_log_dir="${WIN_LOG_DIR//\'/\'\'}"
+    ps_win_unity_exe="${WIN_UNITY_EXE//\'/\'\'}"
     powershell.exe -NoProfile -NonInteractive -InputFormat None -Command "
       \$ErrorActionPreference = 'Stop'
       \$env:SEE_MASK_NOZONECHECKS = '1'
       \$args = @(
-        '-projectPath', '$WIN_PROJECT',
-        '-logFile', '$WIN_LOG_DIR\\editor.log',
+        '-projectPath', '${ps_win_project}',
+        '-logFile', '${ps_win_log_dir}\\editor.log',
         '-UNITY_MCP_CONNECTION_MODE=Custom',
         '-UNITY_MCP_CLOUD_URL=http://127.0.0.1:$MCP_PORT',
         '-UNITY_MCP_AUTH_OPTION=none',
@@ -208,7 +221,7 @@ case "$cmd" in
         '-UNITY_MCP_KEEP_CONNECTED=true',
         '-UNITY_MCP_START_SERVER=true'
       )
-      \$p = Start-Process -FilePath '$WIN_UNITY_EXE' -WorkingDirectory '$WIN_PROJECT' -ArgumentList \$args -PassThru
+      \$p = Start-Process -FilePath '${ps_win_unity_exe}' -WorkingDirectory '${ps_win_project}' -ArgumentList \$args -PassThru
       \$p.Id
     " </dev/null | tr -d '\r'
     ;;
@@ -231,10 +244,6 @@ case "$cmd" in
         echo "Stopped Unity PID $pid"
       done
     fi
-    ;;
-  -h|--help|"")
-    usage
-    [[ -n "$cmd" ]] && exit 0 || exit 2
     ;;
   *)
     echo "Unknown command: $cmd" >&2

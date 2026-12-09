@@ -142,10 +142,53 @@ export function resolveHexRaysHelpers(
   };
 }
 
-function buildGcWriteBarrierGuard(globals: readonly number[]): RegExp {
+const gcWriteBarrierVarGuard = /^if\s*\(\s*v\d+\s*!=\s*0\s*\)$/i;
+const gcBarrierAllowedCalls = new Set(["while", "_m_prefetchw", "_InterlockedCompareExchange64"]);
+
+function buildGcWriteBarrierGlobalGuard(globals: readonly number[]): RegExp | null {
+  if (globals.length === 0) return null;
   const names = globals.map((addr) => `dword_${addr.toString(16)}`);
-  const branches = [...names, "v\\d+"];
-  return new RegExp(`^if\\s*\\(\\s*(?:${branches.join("|")})\\s*!=\\s*0\\s*\\)$`, "i");
+  return new RegExp(`^if\\s*\\(\\s*(?:${names.join("|")})\\s*!=\\s*0\\s*\\)$`, "i");
+}
+
+function isPureGcWriteBarrierBlock(blockText: string): boolean {
+  if (!blockText.includes("_InterlockedCompareExchange64") || !blockText.includes("_m_prefetchw")) {
+    return false;
+  }
+  if (blockText.includes("->") || /\b(?:if|else|for|switch|return|goto|break|continue)\b/.test(blockText)) {
+    return false;
+  }
+  for (const match of blockText.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)) {
+    if (!gcBarrierAllowedCalls.has(match[1])) return false;
+  }
+  for (const rawLine of blockText.split("\n")) {
+    const line = rawLine.trim();
+    if (
+      line === "" ||
+      line === "{" ||
+      line === "}" ||
+      line === "do" ||
+      line === "do {" ||
+      line.startsWith("while (") ||
+      line.startsWith("} while (") ||
+      line.startsWith("_m_prefetchw(") ||
+      line.startsWith("_InterlockedCompareExchange64(") ||
+      /^v\d+\s*=/.test(line)
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function hasFollowingElse(lines: readonly string[], endIdx: number): boolean {
+  for (let j = endIdx + 1; j < lines.length; j++) {
+    const t = lines[j].trim();
+    if (t === "") continue;
+    return /^else\b/.test(t);
+  }
+  return false;
 }
 
 function buildHelperCallPattern(name: string | null): RegExp | null {
@@ -211,7 +254,7 @@ export function cleanHexRays(
   helpers: HexRaysHelpers = emptyHexRaysHelpers,
 ): string {
   const metadataInit = helpers.metadataInit;
-  const gcWriteBarrierGuard = buildGcWriteBarrierGuard(helpers.gcWriteBarrierGlobals);
+  const gcWriteBarrierGlobalGuard = buildGcWriteBarrierGlobalGuard(helpers.gcWriteBarrierGlobals);
   const nullReferenceCall = buildHelperCallPattern(helpers.nullReference);
   const indexOutOfRangeCall = buildHelperCallPattern(helpers.indexOutOfRange);
   const lines = raw.split("\n");
@@ -269,12 +312,19 @@ export function cleanHexRays(
       continue;
     }
 
-    // 3. GC write-barrier blocks (dword_182EB5D50 / _InterlockedCompareExchange64 / _m_prefetchw)
-    if (gcWriteBarrierGuard.test(trimmed)) {
+    // 3. GC write-barrier blocks (known GC global or pure hoisted-var write barrier)
+    const isKnownGcGlobal = gcWriteBarrierGlobalGuard !== null && gcWriteBarrierGlobalGuard.test(trimmed);
+    const isVarGcGuard = !isKnownGcGlobal && gcWriteBarrierVarGuard.test(trimmed);
+    if (isKnownGcGlobal || isVarGcGuard) {
       const blk = collectBlock(i + 1);
-      if (blk && blk.text.includes("_InterlockedCompareExchange64") && blk.text.includes("_m_prefetchw")) {
-        i = blk.endIdx + 1;
-        continue;
+      if (blk && !hasFollowingElse(lines, blk.endIdx)) {
+        const shouldStrip = isKnownGcGlobal
+          ? blk.text.includes("_InterlockedCompareExchange64") && blk.text.includes("_m_prefetchw")
+          : isPureGcWriteBarrierBlock(blk.text);
+        if (shouldStrip) {
+          i = blk.endIdx + 1;
+          continue;
+        }
       }
     }
 

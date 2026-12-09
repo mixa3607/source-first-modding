@@ -207,7 +207,7 @@ export async function runPolishBatch(
 
     const allSecrets = [
       ...secrets,
-      ...slots.map((s) => s.connection.headers.Authorization ?? ""),
+      ...slots.map((s) => (s.connection.headers.Authorization ?? "").replace(/^Bearer\s+/i, "")),
     ];
 
     logger.info(
@@ -387,18 +387,7 @@ export async function runPolishBatch(
       const durationMs = Date.now() - taskStart;
       const rejectedAttempts = attempts.filter((a) => !a.passed).length;
 
-      let status: PolishTaskStatus;
-      let errorMsg = outcome.error ?? verifyError;
-      if (outcome.aborted) {
-        status = "not-run";
-      } else if (verifyError || !outcome.started || (outcome.exitCode !== 0 && outcome.metrics.steps === 0)) {
-        status = "infra-failed";
-      } else if (finalResult?.passed) {
-        status = "passed";
-      } else {
-        status = "verify-failed";
-        errorMsg ??= "Final IL verification failed";
-      }
+      const { status, error: errorMsg } = classifyPolishTask(outcome, finalResult, verifyError);
 
       const taskResult: PolishTaskResult = {
         index: task.index,
@@ -563,6 +552,31 @@ export function formatIncomingNeighborList(inspect: InspectResult): string {
       `- \`${n.fullType}\` (${n.referenceCount} ref${n.referenceCount === 1 ? "" : "s"}) → \`${n.absolutePath}\``
     )
     .join("\n");
+}
+
+export function classifyPolishTask(
+  outcome: {
+    started: boolean;
+    exitCode: number | null;
+    timedOut: boolean;
+    aborted: boolean;
+    error?: string;
+  },
+  finalResult: { passed: boolean } | undefined,
+  verifyError: string | undefined,
+): { status: PolishTaskStatus; error?: string } {
+  let error = outcome.error ?? verifyError;
+  if (outcome.aborted) {
+    return { status: "not-run", ...(error ? { error } : {}) };
+  }
+  if (verifyError || !outcome.started || outcome.timedOut || outcome.exitCode !== 0) {
+    return { status: "infra-failed", ...(error ? { error } : {}) };
+  }
+  if (finalResult?.passed) {
+    return { status: "passed", ...(error ? { error } : {}) };
+  }
+  error ??= "Final IL verification failed";
+  return { status: "verify-failed", error };
 }
 
 function buildNotRunResult(

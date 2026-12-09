@@ -95,6 +95,37 @@ Deno.test("cleanHexRays applies configurable helpers and degrades cleanly when h
   assertStringIncludes(withoutHelpers, "sub_180002230");
 });
 
+Deno.test("cleanHexRays preserves real if (vN != 0) logic containing write barriers while stripping pure hoisted barriers", () => {
+  const raw = [
+    "void __fastcall AssignTarget(void *a1, void *v5, int v12)",
+    "{",
+    "  if ( v5 != 0 )",
+    "  {",
+    "    *(_QWORD *)(v5 + 24) = a1;",
+    "    do {",
+    "      _m_prefetchw(v5);",
+    "      _InterlockedCompareExchange64(v5, 1, 0);",
+    "    } while ( v1 != 0 );",
+    "  }",
+    "  if ( v12 != 0 )",
+    "  {",
+    "    v13 = qword_182000020;",
+    "    _m_prefetchw(v13);",
+    "    do {",
+    "      v14 = *v13;",
+    "    } while ( v14 != _InterlockedCompareExchange64(v13, v14 | 1, v14) );",
+    "  }",
+    "}",
+  ].join("\n");
+
+  const cleaned = cleanHexRays(raw, () => undefined, () => null);
+  assertStringIncludes(cleaned, "if ( v5 != 0 )");
+  assertStringIncludes(cleaned, "*(_QWORD *)(v5 + 24) = a1;");
+  assertFalse(cleaned.includes("if ( v12 != 0 )"));
+  assertFalse(cleaned.includes("_m_prefetchw"));
+  assertFalse(cleaned.includes("_InterlockedCompareExchange64"));
+});
+
 Deno.test("resolveHexRaysHelpers reports auto-detected, config-matched, missing, and mismatched helpers", () => {
   const detected = {
     metadataInit: "sub_180001110",
