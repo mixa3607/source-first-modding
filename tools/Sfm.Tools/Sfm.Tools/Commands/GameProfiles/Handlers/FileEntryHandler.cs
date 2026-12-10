@@ -97,10 +97,14 @@ internal sealed class FileEntryHandler(
             .Task.GetAwaiter().GetResult();
     }
 
+    private const long MaxModifiedDriftNanoseconds = 100;
+
     private static bool Matches(FileMetadata actual, FileMetadata source, OperationMode mode) =>
         mode == OperationMode.Hardlink
             ? actual.Identity == source.Identity
-            : actual.Links == 1 && actual.Size == source.Size && actual.Modified == source.Modified;
+            : actual.Links == 1
+              && actual.Size == source.Size
+              && Math.Abs(actual.ModifiedUnixNanoseconds - source.ModifiedUnixNanoseconds) <= MaxModifiedDriftNanoseconds;
 
     private sealed record Desired(
         IEntryHandler Handler,

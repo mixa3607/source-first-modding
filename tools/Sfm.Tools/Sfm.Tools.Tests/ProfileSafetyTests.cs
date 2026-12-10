@@ -1,6 +1,7 @@
 using CliWrap;
 using CliWrap.Buffered;
 using Xunit;
+using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Tests;
 
@@ -366,4 +367,92 @@ public sealed class ProfileSafetyTests : IDisposable
         Assert.NotEqual(0, await Prepare());
         Assert.Equal("blocking-file", File.ReadAllText(Path.Combine(Output, "Data")));
     }
+
+    [Fact]
+    public async Task LocalProfilesDirMapsRepoRelativePathReportsRunDirAndRejectsOverlapOrSymlinks()
+    {
+        var localRoot = Directory.CreateTempSubdirectory("sfm-profiles-local-").FullName;
+        var symlinkParent = Directory.CreateTempSubdirectory("sfm-profiles-link-").FullName;
+        try
+        {
+            Configure("""
+                      layers:
+                        - name: original
+                          root: /original/files
+                          operations:
+                            - {mode: copy, path: /}
+                      """);
+            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {localRoot}\n");
+
+            var expectedRunDir = Path.Combine(localRoot, "profiles/test");
+            var resultPath = Path.Combine(_repo, "sync-result.yaml");
+            Assert.Equal(0, await Program.Main(["profile", "sync", Profile, "-o", resultPath]));
+
+            Assert.Equal(expectedRunDir, ReadYamlScalar(resultPath, "runDir"));
+            Assert.Equal("original", File.ReadAllText(Path.Combine(expectedRunDir, "asset")));
+            Assert.False(Directory.Exists(Output));
+
+            // Overlapping repo directory is refused.
+            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {Path.Combine(_repo, "runs")}\n");
+            Assert.NotEqual(0, await Prepare());
+
+            // Containing repo directory is refused.
+            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {Path.GetDirectoryName(_repo)}\n");
+            Assert.NotEqual(0, await Prepare());
+
+            // Symlinked localDir is refused.
+            var linkedLocalDir = Path.Combine(symlinkParent, "linked");
+            Directory.CreateSymbolicLink(linkedLocalDir, localRoot);
+            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {linkedLocalDir}\n");
+            Assert.NotEqual(0, await Prepare());
+        }
+        finally
+        {
+            Directory.Delete(localRoot, true);
+            Directory.Delete(symlinkParent, true);
+        }
+    }
+
+    [Fact]
+    public async Task CopySyncToleratesSingleNtfsTickMtimeDriftAndDetectsLargerChanges()
+    {
+        Configure("""
+                  layers:
+                    - name: original
+                      root: /original/files
+                      operations:
+                        - {mode: copy, path: /}
+                  """);
+        Assert.Equal(0, await Prepare());
+
+        var sourceFile = Path.Combine(Source, "asset");
+        var targetFile = Path.Combine(Output, "asset");
+
+        // Align source to a non-100ns boundary and simulate NTFS 100ns tick rounding (+42ns) on target.
+        await TouchExact(sourceFile, "2026-12-10 00:29:59.007773258 +0500");
+        await TouchExact(targetFile, "2026-12-10 00:29:59.007773300 +0500");
+
+        var before = await Metadata([targetFile]);
+        Assert.Equal(0, await Prepare());
+        Assert.Equal(before, await Metadata([targetFile]));
+
+        // A same-size change exceeding 100ns (1ms) is detected and recopied.
+        File.WriteAllText(sourceFile, "changed!");
+        await TouchExact(sourceFile, "2026-12-10 00:29:59.008773258 +0500");
+        Assert.Equal(0, await Prepare());
+        Assert.Equal("changed!", File.ReadAllText(targetFile));
+    }
+
+    private static string? ReadYamlScalar(string path, string key)
+    {
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(File.ReadAllText(path)));
+        var root = (YamlMappingNode)yaml.Documents[0].RootNode;
+        return ((YamlScalarNode)root[new YamlScalarNode(key)]).Value;
+    }
+
+    private static async Task TouchExact(string path, string timestamp) =>
+        await Cli.Wrap("touch")
+            .WithArguments(["-d", timestamp, "--", path])
+            .ExecuteAsync(TestContext.Current.CancellationToken);
 }

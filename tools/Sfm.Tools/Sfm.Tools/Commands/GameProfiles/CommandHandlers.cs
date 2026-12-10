@@ -35,13 +35,13 @@ internal sealed class CommandHandlers(
         if (pid is not null)
         {
             _logger.LogError("Game is already running: PID={ProcessId}", pid);
-            WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid), outputPath);
+            WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid, profileGameFilesPath), outputPath);
             return 1;
         }
 
         _logger.LogInformation("Prepare profile game files");
         var diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath);
-        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Synced, null, diff), outputPath);
+        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Synced, null, profileGameFilesPath, diff), outputPath);
         return 0;
     }
 
@@ -55,7 +55,7 @@ internal sealed class CommandHandlers(
         if (pid is not null)
         {
             _logger.LogError("Game is already running: PID={ProcessId}", pid);
-            WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid), outputPath);
+            WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid, profileGameFilesPath), outputPath);
             return 1;
         }
 
@@ -65,7 +65,7 @@ internal sealed class CommandHandlers(
         _logger.LogInformation("Launch game");
         var processId = _game.RunGameFromDir(profileGameFilesPath, exeName);
         _logger.LogInformation("Game started: PID={ProcessId}", processId);
-        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Started, processId, diff), outputPath);
+        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Started, processId, profileGameFilesPath, diff), outputPath);
         return 0;
     }
 
@@ -79,12 +79,12 @@ internal sealed class CommandHandlers(
         if (pid is null)
         {
             _logger.LogInformation("Game is not running");
-            WriteResult(new ProfileCommandResult(ProfileCommandStatus.NotRunning, null), outputPath);
+            WriteResult(new ProfileCommandResult(ProfileCommandStatus.NotRunning, null, profileGameFilesPath), outputPath);
             return 0;
         }
 
         _logger.LogInformation("Game stopped: PID={ProcessId}", pid);
-        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Stopped, pid), outputPath);
+        WriteResult(new ProfileCommandResult(ProfileCommandStatus.Stopped, pid, profileGameFilesPath), outputPath);
         return 0;
     }
 
@@ -96,7 +96,7 @@ internal sealed class CommandHandlers(
         _logger.LogInformation("Check running game");
         var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
         var status = pid is null ? ProfileCommandStatus.NotRunning : ProfileCommandStatus.Running;
-        WriteResult(new ProfileCommandResult(status, pid), outputPath);
+        WriteResult(new ProfileCommandResult(status, pid, profileGameFilesPath), outputPath);
         return 0;
     }
 
@@ -105,15 +105,16 @@ internal sealed class CommandHandlers(
     {
         profileDirPath = Path.GetFullPath(profileDirPath);
         var repoRootPath = _repos.GetRepoRoot(profileDirPath);
-        var profileGameFilesPath = Path.Combine(profileDirPath, ".run");
 
         _profileFiles.CheckProfile(repoRootPath, profileDirPath);
-        var exeName = LoadGameExeName(repoRootPath);
+        var (exeName, localProfilesDir) = LoadProfileConfig(repoRootPath);
+        var profileGameFilesPath = ResolveRunDirectory(repoRootPath, profileDirPath, localProfilesDir);
         _logger.LogInformation("Profile: {Profile}", profileDirPath);
+        _logger.LogInformation("Run directory: {RunDir}", profileGameFilesPath);
         return (repoRootPath, profileDirPath, profileGameFilesPath, exeName);
     }
 
-    private string LoadGameExeName(string repoRootPath)
+    private (string ExeName, string? LocalProfilesDir) LoadProfileConfig(string repoRootPath)
     {
         var config = _configService.Load(repoRootPath, new ConfigLoadOptions(Tool: "profile"));
         var exeName = config.Bind<string>("game.exeName");
@@ -122,7 +123,43 @@ internal sealed class CommandHandlers(
             throw new ConfigQueryException("Configuration key 'game.exeName' must not be empty.");
         }
 
-        return exeName;
+        string? localProfilesDir = null;
+        if (config.TrySelect("profiles.localDir", out var localDirNode) && localDirNode is not null)
+        {
+            var rawLocalDir = config.Bind<string>("profiles.localDir");
+            if (string.IsNullOrWhiteSpace(rawLocalDir))
+            {
+                throw new ConfigQueryException("Configuration key 'profiles.localDir' must not be empty.");
+            }
+
+            localProfilesDir = config.ResolvePath(rawLocalDir);
+        }
+
+        return (exeName, localProfilesDir);
+    }
+
+    private static string ResolveRunDirectory(string repoRootPath, string profileDirPath, string? localProfilesDir)
+    {
+        if (localProfilesDir is null)
+        {
+            return Path.Combine(profileDirPath, ".run");
+        }
+
+        if (ProfilePaths.Within(localProfilesDir, repoRootPath) || ProfilePaths.Within(repoRootPath, localProfilesDir))
+        {
+            throw new IOException(
+                $"Configuration key 'profiles.localDir' must be outside the repository and must not contain it: {localProfilesDir}");
+        }
+
+        ProfilePaths.CheckDirectories(localProfilesDir);
+
+        var relativeProfilePath = Path.GetRelativePath(repoRootPath, profileDirPath).Replace('\\', '/');
+        if (relativeProfilePath == "." || relativeProfilePath.StartsWith("..", StringComparison.Ordinal))
+        {
+            throw new IOException($"Profile must be a subdirectory inside the repository: {profileDirPath}");
+        }
+
+        return ProfilePaths.ResolvePath(localProfilesDir, relativeProfilePath);
     }
 
     private static void EnsureProfileManifestExists(string profileDirPath)

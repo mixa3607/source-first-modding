@@ -3,6 +3,9 @@
 unityProject:
   localDir: /mnt/d/Projects/MyGame-unity-project
 
+profiles:
+  localDir: /mnt/d/SFM/MyGame-profiles
+
 opencode:
   env:
     OPENCODE_API_KEY: "sk-replace-me"

@@ -26,3 +26,6 @@ opencode:
 unityProject:
   repo: null
   localDir: null
+
+profiles:
+  localDir: null

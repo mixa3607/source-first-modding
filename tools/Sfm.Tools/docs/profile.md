@@ -11,7 +11,9 @@ Sync, launch, inspect, and stop layered Windows game profiles under `profiles/`.
 ./tools/sfm-tools.sh profile stop profiles/baseline [-o <path>]
 ```
 
-Each subcommand writes a structured YAML result (`status`, `pid`, and `diff` for `sync`/`run`) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
+Each subcommand writes a structured YAML result (`status`, `pid`, `runDir`, and `diff` for `sync`/`run`) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
+
+When `profiles.localDir` is `null` or omitted, the profile's run directory is `<profile>/.run`. When `profiles.localDir` is configured (for example a Windows NTFS directory in `game.local.yaml`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links.
 
 `profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit.
 
@@ -33,7 +35,7 @@ Supported operation modes are `copy`, `hardlink`, and `bepinexConfigSet`. An ope
 
 - Conflicting file/directory types are errors, except empty existing directories at a target file path, which are removed during apply. Non-empty existing directories blocking a target file are errors.
 - Only missing or changed target entries are written. Extra files are preserved and logged.
-- Copies are reused when size and modification time match and the destination is not shared through hardlinks. Hardlinks are reused when device and inode match the selected source. Content is not hashed; same-size changes preserving the modification time are not detected.
+- Copies are reused when size matches, modification time matches within one NTFS tick (100 ns), and the destination is not shared through hardlinks. Hardlinks are reused when device and inode match the selected source. Content is not hashed; same-size changes preserving the modification time within 100 ns are not detected.
 - Use hardlinks for large read-only assets. Source and output must share a filesystem. Writing through a hardlink changes its source: use a copied replacement for modifications. Replacement unlinks the destination first.
 - Symbolic links in source/output directories or target files are refused.
 - Preparation checks for a game running from the selected profile using Windows PowerShell. Games running from other profiles do not block preparation. Run only one preparation per profile at a time and do not launch its game manually during preparation.
