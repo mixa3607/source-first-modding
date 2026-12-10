@@ -79,6 +79,9 @@ Key Cpp2IL and IL2CPP reconstruction rules:
     assigned somewhere; a missing write is an inlined store.
 14. Give locals and parameters meaningful domain names when you rewrite a block. Class-level field, property, and method
     names must stay exactly as in metadata.
-15. Iterate with `reconstruct_check_candidate()` until `STATUS: PASS`. Never invent unverified behavior or stub out
+15. Never drop explicit parameter null-checks, validity guards (e.g., `== null` early returns,
+    `OperationHandle.IsValid()`), or defensive branches present in the decompiled/native input. Never hide
+    un-reconstructed decompiler output behind `#if false` blocks, comments, or renamed `*_Disabled` identifiers.
+16. Iterate with `reconstruct_check_candidate()` until `STATUS: PASS`. Never invent unverified behavior or stub out
     non-empty methods. Calling `reconstruct_report_note` never replaces `STATUS: PASS` — use it only to log concrete
     checker/MCP issues, unavoidable workarounds, or genuine ambiguities without giving up on solvable C# problems.

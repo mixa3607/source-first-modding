@@ -9,8 +9,8 @@ internal static class ArtifactScanner
 {
     private static readonly (string Name, Regex Pattern)[] LineRules =
     [
-        ("Cpp2ILInjected", new Regex(@"\b(?:Cpp2ILInjected|Cpp2ILHelpers)\b", RegexOptions.Compiled)),
-        ("NoteDecompilerIssue", new Regex(@"\bNoteDecompilerIssue\b", RegexOptions.Compiled)),
+        ("Cpp2ILInjected", new Regex(@"\b(?:Cpp2ILInjected|Cpp2ILHelpers)\w*", RegexOptions.Compiled)),
+        ("NoteDecompilerIssue", new Regex(@"\bNoteDecompilerIssue\w*", RegexOptions.Compiled)),
         ("ILSpyError",
             new Regex("Error decompiling|ILSpy could not decompile|Abort transformation to avoid stack overflow",
                 RegexOptions.Compiled)),
@@ -33,6 +33,18 @@ internal static class ArtifactScanner
         ("UnresolvedMarker",
             new Regex(@"\b(?:TODO|FIXME)\b|//\s*Unresolved\s*:", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
     ];
+
+    private static readonly Regex TriviaDirectEvasionRegex = new(
+        @"Cpp2IL(?:Helpers|Injected)|NoteDecompilerIssue|DisabledLoad\s*:",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex TriviaDisabledSuffixRegex = new(
+        @"\w+_Disabled\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex TriviaDecompilerOrUnsafeMarkerRegex = new(
+        @"\b(?:Cpp2IL\w*|NoteDecompilerIssue\w*|Decompil\w*|ILSpy|Unsafe\w*|Unmanaged\w*|IL_[0-9A-Fa-f]{4,})\b|DisabledLoad\s*:",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
         string sourceText,
@@ -148,9 +160,94 @@ internal static class ArtifactScanner
             }
         }
 
+        ScanPreprocessorAndTriviaEvasion(root, issues);
         ScanSemanticPitfalls(root, model, issues);
 
         return (issues, unresolvedGenericExceptionMethods);
+    }
+
+    private static void ScanPreprocessorAndTriviaEvasion(SyntaxNode root, List<ArtifactIssue> issues)
+    {
+        foreach (var trivia in root.DescendantTrivia())
+        {
+            if (trivia.GetStructure() is ConditionalDirectiveTriviaSyntax conditional &&
+                IsConstantFalseDirectiveCondition(conditional.Condition))
+            {
+                var lineNum = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                issues.Add(new ArtifactIssue(
+                    lineNum,
+                    "DisabledPreprocessorBlock",
+                    $"Constant-false preprocessor directive '{conditional.ToString().Trim()}' is forbidden in reconstructed source."));
+                continue;
+            }
+
+            if (trivia.Kind() is not (SyntaxKind.DisabledTextTrivia
+                or SyntaxKind.SingleLineCommentTrivia
+                or SyntaxKind.MultiLineCommentTrivia
+                or SyntaxKind.SingleLineDocumentationCommentTrivia
+                or SyntaxKind.MultiLineDocumentationCommentTrivia))
+            {
+                continue;
+            }
+
+            var text = trivia.ToFullString();
+            var triviaHasDecompilerMarker = TriviaDecompilerOrUnsafeMarkerRegex.IsMatch(text);
+            var startLine = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var triviaLines = text.Split('\n');
+            for (var i = 0; i < triviaLines.Length; i++)
+            {
+                var trimmed = triviaLines[i].Trim();
+                if (trimmed.Length == 0)
+                    continue;
+
+                var isDirectEvasion = TriviaDirectEvasionRegex.IsMatch(trimmed);
+                var isDisabledEvasion = triviaHasDecompilerMarker && TriviaDisabledSuffixRegex.IsMatch(trimmed);
+                if (!isDirectEvasion && !isDisabledEvasion)
+                    continue;
+
+                issues.Add(new ArtifactIssue(startLine + i, "DecompilerEvasionTrivia", trimmed));
+            }
+        }
+    }
+
+    private static bool IsConstantFalseDirectiveCondition(ExpressionSyntax condition)
+    {
+        while (condition is ParenthesizedExpressionSyntax paren)
+            condition = paren.Expression;
+
+        return condition switch
+        {
+            LiteralExpressionSyntax lit =>
+                lit.IsKind(SyntaxKind.FalseLiteralExpression) ||
+                string.Equals(lit.Token.ValueText, "0", StringComparison.Ordinal),
+            IdentifierNameSyntax id =>
+                string.Equals(id.Identifier.ValueText, "FALSE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(id.Identifier.ValueText, "0", StringComparison.Ordinal),
+            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var operand } =>
+                IsConstantTrueDirectiveCondition(operand),
+            BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression, Left: var left, Right: var right } =>
+                IsConstantFalseDirectiveCondition(left) || IsConstantFalseDirectiveCondition(right),
+            BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalOrExpression, Left: var left, Right: var right } =>
+                IsConstantFalseDirectiveCondition(left) && IsConstantFalseDirectiveCondition(right),
+            _ => false,
+        };
+    }
+
+    private static bool IsConstantTrueDirectiveCondition(ExpressionSyntax condition)
+    {
+        while (condition is ParenthesizedExpressionSyntax paren)
+            condition = paren.Expression;
+
+        return condition switch
+        {
+            LiteralExpressionSyntax lit =>
+                lit.IsKind(SyntaxKind.TrueLiteralExpression) ||
+                string.Equals(lit.Token.ValueText, "1", StringComparison.Ordinal),
+            IdentifierNameSyntax id =>
+                string.Equals(id.Identifier.ValueText, "TRUE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(id.Identifier.ValueText, "1", StringComparison.Ordinal),
+            _ => false,
+        };
     }
 
     private static void ScanSemanticPitfalls(SyntaxNode root, SemanticModel model, List<ArtifactIssue> issues)

@@ -12,10 +12,11 @@ public sealed class UnityToolsTests : IDisposable
     public void Dispose() => Directory.Delete(_temp, true);
 
     [Fact]
-    public async Task LowerRewritesModernSyntaxToCSharp9WhilePreservingXmlDocs()
+    public async Task LowerRewritesModernSyntaxByTargetVersionWhilePreservingXmlDocs()
     {
         var inputDir = Path.Combine(_temp, "in");
-        var outputDir = Path.Combine(_temp, "out");
+        var output8Dir = Path.Combine(_temp, "out-8");
+        var output10Dir = Path.Combine(_temp, "out-10");
         Directory.CreateDirectory(inputDir);
 
         await File.WriteAllTextAsync(Path.Combine(inputDir, "Sample.cs"), """
@@ -37,29 +38,53 @@ public sealed class UnityToolsTests : IDisposable
             }
             """, TestContext.Current.CancellationToken);
 
-        var result = await Cli.Wrap("dotnet")
+        var result8 = await Cli.Wrap("dotnet")
             .WithArguments([
                 typeof(Program).Assembly.Location,
                 "lower",
                 "--input",
                 inputDir,
                 "--output",
-                outputDir,
+                output8Dir,
+                "--lang-version",
+                "8.0",
             ])
             .WithValidation(CommandResultValidation.None)
             .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(0, result.ExitCode);
-        using var doc = JsonDocument.Parse(result.StandardOutput);
-        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-        Assert.Equal(0, doc.RootElement.GetProperty("syntaxErrors").GetInt32());
+        Assert.Equal(0, result8.ExitCode);
+        using var doc8 = JsonDocument.Parse(result8.StandardOutput);
+        Assert.True(doc8.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal("8.0", doc8.RootElement.GetProperty("targetLanguageVersion").GetString());
+        Assert.Equal(0, doc8.RootElement.GetProperty("syntaxErrors").GetInt32());
 
-        var lowered = await File.ReadAllTextAsync(Path.Combine(outputDir, "Sample.cs"), TestContext.Current.CancellationToken);
-        Assert.Contains("namespace Demo.Sample\n{", lowered.Replace("\r\n", "\n"), StringComparison.Ordinal);
-        Assert.Contains("public Widget(int id)", lowered, StringComparison.Ordinal);
-        Assert.Contains("public string Label { get; set; }", lowered, StringComparison.Ordinal);
-        Assert.Contains("/// <summary>Primary-constructor sample with C# 14 field property.</summary>", lowered, StringComparison.Ordinal);
-        Assert.Contains("/// <summary>Gets or sets the label.</summary>", lowered, StringComparison.Ordinal);
+        var lowered8 = await File.ReadAllTextAsync(Path.Combine(output8Dir, "Sample.cs"), TestContext.Current.CancellationToken);
+        Assert.Contains("namespace Demo.Sample\n{", lowered8.Replace("\r\n", "\n"), StringComparison.Ordinal);
+        Assert.Contains("public Widget(int id)", lowered8, StringComparison.Ordinal);
+        Assert.Contains("public string Label { get; set; }", lowered8, StringComparison.Ordinal);
+        Assert.Contains("/// <summary>Primary-constructor sample with C# 14 field property.</summary>", lowered8, StringComparison.Ordinal);
+        Assert.Contains("/// <summary>Gets or sets the label.</summary>", lowered8, StringComparison.Ordinal);
+
+        // Targeting C# 10.0 must preserve file-scoped namespaces while still lowering C# 12/14 features.
+        var result10 = await Cli.Wrap("dotnet")
+            .WithArguments([
+                typeof(Program).Assembly.Location,
+                "lower",
+                "--input",
+                inputDir,
+                "--output",
+                output10Dir,
+                "--lang-version",
+                "10.0",
+            ])
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, result10.ExitCode);
+        var lowered10 = await File.ReadAllTextAsync(Path.Combine(output10Dir, "Sample.cs"), TestContext.Current.CancellationToken);
+        Assert.Contains("namespace Demo.Sample;", lowered10, StringComparison.Ordinal);
+        Assert.Contains("public Widget(int id)", lowered10, StringComparison.Ordinal);
+        Assert.Contains("public string Label { get; set; }", lowered10, StringComparison.Ordinal);
     }
 
     [Fact]

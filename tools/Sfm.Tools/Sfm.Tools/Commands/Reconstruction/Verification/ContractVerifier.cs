@@ -202,6 +202,7 @@ internal static partial class ContractVerifier
             if (m.MethodKind is not (
                 MethodKind.Ordinary
                 or MethodKind.Constructor
+                or MethodKind.DelegateInvoke
                 or MethodKind.PropertyGet
                 or MethodKind.PropertySet
                 or MethodKind.EventAdd

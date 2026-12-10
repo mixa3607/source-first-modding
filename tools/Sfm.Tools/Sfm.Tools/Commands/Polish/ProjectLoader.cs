@@ -66,16 +66,17 @@ internal static class ProjectLoader
 
             if (loadedPaths.Add(full))
             {
+                var module = ModuleDefinition.FromFile(full);
+                var patched = CandidateCompiler.RestoreMissingDefaultMembers(module);
                 if (string.Equals(Path.GetFileName(full), "UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase))
+                    patched |= CandidateCompiler.RestoreStrippedAttributePropertyGetters(module);
+
+                if (patched)
                 {
-                    var module = ModuleDefinition.FromFile(full);
-                    if (CandidateCompiler.RestoreStrippedAttributePropertyGetters(module))
-                    {
-                        using var ms = new MemoryStream();
-                        module.Write(ms);
-                        references.Add(MetadataReference.CreateFromImage(ms.ToArray()));
-                        continue;
-                    }
+                    using var ms = new MemoryStream();
+                    module.Write(ms);
+                    references.Add(MetadataReference.CreateFromImage(ms.ToArray()));
+                    continue;
                 }
 
                 references.Add(MetadataReference.CreateFromFile(full));

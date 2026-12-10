@@ -260,7 +260,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (15, 502, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'Texture', 'public class Texture', 1),
               (16, 503, 'UnityEngine.CoreModule.dll', 'UnityEngine.Events', 'class', 'InvokableCallList', 'internal class InvokableCallList', 1),
               (17, 504, 'UnityEngine.CoreModule.dll', 'UnityEngine.Networking', 'class', 'DownloadHandler', 'public class DownloadHandler', 1),
-              (18, 505, 'mscorlib.dll', '', 'class', 'Interop', 'internal static class Interop', 1);
+              (18, 505, 'mscorlib.dll', '', 'class', 'Interop', 'internal static class Interop', 1),
+              (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1);
 
             -- Fields
             INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, declaration, dump_line) VALUES
@@ -308,7 +309,11 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (11, 196992, '0x30180', 0, 6442647936, '0x180030180', NULL, 'public void .ctor()', 1),
               (12, 262400, '0x40100', 0, 6442713344, '0x180040100', NULL, 'private static void Init()', 1),
               (12, 262528, '0x40180', 0, 6442713472, '0x180040180', NULL, 'public void .ctor()', 1),
-              (18, 270000, '0x41EB0', 0, 6442720944, '0x180041EB0', NULL, 'internal static void GetRandomBytes(byte* buffer, int length)', 1);
+              (18, 270000, '0x41EB0', 0, 6442720944, '0x180041EB0', NULL, 'internal static void GetRandomBytes(byte* buffer, int length)', 1),
+              (19, 67200, '0x10680', 0, 6442518144, '0x180010680', NULL, 'public void .ctor(object object, IntPtr method)', 1),
+              (19, 67232, '0x106A0', 0, 6442518176, '0x1800106A0', NULL, 'public virtual bool Invoke(int id)', 1),
+              (19, 67264, '0x106C0', 0, 6442518208, '0x1800106C0', NULL, 'public virtual IAsyncResult BeginInvoke(int id, AsyncCallback callback, object object)', 1),
+              (19, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(IAsyncResult result)', 1);
 
             -- Generic instantiations (SerializableMap<TKey, TVal> and Demo.Plugin.Shims)
             INSERT INTO script_methods (rva, rva_hex, va, va_hex, name, signature, type_signature) VALUES
@@ -459,6 +464,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
 
         namespace Game.Audio
         {
+            public delegate bool AudioCallback(int id);
+
             public class SoundManager : MonoBehaviour
             {
                 public void PlayOneShotAudioData(string id) { }
@@ -1618,6 +1625,192 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         Assert.Contains("UnusedForwardingParameter", artifactRules);
         Assert.Contains(semMismatches, m => m.Contains("compressionType", StringComparison.Ordinal));
         Assert.Contains(semMismatches, m => m.Contains("try/catch", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CheckAndStamp_AcceptsDelegateDeclaration()
+    {
+        var work = Directory.CreateTempSubdirectory("sfm-reconstruct-delegate-").FullName;
+        var candidatePath = Path.Combine(work, "AudioCallback.cs");
+        var factsPath = Path.Combine(work, "native-facts.json");
+        const string fullType = "Game.Audio.AudioCallback";
+        const string source = """
+            namespace Game.Audio
+            {
+                public delegate bool AudioCallback(int id);
+            }
+            """;
+
+        await File.WriteAllTextAsync(candidatePath, source, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 2,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": 6442518144,
+                  "name": "Game.Audio.AudioCallback$$.ctor",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                },
+                {
+                  "address": 6442518176,
+                  "name": "Game.Audio.AudioCallback$$Invoke",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                },
+                {
+                  "address": 6442518208,
+                  "name": "Game.Audio.AudioCallback$$BeginInvoke",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                },
+                {
+                  "address": 6442518240,
+                  "name": "Game.Audio.AudioCallback$$EndInvoke",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var result = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.True(result.ExitCode == 0, $"Exit {result.ExitCode}\nSTDOUT:\n{result.StandardOutput}\nSTDERR:\n{result.StandardError}");
+
+        var baselineFile = Path.Combine(
+            _fixture.RepoRoot,
+            "extracted",
+            "decompiled-cs",
+            "output",
+            "cpp2il",
+            "Assembly-CSharp",
+            "Game",
+            "Audio",
+            "AudioCallback.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(baselineFile)!);
+        await File.WriteAllTextAsync(baselineFile, source, TestContext.Current.CancellationToken);
+
+        var runsDir = Path.Combine(work, "runs");
+        var taskDir = Path.Combine(runsDir, "run-1", "01-Game.Audio.AudioCallback");
+        Directory.CreateDirectory(taskDir);
+        await File.WriteAllTextAsync(Path.Combine(taskDir, "Candidate.cs"), source, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(runsDir, "run-1", "summary.json"), """
+            {
+              "batchId": "run-1",
+              "assembly": "Assembly-CSharp",
+              "finishedAt": "2026-12-10T00:00:00Z",
+              "model": "test-model",
+              "tasks": [
+                { "index": 1, "fullType": "Game.Audio.AudioCallback", "directory": "01-Game.Audio.AudioCallback", "status": "passed", "notes": [] }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var exportDir = Path.Combine(work, "exported");
+        var exportResult = await Cli.Wrap("dotnet")
+            .WithArguments([
+                typeof(Program).Assembly.Location,
+                "reconstruct",
+                "export",
+                "--runs",
+                runsDir,
+                "--output",
+                exportDir,
+                "--repo-root",
+                _fixture.RepoRoot,
+            ])
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, exportResult.ExitCode);
+        var stamped = await File.ReadAllTextAsync(
+            Path.Combine(exportDir, "overrides", "Assembly-CSharp", "Game", "Audio", "AudioCallback.cs"),
+            TestContext.Current.CancellationToken);
+        Assert.Contains("[Sfm.Reconstruction(Model = \"test-model\", Run = \"run-1\", Notes = 0)]", stamped);
+        Assert.Contains("public delegate bool AudioCallback(int id);", stamped);
+        var attrSource = await File.ReadAllTextAsync(
+            Path.Combine(exportDir, "overrides", "Assembly-CSharp", "SfmReconstructionAttribute.cs"),
+            TestContext.Current.CancellationToken);
+        Assert.Contains("AttributeTargets.Delegate", attrSource);
+    }
+
+    [Fact]
+    public async Task ConstantFalsePreprocessorAndDecompilerTriviaEvasionFailCheck()
+    {
+        var fullType = "Game.World.TalkPoint";
+        var candidatePath = Path.Combine(_temp, "Candidate.cs");
+        var factsPath = Path.Combine(_temp, "native-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using UnityEngine;
+
+            namespace Game.World;
+
+            public class TalkPoint : MonoBehaviour
+            {
+                public Transform Talk1Point;
+                public Transform Talk2Point;
+
+                public TalkPoint()
+                {
+            #if false
+                    Cpp2ILHelpers_Disabled.NoteDecompilerIssue_Disabled("failed to decompile");
+            #endif
+            #if FALSE
+                    // DisabledLoad: fallback
+            #endif
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 2,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
+                  "name": "Game.World.TalkPoint$$.ctor",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var result = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.NotEqual(0, result.ExitCode);
+        using var doc = JsonDocument.Parse(result.StandardOutput);
+        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+        var rules = doc.RootElement.GetProperty("artifacts")
+            .EnumerateArray()
+            .Select(e => e.GetProperty("rule").GetString()!)
+            .ToList();
+
+        Assert.Contains("DisabledPreprocessorBlock", rules);
+        Assert.Contains("DecompilerEvasionTrivia", rules);
+        Assert.Equal(2, rules.Count(r => r == "DisabledPreprocessorBlock"));
     }
 
     private static Task<BufferedCommandResult> RunCheckAsync(

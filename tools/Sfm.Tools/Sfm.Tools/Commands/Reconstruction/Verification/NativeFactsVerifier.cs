@@ -443,6 +443,13 @@ internal static class NativeFactsVerifier
         HashSet<string> inlinedCallees,
         IReadOnlyDictionary<string, HashSet<string>>? icfAliases)
     {
+        if (icfAliases is not null
+            && icfAliases.TryGetValue($"{typePart}.{methodPart}", out var configuredAliases)
+            && configuredAliases.Any(alias => referencedCallees.Contains(alias) || inlinedCallees.Contains(alias)))
+        {
+            return true;
+        }
+
         var typeRows = ResolveTypeIds(con, typePart);
         if (typeRows.Count == 0)
             return false;
@@ -502,13 +509,6 @@ internal static class NativeFactsVerifier
                     return true;
                 }
             }
-        }
-
-        if (icfAliases is not null
-            && icfAliases.TryGetValue($"{typePart}.{methodPart}", out var configuredAliases)
-            && configuredAliases.Any(alias => referencedCallees.Contains(alias) || inlinedCallees.Contains(alias)))
-        {
-            return true;
         }
 
         return false;

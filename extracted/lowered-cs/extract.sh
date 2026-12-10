@@ -11,6 +11,8 @@ fi
 
 polished_root="$root/extracted/polished-cs/output"
 dummy_dll_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
+lang_version="$("$root/tools/sfm-tools.sh" config get game.langVersion)"
+test -n "$lang_version"
 
 if [[ ! -d "$polished_root" ]]; then
     echo "Polished C# output not found at $polished_root; run extracted/polished-cs/extract.sh first." >&2
@@ -44,13 +46,14 @@ for asm in "${assemblies[@]}"; do
     "$root/tools/sfm-tools.sh" lower \
         --input "$src_dir" \
         --output "$dest" \
+        --lang-version "$lang_version" \
         --assembly-name "$asm" \
         --dummy-dll-dir "$dummy_dll_dir"
 
-    sed 's|<LangVersion>[^<]*</LangVersion>|<LangVersion>9.0</LangVersion>|' \
+    sed "s|<LangVersion>[^<]*</LangVersion>|<LangVersion>${lang_version}</LangVersion>|" \
         "$src_dir/$asm.csproj" > "$dest/$asm.csproj"
     test -s "$dest/$asm.csproj"
 done
 
 mv "$work" "$here/output"
-echo "Lowered C# 9.0 assemblies materialized at $here/output: ${assemblies[*]}"
+echo "Lowered C# ${lang_version} assemblies materialized at $here/output: ${assemblies[*]}"

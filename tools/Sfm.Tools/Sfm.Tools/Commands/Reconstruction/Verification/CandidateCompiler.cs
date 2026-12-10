@@ -233,7 +233,7 @@ internal static class CandidateCompiler
         return changed;
     }
 
-    private static bool RestoreMissingDefaultMembers(ModuleDefinition module)
+    internal static bool RestoreMissingDefaultMembers(ModuleDefinition module)
     {
         ICustomAttributeType? defaultMemberCtor = null;
         var modified = false;

@@ -17,7 +17,7 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
 
         namespace Sfm;
 
-        [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum, Inherited = false)]
+        [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Delegate, Inherited = false)]
         internal sealed class ReconstructionAttribute : Attribute
         {
             public string Model { get; set; } = string.Empty;
@@ -259,7 +259,7 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
             .WithLeadingTrivia(leadingTrivia)
             .WithTrailingTrivia(SyntaxFactory.EndOfLine(newline));
 
-        BaseTypeDeclarationSyntax updatedDecl;
+        MemberDeclarationSyntax updatedDecl;
         if (cleanedLists.Count > 0)
         {
             cleanedLists[0] = cleanedLists[0].WithLeadingTrivia(SyntaxFactory.Whitespace(indent));
@@ -291,19 +291,30 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
             or "global::Sfm.Reconstruction" or "global::Sfm.ReconstructionAttribute";
     }
 
-    private static BaseTypeDeclarationSyntax? FindTargetTypeDeclaration(SyntaxNode root, string fullType)
+    private static MemberDeclarationSyntax? FindTargetTypeDeclaration(SyntaxNode root, string fullType)
     {
         var (expectedNs, expectedName, expectedArity) = TypeNameHelper.SplitGenericArity(fullType);
 
-        foreach (var decl in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+        foreach (var decl in root.DescendantNodes().OfType<MemberDeclarationSyntax>())
         {
+            if (decl is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
+                continue;
             if (decl.Parent is BaseTypeDeclarationSyntax)
                 continue;
-            if (!string.Equals(decl.Identifier.ValueText, expectedName, StringComparison.Ordinal))
+            var identifier = decl switch
+            {
+                BaseTypeDeclarationSyntax baseType => baseType.Identifier.ValueText,
+                DelegateDeclarationSyntax delegateDecl => delegateDecl.Identifier.ValueText,
+                _ => string.Empty,
+            };
+            if (!string.Equals(identifier, expectedName, StringComparison.Ordinal))
                 continue;
-            var actualArity = decl is TypeDeclarationSyntax typeDecl
-                ? typeDecl.TypeParameterList?.Parameters.Count ?? 0
-                : 0;
+            var actualArity = decl switch
+            {
+                TypeDeclarationSyntax typeDecl => typeDecl.TypeParameterList?.Parameters.Count ?? 0,
+                DelegateDeclarationSyntax delegateDecl => delegateDecl.TypeParameterList?.Parameters.Count ?? 0,
+                _ => 0,
+            };
             if (actualArity != expectedArity)
                 continue;
 

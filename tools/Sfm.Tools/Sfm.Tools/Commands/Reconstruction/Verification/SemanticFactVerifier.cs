@@ -134,7 +134,7 @@ internal static class SemanticFactVerifier
                         continue;
                     foreach (var member in tds.Members)
                     {
-                        if (member is FieldDeclarationSyntax fds &&
+                        if (member is BaseFieldDeclarationSyntax fds &&
                             fds.Modifiers.Any(SyntaxKind.StaticKeyword) == wantStatic)
                         {
                             foreach (var v in fds.Declaration.Variables)
@@ -830,8 +830,10 @@ internal static class SemanticFactVerifier
             case IEventReferenceOperation er:
                 {
                     var tFull = Il2CppFieldLayout.NormalizeTypeFull(er.Event.ContainingType, shadowedFullName, strippedTarget);
-                    target.FieldReads.Add((tFull, er.Event.Name));
-                    if (er.Parent is IEventAssignmentOperation)
+                    var (isRead, isWrite) = ClassifyMemberUsage(er, isValueType: false);
+                    if (isRead || er.Parent is IEventAssignmentOperation)
+                        target.FieldReads.Add((tFull, er.Event.Name));
+                    if (isWrite || er.Parent is IEventAssignmentOperation)
                         target.FieldWrites.Add((tFull, er.Event.Name));
                 }
 

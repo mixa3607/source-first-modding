@@ -1,11 +1,11 @@
-# Lowered C# 9.0
+# Lowered C#
 
-Materializes Unity-compatible C# 9.0 source trees for all assemblies from
-[`extracted/polished-cs/`](../polished-cs/README.md) by lowering C# 10–14
-syntax (file-scoped namespaces, primary constructors, C# 14 `field`
-auto-properties) via [`Sfm.Tools`](../../tools/Sfm.Tools/docs/lower.md) while
-preserving XML documentation comments, and verifying each assembly compiles
-under C# 9.0 against [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md)
+Materializes Unity-compatible C# source trees targeting `game.langVersion` from
+[`game.yaml`](../../game.yaml) for all assemblies in
+[`extracted/polished-cs/`](../polished-cs/README.md) via
+[`Sfm.Tools`](../../tools/Sfm.Tools/docs/lower.md) while preserving XML
+documentation comments, and verifying each assembly compiles under that C#
+version against [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md)
 `DummyDll/`.
 
 ## Materialize `output/`
@@ -18,9 +18,11 @@ Run from the repository root:
 
 Requires [`extracted/polished-cs/`](../polished-cs/README.md) (`output/<assembly>/`),
 [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/`),
-and a Release build of [`Sfm.Tools`](../../tools/Sfm.Tools/README.md).
+`game.langVersion` set in [`game.yaml`](../../game.yaml), and a Release build of
+[`Sfm.Tools`](../../tools/Sfm.Tools/README.md).
 
 Outputs:
 
-- `output/<assembly>/` — deterministic C# 9.0 source tree and `<assembly>.csproj`
-  (`LangVersion=9.0`) for each assembly produced by `polished-cs`.
+- `output/<assembly>/` — deterministic lowered source tree and
+  `<assembly>.csproj` (`LangVersion` matching `game.langVersion`) for each
+  assembly produced by `polished-cs`.
