@@ -4,7 +4,8 @@
     "./mcp-bridge",
     "./mcp-reconstruct",
     "./class-reconstruct",
-    "./class-polish"
+    "./class-polish",
+    "./unity-project-bootstrap"
   ],
   "imports": {
     "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@1.32.2",
@@ -22,8 +23,8 @@
     "zod": "npm:zod@4.6.7"
   },
   "tasks": {
-    "check": "deno check lib/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/",
+    "check": "deno check lib/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts unity-project-bootstrap/*.ts unity-project-bootstrap/test/*.ts",
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/ unity-project-bootstrap/test/",
     "lint": "deno lint",
     "fmt:check": "deno fmt --check"
   },

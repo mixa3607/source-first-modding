@@ -1,0 +1,11 @@
+# External non-UPM binary Unity plugins to acquire with SHA-256 verification.
+# Example:
+# plugins:
+#   - name: my-plugin
+#     version: "1.0.0"
+#     source: https://example.com/my-plugin
+#     files:
+#       - url: https://example.com/my-plugin/MyPlugin.dll
+#         sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+#         dest: MyPlugin.dll
+plugins: []

@@ -15,8 +15,10 @@ datasets:
   idaDatabase: extracted/ida-db/output/GameAssembly.dll.i64
   il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
   unityDatabase: extracted/unity-assets/output/unity-assets.sqlite
+  exportedProjectDir: extracted/unity-assets/output/unity-project/ExportedProject
   decompiledRoot: extracted/decompiled-cs/output/cpp2il
   reconstructedRoot: extracted/reconstructed-cs/output
+  loweredRoot: extracted/lowered-cs/output
 
 opencode:
   binary: vendor/opencode/install/opencode
@@ -26,6 +28,7 @@ opencode:
 
 unityProject:
   repo: null
+  branch: null
   localDir: null
 
 profiles:

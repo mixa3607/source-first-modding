@@ -1,0 +1,31 @@
+unityProjectBootstrap:
+  targetDir: null
+  templateDir: unity-project/template
+  primaryAssembly: Assembly-CSharp
+  primaryAssemblyDest: Assets/Scripts/Assembly-CSharp
+  excludeFiles:
+    - Cpp2ILInjected/**
+    - "*.csproj"
+    - bin/**
+    - obj/**
+  excludeAssets:
+    - StreamingAssets/aa
+    - StreamingAssets/aa.meta
+  packages: {}
+  localAssemblies: []
+  externalPlugins: []
+  rebindPlugins: []
+  removePlugins: []
+  unpackPackageResources: []
+  remapShaders: true
+  dummyShaderDirs:
+    - Assets/Shader
+  dedupDummyShaders: false
+  remapComputes: false
+  dummyComputeDirs: []
+  fixSerializeRefV1: false
+  urpMaterialVersion: null
+  unityExe: null
+  sfmToolsDll: null
+  phase: all
+  dryRun: false
