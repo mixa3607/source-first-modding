@@ -16,6 +16,7 @@ internal sealed class NotificationOverlay
     private Texture2D? _bgTexture;
     private Texture2D? _accentTexture;
     private Texture2D? _borderTexture;
+    private GUIStyle? _solidRectStyle;
     private GUIStyle? _headerStyle;
     private GUIStyle? _lineStyle;
     private GUIStyle? _footerStyle;
@@ -125,15 +126,15 @@ internal sealed class NotificationOverlay
         GUI.color = new Color(1f, 1f, 1f, alpha);
 
         var panelRect = new Rect(x, y, panelWidth, panelHeight);
-        GUI.DrawTexture(panelRect, _bgTexture!);
+        DrawSolidRect(panelRect, _bgTexture!);
 
         // Subtle 1px border
-        GUI.DrawTexture(new Rect(x, y, panelWidth, 1f), _borderTexture!);
-        GUI.DrawTexture(new Rect(x, y + panelHeight - 1f, panelWidth, 1f), _borderTexture!);
-        GUI.DrawTexture(new Rect(x + panelWidth - 1f, y, 1f, panelHeight), _borderTexture!);
+        DrawSolidRect(new Rect(x, y, panelWidth, 1f), _borderTexture!);
+        DrawSolidRect(new Rect(x, y + panelHeight - 1f, panelWidth, 1f), _borderTexture!);
+        DrawSolidRect(new Rect(x + panelWidth - 1f, y, 1f, panelHeight), _borderTexture!);
 
         // Left accent stripe
-        GUI.DrawTexture(new Rect(x, y, accentWidth, panelHeight), _accentTexture!);
+        DrawSolidRect(new Rect(x, y, accentWidth, panelHeight), _accentTexture!);
 
         var cursorX = x + accentWidth + padding;
         var cursorY = y + padding;
@@ -162,6 +163,9 @@ internal sealed class NotificationOverlay
             _accentTexture = CreateSolidTexture(new Color(0.28f, 0.78f, 0.45f, 1f));
             _borderTexture = CreateSolidTexture(new Color(1f, 1f, 1f, 0.16f));
         }
+
+        if (_solidRectStyle is null)
+            _solidRectStyle = new GUIStyle();
 
         var baseFont = GUI.skin.label.font ?? GUI.skin.font;
 
@@ -206,6 +210,15 @@ internal sealed class NotificationOverlay
             };
             _footerStyle.normal.textColor = new Color(0.66f, 0.72f, 0.69f, 1f);
         }
+    }
+
+    private void DrawSolidRect(Rect rect, Texture2D texture)
+    {
+        if (Event.current.type != EventType.Repaint || rect.width <= 0f || rect.height <= 0f)
+            return;
+
+        _solidRectStyle!.normal.background = texture;
+        _solidRectStyle.Draw(rect, GUIContent.none, false, false, false, false);
     }
 
     private static Texture2D CreateSolidTexture(Color color)

@@ -14,7 +14,7 @@
     <BepinExCoreReference
       Include="BepInEx.Core;BepInEx.Unity.Common;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common;0Harmony" />
     <BepinExInteropReference
-      Include="Il2Cppmscorlib;UnityEngine;UnityEngine.CoreModule" />
+      Include="Il2Cppmscorlib;UnityEngine;UnityEngine.AssetBundleModule;UnityEngine.CoreModule" />
   </ItemGroup>
 
 </Project>
