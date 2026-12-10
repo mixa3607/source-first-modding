@@ -6,8 +6,8 @@
 ## Target game & engine
 
 - **Distribution**: Windows x64 Standalone Unity IL2CPP (`GameAssembly.dll` + `global-metadata.dat`).
-- **Unity line**: **Unity `2022.3 LTS`** (`2022.3.62f2`, C# 9.0, `netstandard2.1`).
-  - [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) specifically lowers C# 10–14 syntax (file-scoped namespaces, primary constructors, C# 14 `field` auto-properties) to C# 9.0 for Unity 2022.3.
+- **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2`, IL2CPP `v31.1`, C# 9.0, `netstandard2.1`).
+  - [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) lowers modern C# syntax to the target `game.langVersion` declared in [`game.yaml`](../game.yaml).
   - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `Il2CppDumper`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
 
 ## Native RE and extraction tools
@@ -16,7 +16,7 @@ All extraction tools are pinned by commit or release checksum under `vendor/`:
 
 - **IDA Pro `9.5`** with `ida-mcp` (used by `extracted/ida-db`, `extracted/cpp2il` hints export, and `tools/deno/mcp-reconstruct`).
 - **Cpp2IL recovery fork** ([`vendor/cpp2il`](../vendor/cpp2il/README.md)) with `--output-as dll_il_recovery` and `--ida-hints`.
-- **Il2CppDumper**, **ILSpy (`ilspycmd`)**, **AssetRipper**, and **OpenCode** (`vendor/opencode/`, pinned Linux x64 release).
+- **Il2CppDumper**, **ILSpy (`ilspycmd`)**, **AssetRipper**, **3Dmigoto (`cmd_Decompiler`)**, **Unity Plugins fetcher**, and **OpenCode** (`vendor/opencode/`, pinned Linux x64 release).
 
 ## Workhorse LLM models and tuning
 

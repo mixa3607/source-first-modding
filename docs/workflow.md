@@ -78,11 +78,11 @@ Track live progress for the active game in [`STATUS.md`](../STATUS.md).
 ### Stage 2 — Source Loop
 - **Reconstruct**: target assemblies pass [`reconstruct check`](../tools/Sfm.Tools/docs/reconstruct.md) via [`class-reconstruct`](../tools/deno/class-reconstruct/README.md) (with any binary-specific `/OPT:ICF` exceptions declared in `config/reconstruct.yaml`), are exported into `extracted/reconstructed-cs/overrides/` + `manifests/`, and materialize cleanly via [`extracted/reconstructed-cs/extract.sh`](../extracted/reconstructed-cs/README.md).
 - **Polish**: target files pass IL-equivalence verification via [`class-polish`](../tools/deno/class-polish/README.md) and [`polish`](../tools/Sfm.Tools/docs/polish.md), are exported into `extracted/polished-cs/plans/` + `manifests/`, and materialize cleanly via [`extracted/polished-cs/extract.sh`](../extracted/polished-cs/README.md).
-- **Lower**: [`extracted/lowered-cs/extract.sh`](../extracted/lowered-cs/README.md) lowers every target assembly to Unity C# 9.0 with zero syntax or compile errors via [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md).
+- **Lower**: [`extracted/lowered-cs/extract.sh`](../extracted/lowered-cs/README.md) lowers every target assembly to `game.langVersion` with zero syntax or compile errors via [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md).
 
 ### Hard-Lock #2 — Unity Handoff
 - A freeze Git tag (for example `unity-baseline-v<version>`) marks the final `extracted/` baseline.
-- The standalone Unity Editor project is bootstrapped on Windows NTFS from `extracted/unity-assets` + `extracted/lowered-cs` and pinned via `unity-project/sources` (see [`unity-project/README.md`](../unity-project/README.md)).
+- The standalone Unity Editor project is bootstrapped on Windows NTFS from `extracted/unity-assets` + `extracted/lowered-cs` via [`tools/deno/unity-project-bootstrap`](../tools/deno/unity-project-bootstrap/README.md) and pinned via `unity-project/sources` (see [`unity-project/README.md`](../unity-project/README.md)).
 - Stages 0–2 are marked locked in [`STATUS.md`](../STATUS.md).
 
 ### Stage 3 — Ongoing Work
