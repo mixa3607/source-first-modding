@@ -10,12 +10,20 @@ internal static class CommandRegistration
     {
         services
             .AddTransient<CommandHandlers>()
+            .AddSingleton<UnityScriptIndexer>()
             .AddSingleton<UnityRebindService>()
+            .AddSingleton<UnityShaderExtractService>()
+            .AddSingleton<UnitySerializeRefFixService>()
+            .AddSingleton<UnityAddressablesDecodeService>()
             ;
 
-        var command = parentCommand.AddCommand("unity", "Unity GUID rebinding and compiler log parsing commands");
+        var command = parentCommand.AddCommand("unity",
+            "Unity GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
+        RegisterExtractShaders(command, services);
+        RegisterFixSerializeRefs(command, services);
+        RegisterDecodeAddressables(command, services);
     }
 
     private static void RegisterRebind(Command parentCommand, IServiceCollection services)
@@ -70,6 +78,10 @@ internal static class CommandRegistration
             Description = "Directory containing dummy ComputeShader .asset + .asset.meta files to remap (repeatable; implies --remap-computes)",
             AllowMultipleArgumentsPerToken = false,
         });
+        var dedupDummyShadersOpt = command.AddOption(new Option<bool>("--dedup-dummy-shaders")
+        {
+            Description = "Deduplicate duplicate AssetRipper DummyShader .shader files sharing the same Shader \"Name\", remapping refs and deleting duplicates",
+        });
         var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
         {
             Description = "Report planned GUID rewrites without modifying any files on disk",
@@ -91,6 +103,7 @@ internal static class CommandRegistration
                 DummyShaderDirs: opts.GetValue(dummyShaderDirOpt) ?? [],
                 RemapComputes: opts.GetValue(remapComputesOpt),
                 DummyComputeDirs: opts.GetValue(dummyComputeDirOpt) ?? [],
+                DedupDummyShaders: opts.GetValue(dedupDummyShadersOpt),
                 DryRun: opts.GetValue(dryRunOpt),
                 FailOnUnresolved: opts.GetValue(failOnUnresolvedOpt))));
     }
@@ -108,5 +121,103 @@ internal static class CommandRegistration
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.ParseLog(opts.GetRequiredValue(logOpt)));
+    }
+
+    private static void RegisterExtractShaders(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("extract-shaders",
+            "Extract DXBC subprograms, VS/PS parameter layouts, co-occurring keyword pragmas, and 3Dmigoto annotated HLSL from AssetRipper shader dumps");
+
+        var unityDbOpt = command.AddOption(new Option<FileInfo>("--unity-db")
+        {
+            Required = true,
+            Description = "Path to unity-assets.sqlite",
+        });
+        var primaryRootOpt = command.AddOption(new Option<DirectoryInfo>("--primary-root")
+        {
+            Required = true,
+            Description = "Root directory resolving shaders.json_path (e.g. extracted/unity-assets/output)",
+        });
+        var outDirOpt = command.AddOption(new Option<DirectoryInfo>("--out-dir")
+        {
+            Required = true,
+            Description = "Output directory for per-shader folders (meta.json, *.dxbc, *.3dmigoto.hlsl, *.annotated.hlsl)",
+        });
+        var namePrefixOpt = command.AddOption(new Option<string[]>("--name-prefix")
+        {
+            Description = "Filter shaders by name prefix (repeatable; e.g. Custom/, Shader Graphs/; omit for all non-Hidden shaders)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var decompilerOpt = command.AddOption(new Option<FileInfo?>("--decompiler")
+        {
+            Description = "Optional path to 3Dmigoto cmd_Decompiler.exe (defaults to vendor/3dmigoto/install/cmd_Decompiler.exe if present)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.ExtractShadersAsync(new UnityShaderExtractOptions(
+                UnityDbPath: opts.GetRequiredValue(unityDbOpt).FullName,
+                PrimaryRoot: opts.GetRequiredValue(primaryRootOpt).FullName,
+                OutDir: opts.GetRequiredValue(outDirOpt).FullName,
+                NamePrefixes: opts.GetValue(namePrefixOpt) ?? [],
+                DecompilerPath: opts.GetValue(decompilerOpt)?.FullName), ct));
+    }
+
+    private static void RegisterFixSerializeRefs(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("fix-serialize-refs",
+            "Convert Unity 2021.2+ RefIds/- rid blocks inside references: version: 1 YAML assets to Unity 2020.3 native 8-hex-digit keys");
+
+        var projectOpt = command.AddOption(new Option<DirectoryInfo>("--project")
+        {
+            Required = true,
+            Description = "Target Unity project root directory (containing Assets/)",
+        });
+        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
+        {
+            Description = "Report planned YAML conversions without modifying any files on disk",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.FixSerializeRefs(new UnitySerializeRefFixOptions(
+                ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
+                DryRun: opts.GetValue(dryRunOpt))));
+    }
+
+    private static void RegisterDecodeAddressables(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("decode-addressables",
+            "Decode an Addressables catalog.json into a setup manifest and optionally remap catalog GUID references in Assets/ YAML");
+
+        var catalogOpt = command.AddOption(new Option<FileInfo>("--catalog")
+        {
+            Required = true,
+            Description = "Path to original StreamingAssets/aa/catalog.json",
+        });
+        var projectOpt = command.AddOption(new Option<DirectoryInfo>("--project")
+        {
+            Required = true,
+            Description = "Target Unity project root directory (containing Assets/)",
+        });
+        var outManifestOpt = command.AddOption(new Option<FileInfo>("--out-manifest")
+        {
+            Required = true,
+            Description = "Output JSON manifest path for Addressables setup",
+        });
+        var remapGuidsOpt = command.AddOption(new Option<bool>("--remap-guids")
+        {
+            Description = "Remap original catalog GUID strings (m_AssetGUID, _guid, m_TableCollectionName) in Assets/ YAML to new .meta GUIDs",
+        });
+        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
+        {
+            Description = "Report decoded entries and planned GUID remaps without writing any files",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.DecodeAddressables(new UnityAddressablesDecodeOptions(
+                CatalogPath: opts.GetRequiredValue(catalogOpt).FullName,
+                ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
+                OutManifestPath: opts.GetRequiredValue(outManifestOpt).FullName,
+                RemapGuids: opts.GetValue(remapGuidsOpt),
+                DryRun: opts.GetValue(dryRunOpt))));
     }
 }

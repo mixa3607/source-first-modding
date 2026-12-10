@@ -1,7 +1,5 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -17,6 +15,7 @@ internal sealed record UnityRebindOptions(
     IReadOnlyList<string> DummyShaderDirs,
     bool RemapComputes,
     IReadOnlyList<string> DummyComputeDirs,
+    bool DedupDummyShaders,
     bool DryRun,
     bool FailOnUnresolved);
 
@@ -39,26 +38,18 @@ internal sealed record UnityRebindResult(
     int ScriptsUnresolved,
     int ShadersRemapped,
     int ComputesRemapped,
+    int DummyShadersDeduplicated,
     Dictionary<string, int> ScriptsRemappedByDll,
     List<UnityRebindUnresolvedSample> UnresolvedSamples);
 
-internal sealed partial class UnityRebindService(ILogger<UnityRebindService> logger)
+internal sealed partial class UnityRebindService(
+    UnityScriptIndexer scriptIndexer,
+    ILogger<UnityRebindService> logger)
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
-    private static readonly HashSet<string> YamlExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".unity", ".prefab", ".asset", ".controller", ".mat", ".anim", ".overrideController",
-    };
-
-    [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
-    private static partial Regex ShaderNameRegex();
-
     [GeneratedRegex(@"\{fileID:\s*(-?\d+),\s*guid:\s*([0-9a-f]{32}),\s*type:\s*(\d+)\}")]
     private static partial Regex YamlRefRegex();
 
-    private sealed record IndexedScript(string Guid, string FilePath, bool StemMatchesType);
-
+    private readonly UnityScriptIndexer _scriptIndexer = scriptIndexer;
     private readonly ILogger<UnityRebindService> _logger = logger;
 
     public UnityRebindResult Rebind(UnityRebindOptions options)
@@ -70,120 +61,71 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
 
         var doShaders = options.RemapShaders || options.DummyShaderDirs.Count > 0;
         var doComputes = options.RemapComputes || options.DummyComputeDirs.Count > 0;
+        var doDedup = options.DedupDummyShaders;
 
         // 1. Collect targeted DLL GUIDs (dllGuid -> dllName)
-        var dllNameByGuid = CollectTargetDllGuids(options);
+        var dllNameByGuid = _scriptIndexer.CollectTargetDllGuids(
+            options.DllMetaPaths, options.DllMetaDirs, options.ExcludeDlls);
 
-        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes)
+        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes && !doDedup)
         {
             throw new InvalidDataException(
-                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, or --remap-computes/--dummy-compute-dir.");
+                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, --remap-computes/--dummy-compute-dir, or --dedup-dummy-shaders.");
         }
 
-        // 2. Build source roots to index (.cs, .shader, .compute)
-        var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
-        var excludedShaderDirs = options.DummyShaderDirs.Select(NormalizeDirPrefix).ToList();
-
+        // 2. Index .cs, .shader, and .compute sources across resolved source roots
         var scriptByFileId = new Dictionary<long, IndexedScript>();
         var shaderByName = new Dictionary<string, string>(StringComparer.Ordinal);
         var computeByStem = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var root in sourceRoots)
+        if (dllNameByGuid.Count > 0 || doShaders || doComputes)
         {
-            foreach (var file in EnumerateIndexableFiles(root))
+            var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
+            var excludedShaderDirs = options.DummyShaderDirs.Select(UnityAssetIndexer.NormalizeDirPrefix).ToList();
+
+            foreach (var root in sourceRoots)
             {
-                var ext = Path.GetExtension(file);
-                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                foreach (var file in UnityScriptIndexer.EnumerateIndexableFiles(root))
                 {
-                    if (dllNameByGuid.Count == 0)
-                        continue;
-
-                    var guid = UnityPackageTools.TryReadMetaGuid(file + ".meta");
-                    if (guid is null)
-                        continue;
-
-                    IndexCSharpFile(file, guid, scriptByFileId);
-                }
-                else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!doShaders)
-                        continue;
-                    if (IsInsideAnyDir(file, excludedShaderDirs))
-                        continue;
-
-                    var guid = UnityPackageTools.TryReadMetaGuid(file + ".meta");
-                    if (guid is null)
-                        continue;
-
-                    var m = ShaderNameRegex().Match(File.ReadAllText(file));
-                    if (m.Success)
-                        shaderByName.TryAdd(m.Groups[1].Value, guid);
-                }
-                else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!doComputes)
-                        continue;
-
-                    var guid = UnityPackageTools.TryReadMetaGuid(file + ".meta");
-                    if (guid is null)
-                        continue;
-
-                    var stem = Path.GetFileNameWithoutExtension(file);
-                    computeByStem.TryAdd(stem, guid);
-                }
-            }
-        }
-
-        // 3. Build dummy shader / compute GUID maps
-        var shaderGuidMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (doShaders)
-        {
-            foreach (var rawDir in options.DummyShaderDirs)
-            {
-                var dir = Path.GetFullPath(rawDir);
-                if (!Directory.Exists(dir))
-                    throw new DirectoryNotFoundException($"Dummy shader directory not found: '{dir}'.");
-
-                foreach (var shaderFile in Directory.EnumerateFiles(dir, "*.shader", SearchOption.AllDirectories))
-                {
-                    var m = ShaderNameRegex().Match(File.ReadAllText(shaderFile));
-                    if (!m.Success)
-                        continue;
-
-                    if (!shaderByName.TryGetValue(m.Groups[1].Value, out var realGuid))
-                        continue;
-
-                    if (UnityPackageTools.TryReadMetaGuid(shaderFile + ".meta") is { } oldGuid &&
-                        !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
+                    var ext = Path.GetExtension(file);
+                    if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
                     {
-                        shaderGuidMap[oldGuid] = realGuid;
+                        if (dllNameByGuid.Count == 0)
+                            continue;
+                        if (UnityPackageTools.TryReadMetaGuid(file + ".meta") is { } guid)
+                            _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
+                    }
+                    else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
+                    {
+                        UnityAssetIndexer.IndexShaderFile(file, excludedShaderDirs, shaderByName);
+                    }
+                    else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
+                    {
+                        UnityAssetIndexer.IndexComputeFile(file, computeByStem);
                     }
                 }
             }
         }
 
-        var computeGuidMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (doComputes)
+        // 3. Build dummy shader / compute GUID maps and optional dummy shader dedup plan
+        var shaderGuidMap = doShaders
+            ? UnityAssetIndexer.BuildDummyShaderGuidMap(options.DummyShaderDirs, shaderByName)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var computeGuidMap = doComputes
+            ? UnityAssetIndexer.BuildDummyComputeGuidMap(options.DummyComputeDirs, computeByStem)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var dedupPlan = doDedup
+            ? UnityAssetIndexer.BuildDummyShaderDedupPlan(projectDir, assetsDir)
+            : new DummyShaderDedupPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
+
+        foreach (var (dupGuid, canonicalGuid) in dedupPlan.GuidRemaps)
         {
-            foreach (var rawDir in options.DummyComputeDirs)
-            {
-                var dir = Path.GetFullPath(rawDir);
-                if (!Directory.Exists(dir))
-                    throw new DirectoryNotFoundException($"Dummy compute directory not found: '{dir}'.");
-
-                foreach (var assetFile in Directory.EnumerateFiles(dir, "*.asset", SearchOption.AllDirectories))
-                {
-                    var stem = Path.GetFileNameWithoutExtension(assetFile);
-                    if (!computeByStem.TryGetValue(stem, out var realGuid))
-                        continue;
-
-                    if (UnityPackageTools.TryReadMetaGuid(assetFile + ".meta") is { } oldGuid &&
-                        !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
-                    {
-                        computeGuidMap[oldGuid] = realGuid;
-                    }
-                }
-            }
+            // Resolve transitive remap if the canonical dummy shader is also being remapped to a real shader.
+            var targetGuid = shaderGuidMap.TryGetValue(canonicalGuid, out var realGuid) ? realGuid : canonicalGuid;
+            if (!string.Equals(dupGuid, targetGuid, StringComparison.Ordinal))
+                shaderGuidMap.TryAdd(dupGuid, targetGuid);
         }
 
         // 4. Scan and rewrite YAML assets in <project>/Assets
@@ -196,9 +138,9 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
-        foreach (var fullPath in EnumerateYamlFiles(assetsDir))
+        foreach (var fullPath in UnityYamlFileTools.EnumerateYamlFiles(assetsDir, UnityYamlFileTools.AllYamlExtensions))
         {
-            if (IsSkippableNonScriptAsset(fullPath))
+            if (UnityYamlFileTools.IsSkippableNonScriptAsset(fullPath))
                 continue;
 
             filesScanned++;
@@ -223,9 +165,7 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
 
                     scriptsUnresolved++;
                     if (unresolvedSamples.Count < 50 && long.TryParse(fidStr, out var unresolvedFid))
-                    {
                         unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, unresolvedFid));
-                    }
 
                     return match.Value;
                 }
@@ -252,15 +192,21 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
 
             filesModified++;
             if (!options.DryRun)
+                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, updated);
+        }
+
+        // 5. Delete duplicate dummy .shader and .shader.meta files when applying
+        if (!options.DryRun)
+        {
+            foreach (var dupShader in dedupPlan.DuplicateShaderFiles)
             {
-                UnityProjectPaths.ResolveWithin(projectDir, relPath);
-                UnityProjectPaths.EnsureNoSymlinksInAncestors(projectDir, fullPath);
-                File.WriteAllText(fullPath, updated, Utf8NoBom);
+                UnityYamlFileTools.DeleteFileSafely(projectDir, dupShader);
+                UnityYamlFileTools.DeleteFileSafely(projectDir, dupShader + ".meta");
             }
         }
 
         _logger.LogInformation(
-            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}",
+            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}, dummyShadersDeduped={Deduped}",
             options.DryRun ? "dry-run" : "apply",
             projectDir,
             dllNameByGuid.Count,
@@ -270,7 +216,8 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
             scriptsRemapped,
             scriptsUnresolved,
             shadersRemapped,
-            computesRemapped);
+            computesRemapped,
+            dedupPlan.DuplicateShaderFiles.Count);
 
         if (scriptsUnresolved > 0)
         {
@@ -293,62 +240,11 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
             ScriptsUnresolved: scriptsUnresolved,
             ShadersRemapped: shadersRemapped,
             ComputesRemapped: computesRemapped,
+            DummyShadersDeduplicated: dedupPlan.DuplicateShaderFiles.Count,
             ScriptsRemappedByDll: remappedByDll
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
             UnresolvedSamples: unresolvedSamples);
-    }
-
-    private Dictionary<string, string> CollectTargetDllGuids(UnityRebindOptions options)
-    {
-        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in options.ExcludeDlls)
-        {
-            var trimmed = raw.Trim();
-            if (string.IsNullOrEmpty(trimmed))
-                continue;
-            excluded.Add(trimmed.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? trimmed : trimmed + ".dll");
-        }
-
-        var dllNameByGuid = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        void AddMetaFile(string metaPath)
-        {
-            var fullMeta = Path.GetFullPath(metaPath);
-            if (!File.Exists(fullMeta))
-                throw new FileNotFoundException($"DLL .meta file not found: '{fullMeta}'.", fullMeta);
-
-            var fileName = Path.GetFileName(fullMeta);
-            var dllName = fileName.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)
-                ? fileName[..^".meta".Length]
-                : fileName;
-
-            if (excluded.Contains(dllName))
-                return;
-
-            var guid = UnityPackageTools.TryReadMetaGuid(fullMeta)
-                       ?? throw new InvalidDataException($"Could not read 'guid:' from '{fullMeta}'.");
-
-            dllNameByGuid[guid] = dllName;
-        }
-
-        foreach (var meta in options.DllMetaPaths)
-            AddMetaFile(meta);
-
-        foreach (var rawDir in options.DllMetaDirs)
-        {
-            var fullDir = Path.GetFullPath(rawDir);
-            if (!Directory.Exists(fullDir))
-                throw new DirectoryNotFoundException($"DLL .meta directory not found: '{fullDir}'.");
-
-            foreach (var meta in Directory.EnumerateFiles(fullDir, "*.dll.meta", SearchOption.AllDirectories)
-                         .OrderBy(p => p, StringComparer.Ordinal))
-            {
-                AddMetaFile(meta);
-            }
-        }
-
-        return dllNameByGuid;
     }
 
     private static List<string> ResolveSourceRoots(string projectDir, string assetsDir, UnityRebindOptions options)
@@ -382,169 +278,11 @@ internal sealed partial class UnityRebindService(ILogger<UnityRebindService> log
 
         if (!string.IsNullOrWhiteSpace(options.UnityDataDir))
         {
-            var builtIn = Path.Combine(Path.GetFullPath(options.UnityDataDir), "Resources", "PackageManager", "BuiltInPackages");
+            var builtIn = Path.Combine(
+                Path.GetFullPath(options.UnityDataDir), "Resources", "PackageManager", "BuiltInPackages");
             AddIfExists(builtIn);
         }
 
         return roots;
-    }
-
-    private void IndexCSharpFile(string filePath, string guid, Dictionary<long, IndexedScript> scriptByFileId)
-    {
-        var stem = Path.GetFileNameWithoutExtension(filePath);
-        var src = File.ReadAllText(filePath, Encoding.UTF8);
-        var tree = CSharpSyntaxTree.ParseText(src, CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview));
-        var root = tree.GetRoot();
-
-        foreach (var typeDecl in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
-        {
-            // Unity MonoScript assets only bind top-level classes (not nested types).
-            if (typeDecl.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
-                continue;
-
-            var ns = GetNamespace(typeDecl);
-            var typeName = typeDecl.Identifier.ValueText;
-            var fid = UnityPackageTools.ComputeUnityDllFileId(ns, typeName);
-            var stemMatches = string.Equals(stem, typeName, StringComparison.Ordinal);
-            var candidate = new IndexedScript(guid, filePath, stemMatches);
-
-            if (!scriptByFileId.TryGetValue(fid, out var existing))
-            {
-                scriptByFileId[fid] = candidate;
-            }
-            else if (candidate.StemMatchesType && !existing.StemMatchesType)
-            {
-                scriptByFileId[fid] = candidate;
-            }
-            else if (!string.Equals(existing.Guid, candidate.Guid, StringComparison.Ordinal) &&
-                     candidate.StemMatchesType == existing.StemMatchesType)
-            {
-                _logger.LogDebug(
-                    "Duplicate MonoScript fileID {FileId} for '{Ns}.{Type}': keeping '{Existing}' over '{Candidate}'",
-                    fid, ns, typeName, existing.FilePath, candidate.FilePath);
-            }
-        }
-    }
-
-    private static string GetNamespace(ClassDeclarationSyntax typeDecl)
-    {
-        var parts = new Stack<string>();
-        var current = typeDecl.Parent;
-        while (current is not null)
-        {
-            if (current is BaseNamespaceDeclarationSyntax nsDecl)
-                parts.Push(nsDecl.Name.ToString());
-            current = current.Parent;
-        }
-
-        return parts.Count == 0 ? "" : string.Join('.', parts);
-    }
-
-    private static IEnumerable<string> EnumerateIndexableFiles(string rootDir)
-    {
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current).OrderBy(d => d, StringComparer.Ordinal))
-            {
-                var name = Path.GetFileName(subDir);
-                if (name.StartsWith('.') ||
-                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current).OrderBy(f => f, StringComparer.Ordinal))
-            {
-                var ext = Path.GetExtension(file);
-                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".compute", StringComparison.OrdinalIgnoreCase))
-                {
-                    yield return file;
-                }
-            }
-        }
-    }
-
-    private static IEnumerable<string> EnumerateYamlFiles(string assetsDir)
-    {
-        var files = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(assetsDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var name = Path.GetFileName(subDir);
-                if (name.StartsWith('.'))
-                    continue;
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current))
-            {
-                if (YamlExtensions.Contains(Path.GetExtension(file)))
-                    files.Add(file);
-            }
-        }
-
-        files.Sort(StringComparer.Ordinal);
-        return files;
-    }
-
-    // Skip binary .asset blobs and heavy pure-geometry/baked Unity YAML assets (Mesh, TerrainData, NavMeshData, OcclusionCullingData, LightProbes, LightingDataAsset)
-    private static bool IsSkippableNonScriptAsset(string fullPath)
-    {
-        if (!Path.GetExtension(fullPath).Equals(".asset", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        Span<byte> buf = stackalloc byte[256];
-        int read;
-        using (var fs = File.OpenRead(fullPath))
-            read = fs.Read(buf);
-
-        if (read < 5)
-            return true;
-
-        var header = Encoding.ASCII.GetString(buf[..read]);
-        if (!header.StartsWith("%YAML", StringComparison.Ordinal))
-            return true;
-
-        return header.Contains("--- !u!43 ", StringComparison.Ordinal) ||
-               header.Contains("--- !u!156 ", StringComparison.Ordinal) ||
-               header.Contains("--- !u!238 ", StringComparison.Ordinal) ||
-               header.Contains("--- !u!258 ", StringComparison.Ordinal) ||
-               header.Contains("--- !u!363 ", StringComparison.Ordinal) ||
-               header.Contains("--- !u!1120 ", StringComparison.Ordinal);
-    }
-
-    private static string NormalizeDirPrefix(string dir)
-    {
-        var full = Path.GetFullPath(dir);
-        return full.EndsWith(Path.DirectorySeparatorChar) ? full : full + Path.DirectorySeparatorChar;
-    }
-
-    private static bool IsInsideAnyDir(string filePath, List<string> dirPrefixes)
-    {
-        if (dirPrefixes.Count == 0)
-            return false;
-        var full = Path.GetFullPath(filePath);
-        foreach (var prefix in dirPrefixes)
-        {
-            if (full.StartsWith(prefix, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
     }
 }
