@@ -4,6 +4,11 @@ Source-First Modding (`SFM`) is a Windows + WSL2 workshop for recovering compili
 
 This repository is currently configured for the target declared in [`game.yaml`](game.yaml); live pipeline progress is tracked in [`STATUS.md`](STATUS.md).
 
+> [!IMPORTANT]
+> **Agent-operated workshop:** SFM is designed to be driven end-to-end by an AI coding agent (e.g. OpenCode, Antigravity, Claude Code) rather than executed manually step-by-step by a human. The repository provides structured contracts (`AGENTS.md`, `STATUS.md`, deterministic CLI gates, and MCP servers) so an orchestrator agent can run the heavy multi-stage recovery loop while the human stays in the loop for environment setup, stage locks, visual verification, and modding decisions.
+
+Start by checking host prerequisites with `./tools/doctor.sh`, then hand [`docs/setup.md`](docs/setup.md) and [`docs/workflow.md`](docs/workflow.md) to your coding agent.
+
 ## High-level flow
 
 ```mermaid
@@ -29,8 +34,9 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 ## Component entry points
 
 - [`extracted/`](extracted/README.md) — extraction and source-materialization recipes.
+- [`tools/doctor.sh`](tools/doctor.sh) — preflight check for WSL2/Windows prerequisites, IDA MCP, Unity Editor, and pinned vendor tools.
 - [`tools/Sfm.Tools/`](tools/Sfm.Tools/README.md) — `.NET` CLI (`config`, `profile`, `reconstruct`, `polish`, `lower`, `unity`, `lfs`).
-- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (`mcp-bridge`, `mcp-reconstruct`, `class-reconstruct`, `class-polish`).
+- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (`mcp-bridge`, `mcp-reconstruct`, `class-reconstruct`, `class-polish`, `unity-project-bootstrap`).
 - [`unity-project/`](unity-project/README.md) — standalone Unity project submodule pointer (`sources/`).
 - [`mods/`](mods/README.md) & [`profiles/`](profiles/README.md) — mod recipes and layered Windows game profiles.
 - [`AGENTS.md`](AGENTS.md) — repository structure, write boundaries, and contributor rules.

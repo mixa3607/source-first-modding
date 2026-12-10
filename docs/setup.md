@@ -9,6 +9,8 @@ SFM targets **Windows x64 Unity IL2CPP** games on a **Windows + WSL2** host:
 
 ### Host prerequisites
 
+Run `./tools/doctor.sh` from the repository root to verify all host prerequisites, vendor tools, IDA MCP reachability, and the configured Unity Editor in one pass.
+
 - **WSL2 Linux**: Bash, Git, Git LFS, Python 3.11+, .NET 10 SDK, Deno 2.9+, `rg`, `rsync`, `diff`, `curl`, `tar`, `sha256sum`, `flock`, Docker with Buildx.
 - **Native RE**: **IDA Pro 9.5** with its built-in MCP server (`ida-mcp`, exposing `open_database`, `execute_python`, `save_database`, `close_database`) running with access to the repository at the same POSIX path (required for `ida-db`, `cpp2il`, and `reconstruct`).
 - **Unity Editor (Windows)**: Unity Hub with the exact Unity Editor version matching the target game (needed at Stage 3 for the standalone Unity project).
