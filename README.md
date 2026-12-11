@@ -9,6 +9,16 @@ This repository is currently configured for the target declared in [`game.yaml`]
 
 Start by checking host prerequisites with `./tools/doctor.sh`, then hand [`docs/setup.md`](docs/setup.md) and [`docs/workflow.md`](docs/workflow.md) to your coding agent.
 
+## End-to-end demo
+
+[![Original vs Rebuilt — 1:1 Frame-Locked Wipe](https://raw.githubusercontent.com/mixa3607/SFM-Demo-ChopChop/master/research/2026-12-11-demo-capture/output/original-vs-rebuilt-wipe.webp)](https://github.com/mixa3607/SFM-Demo-ChopChop)
+
+*1:1 frame-locked wipe comparing the compiled IL2CPP build of **Chop Chop** (`Original`) against the SFM-recovered Unity rebuild (`Rebuilt`). Full showcase repository: [**mixa3607/SFM-Demo-ChopChop**](https://github.com/mixa3607/SFM-Demo-ChopChop).*
+
+- **Full pipeline (`Unity 2020.3.17f1`, IL2CPP `v27.1`):** `363/363` runtime C# types recovered, `16/16` custom URP shaders rebuilt from DXBC, `15/15` scenes, `878/878` Addressables entries, playable `StandaloneWindows64` rebuild, plus two live BepInEx IL2CPP mods (code-only `ChefFu` + AssetBundle-backed `ChefsWardrobe`).
+- **Verified against upstream source ([audit report](https://github.com/mixa3607/SFM-Demo-ChopChop/blob/master/research/2026-12-11-upstream-audit/README.md)):** `0` blockers (`P4`), `0` runtime logic defects across all `110` gameplay/`StateMachine` files, and `D0` math parity across all `16` shaders and `514` matched materials.
+- **Cost & autonomy:** completed in ~1 day using **~4% of a $10/month OpenCode Go plan** (~$0.40 amortized on `deepseek-v4.1-flash`) plus a single cycle of **Google AI Pro ($20/month)**, at ~85–90% agent autonomy (~95%+ projected with the backported toolkit).
+
 ## High-level flow
 
 ```mermaid
