@@ -7,7 +7,7 @@ This repository is currently configured for the target declared in [`game.yaml`]
 > [!IMPORTANT]
 > **Agent-operated workshop:** SFM is designed to be driven end-to-end by an AI coding agent (e.g. OpenCode, Antigravity, Claude Code) rather than executed manually step-by-step by a human. The repository provides structured contracts (`AGENTS.md`, `STATUS.md`, deterministic CLI gates, and MCP servers) so an orchestrator agent can run the heavy multi-stage recovery loop while the human stays in the loop for environment setup, stage locks, visual verification, and modding decisions.
 
-Start by checking host prerequisites with `./tools/doctor.sh`, then hand [`docs/setup.md`](docs/setup.md) and [`docs/workflow.md`](docs/workflow.md) to your coding agent.
+Start by checking host prerequisites with `./tools/doctor.sh`, then hand [`docs/runbooks/README.md`](docs/runbooks/README.md) (along with [`docs/setup.md`](docs/setup.md) and [`docs/workflow.md`](docs/workflow.md)) to your coding agent.
 
 ## End-to-end demo
 
@@ -37,6 +37,7 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 
 - [Setup & onboarding](docs/setup.md) — hard host requirements (Windows + WSL2, IDA Pro 9.5), game onboarding, `game.yaml` / `game.local.yaml`, and vendor tool setup.
 - [Pipeline workflow & stage locks](docs/workflow.md) — stage boundaries, change propagation rules, and exit criteria.
+- [Operator runbooks](docs/runbooks/README.md) — stage-by-stage execution playbooks, operator gates, and WSL ↔ Windows interop rules.
 - [Tested stack & field notes](docs/tested-stack.md) — verified Unity line, RE tools, workhorse LLM models, and known boundaries.
 - [Repository status](STATUS.md) — current stage checklist for the active game baseline.
 - [All docs & dev conventions](docs/README.md) — `.NET` and `Deno` conventions, plus component links.

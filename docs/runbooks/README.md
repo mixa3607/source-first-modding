@@ -1,0 +1,51 @@
+# SFM Operator Runbooks
+
+Operational playbooks for driving a Windows x64 Unity IL2CPP game end-to-end through Source-First Modding — from raw game binaries to recovered C# sources, a standalone Unity Editor project, and runtime BepInEx mods.
+
+Architectural rules and stage lock contracts live in [`docs/workflow.md`](../workflow.md); host prerequisites live in [`docs/setup.md`](../setup.md); CLI flags and config schemas live beside their owning components.
+
+## 1. Triage current state
+
+Before taking action on any pipeline request:
+
+1. Read [`STATUS.md`](../../STATUS.md) and [`game.yaml`](../../game.yaml).
+2. Run `./tools/doctor.sh` to check host prerequisites, NTFS path locality, IDA MCP reachability, Unity Editor, and installed vendor tools.
+3. Check [`AGENTS.md`](../../AGENTS.md) for project-specific boundaries.
+
+## 2. Route to the active stage
+
+Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STATUS.md):
+
+| Stage | Exit gate in `STATUS.md` | Runbook |
+| --- | --- | --- |
+| **Stage 0 — Baseline** | `original/files/` verified, `game.yaml` + `game.local.yaml` configured, core `vendor/*` installed | [Stage 0: Onboarding](stage0-onboarding.md) |
+| **Stage 1 — Static Extraction** | `il2cpp-metadata`, `ida-db`, `cpp2il`, `decompiled-cs`, `unity-assets`, `bepinex-libs` | [Stage 1: Static Extraction](stage1-extraction.md) |
+| **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs`, `lowered-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
+| **Hard-Lock #2 — Unity Handoff** | Freeze Git tag + bootstrapped NTFS Unity repo (`0` compile errors) | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
+| **Stage 3a — Unity Recovery** | Custom shaders, dynamic TMP fonts, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
+| **Stage 3b — Runtime Mods** | BepInEx IL2CPP mod in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |
+
+> [!TIP]
+> **Two-track rule:** Stage 3b (runtime BepInEx mods) depends only on Stage 1b (`bepinex-libs` + `BepInEx` payload) and can start before Stage 2 or Hard-Lock #2 if the user wants an immediate mod. However, Stage 2 recovered sources make Harmony target selection dramatically more reliable.
+
+Whenever invoking Windows executables (`Unity.exe`, `git.exe`, game `.exe`), PowerShell, or heavy operations on `/mnt/<drive>/...`, follow [WSL ↔ Windows Interop](wsl-windows-interop.md).
+
+## 3. Mandatory operator gates
+
+Never cross these boundaries without explicit operator confirmation:
+
+- **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh` vs Git LFS). Once `original/manifest.json` exists, never modify `original/files/` or launch the game there.
+- **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `ida-db`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
+- **Large artifacts & commits**: Confirm before committing more than 50 MB total (including `original/files/`, `ida-db/output/GameAssembly.dll.i64`, or the initial Unity project commit).
+- **Paid external APIs (Stage 2)**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and approximate class/token budget before running `class-reconstruct` or `class-polish`.
+- **Long runs**: Confirm before launching any single run expected to exceed 30 minutes.
+- **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), and Git LFS toggle before bootstrapping.
+- **Subagent delegation & live launches (Stage 3a)**: Confirm before spawning parallel subagents for bulk shader recovery, before Phase A static bug hunting, and **separately** before Phase B live visual parity (which launches game executables).
+
+## 4. Stage completion hygiene
+
+After finishing any stage:
+
+1. Check off completed items in [`STATUS.md`](../../STATUS.md).
+2. Confirm `git status` contains no disposable temporary output and commit meaningful, self-contained updates per [`AGENTS.md`](../../AGENTS.md).
+3. Report concrete verification evidence (counts, exit codes, gate outputs) and name the next stage along with any operator decision needed to proceed.
