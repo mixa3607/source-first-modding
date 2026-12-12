@@ -32,6 +32,8 @@ if (import.meta.main) {
           concurrency: config.concurrency,
           model: config.model,
           steps: config.steps,
+          stepBudget: config.stepBudget,
+          maxStalledChecks: config.maxStalledChecks,
           timeoutMinutes: config.timeoutMinutes,
           opencode: config.opencode,
           output: config.output,

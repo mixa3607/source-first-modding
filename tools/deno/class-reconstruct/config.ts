@@ -6,11 +6,42 @@ import { fullTypeName } from "../lib/reconstruction.ts";
 
 const directory = import.meta.dirname!;
 
+export const stepBudgetSchema = z.strictObject({
+  base: z.number().min(0).max(1000).default(18),
+  perKb: z.number().min(0).max(100).default(0.8),
+  min: z.number().int().min(1).max(1000).default(20),
+  max: z.number().int().min(1).max(1000).default(60),
+}).refine((budget) => budget.min <= budget.max, {
+  message: "stepBudget.min must be <= stepBudget.max",
+  path: ["min"],
+});
+
+export type StepBudgetConfig = z.infer<typeof stepBudgetSchema>;
+
+export const defaultStepBudget: StepBudgetConfig = {
+  base: 18,
+  perKb: 0.8,
+  min: 20,
+  max: 60,
+};
+
+export function resolveTaskSteps(
+  sourceBytes: number,
+  fixedSteps: number | null,
+  budget: StepBudgetConfig = defaultStepBudget,
+): number {
+  if (fixedSteps !== null) return fixedSteps;
+  const computed = Math.ceil(budget.base + (Math.max(0, sourceBytes) / 1024) * budget.perKb);
+  return Math.min(budget.max, Math.max(budget.min, computed));
+}
+
 const sectionSchema = z.strictObject({
   model: z.string().trim().min(1),
   assembly: z.string().trim().min(1).default("Assembly-CSharp"),
   concurrency: z.number().int().min(1).max(64),
-  steps: z.number().int().min(1).max(1000),
+  steps: z.number().int().min(1).max(1000).nullable().default(null),
+  stepBudget: stepBudgetSchema.default(defaultStepBudget),
+  maxStalledChecks: z.number().int().min(0).max(100).default(6),
   timeoutMinutes: z.number().int().min(1).max(1440),
   checkerDll: z.string().trim().min(1).nullable().optional(),
   output: z.string().trim().min(1),
@@ -40,7 +71,9 @@ export interface ClassReconstructConfig {
   model: string;
   assembly: string;
   concurrency: number;
-  steps: number;
+  steps: number | null;
+  stepBudget: StepBudgetConfig;
+  maxStalledChecks: number;
   timeoutMinutes: number;
   idaUrl: string;
   decompiledRoot: string;
@@ -82,6 +115,8 @@ export async function loadConfig(
     assembly: classReconstruct.assembly,
     concurrency: classReconstruct.concurrency,
     steps: classReconstruct.steps,
+    stepBudget: classReconstruct.stepBudget,
+    maxStalledChecks: classReconstruct.maxStalledChecks,
     timeoutMinutes: classReconstruct.timeoutMinutes,
     idaUrl: mcp.idaPro.url,
     decompiledRoot: datasets.decompiledRoot,

@@ -43,9 +43,7 @@ async function installLocalAssembly(
   logger: Logger,
   signal?: AbortSignal,
 ): Promise<RebindReport | null> {
-  const srcDir = spec.sourceDir
-    ? resolve(config.repoRoot, spec.sourceDir)
-    : join(config.loweredRoot, spec.name);
+  const srcDir = spec.sourceDir ? resolve(config.repoRoot, spec.sourceDir) : join(config.loweredRoot, spec.name);
   if (!(await exists(srcDir))) {
     throw new Error(`Local assembly source directory not found for '${spec.name}': ${srcDir}`);
   }

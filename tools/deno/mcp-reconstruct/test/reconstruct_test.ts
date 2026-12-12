@@ -4,6 +4,8 @@ import { readBatchConfig } from "../config.ts";
 import { createCSharpReference } from "../csharp.ts";
 import { describeTypedValue, isAddress } from "../game_image.ts";
 import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../hexrays.ts";
+import type { CheckReport } from "../checker.ts";
+import { createStallTracker } from "../mcp_tools.ts";
 
 Deno.test("C# lookup searches code queries with leading dots or regex punctuation without crashing", async () => {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-cs-" }));
@@ -304,4 +306,76 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+function makeCheckReport(passed: boolean, compileCount: number, semanticCount = 0): CheckReport {
+  return {
+    passed,
+    artifacts: [],
+    compileErrors: Array.from({ length: compileCount }, (_, i) => `CS000${i}`),
+    contractMismatches: [],
+    semanticMismatches: Array.from({ length: semanticCount }, (_, i) => `Missing call ${i}`),
+    semanticWarnings: [],
+    nativeCoverage: { checkedMethods: 1, expectedMethods: 1 },
+  };
+}
+
+Deno.test("createStallTracker resets on progress, warns before threshold, and triggers stall at limit", () => {
+  const tracker = createStallTracker(3);
+
+  // Initial failure establishes best = 4 (progress)
+  assertEquals(tracker.record(makeCheckReport(false, 4)), {
+    stalled: false,
+    warning: false,
+    stalledCount: 0,
+    bestIssueCount: 4,
+    issueCount: 4,
+  });
+
+  // Strict improvement to 2 resets stalled count
+  assertEquals(tracker.record(makeCheckReport(false, 1, 1)), {
+    stalled: false,
+    warning: false,
+    stalledCount: 0,
+    bestIssueCount: 2,
+    issueCount: 2,
+  });
+
+  // Non-improving checks increment stalledCount: 1 -> 2 (warning) -> 3 (stalled)
+  assertEquals(tracker.record(makeCheckReport(false, 2)), {
+    stalled: false,
+    warning: false,
+    stalledCount: 1,
+    bestIssueCount: 2,
+    issueCount: 2,
+  });
+  assertEquals(tracker.record(makeCheckReport(false, 3)), {
+    stalled: false,
+    warning: true,
+    stalledCount: 2,
+    bestIssueCount: 2,
+    issueCount: 3,
+  });
+  assertEquals(tracker.record(makeCheckReport(false, 0, 2)), {
+    stalled: true,
+    warning: false,
+    stalledCount: 3,
+    bestIssueCount: 2,
+    issueCount: 2,
+  });
+
+  // Pass resets tracker
+  assertEquals(tracker.record(makeCheckReport(true, 0)), {
+    stalled: false,
+    warning: false,
+    stalledCount: 0,
+    bestIssueCount: 0,
+    issueCount: 0,
+  });
+
+  // Disabled tracker (0) never warns or stalls
+  const disabled = createStallTracker(0);
+  disabled.record(makeCheckReport(false, 2));
+  assertEquals(disabled.record(makeCheckReport(false, 2)).stalled, false);
+  assertEquals(disabled.record(makeCheckReport(false, 2)).warning, false);
 });

@@ -36,12 +36,64 @@ export interface TaskNote {
   message: string;
 }
 
+export interface StallCheckStatus {
+  stalled: boolean;
+  warning: boolean;
+  stalledCount: number;
+  bestIssueCount: number;
+  issueCount: number;
+}
+
+export interface StallTracker {
+  record(report: CheckReport): StallCheckStatus;
+}
+
+export function countCheckIssues(report: CheckReport): number {
+  return report.artifacts.length +
+    report.compileErrors.length +
+    report.contractMismatches.length +
+    report.semanticMismatches.length;
+}
+
+export function createStallTracker(maxStalledChecks: number): StallTracker {
+  let bestIssueCount = Number.POSITIVE_INFINITY;
+  let stalledCount = 0;
+
+  return {
+    record(report: CheckReport): StallCheckStatus {
+      if (report.passed) {
+        bestIssueCount = 0;
+        stalledCount = 0;
+        return { stalled: false, warning: false, stalledCount: 0, bestIssueCount: 0, issueCount: 0 };
+      }
+
+      const issueCount = countCheckIssues(report);
+      if (issueCount < bestIssueCount) {
+        bestIssueCount = issueCount;
+        stalledCount = 0;
+        return { stalled: false, warning: false, stalledCount: 0, bestIssueCount, issueCount };
+      }
+
+      stalledCount++;
+      if (maxStalledChecks <= 0) {
+        return { stalled: false, warning: false, stalledCount, bestIssueCount, issueCount };
+      }
+
+      const stalled = stalledCount >= maxStalledChecks;
+      const warning = !stalled && maxStalledChecks >= 2 && stalledCount === maxStalledChecks - 1;
+      return { stalled, warning, stalledCount, bestIssueCount, issueCount };
+    },
+  };
+}
+
 interface Candidate {
   fullType: string;
   workspaceRoot: string;
   sourcePath: string;
   check: () => Promise<CheckReport>;
   recordNote: (note: TaskNote) => Promise<void>;
+  stallTracker?: StallTracker;
+  onStall?: (reason: string) => void;
 }
 
 interface EvidenceSources {
@@ -98,8 +150,24 @@ export function createCandidateMcp(candidate: Candidate, sources: EvidenceSource
     description: "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
   }, async () => {
     const report = await check();
+    let text = describeCheck(fullType, report);
+    if (candidate.stallTracker) {
+      const status = candidate.stallTracker.record(report);
+      if (status.warning) {
+        text += `\n[STALL WARNING] ${status.stalledCount} consecutive check(s) without reducing issue count ` +
+          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP/ICF issue, call reconstruct_report_note ` +
+          `and stop; the next non-improving check will abort this task.`;
+      } else if (status.stalled) {
+        const reason = `Aborted after ${status.stalledCount} consecutive non-improving check_candidate call(s) ` +
+          `(best issue count: ${status.bestIssueCount})`;
+        text += `\n[STALLED] ${reason}.`;
+        if (candidate.onStall) {
+          queueMicrotask(() => candidate.onStall?.(reason));
+        }
+      }
+    }
     return {
-      content: [{ type: "text" as const, text: describeCheck(fullType, report) }],
+      content: [{ type: "text" as const, text }],
       structuredContent: report,
     };
   });

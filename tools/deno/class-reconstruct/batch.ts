@@ -20,6 +20,7 @@ import {
   validateModelSelection,
 } from "./agent.ts";
 import { copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "./paths.ts";
+import { defaultStepBudget, resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
 import { emptyMetrics, runWorker, type WorkerMetrics } from "./worker.ts";
 
 export type TaskStatus = "passed" | "check-failed" | "infra-failed" | "not-run";
@@ -34,7 +35,9 @@ export interface BatchOptions {
   types: string[];
   concurrency: number;
   model: string;
-  steps: number;
+  steps: number | null;
+  stepBudget?: StepBudgetConfig;
+  maxStalledChecks?: number;
   timeoutMinutes: number;
   opencode: string;
   output: string;
@@ -57,6 +60,7 @@ interface ResolvedSource {
   name: string;
   sourcePath: string;
   sourceRelative: string;
+  sourceBytes: number;
 }
 
 interface PreparedTask {
@@ -76,12 +80,14 @@ export interface TaskResult {
   source: string;
   status: TaskStatus;
   durationMs: number;
+  stepBudget?: number;
   error?: string;
   worker: {
     started: boolean;
     exitCode: number | null;
     timedOut: boolean;
     aborted: boolean;
+    stalled?: boolean;
     error?: string;
     steps: number;
     toolCalls: number;
@@ -121,7 +127,9 @@ export interface BatchSummary {
   model: string;
   agent: string;
   concurrency: number;
-  steps: number;
+  steps: number | null;
+  stepBudget: StepBudgetConfig;
+  maxStalledChecks: number;
   idaUrl: string;
   aborted: boolean;
   counts: {
@@ -188,6 +196,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
         })),
       },
       signal: options.signal,
+      maxStalledChecks: options.maxStalledChecks ?? 0,
       log: (level, message) => {
         if (level === "warn") (options.warn ?? options.progress)?.(message);
         else options.progress?.(message);
@@ -248,8 +257,10 @@ async function resolveTypeSources(
       if (!isWithin(layout.sourceRoot, sourcePath)) {
         throw new Error(`Resolved source escapes the decompiled reference tree: ${sourcePath}`);
       }
+      let sourceBytes = 0;
       try {
         await assertFileWithin(layout.sourceRoot, sourcePath);
+        sourceBytes = (await Deno.stat(sourcePath)).size;
       } catch (error) {
         if (error instanceof Deno.errors.NotFound) {
           throw new Error(`No decompiled source for '${fullType}' at ${sourcePath}`);
@@ -262,6 +273,7 @@ async function resolveTypeSources(
         name: match.name,
         sourcePath,
         sourceRelative: relative(layout.repoRoot, sourcePath),
+        sourceBytes,
       });
     }
     return resolved;
@@ -317,8 +329,11 @@ async function runTasks(context: {
     pooledMap(Math.min(options.concurrency, prepared.length), prepared, async (task) => {
       if (options.signal?.aborted) return notRunResult(task);
       const serverTask = serverTasks[task.index];
-      options.progress?.(`[${task.index + 1}/${prepared.length}] ${task.source.fullType}: started`);
-      const result = await runTask(context, task, serverTask);
+      const taskSteps = resolveTaskSteps(task.source.sourceBytes, options.steps, options.stepBudget);
+      options.progress?.(
+        `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: started (budget=${taskSteps} steps)`,
+      );
+      const result = await runTask(context, task, serverTask, taskSteps);
       options.progress?.(
         `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: ${result.status} ` +
           `(${(result.durationMs / 1000).toFixed(1)}s)`,
@@ -360,6 +375,7 @@ async function runTask(
   },
   task: PreparedTask,
   serverTask: ServerTask,
+  taskSteps: number,
 ): Promise<TaskResult> {
   const { options, agent, credentials, referenceRoot, privateRoot } = context;
   const start = performance.now();
@@ -373,7 +389,7 @@ async function runTask(
     assembly: options.assembly?.trim() || "Assembly-CSharp",
     providers: options.providers,
     model: options.model,
-    steps: options.steps,
+    steps: taskSteps,
     connection: {
       url: serverTask.connection.url,
       headers: { ...serverTask.connection.headers },
@@ -383,6 +399,14 @@ async function runTask(
   });
   const prompt = renderTemplate(agent.prompt, { fullType: task.source.fullType });
   const title = `reconstruct-${task.name}-${crypto.randomUUID().slice(0, 8)}`;
+
+  const stallAbort = new AbortController();
+  let stalledReason: string | undefined;
+  serverTask.onStall((reason) => {
+    stalledReason = reason;
+    stallAbort.abort(reason);
+  });
+  const taskSignal = options.signal ? AbortSignal.any([options.signal, stallAbort.signal]) : stallAbort.signal;
 
   let worker;
   try {
@@ -399,14 +423,14 @@ async function runTask(
       credentials,
       hostEnv: options.hostEnv,
       secrets,
-      signal: options.signal,
+      signal: taskSignal,
     });
   } catch (error) {
     worker = {
       started: false,
       exitCode: null,
       timedOut: false,
-      aborted: options.signal?.aborted ?? false,
+      aborted: taskSignal.aborted,
       stdout: "",
       stderr: "",
       error: redactSecrets(String(error), secrets),
@@ -414,16 +438,18 @@ async function runTask(
     };
   }
 
+  const batchAborted = options.signal?.aborted ?? false;
+  const stalled = Boolean(stalledReason) && !batchAborted;
   const outputs = await writeWorkerOutputs(task.outputDir, worker);
   const candidate = await persistCandidate(privateRoot, task);
   const notes = await persistNotes(serverTask.connection.notesPath, task.outputDir, secrets);
-  const shouldCheck = worker.started && !worker.aborted && !options.signal?.aborted;
+  const shouldCheck = worker.started && !batchAborted && (!worker.aborted || stalled);
   const check = shouldCheck
     ? await runFinalCheck(serverTask, task.outputDir, secrets)
     : { nativeFacts: false, checkFile: false, checkErrorFile: false };
-  const status = classify(worker, check, outputs.error, candidate.error);
-  const errors = [outputs.error, candidate.error, notes.error, check.error].filter((error): error is string =>
-    Boolean(error)
+  const status = classify(worker, check, outputs.error, candidate.error, stalled);
+  const errors = [stalledReason, outputs.error, candidate.error, notes.error, check.error].filter(
+    (error): error is string => Boolean(error),
   );
 
   return {
@@ -433,12 +459,14 @@ async function runTask(
     source: task.source.sourceRelative,
     status,
     durationMs: Math.round(performance.now() - start),
+    stepBudget: taskSteps,
     ...(errors.length > 0 ? { error: redactSecrets(errors.join("; "), secrets) } : {}),
     worker: {
       started: worker.started,
       exitCode: worker.exitCode,
       timedOut: worker.timedOut,
       aborted: worker.aborted,
+      ...(stalled ? { stalled: true } : {}),
       ...(worker.error ? { error: worker.error } : {}),
       steps: worker.metrics.steps,
       toolCalls: worker.metrics.toolCalls,
@@ -467,9 +495,12 @@ function classify(
   check: { report?: CheckReport; error?: string },
   outputError: string | undefined,
   candidateError: string | undefined,
+  stalled = false,
 ): TaskStatus {
   if (outputError || candidateError || check.error) return "infra-failed";
-  if (!worker.started || worker.timedOut || worker.aborted || worker.exitCode !== 0) return "infra-failed";
+  if (!worker.started || worker.timedOut) return "infra-failed";
+  if (stalled) return check.report?.passed ? "passed" : "check-failed";
+  if (worker.aborted || worker.exitCode !== 0) return "infra-failed";
   if (check.report?.passed) return "passed";
   return "check-failed";
 }
@@ -624,6 +655,8 @@ async function writeSummary(
     agent: agentName,
     concurrency: options.concurrency,
     steps: options.steps,
+    stepBudget: options.stepBudget ?? defaultStepBudget,
+    maxStalledChecks: options.maxStalledChecks ?? 0,
     idaUrl: options.idaUrl,
     aborted,
     counts,

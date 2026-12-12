@@ -32,6 +32,10 @@ Configuration is loaded via `Sfm.Tools config dump --tool class-reconstruct --fo
 
 - Replace the configured type list with `--set 'classReconstruct.types=[Namespace.Type]'` or edit individual entries
   with `--set 'classReconstruct.types[0]=Namespace.Type'`.
+- By default (`steps: null`), each task's step budget scales with its decompiled file size via `stepBudget`
+  (`clamp(min, ceil(base + sizeKiB * perKb), max)`); set `classReconstruct.steps=<N>` for a fixed override.
+  `maxStalledChecks` (default `6`, `0` disables) aborts a task after consecutive non-improving `check_candidate` calls
+  while preserving `Candidate.cs`, `check.json`, and `notes.jsonl`.
 - Keep provider definitions and API keys in root `game.local.yaml` under `opencode.providers` and `opencode.env`.
 
 Exit codes: `0` when every task passes, `1` when the batch completed with check/infrastructure failures or was aborted,

@@ -7,12 +7,13 @@ import { readBatchConfig, type ReadBatchConfigOptions } from "./config.ts";
 import { openEvidence } from "./evidence.ts";
 import { readGameImage } from "./game_image.ts";
 import { openIdaSession } from "./ida.ts";
-import { createCandidateMcp, type TaskNote } from "./mcp_tools.ts";
+import { createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
 
 const mcpPath = "/mcp";
 
 export type StartServerOptions = ReadBatchConfigOptions & {
   signal?: AbortSignal;
+  maxStalledChecks?: number;
   log?: (level: "info" | "warn", message: string) => void;
 };
 
@@ -63,12 +64,17 @@ export async function startReconstructionServer(options: StartServerOptions = {}
     await Promise.allSettled(activeChecks);
   });
 
+  const maxStalledChecks = options.maxStalledChecks ?? 0;
   const entries = candidates.map(({ fullType, directory, sourcePath, addresses }) => {
     const token = crypto.randomUUID();
     const authorization = `Bearer ${token}`;
     const nativeFactsPath = join(workDir, `${token}.native-facts.json`);
     const notesPath = join(workDir, `${token}.notes.jsonl`);
     const runCheck = prepareCheck(fullType, addresses, sourcePath, nativeFactsPath);
+    const stallTracker = maxStalledChecks > 0 ? createStallTracker(maxStalledChecks) : undefined;
+    let stallListener: ((reason: string) => void) | undefined;
+    let pendingStallReason: string | undefined;
+
     async function check(signal?: AbortSignal) {
       if (shutdown) throw new Error("Reconstruction server is shutting down");
       const checkSignal = options.signal && signal
@@ -86,6 +92,14 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       if (shutdown) throw new Error("Reconstruction server is shutting down");
       await Deno.writeTextFile(notesPath, JSON.stringify(note) + "\n", { append: true, mode: 0o600 });
     }
+    function triggerStall(reason: string): void {
+      pendingStallReason = reason;
+      stallListener?.(reason);
+    }
+    function setStallListener(listener: (reason: string) => void): void {
+      stallListener = listener;
+      if (pendingStallReason !== undefined) listener(pendingStallReason);
+    }
     return {
       fullType,
       directory,
@@ -96,6 +110,9 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       notesPath,
       check,
       recordNote,
+      stallTracker,
+      onStall: triggerStall,
+      setStallListener,
     };
   });
   const byAuthorization = new Map(entries.map((entry) => [entry.authorization, entry]));
@@ -119,9 +136,12 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   startup.defer(() => http.shutdown());
 
   const url = `http://${http.addr.hostname}:${http.addr.port}${mcpPath}`;
-  const tasks = entries.map(({ fullType, directory, authorization, nativeFactsPath, notesPath, check }) => ({
+  const tasks = entries.map((
+    { fullType, directory, authorization, nativeFactsPath, notesPath, check, setStallListener },
+  ) => ({
     connection: { fullType, directory, url, headers: { Authorization: authorization }, nativeFactsPath, notesPath },
     check,
+    onStall: setStallListener,
   }));
   const resources = startup.move();
   function close(): Promise<void> {

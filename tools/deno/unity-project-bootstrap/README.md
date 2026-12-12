@@ -53,9 +53,9 @@ bootstrap phase.
   `.ogg.meta` `quality: 0` defaults to `0.75`, overlays `primaryAssembly` scripts preserving existing `.cs.meta` GUIDs
   (skipped when `primaryAssembly: null` for pure-`.asmdef` games), installs `localAssemblies` (from `loweredRoot` or an
   optional `sourceDir`, preserving a provided `.asmdef` or generating one) with deterministic `.meta` GUIDs and
-  rebinds/removes their stub DLLs,
-  replaces `externalPlugins` in-place preserving `.meta` GUIDs, merges `packages` into `Packages/manifest.json`
-  (auto-adding `com.unity.2d.sprite` when Sprite assets are present), and deletes `removePlugins`.
+  rebinds/removes their stub DLLs, replaces `externalPlugins` in-place preserving `.meta` GUIDs, merges `packages` into
+  `Packages/manifest.json` (auto-adding `com.unity.2d.sprite` when Sprite assets are present), and deletes
+  `removePlugins`.
 - **`resolve-packages`**: runs `Tools/unity.sh compile` once to populate `Library/PackageCache` and fails fast if Unity
   Package Manager logs package resolution errors.
 - **`rebind`**: unpacks configured `unpackPackageResources` (preserving `asset` and `asset.meta` while rejecting path

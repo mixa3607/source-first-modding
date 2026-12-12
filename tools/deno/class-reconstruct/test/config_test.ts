@@ -9,6 +9,7 @@ import {
   resolveProviderCredentials,
   validateModelSelection,
 } from "../agent.ts";
+import { defaultStepBudget, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
 const agentDirectory = join(toolDirectory, "agents/reconstruct");
@@ -177,4 +178,19 @@ Deno.test("CLI supports --config and --set for both whole-array and indexed type
   } finally {
     await Deno.remove(directory, { recursive: true });
   }
+});
+
+Deno.test("resolveTaskSteps scales with source size, clamps to [min, max], and respects fixed overrides", () => {
+  assertEquals(resolveTaskSteps(1024, null, defaultStepBudget), 20);
+  assertEquals(resolveTaskSteps(8 * 1024, null, defaultStepBudget), 25);
+  assertEquals(resolveTaskSteps(15 * 1024, null, defaultStepBudget), 30);
+  assertEquals(resolveTaskSteps(30 * 1024, null, defaultStepBudget), 42);
+  assertEquals(resolveTaskSteps(120 * 1024, null, defaultStepBudget), 60);
+
+  // Explicit fixed steps override dynamic budget
+  assertEquals(resolveTaskSteps(1024, 45, defaultStepBudget), 45);
+  assertEquals(resolveTaskSteps(120 * 1024, 15, defaultStepBudget), 15);
+
+  // Invalid budget bounds are rejected
+  assertThrows(() => stepBudgetSchema.parse({ base: 18, perKb: 0.8, min: 40, max: 20 }));
 });
