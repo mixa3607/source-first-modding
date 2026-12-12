@@ -8,6 +8,7 @@ internal sealed class ConfigChangeTracker
     private readonly Dictionary<ConfigFile, Dictionary<ConfigDefinition, string>> _snapshots = [];
     private readonly Dictionary<ConfigFile, string> _sourceNames = [];
     private bool _isReloading;
+    private int _lastSyncedPluginCount = -1;
 
     public event Action<ConfigChangeRecord>? ExternalSettingChanged;
 
@@ -30,8 +31,13 @@ internal sealed class ConfigChangeTracker
         return targets;
     }
 
-    public void SyncSubscriptions()
+    public void SyncSubscriptions(bool force = false)
     {
+        var pluginCount = IL2CPPChainloader.Instance.Plugins.Count;
+        if (!force && pluginCount == _lastSyncedPluginCount)
+            return;
+
+        _lastSyncedPluginCount = pluginCount;
         foreach (var target in GetTargets())
         {
             if (_sourceNames.ContainsKey(target.ConfigFile))
@@ -84,6 +90,7 @@ internal sealed class ConfigChangeTracker
 
         _sourceNames.Clear();
         _snapshots.Clear();
+        _lastSyncedPluginCount = -1;
     }
 
     private void OnConfigFileSettingChanged(object? sender, SettingChangedEventArgs e)

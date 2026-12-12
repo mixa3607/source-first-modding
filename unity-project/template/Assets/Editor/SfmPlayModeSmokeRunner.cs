@@ -34,8 +34,15 @@ public static class SfmPlayModeSmokeRunner
     public static void Start()
     {
         var firstScene = EditorBuildSettings.scenes.FirstOrDefault(s => s.enabled);
-        if (firstScene != null)
-            EditorSceneManager.OpenScene(firstScene.path, OpenSceneMode.Single);
+        if (firstScene == null)
+        {
+            Debug.LogError("[SfmSmoke] No enabled scenes in EditorBuildSettings.");
+            if (Application.isBatchMode)
+                EditorApplication.Exit(1);
+            return;
+        }
+
+        EditorSceneManager.OpenScene(firstScene.path, OpenSceneMode.Single);
 
         SessionState.SetBool(ActiveKey, true);
         Debug.Log("[SfmSmoke] Entering PlayMode for automated runtime smoke test...");
@@ -73,6 +80,13 @@ public static class SfmPlayModeSmokeRunner
         Application.logMessageReceived += OnLogMessage;
         EditorApplication.update += OnUpdate;
         Debug.Log($"[SfmSmoke] PlayMode entered. Testing {_sceneNames.Length} enabled scene(s).");
+
+        if (_sceneNames.Length == 0)
+        {
+            _customFailures++;
+            Debug.Log("[SfmSmoke] ERROR: No enabled scenes in EditorBuildSettings.");
+            FinishPlayMode();
+        }
     }
 
     private static void OnLogMessage(string condition, string stackTrace, LogType type)
@@ -132,6 +146,12 @@ public static class SfmPlayModeSmokeRunner
         if (_framesInScene < 12)
             return;
 
+        if (_sceneNames == null || _sceneIndex >= _sceneNames.Length)
+        {
+            FinishPlayMode();
+            return;
+        }
+
         Debug.Log($"[SfmSmoke] Scene [{_sceneIndex + 1}/{_sceneNames.Length}] '{_sceneNames[_sceneIndex]}': frames={_framesInScene}, exceptions={_sceneExceptions}, errors={_sceneErrors}");
 
         _sceneIndex++;
@@ -141,24 +161,30 @@ public static class SfmPlayModeSmokeRunner
 
         if (_sceneIndex >= _sceneNames.Length)
         {
-            Debug.Log($"[SfmSmoke] SUMMARY: scenes={_sceneNames.Length}, customFailures={_customFailures}, totalExceptions={_totalExceptions}, totalErrors={_totalErrors}");
-            EditorApplication.update -= OnUpdate;
-            Application.logMessageReceived -= OnLogMessage;
-            EditorApplication.ExitPlaymode();
+            FinishPlayMode();
             return;
         }
 
         try
         {
-            SceneManager.LoadScene(_sceneNames[_sceneIndex], LoadSceneMode.Single);
+            SceneManager.LoadScene(_sceneIndex, LoadSceneMode.Single);
         }
         catch (Exception ex)
         {
             _sceneExceptions++;
             _totalExceptions++;
             _customFailures++;
-            Debug.Log($"[SfmSmoke] LoadScene('{_sceneNames[_sceneIndex]}') threw: {ex.GetType().Name}: {ex.Message}");
+            Debug.Log($"[SfmSmoke] LoadScene(buildIndex={_sceneIndex}, '{_sceneNames[_sceneIndex]}') threw: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private static void FinishPlayMode()
+    {
+        var count = _sceneNames?.Length ?? 0;
+        Debug.Log($"[SfmSmoke] SUMMARY: scenes={count}, customFailures={_customFailures}, totalExceptions={_totalExceptions}, totalErrors={_totalErrors}");
+        EditorApplication.update -= OnUpdate;
+        Application.logMessageReceived -= OnLogMessage;
+        EditorApplication.ExitPlaymode();
     }
 
     private static void CleanupAndExit()

@@ -1,0 +1,32 @@
+{
+    "name": "Sfm.Editor.TMP",
+    "rootNamespace": "",
+    "references": [
+        "Sfm.Editor",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "SFM_HAS_TMP"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.textmeshpro",
+            "expression": "",
+            "define": "SFM_HAS_TMP"
+        },
+        {
+            "name": "com.unity.ugui",
+            "expression": "2.0.0",
+            "define": "SFM_HAS_TMP"
+        }
+    ],
+    "noEngineReferences": false
+}

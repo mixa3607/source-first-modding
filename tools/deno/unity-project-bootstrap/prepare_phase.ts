@@ -16,9 +16,10 @@ import {
   removePluginAndMeta,
 } from "./fs_ops.ts";
 import {
-  ensureSpritePackageInManifest,
   patchProjectSettingsForRgbmLightmaps,
   scanAndFixAssetTree,
+  SPRITE_PACKAGE_NAME,
+  SPRITE_PACKAGE_VERSION,
 } from "./project_fixes.ts";
 import { type RebindReport, runSfmRebind, syncDirectory } from "./unity_runner.ts";
 
@@ -197,8 +198,8 @@ export async function runPreparePhase(
   const rgbmResult = await patchProjectSettingsForRgbmLightmaps(
     config.targetDir,
     config.dryRun,
-    config.exportedProjectDir,
     assetScan.rgbmDetected,
+    config.exportedProjectDir,
   );
   if (rgbmResult.patched) {
     logger.info(
@@ -261,23 +262,20 @@ export async function runPreparePhase(
     logger.info(`Replaced external plugin ${ext.dest} from ${ext.source}`);
   }
 
-  const { configured, updated } = await patchManifestJson(
+  const ensureIfMissing = assetScan.spritesDetected ? { [SPRITE_PACKAGE_NAME]: SPRITE_PACKAGE_VERSION } : undefined;
+  const { configured, updated, addedMissing } = await patchManifestJson(
     config.targetDir,
     config.exportedProjectDir,
     config.packages,
     config.dryRun,
+    ensureIfMissing,
   );
+  const spritePackageAdded = addedMissing.includes(SPRITE_PACKAGE_NAME);
   logger.info(`Patched Packages/manifest.json (${configured} configured, ${updated} updated)`);
-
-  const spritePkgResult = await ensureSpritePackageInManifest(
-    config.targetDir,
-    config.dryRun,
-    config.exportedProjectDir,
-    config.packages,
-    assetScan.spritesDetected,
-  );
-  if (spritePkgResult.added) {
-    logger.info("Detected Sprite assets; added com.unity.2d.sprite@1.0.0 to Packages/manifest.json");
+  if (spritePackageAdded) {
+    logger.info(
+      `Detected Sprite assets; added ${SPRITE_PACKAGE_NAME}@${SPRITE_PACKAGE_VERSION} to Packages/manifest.json`,
+    );
   }
 
   const pluginsRemoved: string[] = [];
@@ -298,7 +296,7 @@ export async function runPreparePhase(
     urpProjectSettingsCreated,
     rgbmLightmapSettingsPatched: rgbmResult.patched,
     oggMetasQualityFixed,
-    spritePackageAdded: spritePkgResult.added,
+    spritePackageAdded,
     localRebinds,
   };
 }

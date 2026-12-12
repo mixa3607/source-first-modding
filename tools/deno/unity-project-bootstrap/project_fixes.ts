@@ -14,17 +14,12 @@ const DEFAULT_OGG_QUALITY = "0.75";
 
 const TEXTURE_IMPORTER_PATTERN = /^TextureImporter:[ \t]*\r?$/m;
 const SPRITE_TEXTURE_TYPE_PATTERN = /^[ \t]+textureType:[ \t]*8[ \t]*\r?$/m;
-const SPRITE_PACKAGE_NAME = "com.unity.2d.sprite";
-const SPRITE_PACKAGE_VERSION = "1.0.0";
+export const SPRITE_PACKAGE_NAME = "com.unity.2d.sprite";
+export const SPRITE_PACKAGE_VERSION = "1.0.0";
 
 export interface RgbmLightmapPatchResult {
   rgbmDetected: boolean;
   patched: boolean;
-}
-
-export interface SpritePackageResult {
-  spritesDetected: boolean;
-  added: boolean;
 }
 
 function isLightmapCandidate(fileName: string): boolean {
@@ -117,24 +112,12 @@ export async function scanAndFixAssetTree(
   return { rgbmDetected, spritesDetected, oggMetasQualityFixed };
 }
 
-export async function detectRgbmLightmaps(assetsDir: string): Promise<boolean> {
-  if (!(await exists(assetsDir))) return false;
-  for await (const entry of walk(assetsDir, { includeDirs: false })) {
-    if (!isLightmapCandidate(entry.name)) continue;
-    const head = await readHeadText(entry.path);
-    if (RGBM_LIGHTMAP_PATTERN.test(head)) return true;
-  }
-  return false;
-}
-
 export async function patchProjectSettingsForRgbmLightmaps(
   targetDir: string,
   dryRun: boolean,
+  rgbmDetected: boolean,
   fallbackDir?: string,
-  precomputedRgbmDetected?: boolean,
 ): Promise<RgbmLightmapPatchResult> {
-  const rgbmDetected = precomputedRgbmDetected ??
-    await detectRgbmLightmaps(await resolveAssetsDir(targetDir, dryRun, fallbackDir));
   if (!rgbmDetected) {
     return { rgbmDetected: false, patched: false };
   }
@@ -164,89 +147,4 @@ export async function patchProjectSettingsForRgbmLightmaps(
     await Deno.writeTextFile(targetSettingsPath, updated);
   }
   return { rgbmDetected: true, patched: true };
-}
-
-export async function fixOggMetaQuality(
-  targetDir: string,
-  dryRun: boolean,
-  fallbackDir?: string,
-): Promise<number> {
-  const assetsDir = await resolveAssetsDir(targetDir, dryRun, fallbackDir);
-  if (!(await exists(assetsDir))) return 0;
-
-  let updatedCount = 0;
-  for await (const entry of walk(assetsDir, { includeDirs: false })) {
-    if (!entry.name.toLowerCase().endsWith(".ogg.meta")) continue;
-    const content = await Deno.readTextFile(entry.path);
-    if (!AUDIO_IMPORTER_PATTERN.test(content)) continue;
-
-    const updated = content.replace(
-      OGG_QUALITY_ZERO_PATTERN,
-      (_match, prefix: string, cr: string) => `${prefix}${DEFAULT_OGG_QUALITY}${cr}`,
-    );
-    if (updated === content) continue;
-
-    if (!dryRun) {
-      await Deno.writeTextFile(entry.path, updated);
-    }
-    updatedCount++;
-  }
-  return updatedCount;
-}
-
-export async function detectSpriteAssets(assetsDir: string): Promise<boolean> {
-  if (!(await exists(assetsDir))) return false;
-  for await (const entry of walk(assetsDir, { includeDirs: false })) {
-    if (!entry.name.toLowerCase().endsWith(".meta")) continue;
-    const rel = relative(assetsDir, entry.path).replaceAll("\\", "/");
-    if (rel === "Editor.meta" || rel.startsWith("Editor/")) continue;
-
-    const content = await Deno.readTextFile(entry.path);
-    if (!TEXTURE_IMPORTER_PATTERN.test(content)) continue;
-    if (SPRITE_TEXTURE_TYPE_PATTERN.test(content)) return true;
-  }
-  return false;
-}
-
-export async function ensureSpritePackageInManifest(
-  targetDir: string,
-  dryRun: boolean,
-  fallbackDir?: string,
-  configuredPackages?: Readonly<Record<string, string>>,
-  precomputedSpritesDetected?: boolean,
-): Promise<SpritePackageResult> {
-  const spritesDetected = precomputedSpritesDetected ??
-    await detectSpriteAssets(await resolveAssetsDir(targetDir, dryRun, fallbackDir));
-  if (!spritesDetected) {
-    return { spritesDetected: false, added: false };
-  }
-
-  const manifestPath = join(targetDir, "Packages", "manifest.json");
-  const readPath = (await exists(manifestPath))
-    ? manifestPath
-    : (fallbackDir ? join(fallbackDir, "Packages", "manifest.json") : manifestPath);
-  if (!(await exists(readPath))) {
-    return { spritesDetected: true, added: false };
-  }
-
-  const raw = JSON.parse(await Deno.readTextFile(readPath)) as {
-    dependencies?: Record<string, string>;
-    [key: string]: unknown;
-  };
-  const deps: Record<string, string> = { ...(raw.dependencies ?? {}) };
-  if (
-    Object.hasOwn(deps, SPRITE_PACKAGE_NAME) ||
-    (dryRun && configuredPackages && Object.hasOwn(configuredPackages, SPRITE_PACKAGE_NAME))
-  ) {
-    return { spritesDetected: true, added: false };
-  }
-
-  deps[SPRITE_PACKAGE_NAME] = SPRITE_PACKAGE_VERSION;
-  raw.dependencies = Object.fromEntries(Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)));
-
-  if (!dryRun) {
-    await ensureDir(join(targetDir, "Packages"));
-    await Deno.writeTextFile(manifestPath, JSON.stringify(raw, null, 2) + "\n");
-  }
-  return { spritesDetected: true, added: true };
 }

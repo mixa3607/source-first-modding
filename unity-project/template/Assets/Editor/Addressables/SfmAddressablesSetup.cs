@@ -1,4 +1,3 @@
-#if SFM_HAS_ADDRESSABLES
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -6,18 +5,43 @@ using System.IO;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
-#if SFM_HAS_LOCALIZATION
-using UnityEngine.Localization.Settings;
-#endif
 
+[InitializeOnLoad]
 public static class SfmAddressablesSetup
 {
+    private const string LocalizationSettingsTypeName = "UnityEngine.Localization.Settings.LocalizationSettings";
+
     private static readonly Regex LocalizationTableGroupRegex = new Regex(
         @"^localization-(string|asset)-tables-(.+?)\(([^)]+)\)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    static SfmAddressablesSetup()
+    {
+        SfmBuildTools.BuildAddressablesHandler = BuildPlayerContent;
+    }
+
+    public static bool BuildPlayerContent()
+    {
+        if (!AddressableAssetSettingsDefaultObject.SettingsExists)
+            return true;
+
+        Debug.Log("[SfmBuild] Building Addressables player content...");
+        AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult addrResult);
+        if (!string.IsNullOrEmpty(addrResult.Error))
+        {
+            Debug.LogError($"[SfmBuild] Addressables build FAILED: {addrResult.Error}");
+            if (Application.isBatchMode)
+                EditorApplication.Exit(1);
+            return false;
+        }
+
+        Debug.Log($"[SfmBuild] Addressables built cleanly in {addrResult.Duration:F1}s (output='{addrResult.OutputPath}').");
+        return true;
+    }
 
     [Serializable]
     private sealed class ManifestEntry
@@ -153,20 +177,18 @@ public static class SfmAddressablesSetup
         if (string.IsNullOrEmpty(localizationSettingsPath))
             return false;
 
-#if SFM_HAS_LOCALIZATION
-        var locSettings = AssetDatabase.LoadAssetAtPath<LocalizationSettings>(localizationSettingsPath);
-        if (locSettings != null)
+        var locSettings = AssetDatabase.LoadMainAssetAtPath(localizationSettingsPath);
+        if (locSettings != null && string.Equals(locSettings.GetType().FullName, LocalizationSettingsTypeName, StringComparison.Ordinal))
         {
             EditorBuildSettings.AddConfigObject("com.unity.localization.settings", locSettings, true);
             return true;
         }
 
-        Debug.LogWarning($"[SfmAddressables] LocalizationSettings asset not found at '{localizationSettingsPath}'");
+        if (locSettings == null)
+            Debug.LogWarning($"[SfmAddressables] LocalizationSettings asset not found at '{localizationSettingsPath}'");
+        else
+            Debug.LogWarning($"[SfmAddressables] Asset at '{localizationSettingsPath}' loaded as '{locSettings.GetType().FullName}' instead of '{LocalizationSettingsTypeName}' (is com.unity.localization installed?).");
         return false;
-#else
-        Debug.LogWarning("[SfmAddressables] localizationSettingsPath specified, but com.unity.localization is not installed.");
-        return false;
-#endif
     }
 
     // Canonicalize Localization group names to match Unity.Localization AddressableGroupRules on case-insensitive NTFS.
@@ -256,4 +278,3 @@ public static class SfmAddressablesSetup
             EditorApplication.Exit(1);
     }
 }
-#endif

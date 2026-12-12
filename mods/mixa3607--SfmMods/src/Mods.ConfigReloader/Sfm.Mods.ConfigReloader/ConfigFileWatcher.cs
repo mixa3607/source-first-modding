@@ -9,7 +9,8 @@ internal sealed class ConfigFileWatcher : IDisposable
     public int DebounceMs { get; set; } = 250;
 
     private readonly object _gate = new();
-    private readonly Dictionary<string, PendingReload> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _pendingDue = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _retryCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly FileSystemWatcher? _watcher;
 
     public ConfigFileWatcher(string configDirectory)
@@ -51,17 +52,17 @@ internal sealed class ConfigFileWatcher : IDisposable
 
         lock (_gate)
         {
-            if (_pending.Count == 0)
+            if (_pendingDue.Count == 0)
                 return;
 
-            foreach (var (path, entry) in _pending)
+            foreach (var (path, dueTimestamp) in _pendingDue)
             {
-                if (now >= entry.DueTimestamp)
+                if (now >= dueTimestamp)
                     readyPaths.Add(path);
             }
 
             foreach (var path in readyPaths)
-                _pending.Remove(path);
+                _pendingDue.Remove(path);
         }
     }
 
@@ -73,23 +74,40 @@ internal sealed class ConfigFileWatcher : IDisposable
 
         lock (_gate)
         {
-            var nextAttempt = _pending.TryGetValue(normalized, out var existing)
-                ? existing.Attempt + 1
+            var nextAttempt = _retryCounts.TryGetValue(normalized, out var attempts)
+                ? attempts + 1
                 : 1;
 
             if (nextAttempt > MaxRetries)
+            {
+                _retryCounts.Remove(normalized);
                 return false;
+            }
 
             var due = Stopwatch.GetTimestamp() + MsToTicks(delayMs);
-            _pending[normalized] = new PendingReload(due, nextAttempt);
+            _retryCounts[normalized] = nextAttempt;
+            _pendingDue[normalized] = due;
             return true;
         }
+    }
+
+    public void ClearRetry(string fullPath)
+    {
+        var normalized = NormalizePath(fullPath);
+        if (normalized is null)
+            return;
+
+        lock (_gate)
+            _retryCounts.Remove(normalized);
     }
 
     public void ClearPending()
     {
         lock (_gate)
-            _pending.Clear();
+        {
+            _pendingDue.Clear();
+            _retryCounts.Clear();
+        }
     }
 
     private void OnFileEvent(object sender, FileSystemEventArgs e)
@@ -112,7 +130,10 @@ internal sealed class ConfigFileWatcher : IDisposable
         var due = Stopwatch.GetTimestamp() + MsToTicks(delayMs);
 
         lock (_gate)
-            _pending[normalized] = new PendingReload(due, 0);
+        {
+            _pendingDue[normalized] = due;
+            _retryCounts.Remove(normalized);
+        }
     }
 
     private static string? NormalizePath(string path)
@@ -131,6 +152,4 @@ internal sealed class ConfigFileWatcher : IDisposable
     }
 
     private static long MsToTicks(int ms) => (long)(ms * (Stopwatch.Frequency / 1000.0));
-
-    private readonly record struct PendingReload(long DueTimestamp, int Attempt);
 }

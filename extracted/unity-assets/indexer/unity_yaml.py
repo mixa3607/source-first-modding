@@ -24,11 +24,14 @@ NOISE_COMPONENT_TYPES = {
     "Avatar",
 }
 
-TRUNCATED_SUBBLOCKS = {
+ES3_TRUNCATED_SUBBLOCKS = {
     "idRef",
     "_Keys",
     "_Values",
     "prefabs",
+}
+
+TRUNCATED_SUBBLOCKS = {
     "m_GlyphTable",
     "m_CharacterTable",
     "m_UsedGlyphRects",
@@ -183,7 +186,7 @@ def _extract_refs(doc_lines: list[str], is_es3: bool) -> list[tuple[str, str, in
             while key_stack and key_stack[-1][0] >= indent:
                 key_stack.pop()
             key_stack.append((indent, key))
-            if is_es3 and key in ("idRef", "_Keys", "_Values", "prefabs"):
+            if is_es3 and key in ES3_TRUNCATED_SUBBLOCKS:
                 skip_indent = indent
                 continue
 
@@ -258,7 +261,7 @@ def compact_yaml_body(
         if mk:
             key = mk.group(2).lstrip("- ").strip()
             rest = mk.group(3).strip()
-            if (is_es3 and key in ("idRef", "_Keys", "_Values", "prefabs")) or (
+            if (is_es3 and key in ES3_TRUNCATED_SUBBLOCKS) or (
                 key in TRUNCATED_SUBBLOCKS and rest == ""
             ):
                 out_lines.append(l)

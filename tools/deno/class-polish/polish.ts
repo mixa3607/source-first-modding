@@ -64,7 +64,7 @@ export interface PolishBatchSummary {
   batchId: string;
   assembly: string;
   batchDirectory: string;
-  status: "passed" | "failed";
+  status: "passed" | "failed" | "aborted";
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -186,6 +186,7 @@ export async function runPolishBatch(
     await using mcpServer = startPolishMcpServer({
       sfmToolsDll: config.sfmToolsDll,
       projectPath: config.project,
+      assembly,
       forbidNonPrivateParams: config.forbidNonPrivateParams,
       slotCount,
       verifySemaphore,
@@ -268,10 +269,12 @@ export async function runPolishBatch(
         return;
       }
 
-      const outputDir = await createExclusiveDir(batchDirectory, task.id);
+      const redactionSecrets = [...allSecrets, openCodeServer.password];
+      let outputDir: string;
       const taskStart = Date.now();
       let inspect: InspectResult;
       try {
+        outputDir = await createExclusiveDir(batchDirectory, task.id);
         inspect = await verifySemaphore.run(
           () =>
             inspectTarget(
@@ -284,9 +287,10 @@ export async function runPolishBatch(
           signal,
         );
         await writeNewText(join(outputDir, "inspect.json"), JSON.stringify(inspect, null, 2) + "\n");
+        await Deno.writeTextFile(slot.planPath, emptyPlanJson);
       } catch (error) {
         const durationMs = Date.now() - taskStart;
-        const message = redactSecrets(String(error), [...allSecrets, openCodeServer.password]);
+        const message = redactSecrets(String(error), redactionSecrets);
         const m = emptyMetrics();
         results[task.index] = {
           index: task.index,
@@ -304,7 +308,7 @@ export async function runPolishBatch(
           rejectedAttempts: 0,
           attempts: [],
           checkedInstructions: 0,
-          error: `Roslyn inspect failed: ${message}`,
+          error: `Roslyn inspect/setup failed: ${message}`,
           worker: {
             started: false,
             exitCode: null,
@@ -321,8 +325,6 @@ export async function runPolishBatch(
         return;
       }
 
-      // Reset slot files and bind this task to the slot's MCP endpoint
-      await Deno.writeTextFile(slot.planPath, emptyPlanJson);
       try {
         await Deno.remove(slot.polishedTempPath);
       } catch {
@@ -362,25 +364,36 @@ export async function runPolishBatch(
         attempts = mcpSlot.unbindTask();
       }
 
-      await Promise.all([
-        writeNewText(join(outputDir, "stdout.jsonl"), outcome.stdout),
-        writeNewText(join(outputDir, "stderr.log"), outcome.stderr),
-        writeNewText(join(outputDir, "prompt.md"), prompt),
-      ]);
+      let infraError: string | undefined;
+      const recordInfraError = (context: string, error: unknown): void => {
+        const message = `${context}: ${redactSecrets(String(error), redactionSecrets)}`;
+        infraError = infraError ? `${infraError}; ${message}` : message;
+      };
 
-      let planText = emptyPlanJson;
-      try {
-        planText = await Deno.readTextFile(slot.planPath);
-      } catch {
-        // Keep empty plan
-      }
       const savedPlanPath = join(outputDir, "plan.json");
-      await writeNewText(savedPlanPath, planText);
+      let planSaved = false;
+      try {
+        await Promise.all([
+          writeNewText(join(outputDir, "stdout.jsonl"), outcome.stdout),
+          writeNewText(join(outputDir, "stderr.log"), outcome.stderr),
+          writeNewText(join(outputDir, "prompt.md"), prompt),
+        ]);
+
+        let planText = emptyPlanJson;
+        try {
+          planText = await Deno.readTextFile(slot.planPath);
+        } catch {
+          // Keep empty plan
+        }
+        await writeNewText(savedPlanPath, planText);
+        planSaved = true;
+      } catch (error) {
+        recordInfraError("Failed to persist worker artifacts", error);
+      }
 
       // Authoritative final apply + IL verification against the saved snapshot
       let finalResult: ApplyResult | undefined;
-      let verifyError: string | undefined;
-      const shouldVerify = outcome.started && !outcome.aborted &&
+      const shouldVerify = planSaved && outcome.started && !outcome.aborted && !signal?.aborted &&
         (outcome.exitCode === 0 || outcome.timedOut || outcome.metrics.steps > 0);
       if (shouldVerify) {
         const finalPolishedPath = join(outputDir, "Polished.cs");
@@ -394,25 +407,38 @@ export async function runPolishBatch(
                 planPath: savedPlanPath,
                 outputPath: finalPolishedPath,
                 forbidNonPrivateParams: config.forbidNonPrivateParams,
+                signal,
               }),
+            signal,
           );
           await writeNewText(join(outputDir, "verify.json"), JSON.stringify(finalResult, null, 2) + "\n");
         } catch (error) {
-          verifyError = redactSecrets(String(error), [...allSecrets, openCodeServer.password]);
+          if (!signal?.aborted) {
+            recordInfraError("Final IL verification error", error);
+          }
         }
       }
 
-      await writeNewText(join(outputDir, "attempts.json"), JSON.stringify(attempts, null, 2) + "\n");
+      try {
+        await writeNewText(join(outputDir, "attempts.json"), JSON.stringify(attempts, null, 2) + "\n");
+      } catch (error) {
+        recordInfraError("Failed to write attempts.json", error);
+      }
 
       if (finalResult?.passed && finalResult.outputFile) {
-        const diffText = await computeUnifiedDiff(task.targetPath, finalResult.outputFile);
-        await writeNewText(join(outputDir, "diff.patch"), diffText);
+        try {
+          const diffText = await computeUnifiedDiff(task.targetPath, finalResult.outputFile);
+          await writeNewText(join(outputDir, "diff.patch"), diffText);
+        } catch (error) {
+          recordInfraError("Failed to compute/write diff.patch", error);
+        }
       }
 
       const durationMs = Date.now() - taskStart;
       const rejectedAttempts = attempts.filter((a) => !a.passed).length;
 
-      const { status, error: errorMsg } = classifyPolishTask(outcome, finalResult, verifyError);
+      const abortedOutcome = signal?.aborted && !finalResult ? { ...outcome, aborted: true } : outcome;
+      const { status, error: errorMsg } = classifyPolishTask(abortedOutcome, finalResult, infraError);
 
       const taskResult: PolishTaskResult = {
         index: task.index,
@@ -478,7 +504,7 @@ export async function runPolishBatch(
       batchId,
       assembly,
       batchDirectory,
-      status: counts.passed === results.length ? "passed" : "failed",
+      status: signal?.aborted ? "aborted" : counts.passed === results.length ? "passed" : "failed",
       startedAt,
       finishedAt: new Date(finishedMs).toISOString(),
       durationMs: finishedMs - startedMs,

@@ -14,7 +14,7 @@ export interface RebindPhaseResult {
 
 export async function runRebindPhase(
   config: UnityBootstrapConfig,
-  unityDataDir: string,
+  unityDataDir: string | null,
   logger: Logger,
   signal?: AbortSignal,
 ): Promise<RebindPhaseResult> {
@@ -22,7 +22,7 @@ export async function runRebindPhase(
   const unpackedResources = await unpackConfiguredPackageResources(config, logger);
 
   const rebindArgs: string[] = [];
-  if (await exists(unityDataDir)) {
+  if (unityDataDir && (await exists(unityDataDir))) {
     rebindArgs.push("--unity-data", unityDataDir);
   }
 

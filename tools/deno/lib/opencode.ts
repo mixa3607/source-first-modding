@@ -409,11 +409,9 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
   const environment = await buildWorkerEnvironment({
     workDir: options.workDir,
     runtimeDir: options.runtimeDir,
-    config: options.config,
     credentials: options.credentials,
     hostEnv: options.hostEnv,
   });
-  delete environment.OPENCODE_CONFIG_CONTENT;
   environment.OPENCODE_SERVER_PASSWORD = password;
 
   const command = new Deno.Command(options.opencode, {
@@ -444,9 +442,10 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
     rejectUrl = rej;
   });
 
-  const startupLogs: string[] = [];
+  const recentLogs: string[] = [];
   const handleLine = (line: string) => {
-    if (startupLogs.length < 40) startupLogs.push(line);
+    recentLogs.push(line);
+    if (recentLogs.length > 40) recentLogs.shift();
     const match = /server listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(line);
     if (match) {
       started = true;
@@ -457,7 +456,7 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
   const stdoutDrain = drainLines(child.stdout, handleLine);
   const stderrDrain = drainLines(child.stderr, handleLine);
   const statusPromise = child.status.then((status) => {
-    const logs = redactSecrets(startupLogs.join("\n"), secrets);
+    const logs = redactSecrets(recentLogs.join("\n"), secrets);
     if (!started) {
       rejectUrl(new Error(`OpenCode server exited prematurely with status ${status.code}: ${logs}`));
     } else if (!closed) {
@@ -471,7 +470,7 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
     rejectUrl(
       new Error(
         `Timed out waiting for OpenCode server after ${formatTimeout(startupTimeoutMs)}: ${
-          redactSecrets(startupLogs.join("\n"), secrets)
+          redactSecrets(recentLogs.join("\n"), secrets)
         }`,
       ),
     );
@@ -736,13 +735,15 @@ export async function buildWorkerEnvironment(
   options: {
     workDir: string;
     runtimeDir: string;
-    config: Record<string, unknown>;
+    config?: Record<string, unknown>;
     credentials: Record<string, string>;
     hostEnv: Record<string, string>;
   },
 ): Promise<Record<string, string>> {
   const environment = await prepareBaseEnvironment(options.workDir, options.runtimeDir, options.hostEnv);
-  environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(options.config);
+  if (options.config !== undefined) {
+    environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(options.config);
+  }
   for (const [name, value] of Object.entries(options.credentials)) {
     if (!value) throw new Error(`Required provider credential '${name}' is empty`);
     environment[name] = value;

@@ -1,12 +1,17 @@
-#if SFM_HAS_TMP
 using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
 
+[InitializeOnLoad]
 public static class SfmFixDynamicFonts
 {
+    static SfmFixDynamicFonts()
+    {
+        SfmBuildTools.FixDynamicFontsHandler = Run;
+    }
+
     public static void Run()
     {
         string[] fontGuids = AssetDatabase.FindAssets("t:TMP_FontAsset");
@@ -113,17 +118,3 @@ public static class SfmFixDynamicFonts
             EditorApplication.Exit(0);
     }
 }
-#else
-using UnityEditor;
-using UnityEngine;
-
-public static class SfmFixDynamicFonts
-{
-    public static void Run()
-    {
-        Debug.Log("[SfmFixDynamicFonts] TextMeshPro package is not installed; skipping.");
-        if (Application.isBatchMode)
-            EditorApplication.Exit(0);
-    }
-}
-#endif

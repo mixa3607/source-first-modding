@@ -155,11 +155,15 @@ public sealed class Plugin : BasePlugin
         foreach (var path in paths)
         {
             if (!byPath.TryGetValue(path, out var target))
+            {
+                _watcher?.ClearRetry(path);
                 continue;
+            }
 
             try
             {
                 allChanges.AddRange(_tracker.ReloadTarget(target));
+                _watcher?.ClearRetry(path);
             }
             catch (IOException ex)
             {
@@ -168,6 +172,7 @@ public sealed class Plugin : BasePlugin
             }
             catch (Exception ex)
             {
+                _watcher?.ClearRetry(path);
                 Log.LogWarning($"Failed to reload {path}: {ex.Message}");
             }
         }

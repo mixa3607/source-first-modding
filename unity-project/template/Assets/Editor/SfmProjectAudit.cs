@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -94,15 +95,24 @@ public static class SfmProjectAudit
 
     private static string[] CollectProjectScenes()
     {
-        if (AssetDatabase.IsValidFolder("Assets/Scenes"))
+        var scenes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var buildScene in EditorBuildSettings.scenes)
         {
-            return AssetDatabase.FindAssets("t:Scene", new[] { "Assets/Scenes" })
-                .Select(AssetDatabase.GUIDToAssetPath)
-                .OrderBy(p => p, StringComparer.Ordinal)
-                .ToArray();
+            if (buildScene.enabled && !string.IsNullOrEmpty(buildScene.path))
+                scenes.Add(buildScene.path);
         }
 
-        return EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
+        if (AssetDatabase.IsValidFolder("Assets/Scenes"))
+        {
+            foreach (var guid in AssetDatabase.FindAssets("t:Scene", new[] { "Assets/Scenes" }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (!string.IsNullOrEmpty(path))
+                    scenes.Add(path);
+            }
+        }
+
+        return scenes.OrderBy(p => p, StringComparer.Ordinal).ToArray();
     }
 
     private static int AuditMaterials()

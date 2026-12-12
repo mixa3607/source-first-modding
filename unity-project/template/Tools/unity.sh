@@ -69,8 +69,10 @@ find_unity_pids() {
   local escaped="${WIN_PROJECT//\'/\'\'}"
   powershell.exe -NoProfile -NonInteractive -InputFormat None -Command "
     \$ErrorActionPreference = 'Stop'
+    \$target = '${escaped}'.TrimEnd('\')
+    \$pattern = '(?i)-projectPath\s+\"?(' + [Regex]::Escape(\$target) + ')\\\\?\"?(?:\s|\$)'
     Get-CimInstance Win32_Process -Filter \"Name = 'Unity.exe'\" |
-      Where-Object { \$_.CommandLine -like '*${escaped}*' } |
+      Where-Object { \$_.CommandLine -match \$pattern } |
       ForEach-Object { \$_.ProcessId }
   " </dev/null | tr -d '\r' | sed '/^$/d'
 }
@@ -84,23 +86,41 @@ ensure_editor_stopped() {
   fi
 }
 
+run_unity_batch() {
+  local log_name="$1"
+  local timeout_sec="$2"
+  shift 2
+
+  ensure_editor_stopped
+  prepare_log_dir
+
+  local cmd_prefix=()
+  if ((timeout_sec > 0)); then
+    cmd_prefix=(timeout "$timeout_sec")
+  fi
+
+  local wslenv_val="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE"
+  if [[ -n "${SFM_BUILD_DIR:-}" ]]; then
+    wslenv_val="${wslenv_val}:SFM_BUILD_DIR"
+  fi
+
+  set +e
+  (
+    cd "$REPO_ROOT"
+    UNITY_MCP_DISABLE=1 WSLENV="$wslenv_val" "${cmd_prefix[@]}" "$UNITY_EXE" \
+      -batchmode \
+      -projectPath "$WIN_PROJECT" \
+      "$@" \
+      -logFile "$WIN_LOG_DIR\\${log_name}"
+  )
+  unity_rc=$?
+  set -e
+  echo "unity_exit_code=$unity_rc" >&2
+}
+
 case "$cmd" in
   compile)
-    ensure_editor_stopped
-    prepare_log_dir
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" "$UNITY_EXE" \
-        -batchmode \
-        -nographics \
-        -quit \
-        -projectPath "$WIN_PROJECT" \
-        -logFile "$WIN_LOG_DIR\\batch-compile.log"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    run_unity_batch "batch-compile.log" 0 -nographics -quit
     errs="$(grep -cE 'error CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true)"
     warns="$(grep -cE 'warning CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true)"
     echo "compile_summary: errors=$errs warnings=$warns"
@@ -110,85 +130,26 @@ case "$cmd" in
     exit "$unity_rc"
     ;;
   verify-shaders)
-    ensure_editor_stopped
-    prepare_log_dir
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" "$UNITY_EXE" \
-        -batchmode \
-        -nographics \
-        -quit \
-        -projectPath "$WIN_PROJECT" \
-        -executeMethod SfmBuildTools.VerifyShaders \
-        -logFile "$WIN_LOG_DIR\\verify-shaders.log"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    run_unity_batch "verify-shaders.log" 0 -nographics -quit -executeMethod SfmBuildTools.VerifyShaders
     grep "\[SfmVerifyShaders\]" "$WSL_LOG_DIR/verify-shaders.log" || true
     exit "$unity_rc"
     ;;
   audit)
-    ensure_editor_stopped
-    prepare_log_dir
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" "$UNITY_EXE" \
-        -batchmode \
-        -nographics \
-        -quit \
-        -projectPath "$WIN_PROJECT" \
-        -executeMethod SfmBuildTools.AuditProject \
-        -logFile "$WIN_LOG_DIR\\audit-project.log"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    run_unity_batch "audit-project.log" 0 -nographics -quit -executeMethod SfmBuildTools.AuditProject
     grep "\[SfmAudit\]" "$WSL_LOG_DIR/audit-project.log" || true
     exit "$unity_rc"
     ;;
   fix-dynamic-fonts)
-    ensure_editor_stopped
-    prepare_log_dir
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" "$UNITY_EXE" \
-        -batchmode \
-        -nographics \
-        -quit \
-        -projectPath "$WIN_PROJECT" \
-        -executeMethod SfmBuildTools.FixDynamicFonts \
-        -logFile "$WIN_LOG_DIR\\fix-dynamic-fonts.log"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    run_unity_batch "fix-dynamic-fonts.log" 0 -nographics -quit -executeMethod SfmBuildTools.FixDynamicFonts
     grep "\[SfmFixDynamicFonts\]" "$WSL_LOG_DIR/fix-dynamic-fonts.log" || true
     exit "$unity_rc"
     ;;
   smoke-test)
-    ensure_editor_stopped
-    prepare_log_dir
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" timeout 300 "$UNITY_EXE" \
-        -batchmode \
-        -projectPath "$WIN_PROJECT" \
-        -executeMethod SfmBuildTools.RunPlayModeSmokeTest \
-        -logFile "$WIN_LOG_DIR\\smoke-playmode.log"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    run_unity_batch "smoke-playmode.log" 300 -executeMethod SfmBuildTools.RunPlayModeSmokeTest
     grep "\[SfmSmoke\]" "$WSL_LOG_DIR/smoke-playmode.log" || true
     exit "$unity_rc"
     ;;
   build|build-il2cpp)
-    ensure_editor_stopped
     if [[ "$cmd" == "build-il2cpp" ]]; then
       build_method="SfmBuildTools.BuildWindows64Il2Cpp"
       build_log_name="build-win64-il2cpp.log"
@@ -198,24 +159,10 @@ case "$cmd" in
       build_log_name="build-win64.log"
       target_wsl_build_dir="$WSL_BUILD_DIR"
     fi
-    prepare_log_dir
     mkdir -p "$target_wsl_build_dir"
-    target_win_build_dir="$(wslpath -w "$target_wsl_build_dir")"
-    set +e
-    (
-      cd "$REPO_ROOT"
-      UNITY_MCP_DISABLE=1 SFM_BUILD_DIR="$target_win_build_dir" \
-        WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE:SFM_BUILD_DIR" "$UNITY_EXE" \
-        -batchmode \
-        -nographics \
-        -quit \
-        -projectPath "$WIN_PROJECT" \
-        -executeMethod "$build_method" \
-        -logFile "$WIN_LOG_DIR\\${build_log_name}"
-    )
-    unity_rc=$?
-    set -e
-    echo "unity_exit_code=$unity_rc" >&2
+    SFM_BUILD_DIR="$(wslpath -w "$target_wsl_build_dir")"
+    export SFM_BUILD_DIR
+    run_unity_batch "$build_log_name" 0 -nographics -quit -executeMethod "$build_method"
     grep -E "\[SfmBuild\]|\[SfmSceneFix\]|Error building Player|BuildFailedException|Shader error" "$WSL_LOG_DIR/$build_log_name" | head -n 40 || true
     exit "$unity_rc"
     ;;

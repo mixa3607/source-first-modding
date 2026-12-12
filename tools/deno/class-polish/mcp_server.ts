@@ -37,6 +37,7 @@ export interface PolishMcpSlotHandle {
 export function startPolishMcpServer(options: {
   sfmToolsDll: string;
   projectPath: string;
+  assembly?: string;
   forbidNonPrivateParams: boolean;
   slotCount: number;
   verifySemaphore: Semaphore;
@@ -126,12 +127,13 @@ export function startPolishMcpServer(options: {
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
 
     const server = new McpServer({ name: "polish-verify", version: "0.1.0" });
+    const assemblyLabel = options.assembly ?? "the target assembly";
     server.registerTool(
       "verify_plan",
       {
         title: "Verify polish plan.json",
         description:
-          "Applies the slot's plan.json to the target C# file via Roslyn and verifies bit-for-bit IL equivalence across Assembly-CSharp.",
+          `Applies the slot's plan.json to the target C# file via Roslyn and verifies bit-for-bit IL equivalence across ${assemblyLabel}.`,
         inputSchema: {},
       },
       async () => {

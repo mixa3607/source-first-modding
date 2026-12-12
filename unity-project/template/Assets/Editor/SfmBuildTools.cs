@@ -2,11 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-#if SFM_HAS_ADDRESSABLES
-using UnityEditor.AddressableAssets;
-using UnityEditor.AddressableAssets.Build;
-using UnityEditor.AddressableAssets.Settings;
-#endif
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -41,6 +36,9 @@ public sealed class SfmReflectionProbeSceneFix : IProcessSceneWithReport
 
 public static class SfmBuildTools
 {
+    public static Func<bool> BuildAddressablesHandler;
+    public static Action FixDynamicFontsHandler;
+
     [MenuItem("SFM/Verify Shaders")]
     public static void VerifyShaders() => SfmProjectAudit.VerifyShaders();
 
@@ -51,7 +49,18 @@ public static class SfmBuildTools
     public static void CleanMissingScripts() => SfmProjectAudit.CleanMissingScripts();
 
     [MenuItem("SFM/Fix Dynamic TMP Fonts")]
-    public static void FixDynamicFonts() => SfmFixDynamicFonts.Run();
+    public static void FixDynamicFonts()
+    {
+        if (FixDynamicFontsHandler != null)
+        {
+            FixDynamicFontsHandler();
+            return;
+        }
+
+        Debug.Log("[SfmFixDynamicFonts] TextMeshPro package is not installed; skipping.");
+        if (Application.isBatchMode)
+            EditorApplication.Exit(0);
+    }
 
     [MenuItem("SFM/Build Windows64 (Mono)")]
     public static void BuildWindows64() =>
@@ -123,26 +132,8 @@ public static class SfmBuildTools
             EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
     }
 
-    private static bool TryBuildAddressablesContent()
-    {
-#if SFM_HAS_ADDRESSABLES
-        if (!AddressableAssetSettingsDefaultObject.SettingsExists)
-            return true;
-
-        Debug.Log("[SfmBuild] Building Addressables player content...");
-        AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult addrResult);
-        if (!string.IsNullOrEmpty(addrResult.Error))
-        {
-            Debug.LogError($"[SfmBuild] Addressables build FAILED: {addrResult.Error}");
-            if (Application.isBatchMode)
-                EditorApplication.Exit(1);
-            return false;
-        }
-
-        Debug.Log($"[SfmBuild] Addressables built cleanly in {addrResult.Duration:F1}s (output='{addrResult.OutputPath}').");
-#endif
-        return true;
-    }
+    private static bool TryBuildAddressablesContent() =>
+        BuildAddressablesHandler == null || BuildAddressablesHandler();
 
     private static string ResolveExecutableName()
     {

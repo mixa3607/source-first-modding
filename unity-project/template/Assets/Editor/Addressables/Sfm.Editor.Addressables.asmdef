@@ -1,0 +1,28 @@
+{
+    "name": "Sfm.Editor.Addressables",
+    "rootNamespace": "",
+    "references": [
+        "Sfm.Editor",
+        "Unity.Addressables",
+        "Unity.Addressables.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "SFM_HAS_ADDRESSABLES"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.addressables",
+            "expression": "",
+            "define": "SFM_HAS_ADDRESSABLES"
+        }
+    ],
+    "noEngineReferences": false
+}

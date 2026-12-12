@@ -1,12 +1,7 @@
 {
     "name": "Sfm.Editor",
     "rootNamespace": "",
-    "references": [
-        "Unity.TextMeshPro",
-        "Unity.Addressables",
-        "Unity.Addressables.Editor",
-        "Unity.Localization"
-    ],
+    "references": [],
     "includePlatforms": [
         "Editor"
     ],
@@ -16,22 +11,6 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [
-        {
-            "name": "com.unity.textmeshpro",
-            "expression": "",
-            "define": "SFM_HAS_TMP"
-        },
-        {
-            "name": "com.unity.addressables",
-            "expression": "",
-            "define": "SFM_HAS_ADDRESSABLES"
-        },
-        {
-            "name": "com.unity.localization",
-            "expression": "",
-            "define": "SFM_HAS_LOCALIZATION"
-        }
-    ],
+    "versionDefines": [],
     "noEngineReferences": false
 }

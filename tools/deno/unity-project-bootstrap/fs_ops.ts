@@ -99,7 +99,8 @@ export async function patchManifestJson(
   fallbackManifestDir: string,
   packages: Record<string, string>,
   dryRun: boolean,
-): Promise<{ configured: number; updated: number }> {
+  ensureIfMissing?: Readonly<Record<string, string>>,
+): Promise<{ configured: number; updated: number; addedMissing: string[] }> {
   const manifestPath = join(targetDir, "Packages", "manifest.json");
   const readPath = (await exists(manifestPath)) ? manifestPath : join(fallbackManifestDir, "Packages", "manifest.json");
   const raw = JSON.parse(await Deno.readTextFile(readPath)) as {
@@ -114,12 +115,22 @@ export async function patchManifestJson(
       updated++;
     }
   }
+  const addedMissing: string[] = [];
+  if (ensureIfMissing) {
+    for (const [pkg, version] of Object.entries(ensureIfMissing)) {
+      if (!Object.hasOwn(deps, pkg)) {
+        deps[pkg] = version;
+        addedMissing.push(pkg);
+        updated++;
+      }
+    }
+  }
   raw.dependencies = Object.fromEntries(Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)));
   if (!dryRun) {
     await ensureDir(join(targetDir, "Packages"));
     await Deno.writeTextFile(manifestPath, JSON.stringify(raw, null, 2) + "\n");
   }
-  return { configured: Object.keys(packages).length, updated };
+  return { configured: Object.keys(packages).length, updated, addedMissing };
 }
 
 export function buildUrpProjectSettingsAsset(materialVersion: number): string {
