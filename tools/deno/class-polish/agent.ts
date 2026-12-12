@@ -1,13 +1,14 @@
 import { dirname, resolve } from "@std/path";
+import type { GameIdentity } from "../lib/config.ts";
 import {
   type AgentDefinition,
-  type GameIdentity,
+  buildOpenCodeConfig,
   type McpConnection,
+  type OpenCodeAgentConfigEntry,
+  type OpenCodeMcpServerEntry,
   type ProvidersMap,
   renderTemplate,
-  validateModelSelection,
 } from "../lib/opencode.ts";
-import { parseModelRef } from "../lib/reconstruction.ts";
 
 export interface PolishSlotConfigSpec {
   index: number;
@@ -32,22 +33,10 @@ export interface PolishServerConfigOptions {
 
 export function buildPolishServerConfig(options: PolishServerConfigOptions): Record<string, unknown> {
   if (options.slots.length === 0) throw new Error("At least one polish slot is required");
-  const selection = parseModelRef(options.model);
-  const provider = validateModelSelection(options.providers, selection);
   const assemblyRoot = resolve(options.assemblyRoot);
 
-  const policies: Array<Record<string, string>> = [
-    { action: "mcp.use", resource: "*", effect: "deny" },
-    ...options.slots.map((slot) => ({ action: "mcp.use", resource: slot.mcpServerName, effect: "allow" })),
-    { action: "skill.use", resource: "*", effect: "deny" },
-    { action: "websearch.use", resource: "*", effect: "deny" },
-    { action: "plugin.use", resource: "*", effect: "deny" },
-    { action: "provider.use", resource: "*", effect: "deny" },
-    { action: "provider.use", resource: selection.providerId, effect: "allow" },
-  ];
-
-  const mcpServers: Record<string, unknown> = {};
-  const agents: Record<string, unknown> = {};
+  const mcpServers: Record<string, OpenCodeMcpServerEntry> = {};
+  const agents: Record<string, OpenCodeAgentConfigEntry> = {};
 
   for (const slot of options.slots) {
     const planPath = resolve(slot.planPath);
@@ -63,11 +52,7 @@ export function buildPolishServerConfig(options: PolishServerConfigOptions): Rec
     });
 
     mcpServers[slot.mcpServerName] = {
-      type: "remote",
-      url: slot.connection.url,
-      oauth: false,
-      codemode: false,
-      headers: { ...slot.connection.headers },
+      connection: slot.connection,
       timeout: { startup: 30_000, catalog: 30_000, execution: 180_000 },
     };
 
@@ -90,19 +75,11 @@ export function buildPolishServerConfig(options: PolishServerConfigOptions): Rec
     };
   }
 
-  return {
-    "$schema": "https://opencode.ai/config.json",
-    snapshots: false,
-    formatter: false,
-    default_agent: options.slots[0].agentName,
+  return buildOpenCodeConfig({
+    defaultAgent: options.slots[0].agentName,
     model: options.model,
-    policies,
-    providers: {
-      [selection.providerId]: structuredClone(provider),
-    },
-    mcp: {
-      servers: mcpServers,
-    },
+    providers: options.providers,
+    mcpServers,
     agents,
-  };
+  });
 }

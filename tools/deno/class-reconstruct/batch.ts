@@ -1,27 +1,36 @@
 import { pooledMap } from "@std/async/pool";
 import { join, relative } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
-import { assertFileExists, assertFileWithin, isWithin } from "../lib/paths.ts";
+import type { GameIdentity, Override } from "../lib/config.ts";
+import {
+  type AgentFiles,
+  emptyMetrics,
+  loadAgentFiles,
+  type ProvidersMap,
+  redactSecrets,
+  renderTemplate,
+  resolveProviderCredentials,
+  runWorker,
+  validateModelSelection,
+  type WorkerMetrics,
+} from "../lib/opencode.ts";
+import {
+  assertFileExists,
+  assertFileWithin,
+  copyFileNew,
+  createExclusiveDir,
+  isWithin,
+  sanitizeName,
+  writeNewText,
+} from "../lib/paths.ts";
 import { parseFullType, parseModelRef } from "../lib/reconstruction.ts";
 import type { CheckReport } from "../mcp-reconstruct/checker.ts";
 import { readGameLayout } from "../mcp-reconstruct/config.ts";
 import { resolveAssemblyType } from "../mcp-reconstruct/il2cpp.ts";
 import type { TaskNote } from "../mcp-reconstruct/mcp_tools.ts";
 import { startReconstructionServer } from "../mcp-reconstruct/server.ts";
-import {
-  type AgentFiles,
-  buildWorkerConfig,
-  type GameIdentity,
-  loadAgentFiles,
-  type ProvidersMap,
-  redactSecrets,
-  renderTemplate,
-  resolveProviderCredentials,
-  validateModelSelection,
-} from "./agent.ts";
-import { copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "./paths.ts";
+import { buildWorkerConfig } from "./agent.ts";
 import { defaultStepBudget, resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
-import { emptyMetrics, runWorker, type WorkerMetrics } from "./worker.ts";
 
 export type TaskStatus = "passed" | "check-failed" | "infra-failed" | "not-run";
 export type BatchStatus = "passed" | "failed" | "aborted";
@@ -49,6 +58,8 @@ export interface BatchOptions {
   providers: ProvidersMap;
   env: Record<string, string>;
   hostEnv: Record<string, string>;
+  profiles?: string[];
+  overrides?: Override[];
   signal?: AbortSignal;
   progress?: (message: string) => void;
   warn?: (message: string) => void;
@@ -165,7 +176,8 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   }
 
   const baseLayout = await readGameLayout({
-    overrides: [["mcpReconstruct.assembly", assembly]],
+    profiles: options.profiles,
+    overrides: [...(options.overrides ?? []), ["mcpReconstruct.assembly", assembly]],
   });
   const decompiledRoot = options.decompiledRoot ?? baseLayout.decompiledRoot;
   const sourceRoot = await Deno.realPath(join(decompiledRoot, assembly));
@@ -184,6 +196,10 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     const staged = await stagePrivateTasks(privateRoot, sources);
     options.progress?.(`Starting reconstruction server for ${staged.length} task(s) in ${assembly}...`);
     await using server = await startReconstructionServer({
+      preloaded: {
+        layout,
+        hexraysHelpers: baseLayout.hexraysHelpers,
+      },
       inline: {
         idaUrl: options.idaUrl,
         assembly,
@@ -289,8 +305,9 @@ async function stagePrivateTasks(
   const privateTasks = join(privateRoot, "tasks");
   await Deno.mkdir(privateTasks);
   const staged: Omit<PreparedTask, "outputDir">[] = [];
+  const padWidth = Math.max(2, String(sources.length).length);
   for (const [index, source] of sources.entries()) {
-    const name = `${String(index + 1).padStart(2, "0")}-${sanitizeName(source.fullType)}`;
+    const name = `${String(index + 1).padStart(padWidth, "0")}-${sanitizeName(source.fullType)}`;
     const taskRoot = await createExclusiveDir(privateTasks, name);
     const workDir = await createExclusiveDir(taskRoot, "work");
     const runtimeDir = await createExclusiveDir(taskRoot, "runtime");

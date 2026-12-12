@@ -47,3 +47,30 @@ export async function findRepoRoot(startDirectory: string): Promise<string> {
     current = parent;
   }
 }
+
+export async function createExclusiveDir(parent: string, name: string): Promise<string> {
+  if (name === "" || name === "." || name === ".." || ["/", "\\", "\0"].some((part) => name.includes(part))) {
+    throw new Error(`Invalid directory name: ${JSON.stringify(name)}`);
+  }
+  await Deno.mkdir(parent, { recursive: true });
+  const directory = resolve(parent, name);
+  if (!isWithin(resolve(parent), directory)) throw new Error(`Directory escapes its parent: ${name}`);
+  await Deno.mkdir(directory);
+  return directory;
+}
+
+export async function writeNewText(path: string, text: string): Promise<void> {
+  await Deno.writeTextFile(path, text, { createNew: true });
+}
+
+export async function copyFileNew(source: string, destination: string, confinedRoot?: string): Promise<void> {
+  const verified = confinedRoot
+    ? await assertFileWithin(confinedRoot, source)
+    : (await assertFileExists(source), source);
+  await Deno.writeFile(destination, await Deno.readFile(verified), { createNew: true });
+}
+
+export function sanitizeName(value: string, maxLength = 80): string {
+  const cleaned = value.replaceAll(/[^A-Za-z0-9._-]+/g, "_").replaceAll(/^[._]+|[._]+$/g, "");
+  return (cleaned || "task").slice(0, maxLength);
+}

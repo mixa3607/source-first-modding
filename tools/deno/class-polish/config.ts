@@ -1,8 +1,13 @@
 import { join } from "@std/path";
 import { z } from "zod";
-import { defaultSfmToolsDll, loadRepoToolConfig, type Override } from "../lib/config.ts";
-import { type GameIdentity, gameIdentitySchema, openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
-import { findRepoRoot } from "../lib/paths.ts";
+import {
+  defaultSfmToolsDll,
+  type GameIdentity,
+  gameIdentitySchema,
+  loadRepoToolConfigWithRoot,
+  type Override,
+} from "../lib/config.ts";
+import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
 
 const directory = import.meta.dirname!;
 
@@ -95,8 +100,7 @@ export async function loadConfig(
   profiles: string[] = [],
   overrides: Override[] = [],
 ): Promise<ClassPolishConfig> {
-  const repoRoot = await findRepoRoot(directory);
-  const loaded = await loadRepoToolConfig({
+  const { repoRoot, config: loaded } = await loadRepoToolConfigWithRoot({
     tool: "class-polish",
     startDirectory: directory,
     profiles,

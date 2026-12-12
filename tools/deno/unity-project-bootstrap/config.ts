@@ -1,7 +1,5 @@
-import { resolve } from "@std/path";
 import { z } from "zod";
-import { defaultSfmToolsDll, loadRepoToolConfig, type Override } from "../lib/config.ts";
-import { findRepoRoot } from "../lib/paths.ts";
+import { defaultSfmToolsDll, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
 
 const directory = import.meta.dirname!;
 
@@ -145,8 +143,7 @@ export async function loadConfig(
   profiles: string[] = [],
   overrides: Override[] = [],
 ): Promise<UnityBootstrapConfig> {
-  const repoRoot = await findRepoRoot(directory);
-  const loaded = await loadRepoToolConfig({
+  const { repoRoot, config: loaded } = await loadRepoToolConfigWithRoot({
     tool: "unity-project-bootstrap",
     startDirectory: directory,
     profiles,
@@ -160,6 +157,8 @@ export async function loadConfig(
       "unityProjectBootstrap.templateDir": root,
       "unityProjectBootstrap.unityExe": root,
       "unityProjectBootstrap.sfmToolsDll": root,
+      "unityProjectBootstrap.externalPlugins.*.source": root,
+      "unityProjectBootstrap.localAssemblies.*.sourceDir": root,
     }),
   });
 
@@ -184,10 +183,7 @@ export async function loadConfig(
     excludeAssets: section.excludeAssets,
     packages: section.packages,
     localAssemblies: section.localAssemblies,
-    externalPlugins: section.externalPlugins.map((ext) => ({
-      ...ext,
-      source: resolve(repoRoot, ext.source),
-    })),
+    externalPlugins: section.externalPlugins,
     rebindPlugins: section.rebindPlugins,
     removePlugins: section.removePlugins,
     unpackPackageResources: section.unpackPackageResources,

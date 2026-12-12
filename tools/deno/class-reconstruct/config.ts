@@ -1,7 +1,13 @@
 import { z } from "zod";
-import { defaultSfmToolsDll, httpUrl, loadRepoToolConfig, type Override } from "../lib/config.ts";
-import { type GameIdentity, gameIdentitySchema, openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
-import { findRepoRoot } from "../lib/paths.ts";
+import {
+  defaultSfmToolsDll,
+  type GameIdentity,
+  gameIdentitySchema,
+  httpUrl,
+  loadRepoToolConfigWithRoot,
+  type Override,
+} from "../lib/config.ts";
+import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
 import { fullTypeName } from "../lib/reconstruction.ts";
 
 const directory = import.meta.dirname!;
@@ -91,8 +97,7 @@ export async function loadConfig(
   profiles: string[] = [],
   overrides: Override[] = [],
 ): Promise<ClassReconstructConfig> {
-  const repoRoot = await findRepoRoot(directory);
-  const loaded = await loadRepoToolConfig({
+  const { repoRoot, config: loaded } = await loadRepoToolConfigWithRoot({
     tool: "class-reconstruct",
     startDirectory: directory,
     profiles,

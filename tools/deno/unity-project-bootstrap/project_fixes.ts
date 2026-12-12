@@ -55,6 +55,68 @@ async function resolveAssetsDir(targetDir: string, dryRun: boolean, fallbackDir?
   return targetAssetsDir;
 }
 
+export interface AssetTreeScanResult {
+  rgbmDetected: boolean;
+  spritesDetected: boolean;
+  oggMetasQualityFixed: number;
+}
+
+/**
+ * Single-pass walk over `Assets/` to detect RGBM lightmaps, Sprite textures, and fix `.ogg.meta`
+ * quality=0 entries without paying 3 sequential drvfs/NTFS traversals.
+ */
+export async function scanAndFixAssetTree(
+  targetDir: string,
+  dryRun: boolean,
+  fallbackDir?: string,
+): Promise<AssetTreeScanResult> {
+  const assetsDir = await resolveAssetsDir(targetDir, dryRun, fallbackDir);
+  if (!(await exists(assetsDir))) {
+    return { rgbmDetected: false, spritesDetected: false, oggMetasQualityFixed: 0 };
+  }
+
+  let rgbmDetected = false;
+  let spritesDetected = false;
+  let oggMetasQualityFixed = 0;
+
+  for await (const entry of walk(assetsDir, { includeDirs: false })) {
+    const lower = entry.name.toLowerCase();
+
+    if (!rgbmDetected && isLightmapCandidate(lower)) {
+      const head = await readHeadText(entry.path);
+      if (RGBM_LIGHTMAP_PATTERN.test(head)) rgbmDetected = true;
+    }
+
+    if (lower.endsWith(".ogg.meta")) {
+      const content = await Deno.readTextFile(entry.path);
+      if (AUDIO_IMPORTER_PATTERN.test(content)) {
+        const updated = content.replace(
+          OGG_QUALITY_ZERO_PATTERN,
+          (_match, prefix: string, cr: string) => `${prefix}${DEFAULT_OGG_QUALITY}${cr}`,
+        );
+        if (updated !== content) {
+          if (!dryRun) {
+            await Deno.writeTextFile(entry.path, updated);
+          }
+          oggMetasQualityFixed++;
+        }
+      }
+      continue;
+    }
+
+    if (!spritesDetected && lower.endsWith(".meta")) {
+      const rel = relative(assetsDir, entry.path).replaceAll("\\", "/");
+      if (rel === "Editor.meta" || rel.startsWith("Editor/")) continue;
+      const content = await Deno.readTextFile(entry.path);
+      if (TEXTURE_IMPORTER_PATTERN.test(content) && SPRITE_TEXTURE_TYPE_PATTERN.test(content)) {
+        spritesDetected = true;
+      }
+    }
+  }
+
+  return { rgbmDetected, spritesDetected, oggMetasQualityFixed };
+}
+
 export async function detectRgbmLightmaps(assetsDir: string): Promise<boolean> {
   if (!(await exists(assetsDir))) return false;
   for await (const entry of walk(assetsDir, { includeDirs: false })) {
@@ -69,9 +131,10 @@ export async function patchProjectSettingsForRgbmLightmaps(
   targetDir: string,
   dryRun: boolean,
   fallbackDir?: string,
+  precomputedRgbmDetected?: boolean,
 ): Promise<RgbmLightmapPatchResult> {
-  const assetsDir = await resolveAssetsDir(targetDir, dryRun, fallbackDir);
-  const rgbmDetected = await detectRgbmLightmaps(assetsDir);
+  const rgbmDetected = precomputedRgbmDetected ??
+    await detectRgbmLightmaps(await resolveAssetsDir(targetDir, dryRun, fallbackDir));
   if (!rgbmDetected) {
     return { rgbmDetected: false, patched: false };
   }
@@ -150,9 +213,10 @@ export async function ensureSpritePackageInManifest(
   dryRun: boolean,
   fallbackDir?: string,
   configuredPackages?: Readonly<Record<string, string>>,
+  precomputedSpritesDetected?: boolean,
 ): Promise<SpritePackageResult> {
-  const assetsDir = await resolveAssetsDir(targetDir, dryRun, fallbackDir);
-  const spritesDetected = await detectSpriteAssets(assetsDir);
+  const spritesDetected = precomputedSpritesDetected ??
+    await detectSpriteAssets(await resolveAssetsDir(targetDir, dryRun, fallbackDir));
   if (!spritesDetected) {
     return { spritesDetected: false, added: false };
   }

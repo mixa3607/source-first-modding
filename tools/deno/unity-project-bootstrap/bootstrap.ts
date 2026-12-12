@@ -57,13 +57,13 @@ export async function runUnityBootstrap(
     summary.prepare = await runPreparePhase(config, logger, signal);
   }
   if (shouldRun(config.phase, "resolve-packages")) {
-    summary.resolvePackages = await runResolvePackagesPhase(config, logger, signal);
+    summary.resolvePackages = await runResolvePackagesPhase(config, logger, signal, unityExe);
   }
   if (shouldRun(config.phase, "rebind")) {
     summary.rebind = await runRebindPhase(config, unityDataDir, logger, signal);
   }
   if (shouldRun(config.phase, "verify-compile")) {
-    summary.verifyCompile = await runVerifyCompilePhase(config, logger, signal);
+    summary.verifyCompile = await runVerifyCompilePhase(config, logger, signal, unityExe);
   }
 
   summary.durationMs = Date.now() - startedAt;

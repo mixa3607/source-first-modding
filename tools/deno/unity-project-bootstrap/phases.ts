@@ -16,9 +16,10 @@ export async function runResolvePackagesPhase(
   config: UnityBootstrapConfig,
   logger: Logger,
   signal?: AbortSignal,
+  unityExe?: string,
 ): Promise<ResolvePackagesResult> {
   logger.info("=== Phase 2: resolve-packages (Unity batchmode compile #1) ===");
-  const unityExitCode = await runUnityCompile(config.targetDir, config.dryRun, signal);
+  const unityExitCode = await runUnityCompile(config.targetDir, config.dryRun, signal, unityExe);
   logger.info(`Unity compile #1 exited with code ${unityExitCode} (stub DLLs may remain until Phase 3).`);
 
   await assertNoUpmResolutionErrors(config.targetDir, config.dryRun);
@@ -41,9 +42,10 @@ export async function runVerifyCompilePhase(
   config: UnityBootstrapConfig,
   logger: Logger,
   signal?: AbortSignal,
+  unityExe?: string,
 ): Promise<CompileLogReport> {
   logger.info("=== Phase 4: verify-compile (Unity batchmode compile #2) ===");
-  const unityExitCode = await runUnityCompile(config.targetDir, config.dryRun, signal);
+  const unityExitCode = await runUnityCompile(config.targetDir, config.dryRun, signal, unityExe);
   const report = await runSfmParseLog(config, unityExitCode, signal);
   logger.info(
     `Final compile: unityExitCode=${report.unityExitCode}, errors=${report.errors}, warnings=${report.warnings}`,

@@ -1,7 +1,6 @@
 import type { Logger } from "@std/log";
 import { basename, dirname, join, resolve } from "@std/path";
 import {
-  createExclusiveDir,
   emptyMetrics,
   loadAgentFiles,
   redactSecrets,
@@ -9,14 +8,12 @@ import {
   resolveProviderCredentials,
   runWithSlots,
   runWorker,
-  sanitizeName,
   Semaphore,
   startOpenCodeServer,
   validateModelSelection,
   type WorkerMetrics,
-  writeNewText,
 } from "../lib/opencode.ts";
-import { assertFileExists, assertFileWithin } from "../lib/paths.ts";
+import { assertFileExists, assertFileWithin, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
 import { parseModelRef } from "../lib/reconstruction.ts";
 import { buildPolishServerConfig, type PolishSlotConfigSpec } from "./agent.ts";
 import type { ClassPolishConfig } from "./config.ts";
@@ -185,7 +182,6 @@ export async function runPolishBatch(
 
     const serverWorkDir = await createExclusiveDir(privateRoot, "work");
     const serverRuntimeDir = await createExclusiveDir(privateRoot, "server-runtime");
-    const clientRuntimeDir = await createExclusiveDir(privateRoot, "client-runtime");
 
     await using mcpServer = startPolishMcpServer({
       sfmToolsDll: config.sfmToolsDll,
@@ -196,26 +192,29 @@ export async function runPolishBatch(
       signal,
     });
 
-    const slots: Array<PolishSlotConfigSpec & { polishedTempPath: string }> = await Promise.all(
-      mcpServer.slots.map(async (mcpSlot) => {
-        const slotName = `slot-${mcpSlot.index}`;
-        const slotDir = await createExclusiveDir(serverWorkDir, slotName);
-        const planRelPath = `${slotName}/plan.json`;
-        const planPath = join(slotDir, "plan.json");
-        await writeNewText(planPath, emptyPlanJson);
-        const mcpServerName = `polish_${mcpSlot.index}`;
-        return {
-          index: mcpSlot.index,
-          agentName: `${agentFiles.agent.name}-${mcpSlot.index}`,
-          mcpServerName,
-          verifyToolName: `${mcpServerName}_verify_plan`,
-          planRelPath,
-          planPath,
-          polishedTempPath: join(privateRoot, `${slotName}-Polished.cs`),
-          connection: mcpSlot.connection,
-        };
-      }),
-    );
+    const slots: Array<PolishSlotConfigSpec & { polishedTempPath: string; clientRuntimeDir: string }> = await Promise
+      .all(
+        mcpServer.slots.map(async (mcpSlot) => {
+          const slotName = `slot-${mcpSlot.index}`;
+          const slotDir = await createExclusiveDir(serverWorkDir, slotName);
+          const clientRuntimeDir = await createExclusiveDir(privateRoot, `${slotName}-runtime`);
+          const planRelPath = `${slotName}/plan.json`;
+          const planPath = join(slotDir, "plan.json");
+          await writeNewText(planPath, emptyPlanJson);
+          const mcpServerName = `polish_${mcpSlot.index}`;
+          return {
+            index: mcpSlot.index,
+            agentName: `${agentFiles.agent.name}-${mcpSlot.index}`,
+            mcpServerName,
+            verifyToolName: `${mcpServerName}_verify_plan`,
+            planRelPath,
+            planPath,
+            polishedTempPath: join(privateRoot, `${slotName}-Polished.cs`),
+            clientRuntimeDir,
+            connection: mcpSlot.connection,
+          };
+        }),
+      );
 
     const serverConfig = buildPolishServerConfig({
       agent: agentFiles.agent,
@@ -245,6 +244,9 @@ export async function runPolishBatch(
       hostEnv,
       secrets: allSecrets,
       signal,
+      onUnexpectedExit: (code, logs) => {
+        logger.error(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
+      },
     });
 
     const batchDirectory = await createExclusiveDir(config.output, batchId);
@@ -347,7 +349,7 @@ export async function runPolishBatch(
           agentName: slot.agentName,
           model: config.model,
           workDir: serverWorkDir,
-          runtimeDir: clientRuntimeDir,
+          runtimeDir: slot.clientRuntimeDir,
           server: openCodeServer,
           prompt,
           title: `polish ${primaryType}`,
@@ -540,6 +542,11 @@ async function computeUnifiedDiff(originalPath: string, polishedPath: string): P
     stderr: "piped",
   });
   const out = await cmd.output();
+  // diff exits 0 (identical) or 1 (differences found); exit >= 2 indicates an execution error.
+  if (out.code > 1) {
+    const stderr = new TextDecoder().decode(out.stderr).trim();
+    throw new Error(`diff -u failed (exit ${out.code})${stderr ? `: ${stderr}` : ""}`);
+  }
   return new TextDecoder().decode(out.stdout);
 }
 

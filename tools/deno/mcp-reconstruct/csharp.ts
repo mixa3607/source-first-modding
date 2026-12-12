@@ -43,7 +43,7 @@ export function createCSharpReference(root: string) {
   }
 
   function findTypeSource(namespace: string, typeName: string): Promise<string | null> {
-    const [outerName] = typeName.split(".");
+    const outerName = typeName.split(".")[0].replace(/<.*$/, "");
     const segments = namespace ? namespace.split(".") : [];
     return referenceFile(join(root, ...segments, `${outerName}.cs`));
   }

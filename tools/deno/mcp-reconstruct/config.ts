@@ -1,7 +1,7 @@
 import { join, resolve } from "@std/path";
 import { z } from "zod";
-import { defaultSfmToolsDll, httpUrl, loadRepoToolConfig, type Override } from "../lib/config.ts";
-import { assertFileExists, assertFileWithin, findRepoRoot, isWithin } from "../lib/paths.ts";
+import { defaultSfmToolsDll, httpUrl, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import { assertFileExists, assertFileWithin, isWithin } from "../lib/paths.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 import { fullTypeName } from "../lib/reconstruction.ts";
 
@@ -67,10 +67,27 @@ export interface BatchConfigInput {
   tasks: { fullType: string; directory: string }[];
 }
 
+export interface GameLayout {
+  componentDirectory: string;
+  repoRoot: string;
+  gameAssembly: string;
+  idaDatabase: string;
+  il2cppDatabase: string;
+  unityDatabase: string;
+  decompiledRoot: string;
+  sourceRoot: string;
+}
+
+export interface LoadedReconstructionContext {
+  hexraysHelpers: HexRaysHelpers;
+  layout: GameLayout;
+}
+
 export interface ReadBatchConfigOptions {
   profiles?: string[];
   overrides?: Override[];
   inline?: BatchConfigInput;
+  preloaded?: LoadedReconstructionContext;
 }
 
 const inlineKeyMap: Record<keyof BatchConfigInput, string> = {
@@ -84,7 +101,31 @@ const inlineKeyMap: Record<keyof BatchConfigInput, string> = {
 };
 
 async function loadConfig(options: ReadBatchConfigOptions = {}) {
-  const repoRoot = await findRepoRoot(componentDirectory);
+  if (options.preloaded && options.inline) {
+    const inline = options.inline;
+    const assembly = inline.assembly ?? "Assembly-CSharp";
+    const sourceRoot = inline.sourceRoot ?? options.preloaded.layout.sourceRoot;
+    const checkerDll = inline.checkerDll ?? defaultSfmToolsDll(options.preloaded.layout.repoRoot);
+    if (!inline.idaUrl) {
+      throw new Error("Preloaded batch configuration requires inline.idaUrl");
+    }
+    return {
+      config: {
+        idaUrl: inline.idaUrl,
+        assembly,
+        checkerDll,
+        workspaceRoot: inline.workspaceRoot,
+        workRoot: inline.workRoot,
+        tasks: inline.tasks,
+        hexraysHelpers: options.preloaded.hexraysHelpers,
+      },
+      layout: {
+        ...options.preloaded.layout,
+        sourceRoot,
+      },
+    };
+  }
+
   const overrides: Override[] = [];
   if (options.inline) {
     for (const [key, value] of Object.entries(options.inline)) {
@@ -94,7 +135,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
   }
   if (options.overrides) overrides.push(...options.overrides);
 
-  const loaded = await loadRepoToolConfig({
+  const { repoRoot, config: loaded } = await loadRepoToolConfigWithRoot({
     tool: "mcp-reconstruct",
     startDirectory: componentDirectory,
     profiles: options.profiles,
@@ -173,7 +214,13 @@ export async function readBatchConfig(options: ReadBatchConfigOptions = {}) {
   };
 }
 
-export async function readGameLayout(options: { profiles?: string[]; overrides?: Override[] } = {}) {
-  const { layout } = await loadConfig(options);
-  return { ...layout, sourceRoot: await Deno.realPath(layout.sourceRoot) };
+export async function readGameLayout(
+  options: { profiles?: string[]; overrides?: Override[] } = {},
+): Promise<GameLayout & { hexraysHelpers: HexRaysHelpers }> {
+  const { config, layout } = await loadConfig(options);
+  return {
+    ...layout,
+    sourceRoot: await Deno.realPath(layout.sourceRoot),
+    hexraysHelpers: config.hexraysHelpers,
+  };
 }

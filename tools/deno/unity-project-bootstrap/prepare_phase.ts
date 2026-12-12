@@ -17,8 +17,8 @@ import {
 } from "./fs_ops.ts";
 import {
   ensureSpritePackageInManifest,
-  fixOggMetaQuality,
   patchProjectSettingsForRgbmLightmaps,
+  scanAndFixAssetTree,
 } from "./project_fixes.ts";
 import { type RebindReport, runSfmRebind, syncDirectory } from "./unity_runner.ts";
 
@@ -189,10 +189,16 @@ export async function runPreparePhase(
     );
   }
 
+  const assetScan = await scanAndFixAssetTree(
+    config.targetDir,
+    config.dryRun,
+    config.exportedProjectDir,
+  );
   const rgbmResult = await patchProjectSettingsForRgbmLightmaps(
     config.targetDir,
     config.dryRun,
     config.exportedProjectDir,
+    assetScan.rgbmDetected,
   );
   if (rgbmResult.patched) {
     logger.info(
@@ -204,11 +210,7 @@ export async function runPreparePhase(
     );
   }
 
-  const oggMetasQualityFixed = await fixOggMetaQuality(
-    config.targetDir,
-    config.dryRun,
-    config.exportedProjectDir,
-  );
+  const oggMetasQualityFixed = assetScan.oggMetasQualityFixed;
   logger.info(`Updated quality: 0 -> 0.75 in ${oggMetasQualityFixed} .ogg.meta file(s)`);
 
   let primaryScriptsCopied = 0;
@@ -272,6 +274,7 @@ export async function runPreparePhase(
     config.dryRun,
     config.exportedProjectDir,
     config.packages,
+    assetScan.spritesDetected,
   );
   if (spritePkgResult.added) {
     logger.info("Detected Sprite assets; added com.unity.2d.sprite@1.0.0 to Packages/manifest.json");

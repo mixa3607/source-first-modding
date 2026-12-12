@@ -1,14 +1,14 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { join } from "@std/path";
-import { parseModelRef } from "../../lib/reconstruction.ts";
 import {
-  buildWorkerConfig,
   credentialEnvNames,
   loadAgentFiles,
   type ProvidersMap,
   resolveProviderCredentials,
   validateModelSelection,
-} from "../agent.ts";
+} from "../../lib/opencode.ts";
+import { parseModelRef } from "../../lib/reconstruction.ts";
+import { buildWorkerConfig } from "../agent.ts";
 import { defaultStepBudget, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");

@@ -1,36 +1,12 @@
 import { dirname, resolve } from "@std/path";
+import type { GameIdentity } from "../lib/config.ts";
 import {
   type AgentDefinition,
-  type AgentFiles,
-  collectEnvRefs,
-  credentialEnvNames,
-  type GameIdentity,
-  loadAgentFiles,
+  buildOpenCodeConfig,
   type McpConnection,
-  type ProviderConfig,
   type ProvidersMap,
-  redactSecrets,
   renderTemplate,
-  resolveProviderCredentials,
-  validateModelSelection,
 } from "../lib/opencode.ts";
-import { parseModelRef } from "../lib/reconstruction.ts";
-
-export {
-  type AgentDefinition,
-  type AgentFiles,
-  collectEnvRefs,
-  credentialEnvNames,
-  type GameIdentity,
-  loadAgentFiles,
-  type McpConnection,
-  type ProviderConfig,
-  type ProvidersMap,
-  redactSecrets,
-  renderTemplate,
-  resolveProviderCredentials,
-  validateModelSelection,
-};
 
 export interface WorkerConfigOptions {
   agent: AgentDefinition;
@@ -45,8 +21,6 @@ export interface WorkerConfigOptions {
 }
 
 export function buildWorkerConfig(options: WorkerConfigOptions): Record<string, unknown> {
-  const selection = parseModelRef(options.model);
-  const provider = validateModelSelection(options.providers, selection);
   const authorization = options.connection.headers.Authorization;
   if (!authorization) throw new Error("Reconstruction connection is missing its Authorization header");
 
@@ -62,34 +36,14 @@ export function buildWorkerConfig(options: WorkerConfigOptions): Record<string, 
     assembly: options.assembly,
   });
 
-  return {
-    "$schema": "https://opencode.ai/config.json",
-    snapshots: false,
-    formatter: false,
-    default_agent: agentName,
+  return buildOpenCodeConfig({
+    defaultAgent: agentName,
     model: options.model,
-    policies: [
-      { action: "mcp.use", resource: "*", effect: "deny" },
-      { action: "mcp.use", resource: "reconstruct", effect: "allow" },
-      { action: "skill.use", resource: "*", effect: "deny" },
-      { action: "websearch.use", resource: "*", effect: "deny" },
-      { action: "plugin.use", resource: "*", effect: "deny" },
-      { action: "provider.use", resource: "*", effect: "deny" },
-      { action: "provider.use", resource: selection.providerId, effect: "allow" },
-    ],
-    providers: {
-      [selection.providerId]: structuredClone(provider),
-    },
-    mcp: {
-      servers: {
-        reconstruct: {
-          type: "remote",
-          url: options.connection.url,
-          oauth: false,
-          codemode: false,
-          headers: { ...options.connection.headers },
-          timeout: { startup: 60_000, catalog: 60_000, execution: 900_000 },
-        },
+    providers: options.providers,
+    mcpServers: {
+      reconstruct: {
+        connection: options.connection,
+        timeout: { startup: 60_000, catalog: 60_000, execution: 900_000 },
       },
     },
     agents: {
@@ -111,5 +65,5 @@ export function buildWorkerConfig(options: WorkerConfigOptions): Record<string, 
         ],
       },
     },
-  };
+  });
 }

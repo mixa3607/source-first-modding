@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { createExclusiveDir, sanitizeName, writeNewText } from "../paths.ts";
+import { createExclusiveDir, sanitizeName, writeNewText } from "../../lib/paths.ts";
 
 Deno.test("output creation refuses to overwrite an existing batch", async () => {
   const root = await Deno.makeTempDir({ prefix: "class-reconstruct-paths-" });

@@ -20,11 +20,12 @@ export interface CompileLogReport {
 export async function runChecked(
   cmd: string,
   args: string[],
-  options: { cwd?: string; allowNonZero?: boolean; signal?: AbortSignal } = {},
+  options: { cwd?: string; env?: Record<string, string>; allowNonZero?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const command = new Deno.Command(cmd, {
     args,
     cwd: options.cwd,
+    env: options.env,
     stdout: "piped",
     stderr: "piped",
     signal: options.signal,
@@ -124,11 +125,13 @@ export async function runUnityCompile(
   targetDir: string,
   dryRun: boolean,
   signal?: AbortSignal,
+  unityExe?: string,
 ): Promise<number> {
   if (dryRun) return 0;
   const unitySh = join(targetDir, "Tools", "unity.sh");
   const res = await runChecked("bash", [unitySh, "compile"], {
     cwd: targetDir,
+    env: unityExe ? { UNITY_EXE: unityExe } : undefined,
     allowNonZero: true,
     signal,
   });

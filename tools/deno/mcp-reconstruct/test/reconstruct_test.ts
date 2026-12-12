@@ -379,3 +379,18 @@ Deno.test("createStallTracker resets on progress, warns before threshold, and tr
   assertEquals(disabled.record(makeCheckReport(false, 2)).stalled, false);
   assertEquals(disabled.record(makeCheckReport(false, 2)).warning, false);
 });
+
+Deno.test("findTypeSource strips generic type arguments for nested and top-level types", async () => {
+  const root = await Deno.makeTempDir({ prefix: "mcp-reconstruct-generic-" });
+  try {
+    await Deno.mkdir(join(root, "Demo"));
+    const targetFile = join(root, "Demo", "Pool.cs");
+    await Deno.writeTextFile(targetFile, "namespace Demo { public class Pool<T> {} }\n");
+
+    const reference = createCSharpReference(root);
+    const resolved = await reference.findTypeSource("Demo", "Pool<T>.Entry");
+    assertEquals(resolved, await Deno.realPath(targetFile));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

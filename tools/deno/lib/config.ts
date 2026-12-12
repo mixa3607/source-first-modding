@@ -12,6 +12,14 @@ const mergeOptions = { arrays: "replace" } as const;
 
 export const httpUrl = z.url({ protocol: /^https?$/ });
 
+export const gameIdentitySchema = z.object({
+  name: z.string().trim().min(1),
+  version: z.string().trim().min(1),
+  unityVersion: z.string().trim().min(1),
+});
+
+export type GameIdentity = z.infer<typeof gameIdentitySchema>;
+
 export interface LayeredConfigOptions<T> {
   basePath: string;
   profiles?: readonly string[];
@@ -73,25 +81,35 @@ export function applyOverrides(settings: Settings, overrides: Iterable<Override>
   }
 }
 
-export async function loadLayeredConfig<T>(options: LayeredConfigOptions<T>): Promise<T> {
-  const anchors = options.pathAnchors ?? {};
-  const basePath = resolve(options.basePath);
-  const baseLayer = await readSettingsFile(basePath);
+async function mergeConfigLayers(
+  baseLayer: Settings,
+  anchors: Record<string, string>,
+  profiles?: readonly string[],
+  overrides?: Iterable<Override>,
+): Promise<Settings> {
   resolvePathAnchors(baseLayer, anchors);
   let settings = baseLayer;
 
-  for (const profilePath of options.profiles ?? []) {
+  for (const profilePath of profiles ?? []) {
     const profile = resolve(profilePath);
     const layer = await readSettingsFile(profile);
     resolvePathAnchors(layer, anchors, dirname(profile));
     settings = deepMerge(settings, layer, mergeOptions);
   }
 
-  if (options.overrides) {
-    applyOverrides(settings, options.overrides);
+  if (overrides) {
+    applyOverrides(settings, overrides);
     resolvePathAnchors(settings, anchors, Deno.cwd());
   }
 
+  return settings;
+}
+
+export async function loadLayeredConfig<T>(options: LayeredConfigOptions<T>): Promise<T> {
+  const anchors = options.pathAnchors ?? {};
+  const basePath = resolve(options.basePath);
+  const baseLayer = await readSettingsFile(basePath);
+  const settings = await mergeConfigLayers(baseLayer, anchors, options.profiles, options.overrides);
   return validateSettings(options.schema, settings);
 }
 
@@ -151,36 +169,31 @@ export async function dumpRepoToolConfig(tool: string, repoRoot: string): Promis
   return parsed;
 }
 
-export async function loadRepoToolConfig<T>(options: RepoToolConfigOptions<T>): Promise<T> {
+export async function loadRepoToolConfigWithRoot<T>(
+  options: RepoToolConfigOptions<T>,
+): Promise<{ repoRoot: string; config: T }> {
   const repoRoot = await findRepoRoot(options.startDirectory ?? Deno.cwd());
   const anchors = typeof options.pathAnchors === "function"
     ? options.pathAnchors(repoRoot)
     : (options.pathAnchors ?? {});
 
-  let settings = await dumpRepoToolConfig(options.tool, repoRoot);
-  resolvePathAnchors(settings, anchors);
-
-  for (const profilePath of options.profiles ?? []) {
-    const profile = resolve(profilePath);
-    const layer = await readSettingsFile(profile);
-    resolvePathAnchors(layer, anchors, dirname(profile));
-    settings = deepMerge(settings, layer, mergeOptions);
-  }
-
-  if (options.overrides) {
-    applyOverrides(settings, options.overrides);
-    resolvePathAnchors(settings, anchors, Deno.cwd());
-  }
+  const baseLayer = await dumpRepoToolConfig(options.tool, repoRoot);
+  const settings = await mergeConfigLayers(baseLayer, anchors, options.profiles, options.overrides);
 
   if (options.section) {
     const sectionValue = settings[options.section];
     if (!isMapping(sectionValue)) {
       throw new Error(`Missing configuration section '${options.section}' for tool '${options.tool}'`);
     }
-    return validateSettings(options.schema, sectionValue);
+    return { repoRoot, config: validateSettings(options.schema, sectionValue) };
   }
 
-  return validateSettings(options.schema, settings);
+  return { repoRoot, config: validateSettings(options.schema, settings) };
+}
+
+export async function loadRepoToolConfig<T>(options: RepoToolConfigOptions<T>): Promise<T> {
+  const { config } = await loadRepoToolConfigWithRoot(options);
+  return config;
 }
 
 function resolvePathAnchors(
@@ -199,8 +212,25 @@ function resolvePathAnchorAt(
   index: number,
   baseDirectory: string,
 ): void {
-  if (!isMapping(cursor)) return;
   const segment = segments[index];
+  if (Array.isArray(cursor)) {
+    if (segment !== "*") return;
+    if (index === segments.length - 1) {
+      for (let i = 0; i < cursor.length; i++) {
+        const value = cursor[i];
+        if (typeof value === "string" && value.trim() !== "") {
+          cursor[i] = resolve(baseDirectory, value);
+        }
+      }
+      return;
+    }
+    for (const child of cursor) {
+      resolvePathAnchorAt(child, segments, index + 1, baseDirectory);
+    }
+    return;
+  }
+
+  if (!isMapping(cursor)) return;
   if (index === segments.length - 1) {
     if (segment === "*") {
       for (const [key, value] of Object.entries(cursor)) {

@@ -2,9 +2,11 @@ import { extractYaml } from "@std/front-matter";
 import { basename, join, resolve } from "@std/path";
 import { toText } from "@std/streams";
 import { z } from "zod";
-import { httpUrl } from "./config.ts";
-import { assertFileExists, assertFileWithin, isWithin } from "./paths.ts";
-import type { ModelSelection } from "./reconstruction.ts";
+import { type GameIdentity, gameIdentitySchema, httpUrl } from "./config.ts";
+import { assertFileExists } from "./paths.ts";
+import { type ModelSelection, parseModelRef } from "./reconstruction.ts";
+
+export { type GameIdentity, gameIdentitySchema };
 
 const modelSchema = z.looseObject({
   capabilities: z.looseObject({
@@ -35,21 +37,9 @@ export const openCodeSectionSchema = z.strictObject({
   providers: providersMapSchema.default({}),
 });
 
-export const gameIdentitySchema = z.object({
-  name: z.string().trim().min(1),
-  version: z.string().trim().min(1),
-  unityVersion: z.string().trim().min(1),
-});
-
-const agentFrontmatterSchema = z.strictObject({
-  description: z.string().trim().min(1),
-  mode: z.literal("primary"),
-});
-
 export type ProviderConfig = z.infer<typeof providerSchema>;
 export type ProvidersMap = z.infer<typeof providersMapSchema>;
 export type OpenCodeSection = z.infer<typeof openCodeSectionSchema>;
-export type GameIdentity = z.infer<typeof gameIdentitySchema>;
 
 export interface AgentDefinition {
   name: string;
@@ -96,6 +86,77 @@ export interface OpenCodeServerOptions {
   secrets: Iterable<string>;
   startupTimeoutMs?: number;
   signal?: AbortSignal;
+  onUnexpectedExit?: (code: number, logs: string) => void;
+}
+
+export interface OpenCodeAgentConfigEntry {
+  description: string;
+  mode: "primary";
+  steps: number;
+  system: string;
+  permissions: Array<Record<string, string>>;
+}
+
+export interface OpenCodeMcpServerEntry {
+  connection: McpConnection;
+  timeout: { startup: number; catalog: number; execution: number };
+}
+
+export interface BuildOpenCodeConfigOptions {
+  defaultAgent: string;
+  model: string;
+  providers: ProvidersMap;
+  mcpServers: Record<string, OpenCodeMcpServerEntry>;
+  agents: Record<string, OpenCodeAgentConfigEntry>;
+}
+
+const agentFrontmatterSchema = z.strictObject({
+  description: z.string().trim().min(1),
+  mode: z.literal("primary"),
+});
+
+export function buildOpenCodeConfig(options: BuildOpenCodeConfigOptions): Record<string, unknown> {
+  const selection = parseModelRef(options.model);
+  const provider = validateModelSelection(options.providers, selection);
+  const serverNames = Object.keys(options.mcpServers);
+
+  const policies: Array<Record<string, string>> = [
+    { action: "mcp.use", resource: "*", effect: "deny" },
+    ...serverNames.map((name) => ({ action: "mcp.use", resource: name, effect: "allow" })),
+    { action: "skill.use", resource: "*", effect: "deny" },
+    { action: "websearch.use", resource: "*", effect: "deny" },
+    { action: "plugin.use", resource: "*", effect: "deny" },
+    { action: "provider.use", resource: "*", effect: "deny" },
+    { action: "provider.use", resource: selection.providerId, effect: "allow" },
+  ];
+
+  const mcpServers: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(options.mcpServers)) {
+    mcpServers[name] = {
+      type: "remote",
+      url: entry.connection.url,
+      oauth: false,
+      codemode: false,
+      headers: { ...entry.connection.headers },
+      timeout: { ...entry.timeout },
+    };
+  }
+
+  return {
+    "$schema": "https://opencode.ai/config.json",
+    snapshots: false,
+    formatter: false,
+    default_agent: options.defaultAgent,
+    model: options.model,
+    policies,
+    providers: {
+      [selection.providerId]: structuredClone(provider),
+    },
+    mcp: {
+      servers: mcpServers,
+    },
+    agents: options.agents,
+  };
 }
 
 export interface OpenCodeServerHandle extends OpenCodeServerConnection {
@@ -373,21 +434,8 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
   }
 
   let closed = false;
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
-  const terminate = () => {
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      return;
-    }
-    killTimer ??= setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Already exited.
-      }
-    }, 5_000);
-  };
+  let started = false;
+  const killer = createProcessTerminator(child);
 
   let resolveUrl!: (url: string) => void;
   let rejectUrl!: (error: Error) => void;
@@ -400,19 +448,21 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
   const handleLine = (line: string) => {
     if (startupLogs.length < 40) startupLogs.push(line);
     const match = /server listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(line);
-    if (match) resolveUrl(match[1]);
+    if (match) {
+      started = true;
+      resolveUrl(match[1]);
+    }
   };
 
   const stdoutDrain = drainLines(child.stdout, handleLine);
   const stderrDrain = drainLines(child.stderr, handleLine);
   const statusPromise = child.status.then((status) => {
-    rejectUrl(
-      new Error(
-        `OpenCode server exited prematurely with status ${status.code}: ${
-          redactSecrets(startupLogs.join("\n"), secrets)
-        }`,
-      ),
-    );
+    const logs = redactSecrets(startupLogs.join("\n"), secrets);
+    if (!started) {
+      rejectUrl(new Error(`OpenCode server exited prematurely with status ${status.code}: ${logs}`));
+    } else if (!closed) {
+      options.onUnexpectedExit?.(status.code, logs);
+    }
     return status;
   });
 
@@ -429,7 +479,7 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
 
   const onAbort = () => {
     rejectUrl(new Error("OpenCode server start was aborted"));
-    terminate();
+    killer.stop();
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -437,9 +487,9 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
     if (closed) return;
     closed = true;
     options.signal?.removeEventListener("abort", onAbort);
-    terminate();
+    killer.stop();
     await Promise.allSettled([statusPromise, stdoutDrain, stderrDrain]);
-    if (killTimer !== undefined) clearTimeout(killTimer);
+    killer.clear();
   }
 
   let url: string;
@@ -557,28 +607,14 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
   const stderr = toText(child.stderr);
   let timedOut = false;
   let aborted = false;
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => {
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      return;
-    }
-    killTimer ??= setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // The process already exited.
-      }
-    }, 5_000);
-  };
+  const killer = createProcessTerminator(child);
   const timeout = setTimeout(() => {
     timedOut = true;
-    stop();
+    killer.stop();
   }, options.timeoutMs);
   const abort = () => {
     aborted = true;
-    stop();
+    killer.stop();
   };
   options.signal?.addEventListener("abort", abort, { once: true });
 
@@ -619,9 +655,68 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
     };
   } finally {
     clearTimeout(timeout);
-    if (killTimer !== undefined) clearTimeout(killTimer);
+    killer.clear();
     options.signal?.removeEventListener("abort", abort);
   }
+}
+
+function createProcessTerminator(child: Deno.ChildProcess) {
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    stop() {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        return;
+      }
+      killTimer ??= setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }, 5_000);
+    },
+    clear() {
+      if (killTimer !== undefined) clearTimeout(killTimer);
+    },
+  };
+}
+
+async function prepareBaseEnvironment(
+  workDir: string,
+  runtimeDir: string,
+  hostEnv: Record<string, string>,
+): Promise<Record<string, string>> {
+  const home = join(runtimeDir, "home");
+  const tmp = join(runtimeDir, "tmp");
+  await Promise.all([
+    Deno.mkdir(home, { recursive: true }),
+    Deno.mkdir(join(runtimeDir, "config"), { recursive: true }),
+    Deno.mkdir(join(runtimeDir, "data"), { recursive: true }),
+    Deno.mkdir(join(runtimeDir, "cache"), { recursive: true }),
+    Deno.mkdir(join(runtimeDir, "state"), { recursive: true }),
+    Deno.mkdir(tmp, { recursive: true }),
+  ]);
+
+  const path = hostEnv.PATH;
+  if (!path) throw new Error("PATH is required to launch OpenCode");
+  return {
+    HOME: home,
+    XDG_CONFIG_HOME: join(runtimeDir, "config"),
+    XDG_DATA_HOME: join(runtimeDir, "data"),
+    XDG_CACHE_HOME: join(runtimeDir, "cache"),
+    XDG_STATE_HOME: join(runtimeDir, "state"),
+    TMPDIR: tmp,
+    PWD: workDir,
+    PATH: path,
+    LANG: hostEnv.LANG ?? "C.UTF-8",
+    LC_ALL: hostEnv.LC_ALL ?? "C.UTF-8",
+    NO_COLOR: "1",
+    TERM: "dumb",
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+  };
 }
 
 export async function buildClientEnvironment(
@@ -632,36 +727,9 @@ export async function buildClientEnvironment(
     hostEnv: Record<string, string>;
   },
 ): Promise<Record<string, string>> {
-  const home = join(options.runtimeDir, "home");
-  const tmp = join(options.runtimeDir, "tmp");
-  await Promise.all([
-    Deno.mkdir(home, { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "config"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "data"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "cache"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "state"), { recursive: true }),
-    Deno.mkdir(tmp, { recursive: true }),
-  ]);
-
-  const path = options.hostEnv.PATH;
-  if (!path) throw new Error("PATH is required to launch OpenCode");
-  return {
-    HOME: home,
-    XDG_CONFIG_HOME: join(options.runtimeDir, "config"),
-    XDG_DATA_HOME: join(options.runtimeDir, "data"),
-    XDG_CACHE_HOME: join(options.runtimeDir, "cache"),
-    XDG_STATE_HOME: join(options.runtimeDir, "state"),
-    TMPDIR: tmp,
-    PWD: options.workDir,
-    PATH: path,
-    LANG: options.hostEnv.LANG ?? "C.UTF-8",
-    LC_ALL: options.hostEnv.LC_ALL ?? "C.UTF-8",
-    NO_COLOR: "1",
-    TERM: "dumb",
-    OPENCODE_SERVER_PASSWORD: options.server.password,
-    OPENCODE_DISABLE_AUTOUPDATE: "1",
-    OPENCODE_DISABLE_MODELS_FETCH: "1",
-  };
+  const environment = await prepareBaseEnvironment(options.workDir, options.runtimeDir, options.hostEnv);
+  environment.OPENCODE_SERVER_PASSWORD = options.server.password;
+  return environment;
 }
 
 export async function buildWorkerEnvironment(
@@ -673,36 +741,8 @@ export async function buildWorkerEnvironment(
     hostEnv: Record<string, string>;
   },
 ): Promise<Record<string, string>> {
-  const home = join(options.runtimeDir, "home");
-  const tmp = join(options.runtimeDir, "tmp");
-  await Promise.all([
-    Deno.mkdir(home, { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "config"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "data"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "cache"), { recursive: true }),
-    Deno.mkdir(join(options.runtimeDir, "state"), { recursive: true }),
-    Deno.mkdir(tmp, { recursive: true }),
-  ]);
-
-  const path = options.hostEnv.PATH;
-  if (!path) throw new Error("PATH is required to launch OpenCode");
-  const environment: Record<string, string> = {
-    HOME: home,
-    XDG_CONFIG_HOME: join(options.runtimeDir, "config"),
-    XDG_DATA_HOME: join(options.runtimeDir, "data"),
-    XDG_CACHE_HOME: join(options.runtimeDir, "cache"),
-    XDG_STATE_HOME: join(options.runtimeDir, "state"),
-    TMPDIR: tmp,
-    PWD: options.workDir,
-    PATH: path,
-    LANG: options.hostEnv.LANG ?? "C.UTF-8",
-    LC_ALL: options.hostEnv.LC_ALL ?? "C.UTF-8",
-    NO_COLOR: "1",
-    TERM: "dumb",
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(options.config),
-    OPENCODE_DISABLE_AUTOUPDATE: "1",
-    OPENCODE_DISABLE_MODELS_FETCH: "1",
-  };
+  const environment = await prepareBaseEnvironment(options.workDir, options.runtimeDir, options.hostEnv);
+  environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(options.config);
   for (const [name, value] of Object.entries(options.credentials)) {
     if (!value) throw new Error(`Required provider credential '${name}' is empty`);
     environment[name] = value;
@@ -756,33 +796,6 @@ export function emptyMetrics(): WorkerMetrics {
     cost: 0,
     errors: [],
   };
-}
-
-export async function createExclusiveDir(parent: string, name: string): Promise<string> {
-  if (name === "" || name === "." || name === ".." || ["/", "\\", "\0"].some((part) => name.includes(part))) {
-    throw new Error(`Invalid directory name: ${JSON.stringify(name)}`);
-  }
-  await Deno.mkdir(parent, { recursive: true });
-  const directory = resolve(parent, name);
-  if (!isWithin(resolve(parent), directory)) throw new Error(`Directory escapes its parent: ${name}`);
-  await Deno.mkdir(directory);
-  return directory;
-}
-
-export async function writeNewText(path: string, text: string): Promise<void> {
-  await Deno.writeTextFile(path, text, { createNew: true });
-}
-
-export async function copyFileNew(source: string, destination: string, confinedRoot?: string): Promise<void> {
-  const verified = confinedRoot
-    ? await assertFileWithin(confinedRoot, source)
-    : (await assertFileExists(source), source);
-  await Deno.writeFile(destination, await Deno.readFile(verified), { createNew: true });
-}
-
-export function sanitizeName(value: string, maxLength = 80): string {
-  const cleaned = value.replaceAll(/[^A-Za-z0-9._-]+/g, "_").replaceAll(/^[._]+|[._]+$/g, "");
-  return (cleaned || "task").slice(0, maxLength);
 }
 
 function finiteNumber(value: unknown): number {

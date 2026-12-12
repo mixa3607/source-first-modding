@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { buildWorkerEnvironment, parseWorkerEvents } from "../worker.ts";
+import { buildWorkerEnvironment, parseWorkerEvents } from "../../lib/opencode.ts";
 
 Deno.test("worker children receive a private allowlisted environment separated from workDir", async () => {
   const root = await Deno.makeTempDir({ prefix: "class-reconstruct-worker-" });

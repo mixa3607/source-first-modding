@@ -114,3 +114,30 @@ Deno.test("memoizeAsync evicts rejected promises and caches resolved values", as
   assertEquals(await load("a"), "ok:a:2");
   assertEquals(calls, 2);
 });
+
+Deno.test("loadLayeredConfig resolves path anchors inside arrays of objects per layer", async () => {
+  const root = await Deno.makeTempDir({ prefix: "deno-lib-array-anchors-" });
+  const baseDir = join(root, "base");
+  const profileDir = join(root, "profiles");
+  await Deno.mkdir(baseDir);
+  await Deno.mkdir(profileDir);
+  try {
+    const basePath = join(baseDir, "base.yaml");
+    const profilePath = join(profileDir, "override.yaml");
+    await Deno.writeTextFile(basePath, "plugins:\n  - source: vendor/base.dll\n");
+    await Deno.writeTextFile(profilePath, "plugins:\n  - source: local/custom.dll\n");
+
+    const schema = z.strictObject({
+      plugins: z.array(z.strictObject({ source: z.string() })),
+    });
+    const resolved = await loadLayeredConfig({
+      basePath,
+      profiles: [profilePath],
+      schema,
+      pathAnchors: { "plugins.*.source": baseDir },
+    });
+    assertEquals(resolved.plugins[0].source, join(profileDir, "local/custom.dll"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
