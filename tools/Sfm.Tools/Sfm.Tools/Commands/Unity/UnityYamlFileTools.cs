@@ -75,17 +75,17 @@ internal static class UnityYamlFileTools
     {
         var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
         UnityProjectPaths.ResolveWithin(projectDir, relPath);
-        UnityProjectPaths.EnsureNoSymlinksInAncestors(projectDir, fullPath);
+        UnityProjectPaths.EnsureNoSymlinks(projectDir, fullPath);
         File.WriteAllText(fullPath, content, Utf8NoBom);
     }
 
     public static void DeleteFileSafely(string projectDir, string fullPath)
     {
-        if (!File.Exists(fullPath))
+        if (!File.Exists(fullPath) && new FileInfo(fullPath).LinkTarget is null)
             return;
         var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
         UnityProjectPaths.ResolveWithin(projectDir, relPath);
-        UnityProjectPaths.EnsureNoSymlinksInAncestors(projectDir, fullPath);
+        UnityProjectPaths.EnsureNoSymlinks(projectDir, fullPath);
         File.Delete(fullPath);
     }
 }

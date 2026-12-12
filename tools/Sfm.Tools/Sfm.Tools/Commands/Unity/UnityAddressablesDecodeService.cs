@@ -48,6 +48,8 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
 {
     private const string BundledAssetProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
+    private const string SceneProviderId =
+        "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
 
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
@@ -95,7 +97,10 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
             var baseId = StripSubAsset(catalog.InternalIds[entry.InternalIdIndex]);
 
             // Non-bundled build-settings scenes (e.g. "Scenes/Initialization") can still carry an original GUID.
-            if (!string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal))
+            var isBundledAssetOrScene =
+                string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) ||
+                string.Equals(provider, SceneProviderId, StringComparison.Ordinal);
+            if (!isBundledAssetOrScene)
             {
                 if (string.IsNullOrEmpty(provider) &&
                     TryResolveAssetPath($"Assets/{baseId}.unity", assetIndex, out var sceneAssetPath, out _))

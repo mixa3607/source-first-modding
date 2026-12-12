@@ -11,27 +11,14 @@ internal static class UnityShaderBlobParser
 {
     private const uint Unity2021SubProgramVersion = 202012090;
     private const int D3D11PlatformId = 4;
-    private static readonly HashSet<string> StandardKeywords = new(StringComparer.Ordinal)
-    {
-        "FOG_LINEAR", "FOG_EXP", "FOG_EXP2",
-        "INSTANCING_ON", "DOTS_INSTANCING_ON",
-        "STEREO_INSTANCING_ON", "UNITY_SINGLE_PASS_STEREO",
-        "STEREO_MULTIVIEW_ON", "STEREO_CUBEMAP_RENDER_ON",
-        "LIGHTMAP_ON", "DIRLIGHTMAP_COMBINED", "LIGHTMAP_SHADOW_MIXING",
-        "SHADOWS_SHADOWMASK", "_MAIN_LIGHT_SHADOWS", "_MAIN_LIGHT_SHADOWS_CASCADE",
-        "_ADDITIONAL_LIGHTS", "_ADDITIONAL_LIGHTS_VERTEX", "_ADDITIONAL_LIGHT_SHADOWS",
-        "_SHADOWS_SOFT", "_SAMPLE_GI", "_SCREEN_SPACE_OCCLUSION",
-        "_MIXED_LIGHTING_SUBTRACTIVE", "_CASTING_PUNCTUAL_LIGHT_SHADOW",
-    };
 
-    private static readonly string[] Pass0KeyBranches =
-    [
-        "_MAIN_LIGHT_SHADOWS",
-        "LIGHTMAP_ON",
-        "FOG_EXP2",
-        "FOG_LINEAR",
-        "_ADDITIONAL_LIGHTS",
-    ];
+    private readonly record struct RawCbParam(
+        string Name,
+        int Type,
+        int Rows,
+        int Cols,
+        int ArraySize,
+        int Offset);
 
     private ref struct BlobReader(ReadOnlySpan<byte> data, int pos = 0)
     {
@@ -114,15 +101,24 @@ internal static class UnityShaderBlobParser
 
     public static ReadOnlySpan<byte> ReadBlobEntry(byte[][] segments, int blobIndex)
     {
+        if (segments.Length == 0)
+            throw new InvalidDataException("Shader platform blob contains no segments.");
         var tableOffset = 4 + blobIndex * 12;
         var table = segments[0].AsSpan();
+        if (blobIndex < 0 || tableOffset + 12 > table.Length)
+            throw new InvalidDataException($"Shader blobIndex {blobIndex} is out of bounds (table size={table.Length}).");
+
         var off = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset, 4));
         var length = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset + 4, 4));
         var segIdx = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset + 8, 4));
-        if (segIdx >= 0 && segIdx < segments.Length && off >= 0 && off + length <= segments[segIdx].Length)
+        if (segIdx >= 0 && segIdx < segments.Length && off >= 0 && length >= 0 && off + length <= segments[segIdx].Length)
             return segments[segIdx].AsSpan(off, length);
 
-        return segments[0].AsSpan(off, length);
+        if (off >= 0 && length >= 0 && off + length <= segments[0].Length)
+            return segments[0].AsSpan(off, length);
+
+        throw new InvalidDataException(
+            $"Shader blob entry {blobIndex} (seg={segIdx}, off={off}, len={length}) exceeds decompressed segment bounds.");
     }
 
     public static List<ShaderSubProgramRef> GetSubPrograms(JsonElement progElement)
@@ -267,12 +263,103 @@ internal static class UnityShaderBlobParser
         }
     }
 
+    private static RawCbParam ReadCbParam(ref BlobReader reader, int baseOffset = 0, string? structPrefix = null)
+    {
+        var name = reader.ReadAlignedString();
+        var type = reader.ReadI32();
+        var rows = reader.ReadI32();
+        var cols = reader.ReadI32();
+        var arraySize = reader.ReadI32();
+        _ = reader.ReadI32(); // unknown flag
+        var offset = baseOffset + reader.ReadI32();
+        var qualified = string.IsNullOrEmpty(structPrefix) ? name : $"{structPrefix}.{name}";
+        return new RawCbParam(qualified, type, rows, cols, arraySize, offset);
+    }
+
+    private static void AddCbParam(
+        RawCbParam param,
+        List<ShaderBufferField> fields,
+        List<ShaderMatrixField> matrices,
+        bool forceMatrix = false,
+        bool forceField = false)
+    {
+        if (forceMatrix || (!forceField && param.Rows > 1))
+        {
+            matrices.Add(new ShaderMatrixField(
+                param.Name, param.Offset, (param.Offset / 16).ToString(), param.Rows, param.Cols, param.ArraySize));
+        }
+        else
+        {
+            fields.Add(new ShaderBufferField(
+                param.Name, param.Offset, (param.Offset / 16).ToString(), (param.Offset % 16) / 4,
+                param.Rows, param.Cols, param.ArraySize, param.Type));
+        }
+    }
+
+    private static void ReadBindingTable(ref BlobReader reader, ShaderSubProgramParams result, bool deduplicate)
+    {
+        if (reader.Remaining < 4)
+            return;
+
+        var bindCount = (int)reader.ReadU32();
+        for (var i = 0; i < bindCount; i++)
+        {
+            var bname = reader.ReadAlignedString();
+            var bkind = reader.ReadI32();
+            switch (bkind)
+            {
+                case 0:
+                {
+                    var tex = new ShaderTextureBinding(bname, reader.ReadI32(), reader.ReadI32(), reader.ReadI32());
+                    if (deduplicate) AddUniqueTexture(result, tex);
+                    else result.Textures.Add(tex);
+                    break;
+                }
+                case 1:
+                {
+                    var cb = new ShaderCbBinding(bname, reader.ReadI32());
+                    _ = reader.ReadI32();
+                    if (deduplicate) AddUniqueCbBinding(result, cb);
+                    else result.CbBindings.Add(cb);
+                    break;
+                }
+                case 2:
+                {
+                    var buf = new ShaderSlotBinding(bname, reader.ReadI32());
+                    _ = reader.ReadI32();
+                    if (deduplicate) AddUniqueSlotBinding(result.Buffers, buf);
+                    else result.Buffers.Add(buf);
+                    break;
+                }
+                case 3:
+                {
+                    var uav = new ShaderSlotBinding(bname, reader.ReadI32());
+                    _ = reader.ReadI32();
+                    if (deduplicate) AddUniqueSlotBinding(result.Uavs, uav);
+                    else result.Uavs.Add(uav);
+                    break;
+                }
+                case 4:
+                    // Inline sampler binding (bindPoint, samplerFlags)
+                    _ = reader.ReadI32();
+                    _ = reader.ReadI32();
+                    break;
+                default:
+                    result.ParseNote = $"Stopped at unknown binding kind={bkind} name={bname}";
+                    return;
+            }
+        }
+    }
+
     private static void MergeParameterBlob2021(ReadOnlySpan<byte> paramBlob, ShaderSubProgramParams result)
     {
         var reader = new BlobReader(paramBlob);
         try
         {
-            _ = reader.ReadU32(); // version
+            var version = reader.ReadU32();
+            if (version == 0)
+                result.ParseNote ??= "Parameter blob header version=0";
+
             var cbCount = (int)reader.ReadU32();
             for (var i = 0; i < cbCount; i++)
             {
@@ -283,25 +370,7 @@ internal static class UnityShaderBlobParser
                 var fields = new List<ShaderBufferField>(fieldCount);
                 var matrices = new List<ShaderMatrixField>();
                 for (var f = 0; f < fieldCount; f++)
-                {
-                    var fname = reader.ReadAlignedString();
-                    var ftype = reader.ReadI32();
-                    var rows = reader.ReadI32();
-                    var cols = reader.ReadI32();
-                    var arraySize = reader.ReadI32();
-                    _ = reader.ReadI32(); // unknown flag
-                    var offset = reader.ReadI32();
-                    if (rows > 1)
-                    {
-                        matrices.Add(new ShaderMatrixField(
-                            fname, offset, (offset / 16).ToString(), rows, cols, arraySize));
-                    }
-                    else
-                    {
-                        fields.Add(new ShaderBufferField(
-                            fname, offset, (offset / 16).ToString(), (offset % 16) / 4, rows, cols, arraySize, ftype));
-                    }
-                }
+                    AddCbParam(ReadCbParam(ref reader), fields, matrices);
 
                 var structCount = (int)reader.ReadU32();
                 for (var s = 0; s < structCount; s++)
@@ -312,68 +381,14 @@ internal static class UnityShaderBlobParser
                     _ = reader.ReadI32(); // structSize
                     var memberCount = (int)reader.ReadU32();
                     for (var m = 0; m < memberCount; m++)
-                    {
-                        var mname = reader.ReadAlignedString();
-                        var mtype = reader.ReadI32();
-                        var mrows = reader.ReadI32();
-                        var mcols = reader.ReadI32();
-                        var marraySize = reader.ReadI32();
-                        _ = reader.ReadI32(); // unknown flag
-                        var moffset = structOffset + reader.ReadI32();
-                        var qualified = string.IsNullOrEmpty(structName) ? mname : $"{structName}.{mname}";
-                        if (mrows > 1)
-                        {
-                            matrices.Add(new ShaderMatrixField(
-                                qualified, moffset, (moffset / 16).ToString(), mrows, mcols, marraySize));
-                        }
-                        else
-                        {
-                            fields.Add(new ShaderBufferField(
-                                qualified, moffset, (moffset / 16).ToString(), (moffset % 16) / 4, mrows, mcols, marraySize, mtype));
-                        }
-                    }
+                        AddCbParam(ReadCbParam(ref reader, structOffset, structName), fields, matrices);
                 }
 
                 if (!string.IsNullOrEmpty(name) || fields.Count > 0 || matrices.Count > 0)
                     MergeConstantBuffer(result, name, size, fields, matrices);
             }
 
-            if (reader.Remaining >= 4)
-            {
-                var bindCount = (int)reader.ReadU32();
-                for (var i = 0; i < bindCount; i++)
-                {
-                    var bname = reader.ReadAlignedString();
-                    var bkind = reader.ReadI32();
-                    switch (bkind)
-                    {
-                        case 0:
-                            AddUniqueTexture(result, new ShaderTextureBinding(
-                                bname, reader.ReadI32(), reader.ReadI32(), reader.ReadI32()));
-                            break;
-                        case 1:
-                            AddUniqueCbBinding(result, new ShaderCbBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        case 2:
-                            AddUniqueSlotBinding(result.Buffers, new ShaderSlotBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        case 3:
-                            AddUniqueSlotBinding(result.Uavs, new ShaderSlotBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        case 4:
-                            // Inline sampler binding (bindPoint, samplerFlags)
-                            _ = reader.ReadI32();
-                            _ = reader.ReadI32();
-                            break;
-                        default:
-                            result.ParseNote = $"Stopped at unknown binding kind={bkind} name={bname}";
-                            return;
-                    }
-                }
-            }
+            ReadBindingTable(ref reader, result, deduplicate: true);
         }
         catch (Exception ex)
         {
@@ -532,68 +547,18 @@ internal static class UnityShaderBlobParser
                 var fieldCount = (int)reader.ReadU32();
                 var fields = new List<ShaderBufferField>(fieldCount);
                 for (var f = 0; f < fieldCount; f++)
-                {
-                    var fname = reader.ReadAlignedString();
-                    var ftype = reader.ReadI32();
-                    var rows = reader.ReadI32();
-                    var cols = reader.ReadI32();
-                    var arraySize = reader.ReadI32();
-                    _ = reader.ReadI32(); // unknown flag
-                    var offset = reader.ReadI32();
-                    fields.Add(new ShaderBufferField(
-                        fname, offset, (offset / 16).ToString(), (offset % 16) / 4, rows, cols, arraySize, ftype));
-                }
+                    AddCbParam(ReadCbParam(ref reader), fields, [], forceField: true);
 
                 var matrixCount = (int)reader.ReadU32();
                 var matrices = new List<ShaderMatrixField>(matrixCount);
                 for (var m = 0; m < matrixCount; m++)
-                {
-                    var mname = reader.ReadAlignedString();
-                    _ = reader.ReadI32(); // matrix type
-                    var rows = reader.ReadI32();
-                    var cols = reader.ReadI32();
-                    var arraySize = reader.ReadI32();
-                    _ = reader.ReadI32(); // unknown flag
-                    var offset = reader.ReadI32();
-                    matrices.Add(new ShaderMatrixField(
-                        mname, offset, (offset / 16).ToString(), rows, cols, arraySize));
-                }
+                    AddCbParam(ReadCbParam(ref reader), [], matrices, forceMatrix: true);
 
                 if (!string.IsNullOrEmpty(name) || fields.Count > 0 || matrices.Count > 0)
                     result.ConstantBuffers.Add(new ShaderConstantBuffer(name, size, fields, matrices));
             }
 
-            if (reader.Remaining >= 4)
-            {
-                var bindCount = (int)reader.ReadU32();
-                for (var i = 0; i < bindCount; i++)
-                {
-                    var bname = reader.ReadAlignedString();
-                    var bkind = reader.ReadI32();
-                    switch (bkind)
-                    {
-                        case 0:
-                            result.Textures.Add(new ShaderTextureBinding(
-                                bname, reader.ReadI32(), reader.ReadI32(), reader.ReadI32()));
-                            break;
-                        case 1:
-                            result.CbBindings.Add(new ShaderCbBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        case 2:
-                            result.Buffers.Add(new ShaderSlotBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        case 3:
-                            result.Uavs.Add(new ShaderSlotBinding(bname, reader.ReadI32()));
-                            _ = reader.ReadI32();
-                            break;
-                        default:
-                            result.ParseNote = $"Stopped at unknown binding kind={bkind} name={bname}";
-                            return result;
-                    }
-                }
-            }
+            ReadBindingTable(ref reader, result, deduplicate: false);
         }
         catch (Exception ex)
         {
@@ -601,122 +566,6 @@ internal static class UnityShaderBlobParser
         }
 
         return result;
-    }
-
-    public static Dictionary<int, string> ReadKeywordLookup(
-        JsonElement parsedForm,
-        Dictionary<int, string> invNameIndices)
-    {
-        if (parsedForm.TryGetProperty("m_KeywordNames", out var kwNames) &&
-            kwNames.ValueKind == JsonValueKind.Array &&
-            kwNames.GetArrayLength() > 0)
-        {
-            var dict = new Dictionary<int, string>(kwNames.GetArrayLength());
-            var i = 0;
-            foreach (var item in kwNames.EnumerateArray())
-            {
-                dict[i++] = item.GetString() ?? $"kw_{i - 1}";
-            }
-
-            return dict;
-        }
-
-        return invNameIndices;
-    }
-
-    public static List<string[]> AnalyzeCoOccurringKeywords(
-        JsonElement passElement,
-        Dictionary<int, string> keywordLookup)
-    {
-        var pairs = new HashSet<(string First, string Second)>();
-
-        foreach (var progKey in new[] { "m_ProgVertex", "m_ProgFragment" })
-        {
-            if (!passElement.TryGetProperty(progKey, out var prog))
-                continue;
-
-            foreach (var sp in GetSubPrograms(prog))
-            {
-                var kws = ResolveSubProgramKeywords(sp.Element, keywordLookup);
-                for (var i = 0; i < kws.Count; i++)
-                {
-                    for (var j = i + 1; j < kws.Count; j++)
-                        pairs.Add((kws[i], kws[j]));
-                }
-            }
-        }
-
-        return pairs
-            .OrderBy(p => p.First, StringComparer.Ordinal)
-            .ThenBy(p => p.Second, StringComparer.Ordinal)
-            .Select(p => new[] { p.First, p.Second })
-            .ToList();
-    }
-
-    public static List<(string Tag, ShaderSubProgramRef SubProgram)> PickVariants(
-        IReadOnlyList<ShaderSubProgramRef> subPrograms,
-        Dictionary<int, string> invNameIndices,
-        int passIndex)
-    {
-        var picked = new List<(string Tag, ShaderSubProgramRef SubProgram)>();
-        if (subPrograms.Count == 0)
-            return picked;
-
-        var seenBlobs = new HashSet<int>();
-
-        void AddIfNew(string tag, ShaderSubProgramRef sp)
-        {
-            var blobIndex = sp.Element.GetProperty("m_BlobIndex").GetInt32();
-            if (seenBlobs.Add(blobIndex))
-                picked.Add((tag, sp));
-        }
-
-        // 1. Base variant + every custom feature keyword combination (minimal total keywords).
-        var byFeature = new Dictionary<string, (string[] Feats, int TotalCount, ShaderSubProgramRef SubProgram)>(
-            StringComparer.Ordinal);
-
-        foreach (var sp in subPrograms)
-        {
-            var kws = ResolveSubProgramKeywords(sp.Element, invNameIndices);
-            var feats = kws.Where(k => !StandardKeywords.Contains(k)).ToArray();
-            var key = string.Join('\0', feats);
-            if (!byFeature.TryGetValue(key, out var prev) || kws.Count < prev.TotalCount)
-                byFeature[key] = (feats, kws.Count, sp);
-        }
-
-        foreach (var (_, entry) in byFeature
-                     .OrderBy(kv => kv.Value.Feats.Length)
-                     .ThenBy(kv => kv.Key, StringComparer.Ordinal))
-        {
-            var tag = entry.Feats.Length == 0 ? "base" : "feat_" + string.Join("__", entry.Feats);
-            AddIfNew(tag, entry.SubProgram);
-        }
-
-        // 2. On Pass 0, extract isolated minimal variants for key URP branches.
-        if (passIndex == 0)
-        {
-            foreach (var targetKw in Pass0KeyBranches)
-            {
-                (int Penalty, ShaderSubProgramRef SubProgram)? best = null;
-                foreach (var sp in subPrograms)
-                {
-                    var kws = ResolveSubProgramKeywords(sp.Element, invNameIndices);
-                    if (!kws.Contains(targetKw))
-                        continue;
-
-                    var penalty = (kws.Contains("INSTANCING_ON") ? 10 : 0) +
-                                  (kws.Contains("DOTS_INSTANCING_ON") ? 5 : 0) +
-                                  kws.Count;
-                    if (best is null || penalty < best.Value.Penalty)
-                        best = (penalty, sp);
-                }
-
-                if (best is not null)
-                    AddIfNew($"kw_{targetKw}", best.Value.SubProgram);
-            }
-        }
-
-        return picked;
     }
 
     private static byte[] ExtractDxbcBytes(ReadOnlySpan<byte> code)
@@ -730,25 +579,5 @@ internal static class UnityShaderBlobParser
             return [];
 
         return code.Slice(dxbcPos, dxbcSize).ToArray();
-    }
-
-    private static List<string> ResolveSubProgramKeywords(
-        JsonElement subProgram,
-        Dictionary<int, string> invNameIndices)
-    {
-        var set = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var field in new[] { "m_GlobalKeywordIndices", "m_LocalKeywordIndices", "m_KeywordIndices" })
-        {
-            if (!subProgram.TryGetProperty(field, out var arr) || arr.ValueKind != JsonValueKind.Array)
-                continue;
-
-            foreach (var item in arr.EnumerateArray())
-            {
-                var idx = item.GetInt32();
-                set.Add(invNameIndices.TryGetValue(idx, out var name) ? name : $"kw_{idx}");
-            }
-        }
-
-        return set.ToList();
     }
 }

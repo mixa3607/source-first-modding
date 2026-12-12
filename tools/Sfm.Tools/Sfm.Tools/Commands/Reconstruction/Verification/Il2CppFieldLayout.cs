@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
-using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
@@ -28,18 +28,16 @@ internal sealed record NativeMethodBinding(
 
 internal sealed partial class Il2CppFieldLayout
 {
-    private readonly SqliteConnection _con;
+    private readonly Il2CppIndex _index;
     private readonly string _assembly;
     private readonly string _assemblyImage;
-    private readonly Dictionary<long, List<RawFieldRow>> _fieldsByTypeId = new();
     private readonly Dictionary<string, int> _structSizeCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (long Id, string Image, string Kind)?> _typeLookupCache = new(StringComparer.Ordinal);
 
     private sealed record RawFieldRow(string Name, string TypeName, int Offset, bool IsStatic, bool IsConst);
 
-    public Il2CppFieldLayout(SqliteConnection con, string assembly = "Assembly-CSharp")
+    public Il2CppFieldLayout(Il2CppIndex index, string assembly = "Assembly-CSharp")
     {
-        _con = con;
+        _index = index;
         _assembly = assembly;
         _assemblyImage = $"{assembly}.dll";
     }
@@ -51,55 +49,15 @@ internal sealed partial class Il2CppFieldLayout
         if (targetType is not null)
         {
             var typeIds = new List<(long Id, string FullName)> { (targetType.Value.Id, TypeNameHelper.StripGenericArgs(fullType)), };
-
-            // Include nested types (same boundary logic as ContractVerifier.AddNestedNativeAddresses)
-            using (var cmd = _con.CreateCommand())
-            {
-                cmd.CommandText = """
-                                  WITH target AS (
-                                      SELECT id, image, namespace, name FROM types WHERE id = $id
-                                  ), boundary AS (
-                                      SELECT max(t.id) AS id FROM types t, target
-                                      WHERE t.image = target.image AND t.id < target.id
-                                          AND (t.namespace != '' OR instr(t.name, target.name || '.') != 1)
-                                  )
-                                  SELECT t.id, t.namespace, t.name, target.namespace
-                                  FROM target, boundary, types t
-                                  WHERE t.image = target.image AND t.id != target.id AND (
-                                      (t.namespace = '' AND t.id > coalesce(boundary.id, 0) AND t.id < target.id
-                                          AND instr(t.name, target.name || '.') = 1)
-                                      OR (t.namespace = target.namespace AND instr(t.name, target.name || '.') = 1)
-                                      OR (t.namespace = '' AND target.namespace != ''
-                                          AND instr(t.name, target.namespace || '.' || target.name || '.') = 1)
-                                  )
-                                  """;
-                cmd.Parameters.AddWithValue("$id", targetType.Value.Id);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    var tid = r.GetInt64(0);
-                    var ns = r.GetString(1);
-                    var name = r.GetString(2);
-                    var outerNs = r.GetString(3);
-                    var effectiveNs = string.IsNullOrEmpty(ns) ? outerNs : ns;
-                    var qualified = string.IsNullOrEmpty(effectiveNs) || name.StartsWith(effectiveNs + ".", StringComparison.Ordinal)
-                        ? name
-                        : $"{effectiveNs}.{name}";
-                    typeIds.Add((tid, TypeNameHelper.StripGenericArgs(qualified)));
-                }
-            }
+            foreach (var nested in _index.GetNestedTypes(targetType.Value.Id))
+                typeIds.Add((nested.Id, nested.QualifiedName));
 
             foreach (var (tid, declFull) in typeIds)
             {
-                using var cmd = _con.CreateCommand();
-                cmd.CommandText = "SELECT va, declaration FROM dump_methods WHERE type_id = $tid AND va IS NOT NULL";
-                cmd.Parameters.AddWithValue("$tid", tid);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
+                foreach (var dm in _index.GetDumpMethods(tid))
                 {
-                    var va = r.GetInt64(0);
-                    var decl = r.GetString(1);
-                    if (ParseDumpMethodDecl(decl) is { } parsed)
+                    if (dm.Va is not { } va) continue;
+                    if (Il2CppIndex.ParseDumpMethodDeclaration(dm.Declaration) is { } parsed)
                     {
                         AddBinding(result, va, new NativeMethodBinding(declFull, parsed.Name, parsed.IsStatic, parsed.ParamCount));
                     }
@@ -110,24 +68,8 @@ internal sealed partial class Il2CppFieldLayout
         // Fallback for open generic types or non-generic types with only generic methods in script_methods
         if (result.Count == 0)
         {
-            var stripped = TypeNameHelper.StripGenericArgs(fullType);
-            using var cmd = _con.CreateCommand();
-            cmd.CommandText = """
-                              SELECT va, name
-                              FROM script_methods
-                              WHERE va IS NOT NULL
-                                AND (instr(name, $genericPrefix) = 1
-                                     OR instr(name, $nestedPrefix) = 1
-                                     OR instr(name, $memberPrefix) = 1)
-                              """;
-            cmd.Parameters.AddWithValue("$genericPrefix", stripped + "<");
-            cmd.Parameters.AddWithValue("$nestedPrefix", stripped + ".");
-            cmd.Parameters.AddWithValue("$memberPrefix", stripped + "$$");
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            foreach (var (va, sname) in _index.GetOpenGenericScriptMethods(fullType))
             {
-                var va = r.GetInt64(0);
-                var sname = r.GetString(1);
                 var sep = sname.IndexOf("$$", StringComparison.Ordinal);
                 if (sep <= 0) continue;
                 var declFull = TypeNameHelper.StripGenericArgs(sname[..sep]);
@@ -146,21 +88,17 @@ internal sealed partial class Il2CppFieldLayout
         {
             var asm = bt.ContainingAssembly?.Name;
             if (!string.Equals(asm, _assembly, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(asm, "ReconstructCandidate", StringComparison.OrdinalIgnoreCase))
+                !string.Equals(asm, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase))
             {
                 break;
             }
 
             var btFull = NormalizeTypeFull(bt, shadowedFullName, strippedTarget);
-            var typeRec = LookupType(btFull, _assemblyImage);
+            var typeRec = _index.FindType(btFull, _assemblyImage);
             if (typeRec is null) continue;
 
-            using var cmd = _con.CreateCommand();
-            cmd.CommandText = "SELECT DISTINCT va FROM dump_methods WHERE type_id = $tid AND va IS NOT NULL";
-            cmd.Parameters.AddWithValue("$tid", typeRec.Value.Id);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                vas.Add(r.GetInt64(0));
+            foreach (var va in _index.GetDistinctMethodVas(typeRec.Value.Id))
+                vas.Add(va);
         }
 
         return vas;
@@ -175,9 +113,9 @@ internal sealed partial class Il2CppFieldLayout
         {
             var declFull = NormalizeTypeFull(cur, shadowedFullName, strippedTarget);
             var preferImage = cur.ContainingAssembly?.Name is { Length: > 0 } an
-                ? (string.Equals(an, "ReconstructCandidate", StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
+                ? (string.Equals(an, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
                 : null;
-            var typeRec = LookupType(declFull, preferImage);
+            var typeRec = _index.FindType(declFull, preferImage);
             if (typeRec is null) continue;
 
             var roslynFields = cur.GetMembers().OfType<IFieldSymbol>()
@@ -200,9 +138,9 @@ internal sealed partial class Il2CppFieldLayout
     {
         var declFull = NormalizeTypeFull(sym, shadowedFullName, strippedTarget);
         var preferImage = sym.ContainingAssembly?.Name is { Length: > 0 } an
-            ? (string.Equals(an, "ReconstructCandidate", StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
+            ? (string.Equals(an, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
             : null;
-        var typeRec = LookupType(declFull, preferImage);
+        var typeRec = _index.FindType(declFull, preferImage);
         if (typeRec is null) return [];
 
         var roslynFields = sym.GetMembers().OfType<IFieldSymbol>()
@@ -246,15 +184,8 @@ internal sealed partial class Il2CppFieldLayout
         return raw;
     }
 
-    public static string FormatSymbolFull(INamedTypeSymbol type)
-    {
-        var parts = new Stack<string>();
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
-            parts.Push(cur.Name);
-        var joined = string.Join('.', parts);
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() : "";
-        return string.IsNullOrEmpty(ns) ? joined : $"{ns}.{joined}";
-    }
+    public static string FormatSymbolFull(INamedTypeSymbol type) =>
+        RoslynReferenceLoader.FormatDotFullName(type);
 
     public static string MangleIl2CppName(string fullName) =>
         fullName.Replace('.', '_').Replace('+', '_');
@@ -396,7 +327,7 @@ internal sealed partial class Il2CppFieldLayout
             if (roslynType is INamedTypeSymbol nts && nts.TypeKind == TypeKind.Struct)
             {
                 var full = FormatSymbolFull(nts);
-                if (LookupType(full, null) is { } rec)
+                if (_index.FindType(full, null) is { } rec)
                     return ComputeStructSize(rec.Id, full, 0);
             }
         }
@@ -433,122 +364,19 @@ internal sealed partial class Il2CppFieldLayout
 
     private List<RawFieldRow> LoadRawFields(long typeId)
     {
-        if (_fieldsByTypeId.TryGetValue(typeId, out var cached))
-            return cached;
-
         var rows = new List<RawFieldRow>();
-        using var cmd = _con.CreateCommand();
-        cmd.CommandText = "SELECT name, type_name, offset, is_static, is_const FROM fields WHERE type_id = $tid AND offset IS NOT NULL";
-        cmd.Parameters.AddWithValue("$tid", typeId);
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
+        foreach (var f in _index.GetFields(typeId))
         {
-            var off = r.GetInt64(2);
-            if (off < 0 || off > 0x100000) continue;
-            rows.Add(new RawFieldRow(r.GetString(0), r.GetString(1), (int)off, r.GetInt32(3) != 0, r.GetInt32(4) != 0));
+            if (f.Offset is { } off)
+                rows.Add(new RawFieldRow(f.Name, f.TypeName, off, f.IsStatic, f.IsConst));
         }
 
-        _fieldsByTypeId[typeId] = rows;
         return rows;
     }
 
-    private (long Id, string Image, string Kind)? FindAssemblyCSharpType(string fullType)
-    {
-        var dot = fullType.LastIndexOf('.');
-        var ns = dot >= 0 ? fullType[..dot] : "";
-        var name = dot >= 0 ? fullType[(dot + 1)..] : fullType;
-
-        using var cmd = _con.CreateCommand();
-        cmd.CommandText = "SELECT id, image, kind FROM types WHERE image = $image AND namespace = $ns AND name = $name LIMIT 1";
-        cmd.Parameters.AddWithValue("$image", _assemblyImage);
-        cmd.Parameters.AddWithValue("$ns", ns);
-        cmd.Parameters.AddWithValue("$name", name);
-        using var r = cmd.ExecuteReader();
-        if (r.Read())
-            return (r.GetInt64(0), r.GetString(1), r.GetString(2));
-        return LookupType(TypeNameHelper.StripGenericArgs(fullType), _assemblyImage);
-    }
-
-    private (long Id, string Image, string Kind)? LookupType(string fullType, string? preferImage)
-    {
-        var cacheKey = $"{preferImage ?? "*"}|{fullType}";
-        if (_typeLookupCache.TryGetValue(cacheKey, out var cached))
-            return cached;
-
-        var candidates = new List<(long Id, string Image, string Kind)>();
-
-        void Query(string ns, string name)
-        {
-            using var cmd = _con.CreateCommand();
-            cmd.CommandText = "SELECT id, image, kind FROM types WHERE namespace = $ns AND (name = $name OR name LIKE $genPat)";
-            cmd.Parameters.AddWithValue("$ns", ns);
-            cmd.Parameters.AddWithValue("$name", name);
-            cmd.Parameters.AddWithValue("$genPat", name + "<%");
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                candidates.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
-        }
-
-        for (var idx = fullType.LastIndexOf('.'); idx >= 0; idx = fullType.LastIndexOf('.', idx - 1))
-        {
-            var ns = fullType[..idx];
-            var suffix = fullType[(idx + 1)..];
-            Query(ns, suffix);
-            if (suffix.Contains('.'))
-                Query("", suffix);
-            if (idx == 0) break;
-        }
-
-        Query("", fullType);
-
-        (long Id, string Image, string Kind)? found = null;
-        if (candidates.Count > 0)
-        {
-            var preferred = preferImage is not null
-                ? candidates.FirstOrDefault(c => string.Equals(c.Image, preferImage, StringComparison.OrdinalIgnoreCase))
-                : default;
-            found = preferred.Id != 0 ? preferred : candidates[0];
-        }
-
-        _typeLookupCache[cacheKey] = found;
-        return found;
-    }
-
-    private static (string Name, bool IsStatic, int? ParamCount)? ParseDumpMethodDecl(string decl)
-    {
-        var open = decl.IndexOf('(');
-        var close = decl.LastIndexOf(')');
-        if (open <= 0 || close < open) return null;
-
-        var isStatic = decl.Contains(" static ", StringComparison.Ordinal) ||
-                       decl.StartsWith("static ", StringComparison.Ordinal);
-        var prefix = decl[..open].Trim();
-        var space = prefix.LastIndexOf(' ');
-        var mName = space >= 0 ? prefix[(space + 1)..] : prefix;
-        var gen = mName.IndexOf('<');
-        if (gen > 0 && !mName.StartsWith('<')) mName = mName[..gen];
-        if (mName == ".cctor") isStatic = true;
-
-        var args = decl[(open + 1)..close].Trim();
-        int paramCount;
-        if (string.IsNullOrEmpty(args))
-        {
-            paramCount = 0;
-        }
-        else
-        {
-            var depth = 0;
-            paramCount = 1;
-            foreach (var c in args)
-            {
-                if (c is '<' or '(' or '[') depth++;
-                else if (c is '>' or ')' or ']') depth--;
-                else if (c == ',' && depth == 0) paramCount++;
-            }
-        }
-
-        return (mName, isStatic, paramCount);
-    }
+    private Il2CppTypeRow? FindAssemblyCSharpType(string fullType) =>
+        _index.FindExactAssemblyType(fullType, _assembly)
+        ?? _index.FindType(fullType, _assemblyImage);
 
     private static void AddBinding(Dictionary<long, List<NativeMethodBinding>> map, long va, NativeMethodBinding binding)
     {

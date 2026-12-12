@@ -1,10 +1,9 @@
 using System.Text;
 using System.Xml.Linq;
-using AsmResolver.DotNet;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.Reconstruction.Verification;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Polish;
 
@@ -46,7 +45,7 @@ internal static class ProjectLoader
         var references = new List<MetadataReference>();
         var loadedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var bclPath in ResolveBclReferenceAssemblies())
+        foreach (var bclPath in RoslynReferenceLoader.ResolveBclReferenceAssemblies())
         {
             var full = Path.GetFullPath(bclPath);
             if (loadedPaths.Add(full))
@@ -65,27 +64,11 @@ internal static class ProjectLoader
                 throw new FileNotFoundException($"Referenced assembly not found: {full}", full);
 
             if (loadedPaths.Add(full))
-            {
-                var module = ModuleDefinition.FromFile(full);
-                var patched = CandidateCompiler.RestoreMissingDefaultMembers(module);
-                patched |= CandidateCompiler.NormalizeBclAssemblyReferences(module);
-                if (string.Equals(Path.GetFileName(full), "UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase))
-                    patched |= CandidateCompiler.RestoreStrippedAttributePropertyGetters(module);
-
-                if (patched)
-                {
-                    using var ms = new MemoryStream();
-                    module.Write(ms);
-                    references.Add(MetadataReference.CreateFromImage(ms.ToArray()));
-                    continue;
-                }
-
-                references.Add(MetadataReference.CreateFromFile(full));
-            }
+                references.Add(RoslynReferenceLoader.LoadPatchedProjectReference(full));
         }
 
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var csFiles = EnumerateSourceFiles(projectDir);
+        var csFiles = RoslynReferenceLoader.EnumerateCSharpFiles(projectDir);
         var parsed = new SyntaxTree[csFiles.Count];
         Parallel.For(0, csFiles.Count, i =>
         {
@@ -125,83 +108,5 @@ internal static class ProjectLoader
         if (string.IsNullOrWhiteSpace(raw))
             return LanguageVersion.CSharp14;
         return LanguageVersionFacts.TryParse(raw, out var version) ? version : LanguageVersion.CSharp14;
-    }
-
-    private static List<string> EnumerateSourceFiles(string projectDir)
-    {
-        var files = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(projectDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var name = Path.GetFileName(subDir);
-                if (string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "obj", StringComparison.OrdinalIgnoreCase) ||
-                    name.StartsWith('.'))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current, "*.cs"))
-                files.Add(Path.GetFullPath(file));
-        }
-
-        files.Sort(StringComparer.Ordinal);
-        return files;
-    }
-
-    private static IEnumerable<string> ResolveBclReferenceAssemblies()
-    {
-        var runtimeAssemblyDir = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        if (!string.IsNullOrEmpty(runtimeAssemblyDir))
-        {
-            var dotnetRoot = FindDotnetRoot(runtimeAssemblyDir);
-            if (dotnetRoot is not null)
-            {
-                var refPackParent = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref");
-                if (Directory.Exists(refPackParent))
-                {
-                    var net10Dirs = Directory.EnumerateDirectories(refPackParent)
-                        .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)
-                        .Select(d => Path.Combine(d, "ref", "net10.0"))
-                        .Where(Directory.Exists)
-                        .ToList();
-
-                    if (net10Dirs.Count > 0)
-                        return Directory.EnumerateFiles(net10Dirs[0], "*.dll").OrderBy(p => p, StringComparer.Ordinal).ToList();
-                }
-            }
-        }
-
-        var tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-        if (!string.IsNullOrEmpty(tpa))
-        {
-            return tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                .Where(File.Exists)
-                .OrderBy(p => p, StringComparer.Ordinal)
-                .ToList();
-        }
-
-        throw new InvalidOperationException("Unable to locate .NET BCL reference assemblies.");
-    }
-
-    private static string? FindDotnetRoot(string startDir)
-    {
-        var current = new DirectoryInfo(startDir);
-        while (current is not null)
-        {
-            if (Directory.Exists(Path.Combine(current.FullName, "packs")))
-                return current.FullName;
-            current = current.Parent;
-        }
-
-        return null;
     }
 }

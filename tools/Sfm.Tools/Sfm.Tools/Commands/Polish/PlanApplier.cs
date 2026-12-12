@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Polish;
 
@@ -681,7 +682,7 @@ internal static class PlanApplier
             for (var cur = declNode.Parent; cur is not null; cur = cur.Parent)
             {
                 if (cur is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax
-                    or AnonymousFunctionExpressionSyntax or IndexerDeclarationSyntax)
+                    or AnonymousFunctionExpressionSyntax or IndexerDeclarationSyntax or TypeDeclarationSyntax)
                 {
                     return cur;
                 }
@@ -719,6 +720,16 @@ internal static class PlanApplier
 
             if (id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id)
                 continue;
+            if (id.Parent is MemberBindingExpressionSyntax mb && mb.Name == id)
+                continue;
+            if (id.Parent is AssignmentExpressionSyntax
+                {
+                    Parent: InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression, },
+                } objInitAssign && objInitAssign.Left == id)
+            {
+                continue;
+            }
+
             if (id.Parent is NameColonSyntax nc && nc.Name == id)
                 continue;
             if (id.Parent is NameEqualsSyntax ne && ne.Name == id)
@@ -958,15 +969,6 @@ internal static class PlanApplier
     private static string DetectNewLine(string text) =>
         text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 
-    public static string FormatMetadataFullName(INamedTypeSymbol type)
-    {
-        var stack = new Stack<string>();
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
-            stack.Push(cur.MetadataName);
-        var nested = string.Join('+', stack);
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, }
-            ? type.ContainingNamespace.ToDisplayString()
-            : "";
-        return string.IsNullOrEmpty(ns) ? nested : $"{ns}.{nested}";
-    }
+    public static string FormatMetadataFullName(INamedTypeSymbol type) =>
+        RoslynReferenceLoader.FormatMetadataFullName(type);
 }

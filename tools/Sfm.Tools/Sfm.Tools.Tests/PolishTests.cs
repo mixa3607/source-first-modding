@@ -440,4 +440,91 @@ public sealed class PolishTests
                 Directory.Delete(lowerOut, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task PolishApplyRenamesCapturedLocalInGenericClassAndAllowsMemberBindingWithoutFalseShadowing()
+    {
+        using var proj = new TempProject();
+        var target = proj.WriteFile("GenericHolder.cs", """
+            using System;
+
+            namespace Demo
+            {
+                public sealed class Box
+                {
+                    public int count;
+                }
+
+                public sealed class GenericHolder<T>
+                {
+                    public Func<int> MakeCounter(Box box, int num)
+                    {
+                        int local0 = num + (box?.count ?? 0);
+                        Box created = new Box { count = local0 };
+                        return () => local0 + created.count;
+                    }
+                }
+            }
+            """);
+
+        var plan = proj.WriteFile("plan.json", """
+            {
+              "renames": [
+                { "type": "GenericHolder", "method": "MakeCounter", "old": "local0", "new": "count" }
+              ],
+              "comments": []
+            }
+            """);
+
+        var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", plan);
+        Assert.True(res.ExitCode == 0, $"polish apply failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
+        using var doc = JsonDocument.Parse(res.StandardOutput);
+        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal(1, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task LowerPrimaryConstructorPreservesGenericTypeParametersAndMultilineXmlDocIndent()
+    {
+        using var proj = new TempProject();
+        proj.WriteFile("GenericPrimary.cs", """
+            namespace Demo;
+
+            /// <summary>
+            /// Generic holder summary.
+            /// </summary>
+            public sealed class GenericPrimary<T>(T value)
+            {
+                private readonly T _value = value;
+                public T Value => _value;
+            }
+            """);
+
+        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-gen-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var res = await Cli.Wrap("dotnet")
+                .WithArguments([
+                    typeof(Program).Assembly.Location,
+                    "lower",
+                    "--input", proj.Root,
+                    "--output", lowerOut,
+                    "--lang-version", "9.0",
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            Assert.True(res.ExitCode == 0, $"lower failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
+            var lowered = await File.ReadAllTextAsync(Path.Combine(lowerOut, "GenericPrimary.cs"), TestContext.Current.CancellationToken);
+            Assert.Contains("public sealed class GenericPrimary<T>", lowered);
+            Assert.Contains("\t/// <summary>", lowered);
+            Assert.Contains("\t/// Generic holder summary.", lowered);
+            Assert.Contains("\t/// </summary>", lowered);
+        }
+        finally
+        {
+            if (Directory.Exists(lowerOut))
+                Directory.Delete(lowerOut, recursive: true);
+        }
+    }
 }

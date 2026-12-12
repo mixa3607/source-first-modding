@@ -157,8 +157,20 @@ internal static class AddressablesCatalogReader
             3 => BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4)),
             4 => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, 4)),
             5 or 6 => Encoding.ASCII.GetString(data, offset + 1, data[offset]),
+            7 => ReadJsonObject(data, offset),
             _ => throw new InvalidDataException($"Unsupported Addressables key object type {typeCode} at offset {offset - 1}."),
         };
+    }
+
+    private static string ReadJsonObject(byte[] data, int offset)
+    {
+        var assemblyLen = data[offset++];
+        offset += assemblyLen;
+        var classLen = data[offset++];
+        offset += classLen;
+        var jsonLen = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, 4));
+        offset += 4;
+        return Encoding.Unicode.GetString(data, offset, jsonLen);
     }
 
     private static List<AddressablesCatalogEntry> DecodeEntries(byte[] entryData)

@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Collections;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -571,8 +572,22 @@ internal static class IlEquivalenceVerifier
         var declType = field.DeclaringType?.FullName ?? "";
         var name = field.Name?.Value ?? "";
         var key = $"{declType}::{name}";
-        if (liftedFieldBackMap is not null && liftedFieldBackMap.TryGetValue(key, out var mapped))
-            key = mapped;
+        if (liftedFieldBackMap is not null)
+        {
+            if (liftedFieldBackMap.TryGetValue(key, out var mapped))
+            {
+                key = mapped;
+            }
+            else if (field.DeclaringType is TypeSpecification { Signature: GenericInstanceTypeSignature genInst, } &&
+                     genInst.GenericType.FullName is { Length: > 0 } genericDefFullName &&
+                     liftedFieldBackMap.TryGetValue($"{genericDefFullName}::{name}", out var genericMapped))
+            {
+                var sep = genericMapped.LastIndexOf("::", StringComparison.Ordinal);
+                var mappedName = sep >= 0 ? genericMapped[(sep + 2)..] : genericMapped;
+                key = $"{declType}::{mappedName}";
+            }
+        }
+
         return $"field:{key}:{field.Signature}";
     }
 
@@ -604,6 +619,12 @@ internal static class IlEquivalenceVerifier
 
             if (string.Equals(beforeName, $"<>3__{r.OldName}", StringComparison.Ordinal) &&
                 string.Equals(afterName, $"<>3__{r.NewName}", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (string.Equals(beforeName, $"<{r.OldName}>P", StringComparison.Ordinal) &&
+                string.Equals(afterName, $"<{r.NewName}>P", StringComparison.Ordinal))
             {
                 return true;
             }

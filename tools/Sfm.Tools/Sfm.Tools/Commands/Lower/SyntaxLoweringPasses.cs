@@ -202,7 +202,16 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
             var insertIdx = newMembers.FindLastIndex(m => m is FieldDeclarationSyntax) + 1;
             newMembers.Insert(insertIdx, ctor);
 
-            var idWithTrivia = typeDecl.Identifier.WithTrailingTrivia(paramList.GetTrailingTrivia());
+            var trailingTrivia = paramList.GetTrailingTrivia();
+            if (typeDecl.TypeParameterList is { } typeParams)
+            {
+                return typeDecl
+                    .WithTypeParameterList(typeParams.WithTrailingTrivia(trailingTrivia))
+                    .WithParameterList(null)
+                    .WithMembers(SyntaxFactory.List(newMembers));
+            }
+
+            var idWithTrivia = typeDecl.Identifier.WithTrailingTrivia(trailingTrivia);
             return typeDecl
                 .WithIdentifier(idWithTrivia)
                 .WithParameterList(null)
@@ -356,10 +365,10 @@ internal static class SyntaxTriviaHelpers
             {
                 if (t.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia))
                 {
-                    if (lineStart)
-                        result.Add(SyntaxFactory.Whitespace(indent));
-                    result.Add(t);
-                    lineStart = t.ToFullString().EndsWith('\n');
+                    var docText = t.ToFullString();
+                    var indentedDoc = ReindentDocComment(docText, indent, lineStart);
+                    result.AddRange(SyntaxFactory.ParseLeadingTrivia(indentedDoc));
+                    lineStart = indentedDoc.EndsWith('\n');
                 }
                 else
                 {
@@ -408,5 +417,22 @@ internal static class SyntaxTriviaHelpers
             result.Add(SyntaxFactory.Whitespace(indent));
 
         return SyntaxFactory.TriviaList(result);
+    }
+
+    private static string ReindentDocComment(string text, string indent, bool prependFirstLine)
+    {
+        var sb = new StringBuilder(text.Length + indent.Length * 4);
+        if (prependFirstLine && text.Length > 0 && text[0] is not ('\r' or '\n'))
+            sb.Append(indent);
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            sb.Append(ch);
+            if (ch == '\n' && i + 1 < text.Length && text[i + 1] is not ('\r' or '\n'))
+                sb.Append(indent);
+        }
+
+        return sb.ToString();
     }
 }

@@ -1043,4 +1043,55 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(buf, value);
         s.Write(buf);
     }
+
+    [Fact]
+    public async Task FixSerializeRefsRejectsSymlinkedTargetFileAndPreserves64BitRid()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "sfm-symlink-rid-" + Guid.NewGuid().ToString("N"));
+        var projectDir = Path.Combine(tempRoot, "project");
+        var assetsDir = Path.Combine(projectDir, "Assets");
+        var outsideDir = Path.Combine(tempRoot, "outside");
+        Directory.CreateDirectory(assetsDir);
+        Directory.CreateDirectory(outsideDir);
+
+        try
+        {
+            var rid64Yaml = """
+                %YAML 1.1
+                %TAG !u! tag:unity3d.com,2011:
+                --- !u!114 &11400000
+                MonoBehaviour:
+                  references:
+                    version: 1
+                    RefIds:
+                    - rid: 5000000001
+                      type: {class: Foo, ns: Demo, asm: Assembly-CSharp}
+
+                      data:
+                        value: 42
+                """;
+            var normalAsset = Path.Combine(assetsDir, "Normal.asset");
+            await File.WriteAllTextAsync(normalAsset, rid64Yaml, TestContext.Current.CancellationToken);
+
+            var okRes = await RunUnityCliAsync(_temp, "fix-serialize-refs", "--project", projectDir);
+            Assert.True(okRes.ExitCode == 0, $"fix-serialize-refs failed: {okRes.StandardOutput}\n{okRes.StandardError}");
+            var converted = await File.ReadAllTextAsync(normalAsset, TestContext.Current.CancellationToken);
+            Assert.Contains("000000012a05f201:", converted);
+            Assert.Contains("value: 42", converted);
+
+            // Symlinked leaf asset must be refused rather than mutating the external target file.
+            var outsideFile = Path.Combine(outsideDir, "secret.asset");
+            await File.WriteAllTextAsync(outsideFile, rid64Yaml, TestContext.Current.CancellationToken);
+            File.CreateSymbolicLink(Path.Combine(assetsDir, "Linked.asset"), outsideFile);
+
+            var symRes = await RunUnityCliAsync(_temp, "fix-serialize-refs", "--project", projectDir);
+            Assert.NotEqual(0, symRes.ExitCode);
+            Assert.Equal(rid64Yaml, await File.ReadAllTextAsync(outsideFile, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

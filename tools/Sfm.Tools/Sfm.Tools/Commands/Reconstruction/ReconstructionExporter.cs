@@ -164,7 +164,17 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
                 {
                     var factsPath = Path.Combine(taskDir, "native-facts.json");
                     var facts = JsonSerializer.Deserialize<NativeFacts?>(File.ReadAllText(factsPath), ReadJsonOptions);
-                    var check = _verifier.Check(repoRoot, task.FullType, File.ReadAllText(candidatePath), facts, assembly: assembly);
+                    var extraFactsPath = Path.Combine(taskDir, "extra-native-facts.json");
+                    var extraFacts = File.Exists(extraFactsPath)
+                        ? JsonSerializer.Deserialize<ExtraNativeFacts?>(File.ReadAllText(extraFactsPath), ReadJsonOptions)
+                        : null;
+                    var check = _verifier.Check(
+                        repoRoot,
+                        task.FullType,
+                        File.ReadAllText(candidatePath),
+                        facts,
+                        extraFacts,
+                        assembly: assembly);
                     if (!check.Passed)
                         throw new InvalidDataException($"Verified override '{task.FullType}={runId}' failed live verification.");
                     matchedOverrides.Add(task.FullType);

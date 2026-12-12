@@ -289,33 +289,18 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
 
     private static void EnsureContainedInRepo(string repoRoot, string filePath, string label)
     {
-        var normalizedRoot = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var normalizedFile = Path.GetFullPath(filePath);
-        var rootWithSep = normalizedRoot + Path.DirectorySeparatorChar;
-        if (!normalizedFile.StartsWith(rootWithSep, StringComparison.Ordinal))
+        if (!PathSafety.IsWithinRoot(repoRoot, filePath))
         {
             throw new ConfigUsageException($"Configuration file '{label}' escapes repository root '{repoRoot}'.");
         }
 
-        // Reject symbolic links on the file itself or any intermediate directory inside the repo.
-        var fileInfo = new FileInfo(normalizedFile);
-        if (fileInfo.LinkTarget is not null)
+        try
         {
-            throw new ConfigUsageException($"Configuration file '{label}' cannot be a symbolic link.");
+            PathSafety.EnsureNoSymlinks(repoRoot, filePath, checkLeaf: true);
         }
-
-        var parent = fileInfo.Directory;
-        while (parent is not null && !string.Equals(
-                   parent.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                   normalizedRoot,
-                   StringComparison.Ordinal))
+        catch (IOException ex)
         {
-            if (parent.LinkTarget is not null)
-            {
-                throw new ConfigUsageException($"Configuration path '{label}' traverses a symbolic link directory '{parent.FullName}'.");
-            }
-
-            parent = parent.Parent;
+            throw new ConfigUsageException($"Configuration path '{label}' cannot traverse or target a symbolic link: {ex.Message}", ex);
         }
     }
 

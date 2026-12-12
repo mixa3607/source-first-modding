@@ -27,7 +27,7 @@ public static partial class YamlJsonConverter
     [GeneratedRegex(@"^[+-]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][+-]?[0-9]+)?$")]
     private static partial Regex PlainFloatRegex();
 
-    public static JsonObject ParseYamlObject(string yamlText, string sourceLabel)
+    public static JsonNode? ParseYamlNode(string yamlText, string sourceLabel = "input")
     {
         var stream = new YamlStream();
         try
@@ -41,26 +41,31 @@ public static partial class YamlJsonConverter
 
         if (stream.Documents.Count == 0)
         {
-            return new JsonObject();
+            return null;
         }
 
         if (stream.Documents.Count > 1)
         {
-            throw new ConfigUsageException($"Configuration file '{sourceLabel}' must contain at most one YAML document.");
+            throw new ConfigUsageException($"YAML input '{sourceLabel}' must contain at most one document.");
         }
 
-        var root = stream.Documents[0].RootNode;
-        if (root is YamlScalarNode { Style: ScalarStyle.Plain } emptyScalar && IsPlainNull(emptyScalar.Value))
+        return ConvertNode(stream.Documents[0].RootNode, sourceLabel);
+    }
+
+    public static JsonObject ParseYamlObject(string yamlText, string sourceLabel)
+    {
+        var node = ParseYamlNode(yamlText, sourceLabel);
+        if (node is null)
         {
             return new JsonObject();
         }
 
-        if (root is not YamlMappingNode mapping)
+        if (node is not JsonObject obj)
         {
             throw new ConfigUsageException($"Configuration file '{sourceLabel}' must have a YAML mapping at root.");
         }
 
-        return ConvertMapping(mapping, sourceLabel);
+        return obj;
     }
 
     public static void MergeInto(JsonObject target, JsonObject overlay)

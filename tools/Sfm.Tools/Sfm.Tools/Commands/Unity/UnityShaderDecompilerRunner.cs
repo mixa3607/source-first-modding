@@ -69,7 +69,7 @@ internal static class UnityShaderDecompilerRunner
         CancellationToken cancellationToken)
     {
         var winTempResult = await Cli.Wrap("powershell.exe")
-            .WithArguments(["-NoProfile", "-Command", "[System.IO.Path]::GetTempPath()"])
+            .WithArguments(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", "[System.IO.Path]::GetTempPath()"])
             .ExecuteBufferedAsync(cancellationToken);
         var wslTempRoot = await WslPathAsync("-u", winTempResult.StandardOutput.Trim(), cancellationToken);
 
@@ -88,7 +88,7 @@ internal static class UnityShaderDecompilerRunner
                 cancellationToken);
             var winStaging = await WslPathAsync("-w", stagingDir, cancellationToken);
 
-            var psLines = new List<string> { $"$exe = \"{winExe}\"" };
+            var psLines = new List<string> { $"$exe = '{EscapePsSingleQuoted(winExe)}'" };
             var mapping = new List<(string OrigPath, string TmpBin)>(dxbcFiles.Count);
 
             for (var i = 0; i < dxbcFiles.Count; i++)
@@ -96,7 +96,7 @@ internal static class UnityShaderDecompilerRunner
                 var fileName = $"s_{i:D4}.bin";
                 var tmpBin = Path.Combine(stagingDir, fileName);
                 File.Copy(dxbcFiles[i], tmpBin, overwrite: true);
-                psLines.Add($"& $exe -D \"{winStaging}\\{fileName}\" *> $null");
+                psLines.Add($"& $exe -D '{EscapePsSingleQuoted($"{winStaging}\\{fileName}")}' *> $null");
                 mapping.Add((dxbcFiles[i], tmpBin));
             }
 
@@ -106,7 +106,7 @@ internal static class UnityShaderDecompilerRunner
             var winPs = await WslPathAsync("-w", psFile, cancellationToken);
 
             await Cli.Wrap("powershell.exe")
-                .WithArguments(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", winPs])
+                .WithArguments(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", winPs])
                 .ExecuteBufferedAsync(cancellationToken);
 
             var ok = 0;
@@ -134,6 +134,9 @@ internal static class UnityShaderDecompilerRunner
             TryDeleteDirectory(stagingDir);
         }
     }
+
+    private static string EscapePsSingleQuoted(string value) =>
+        value.Replace("'", "''", StringComparison.Ordinal);
 
     private static async Task<string> WslPathAsync(string flag, string path, CancellationToken cancellationToken)
     {

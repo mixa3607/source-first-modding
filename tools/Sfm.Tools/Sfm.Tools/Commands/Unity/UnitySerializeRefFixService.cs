@@ -151,7 +151,22 @@ internal sealed partial class UnitySerializeRefFixService(ILogger<UnitySerialize
                         {
                             var cur = rawLines[j];
                             if (string.IsNullOrWhiteSpace(cur))
+                            {
+                                // Preserve blank lines inside a RefIds block if a subsequent non-blank line continues it.
+                                var peek = j + 1;
+                                while (peek < count && string.IsNullOrWhiteSpace(rawLines[peek]))
+                                    peek++;
+                                if (peek < count && ridIndent is not null &&
+                                    (CountLeadingSpaces(rawLines[peek]) > ridIndent.Value ||
+                                     (CountLeadingSpaces(rawLines[peek]) == ridIndent.Value && RidEntryRegex().IsMatch(rawLines[peek]))))
+                                {
+                                    output.Add(cur);
+                                    j++;
+                                    continue;
+                                }
+
                                 break;
+                            }
 
                             var curIndent = CountLeadingSpaces(cur);
                             var ridMatch = RidEntryRegex().Match(cur);
@@ -160,7 +175,9 @@ internal sealed partial class UnitySerializeRefFixService(ILogger<UnitySerialize
                             {
                                 ridIndent ??= curIndent;
                                 var rid = long.Parse(ridMatch.Groups[2].Value, CultureInfo.InvariantCulture);
-                                var hex = unchecked((uint)rid).ToString("x8", CultureInfo.InvariantCulture);
+                                var hex = rid is >= int.MinValue and <= uint.MaxValue
+                                    ? unchecked((uint)rid).ToString("x8", CultureInfo.InvariantCulture)
+                                    : unchecked((ulong)rid).ToString("x16", CultureInfo.InvariantCulture);
                                 output.Add($"{new string(' ', targetIndent)}{hex}:");
                                 blockEntries++;
                                 j++;

@@ -160,7 +160,11 @@ internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
                      .OfType<BranchingDirectiveTriviaSyntax>())
         {
             foreach (var id in directive.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (id.Parent is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, })
+                    continue;
                 symbols.Add(id.Identifier.ValueText);
+            }
         }
 
         return symbols;

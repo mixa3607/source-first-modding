@@ -21,11 +21,11 @@ public static class CommandExtensions
         public void SetAction<T>(IServiceCollection serviceCollection,
             Func<T, ParseResult, CancellationToken, Task<int>> action) where T : class
         {
-            command.SetAction((args, ct) =>
+            command.SetAction(async (args, ct) =>
             {
-                using var services = serviceCollection.BuildServiceProvider();
+                await using var services = serviceCollection.BuildServiceProvider();
                 var service = services.GetRequiredService<T>();
-                return action(service, args, ct);
+                return await action(service, args, ct);
             });
         }
 

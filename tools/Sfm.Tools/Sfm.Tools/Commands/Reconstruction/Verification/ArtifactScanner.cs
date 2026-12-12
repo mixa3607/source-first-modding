@@ -53,7 +53,8 @@ internal static class ArtifactScanner
         Dictionary<string, long> methodSizes,
         HashSet<string> pureNoopMethods,
         IReadOnlyList<NativeMethodFacts>? nativeMethods = null,
-        IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null)
+        IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null,
+        string? targetFullType = null)
     {
         var observedExceptions = new HashSet<string>(StringComparer.Ordinal);
         void CollectExceptions(IEnumerable<string> callees)
@@ -152,9 +153,21 @@ internal static class ArtifactScanner
                 $"Extern method '{declName}' must have [DllImport] or [MethodImpl(MethodImplOptions.InternalCall)]; reconstruct its managed body instead."));
         }
 
-        // AST check for empty/trivial stub bodies on large native methods, and hallucinated bodies on pure 'ret' no-ops
+        // AST check for empty/trivial stub bodies on large native methods, and hallucinated bodies on pure 'ret' no-ops.
+        // methodSizes and pureNoopMethods are loaded for the outer target type only; skip nested-type methods to avoid
+        // name/arity collisions (e.g. Reset/0, Dispose/0).
+        var targetTypeSymbol = targetFullType is not null
+            ? compilation.Assembly.GetTypeByMetadataName(TypeNameHelper.ToMetadataName(targetFullType))
+            : null;
         foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
         {
+            if (targetTypeSymbol is not null &&
+                model.GetDeclaredSymbol(method) is { ContainingType: { } ct } &&
+                !SymbolEqualityComparer.Default.Equals(ct.OriginalDefinition, targetTypeSymbol.OriginalDefinition))
+            {
+                continue;
+            }
+
             var mName = method.Identifier.Text;
             var paramCount = method.ParameterList.Parameters.Count;
             var key = $"{mName}/{paramCount}";
@@ -413,6 +426,14 @@ internal static class ArtifactScanner
         var mutatedMinRects = new Dictionary<ISymbol, AssignmentExpressionSyntax>(SymbolEqualityComparer.Default);
         foreach (var stmt in block.Statements)
         {
+            // Skip control-flow statements whose child blocks are checked independently so mutually exclusive
+            // branches (e.g. if (a) r.xMin = 0; else r.width = 1;) do not trigger false positives.
+            if (stmt is IfStatementSyntax or SwitchStatementSyntax or TryStatementSyntax
+                or WhileStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or DoStatementSyntax)
+            {
+                continue;
+            }
+
             foreach (var assign in stmt.DescendantNodesAndSelf().OfType<AssignmentExpressionSyntax>())
             {
                 if (assign.Left is not MemberAccessExpressionSyntax ma)

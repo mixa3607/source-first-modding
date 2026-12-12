@@ -58,32 +58,36 @@ internal sealed class UnityShaderExtractService(
 
             var decompressed = UnityShaderBlobParser.DecompressPlatformBlobSegments(root);
             var parsedForm = root.GetProperty("m_ParsedForm");
-            var subShader0 = parsedForm.GetProperty("m_SubShaders")[0];
+            var subShaders = parsedForm.TryGetProperty("m_SubShaders", out var ss) && ss.ValueKind == JsonValueKind.Array
+                ? ss
+                : default;
             var props = ExtractProperties(parsedForm);
             var passesMeta = new List<ShaderPassMeta>();
             var variantsCount = 0;
 
             var passIndex = 0;
-            foreach (var passEl in subShader0.GetProperty("m_Passes").EnumerateArray())
+            if (subShaders.ValueKind == JsonValueKind.Array && subShaders.GetArrayLength() > 0)
             {
-                var state = passEl.GetProperty("m_State");
-                var nameIndices = ReadNameIndices(passEl);
-                var invNameIndices = nameIndices.ToDictionary(kv => kv.Value, kv => kv.Key);
-                var keywordLookup = UnityShaderBlobParser.ReadKeywordLookup(parsedForm, invNameIndices);
-                var coOccurring = UnityShaderBlobParser.AnalyzeCoOccurringKeywords(passEl, keywordLookup);
-                var variants = new List<ShaderVariantMeta>();
-                var vpCount = 0;
-                var fpCount = 0;
-
-                foreach (var (stage, progKey) in new[] { ("vs", "m_ProgVertex"), ("ps", "m_ProgFragment") })
+                foreach (var passEl in subShaders[0].GetProperty("m_Passes").EnumerateArray())
                 {
-                    var prog = passEl.GetProperty(progKey);
-                    var subProgs = UnityShaderBlobParser.GetSubPrograms(prog);
-                    if (stage == "vs") vpCount = subProgs.Count;
-                    else fpCount = subProgs.Count;
+                    var state = passEl.GetProperty("m_State");
+                    var nameIndices = ReadNameIndices(passEl);
+                    var invNameIndices = nameIndices.ToDictionary(kv => kv.Value, kv => kv.Key);
+                    var keywordLookup = UnityShaderVariantSelector.ReadKeywordLookup(parsedForm, invNameIndices);
+                    var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords(passEl, keywordLookup);
+                    var variants = new List<ShaderVariantMeta>();
+                    var vpCount = 0;
+                    var fpCount = 0;
 
-                    JsonElement? commonParams = prog.TryGetProperty("m_CommonParameters", out var cp) ? cp : null;
-                    var picked = UnityShaderBlobParser.PickVariants(subProgs, keywordLookup, passIndex);
+                    foreach (var (stage, progKey) in new[] { ("vs", "m_ProgVertex"), ("ps", "m_ProgFragment") })
+                    {
+                        var prog = passEl.GetProperty(progKey);
+                        var subProgs = UnityShaderBlobParser.GetSubPrograms(prog);
+                        if (stage == "vs") vpCount = subProgs.Count;
+                        else fpCount = subProgs.Count;
+
+                        JsonElement? commonParams = prog.TryGetProperty("m_CommonParameters", out var cp) ? cp : null;
+                        var picked = UnityShaderVariantSelector.PickVariants(subProgs, keywordLookup, passIndex);
 
                     foreach (var (tag, sp) in picked)
                     {
@@ -137,7 +141,8 @@ internal sealed class UnityShaderExtractService(
                     FpCount: fpCount,
                     Variants: variants));
 
-                passIndex++;
+                    passIndex++;
+                }
             }
 
             var meta = new ShaderExtractMeta(

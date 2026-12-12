@@ -1,3 +1,5 @@
+using Sfm.Tools.Services;
+
 namespace Sfm.Tools.Commands.Unity;
 
 internal static class UnityProjectPaths
@@ -31,31 +33,18 @@ internal static class UnityProjectPaths
     public static string ResolveWithin(string rootDir, string relativePath)
     {
         var normalized = NormalizeRelativePath(relativePath);
-        var fullRoot = Path.GetFullPath(rootDir);
+        var fullRoot = PathSafety.NormalizeDirectoryPath(rootDir);
         var fullPath = Path.GetFullPath(Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
 
-        var rootPrefix = fullRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? fullRoot
-            : fullRoot + Path.DirectorySeparatorChar;
-
-        if (!fullPath.StartsWith(rootPrefix, StringComparison.Ordinal))
+        if (!PathSafety.IsWithinRoot(fullRoot, fullPath))
             throw new InvalidDataException($"Path '{relativePath}' escapes root '{fullRoot}'.");
 
         return fullPath;
     }
 
-    public static void EnsureNoSymlinksInAncestors(string rootDir, string fullPath)
-    {
-        var fullRoot = Path.GetFullPath(rootDir);
-        if (Directory.Exists(fullRoot) && new DirectoryInfo(fullRoot).LinkTarget is not null)
-            throw new IOException($"Directory is a symbolic link: {fullRoot}");
+    public static void EnsureNoSymlinksInAncestors(string rootDir, string fullPath) =>
+        PathSafety.EnsureNoSymlinks(rootDir, fullPath, checkLeaf: false);
 
-        var current = Path.GetDirectoryName(fullPath);
-        while (!string.IsNullOrEmpty(current) && current.Length > fullRoot.Length)
-        {
-            if (Directory.Exists(current) && new DirectoryInfo(current).LinkTarget is not null)
-                throw new IOException($"Directory is a symbolic link: {current}");
-            current = Path.GetDirectoryName(current);
-        }
-    }
+    public static void EnsureNoSymlinks(string rootDir, string fullPath) =>
+        PathSafety.EnsureNoSymlinks(rootDir, fullPath, checkLeaf: true);
 }

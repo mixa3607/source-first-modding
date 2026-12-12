@@ -1,10 +1,10 @@
 using System.Text;
-using AsmResolver.DotNet;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.Reconstruction.Verification;
+using Sfm.Tools.Services;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Lower;
 
@@ -67,7 +67,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
             .OrderByDescending(p => p.IntroducedIn)
             .ToArray();
 
-        var csFiles = EnumerateSourceFiles(fullInput);
+        var csFiles = RoslynReferenceLoader.EnumerateCSharpFiles(fullInput);
         var parseLatest = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp14);
         var parseTarget = CSharpParseOptions.Default.WithLanguageVersion(targetVersion);
 
@@ -76,9 +76,6 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
         var loweredTrees = new List<SyntaxTree>(csFiles.Count);
 
         Directory.CreateDirectory(fullOutput);
-        var fullOutputWithSep = fullOutput.EndsWith(Path.DirectorySeparatorChar)
-            ? fullOutput
-            : fullOutput + Path.DirectorySeparatorChar;
 
         foreach (var file in csFiles)
         {
@@ -96,7 +93,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 rewrittenCount++;
 
             var destPath = Path.GetFullPath(Path.Combine(fullOutput, rel));
-            if (!destPath.StartsWith(fullOutputWithSep, StringComparison.Ordinal))
+            if (!PathSafety.IsWithinRoot(fullOutput, destPath))
                 throw new InvalidDataException($"Destination path escapes output directory: '{destPath}'.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
@@ -121,7 +118,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 throw new DirectoryNotFoundException($"DummyDll directory not found: '{fullDummyDir}'.");
 
             var refs = new List<MetadataReference>();
-            foreach (var bclPath in ResolveBclReferenceAssemblies())
+            foreach (var bclPath in RoslynReferenceLoader.ResolveBclReferenceAssemblies())
             {
                 refs.Add(MetadataReference.CreateFromFile(bclPath));
             }
@@ -139,21 +136,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 if (dummySkip.Contains(name) || name.StartsWith("System.", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var module = ModuleDefinition.FromFile(dll);
-                var patched = CandidateCompiler.RestoreMissingDefaultMembers(module);
-                patched |= CandidateCompiler.NormalizeBclAssemblyReferences(module);
-                if (string.Equals(name, "UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase))
-                    patched |= CandidateCompiler.RestoreStrippedAttributePropertyGetters(module);
-
-                if (patched)
-                {
-                    using var ms = new MemoryStream();
-                    module.Write(ms);
-                    refs.Add(MetadataReference.CreateFromImage(ms.ToArray()));
-                    continue;
-                }
-
-                refs.Add(MetadataReference.CreateFromFile(dll));
+                refs.Add(RoslynReferenceLoader.LoadPatchedProjectReference(dll));
             }
 
             var compilation = CSharpCompilation.Create(
@@ -189,75 +172,5 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
             semanticErrorCount,
             stats,
             sampleErrors);
-    }
-
-    private static List<string> EnumerateSourceFiles(string rootDir)
-    {
-        var files = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var name = Path.GetFileName(subDir);
-                if (string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "obj", StringComparison.OrdinalIgnoreCase) ||
-                    name.StartsWith('.'))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current, "*.cs"))
-                files.Add(Path.GetFullPath(file));
-        }
-
-        files.Sort(StringComparer.Ordinal);
-        return files;
-    }
-
-    private static IEnumerable<string> ResolveBclReferenceAssemblies()
-    {
-        var runtimeAssemblyDir = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        if (!string.IsNullOrEmpty(runtimeAssemblyDir))
-        {
-            var dir = new DirectoryInfo(runtimeAssemblyDir);
-            while (dir is not null)
-            {
-                var refPackParent = Path.Combine(dir.FullName, "packs", "Microsoft.NETCore.App.Ref");
-                if (Directory.Exists(refPackParent))
-                {
-                    var net10Dir = Directory.EnumerateDirectories(refPackParent)
-                        .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)
-                        .Select(d => Path.Combine(d, "ref", "net10.0"))
-                        .FirstOrDefault(Directory.Exists);
-                    if (net10Dir is not null)
-                        return Directory.EnumerateFiles(net10Dir, "*.dll").OrderBy(p => p, StringComparer.Ordinal).ToList();
-                }
-
-                dir = dir.Parent;
-            }
-        }
-
-        var tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-        if (!string.IsNullOrEmpty(tpa))
-        {
-            return tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                .Where(File.Exists)
-                .Where(p =>
-                {
-                    var name = Path.GetFileName(p);
-                    return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
-                           name.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
-                           name.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
-                });
-        }
-
-        return [];
     }
 }

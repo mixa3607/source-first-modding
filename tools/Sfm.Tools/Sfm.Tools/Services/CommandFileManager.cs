@@ -37,7 +37,7 @@ public class CommandFileManager : ICommandFileManager
 
     public void Write(ReadOnlySpan<byte> dataBytes, string output, bool overrideOutput)
     {
-        if (output.StartsWith("-"))
+        if (string.Equals(output, "-", StringComparison.Ordinal))
         {
             _logger.LogInformation("Writing output to {out}", "console");
             using var cout = Console.OpenStandardOutput();
@@ -69,7 +69,7 @@ public class CommandFileManager : ICommandFileManager
 
     private Stream GetReadingStream(string input)
     {
-        if (input.StartsWith("-"))
+        if (string.Equals(input, "-", StringComparison.Ordinal))
         {
             _logger.LogInformation("Reading data from {file}", "console");
             return Console.OpenStandardInput();

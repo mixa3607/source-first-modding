@@ -1,4 +1,3 @@
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Config;
 
@@ -20,8 +19,9 @@ internal sealed class CandidateVerifier(
         var icfAliases = LoadIcfAliases(config);
         var userAssemblies = LoadUserAssemblies(config, assembly);
 
+        using var index = new Il2CppIndex(dbPath);
         var (methodSizes, pureNoops, expectedAddresses) =
-            ContractVerifier.LoadMethodMetadata(gameAssemblyPath, dbPath, fullType, assembly);
+            ContractVerifier.LoadMethodMetadata(gameAssemblyPath, index, fullType, assembly);
         var (methods, coverage) = NativeFacts.Validate(facts, fullType, expectedAddresses);
         var validatedExtra = extraFacts is not null ? ExtraNativeFacts.Validate(extraFacts) : null;
 
@@ -31,15 +31,15 @@ internal sealed class CandidateVerifier(
         List<ExtraMethodFacts>? extraTargetMethods = null;
         if (validatedExtra is not null)
         {
-            var genericTargetVas = ResolveAllGenericMethodVas(dbPath, fullType);
+            var genericTargetVas = index.GetAllGenericMethodVas(fullType);
             extraTargetMethods = validatedExtra.Where(m => genericTargetVas.Contains(m.Address)).ToList();
         }
 
         var (artifacts, unresolvedGenericExceptionMethods) = ArtifactScanner.Scan(
-            source, syntaxTree, compilation, methodSizes, pureNoops, methods, extraTargetMethods);
-        var contractMismatches = ContractVerifier.Verify(repoRoot, dbPath, fullType, compilation, syntaxTree, assembly);
+            source, syntaxTree, compilation, methodSizes, pureNoops, methods, extraTargetMethods, fullType);
+        var contractMismatches = ContractVerifier.Verify(repoRoot, index, fullType, compilation, syntaxTree, assembly);
         var (semanticMismatches, semanticWarnings, requestedCalleeVas) = NativeFactsVerifier.Verify(
-            dbPath, fullType, methods, compilation, syntaxTree, expectedAddresses, validatedExtra, assembly, icfAliases,
+            index, fullType, methods, compilation, syntaxTree, expectedAddresses, validatedExtra, assembly, icfAliases,
             userAssemblies);
 
         List<long>? requestedExtraFacts = null;
@@ -48,7 +48,7 @@ internal sealed class CandidateVerifier(
             var requested = new HashSet<long>(requestedCalleeVas);
             if (unresolvedGenericExceptionMethods.Count > 0)
             {
-                foreach (var va in ResolveGenericMethodVas(dbPath, fullType, unresolvedGenericExceptionMethods))
+                foreach (var va in index.GetGenericMethodVas(fullType, unresolvedGenericExceptionMethods))
                     requested.Add(va);
             }
 
@@ -147,54 +147,5 @@ internal sealed class CandidateVerifier(
         }
 
         return set;
-    }
-
-    private static HashSet<long> ResolveAllGenericMethodVas(string dbPath, string fullType)
-    {
-        var result = new HashSet<long>();
-        using var con = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString());
-        con.Open();
-        using var cmd = con.CreateCommand();
-        cmd.CommandText = "SELECT DISTINCT va FROM script_methods WHERE name LIKE $pat";
-        cmd.Parameters.AddWithValue("$pat", $"{fullType}$$%<%");
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-            result.Add(reader.GetInt64(0));
-        return result;
-    }
-
-    private static List<long> ResolveGenericMethodVas(
-        string dbPath,
-        string fullType,
-        HashSet<string> methodNames)
-    {
-        var result = new List<long>();
-        var seen = new HashSet<long>();
-        using var con = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString());
-        con.Open();
-
-        foreach (var methodName in methodNames)
-        {
-            using var cmd = con.CreateCommand();
-            cmd.CommandText = "SELECT DISTINCT va FROM script_methods WHERE name LIKE $pat LIMIT 4";
-            cmd.Parameters.AddWithValue("$pat", $"{fullType}$${methodName}<%");
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var va = reader.GetInt64(0);
-                if (seen.Add(va))
-                    result.Add(va);
-            }
-        }
-
-        return result;
     }
 }

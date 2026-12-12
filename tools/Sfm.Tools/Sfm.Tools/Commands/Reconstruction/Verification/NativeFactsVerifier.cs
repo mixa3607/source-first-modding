@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
@@ -16,7 +16,7 @@ internal static class NativeFactsVerifier
     private const int MaxExtraFactAddresses = 128;
 
     public static (List<string> Mismatches, List<string> Warnings, List<long> RequestedExtraFactVas) Verify(
-        string dbPath,
+        Il2CppIndex index,
         string fullType,
         IReadOnlyList<NativeMethodFacts> methods,
         CSharpCompilation compilation,
@@ -36,10 +36,7 @@ internal static class NativeFactsVerifier
         // Collect all invoked methods / accessed properties / events across the candidate class
         // (class-wide transitive check naturally handles inlined methods such as Update -> OnClickDecide -> Close).
         var strippedFullType = TypeNameHelper.StripGenericArgs(fullType);
-        var targetShortName = strippedFullType.Contains('.')
-            ? strippedFullType[(strippedFullType.LastIndexOf('.') + 1)..]
-            : strippedFullType;
-        var shadowedFullName = $"__TargetShadowed.__Shadowed_{targetShortName}";
+        var shadowedFullName = CandidateCompiler.GetShadowedFullName(fullType);
         var referencedCallees = new HashSet<string>(StringComparer.Ordinal);
         var stringLiterals = new HashSet<string>(StringComparer.Ordinal);
         var calledExternalMethods = new HashSet<(string FullType, string MethodName, int ParamCount)>();
@@ -189,13 +186,6 @@ internal static class NativeFactsVerifier
             }
         }
 
-        using var con = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString());
-        con.Open();
-
         var checkedCallees = new HashSet<string>(StringComparer.Ordinal);
         var checkedStrings = new HashSet<string>(StringComparer.Ordinal);
 
@@ -221,9 +211,9 @@ internal static class NativeFactsVerifier
                     !referencedCallees.Contains(normalized.ShortKey) &&
                     !inlinedCallees.Contains(normalized.FullKey) &&
                     !inlinedCallees.Contains(normalized.ShortKey) &&
-                    !IsInlinedNonCallableExternalOrPrivate(con, compilation, targetSymbol, strippedFullType,
+                    !IsInlinedNonCallableExternalOrPrivate(index, compilation, targetSymbol, strippedFullType,
                         normalized.TypePart, normalized.MethodPart, assembly) &&
-                    !IsComdatSatisfied(con, normalized.TypePart, normalized.MethodPart, referencedCallees,
+                    !IsComdatSatisfied(index, normalized.TypePart, normalized.MethodPart, referencedCallees,
                         inlinedCallees, icfAliases))
                 {
                     mismatches.Add($"Missing native call '{normalized.FullKey}' (observed in {method.Name}).");
@@ -246,7 +236,7 @@ internal static class NativeFactsVerifier
         }
 
         SemanticFactVerifier.Verify(
-            con,
+            index,
             fullType,
             targetSymbol,
             methods,
@@ -260,7 +250,7 @@ internal static class NativeFactsVerifier
             userAssemblies);
 
         var requestedExtraVas = extraCalleeFacts is null && mismatches.Count > 0
-            ? ResolveCandidateCalledVas(con, calledExternalMethods, targetAddresses)
+            ? ResolveCandidateCalledVas(index, calledExternalMethods, targetAddresses)
             : [];
         return (mismatches, warnings, requestedExtraVas);
     }
@@ -270,49 +260,8 @@ internal static class NativeFactsVerifier
             or "enumType" or "source" or "predicate" or "selector" or "collection" or "match" or "comparison"
             or "Name cannot be null" or "obj" or "start" or "name" or "value" or "index" or "count";
 
-    private static string NormalizeTypeName(INamedTypeSymbol type)
-    {
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() + "." : "";
-        return type.ContainingType is not null
-            ? $"{NormalizeTypeName(type.ContainingType)}.{type.Name}"
-            : $"{ns}{type.Name}";
-    }
-
-    private static List<(long Id, string Image)> ResolveTypeIds(SqliteConnection con, string typePart)
-    {
-        var results = new List<(long Id, string Image)>();
-        var seen = new HashSet<long>();
-
-        void Query(string ns, string name)
-        {
-            using var cmd = con.CreateCommand();
-            cmd.CommandText = "SELECT id, image FROM types WHERE namespace = $ns AND name = $name";
-            cmd.Parameters.AddWithValue("$ns", ns);
-            cmd.Parameters.AddWithValue("$name", name);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var id = reader.GetInt64(0);
-                if (seen.Add(id))
-                    results.Add((id, reader.GetString(1)));
-            }
-        }
-
-        // Try top-level and nested splits (e.g. "UniHumanoid.HandPoseModifier.HandPose" ->
-        // ("UniHumanoid", "HandPoseModifier.HandPose") and Il2CppDumper's unnamespaced ("", "HandPoseModifier.HandPose")).
-        for (var idx = typePart.LastIndexOf('.'); idx >= 0; idx = typePart.LastIndexOf('.', idx - 1))
-        {
-            var suffix = typePart[(idx + 1)..];
-            Query(typePart[..idx], suffix);
-            if (suffix.Contains('.'))
-                Query("", suffix);
-            if (idx == 0)
-                break;
-        }
-
-        Query("", typePart);
-        return results;
-    }
+    private static string NormalizeTypeName(INamedTypeSymbol type) =>
+        RoslynReferenceLoader.FormatDotFullName(type);
 
     private static INamedTypeSymbol? ResolveTypeSymbol(CSharpCompilation compilation, string typePart)
     {
@@ -354,7 +303,7 @@ internal static class NativeFactsVerifier
     }
 
     private static bool IsInlinedNonCallableExternalOrPrivate(
-        SqliteConnection con,
+        Il2CppIndex index,
         CSharpCompilation compilation,
         INamedTypeSymbol? targetSymbol,
         string targetFullType,
@@ -399,7 +348,7 @@ internal static class NativeFactsVerifier
                 return true;
         }
 
-        var typeRows = ResolveTypeIds(con, typePart);
+        var typeRows = index.ResolveTypes(typePart);
         if (extSymbol is null && typeRows.Any(r =>
                 !string.Equals(r.Image, assemblyImage, StringComparison.OrdinalIgnoreCase)))
         {
@@ -408,26 +357,14 @@ internal static class NativeFactsVerifier
 
         // Different class in target assembly: if every overload in il2cpp.sqlite is private, C# cannot call it directly.
         var sawAny = false;
-        foreach (var (typeId, image) in typeRows)
+        foreach (var row in typeRows)
         {
-            if (!string.Equals(image, assemblyImage, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(row.Image, assemblyImage, StringComparison.OrdinalIgnoreCase))
                 continue;
-            using var cmd = con.CreateCommand();
-            cmd.CommandText = """
-                              SELECT declaration
-                              FROM dump_methods
-                              WHERE type_id = $tid
-                                AND (declaration LIKE $pat1 OR declaration LIKE $pat2)
-                              """;
-            cmd.Parameters.AddWithValue("$tid", typeId);
-            cmd.Parameters.AddWithValue("$pat1", $"% {methodPart}(%");
-            cmd.Parameters.AddWithValue("$pat2", $"% {methodPart}<%");
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            foreach (var (decl, _, _) in index.GetDumpMethodsByName(row.Id, methodPart))
             {
                 sawAny = true;
-                var decl = reader.GetString(0).TrimStart();
-                if (!decl.StartsWith("private ", StringComparison.Ordinal))
+                if (!decl.TrimStart().StartsWith("private ", StringComparison.Ordinal))
                     return false;
             }
         }
@@ -436,7 +373,7 @@ internal static class NativeFactsVerifier
     }
 
     private static bool IsComdatSatisfied(
-        SqliteConnection con,
+        Il2CppIndex index,
         string typePart,
         string methodPart,
         HashSet<string> referencedCallees,
@@ -450,57 +387,40 @@ internal static class NativeFactsVerifier
             return true;
         }
 
-        var typeRows = ResolveTypeIds(con, typePart);
+        var typeRows = index.ResolveTypes(typePart);
         if (typeRows.Count == 0)
             return false;
 
         var vaHexes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (typeId, _) in typeRows)
+        foreach (var row in typeRows)
         {
-            using var vaCmd = con.CreateCommand();
-            vaCmd.CommandText = """
-                                SELECT DISTINCT va_hex
-                                FROM dump_methods
-                                WHERE type_id = $tid
-                                  AND va_hex IS NOT NULL
-                                  AND (declaration LIKE $pat1 OR declaration LIKE $pat2)
-                                """;
-            vaCmd.Parameters.AddWithValue("$tid", typeId);
-            vaCmd.Parameters.AddWithValue("$pat1", $"% {methodPart}(%");
-            vaCmd.Parameters.AddWithValue("$pat2", $"% {methodPart}<%");
-            using var vaReader = vaCmd.ExecuteReader();
-            while (vaReader.Read())
-                vaHexes.Add(vaReader.GetString(0));
+            foreach (var (_, _, vaHex) in index.GetDumpMethodsByName(row.Id, methodPart))
+            {
+                if (vaHex is not null)
+                    vaHexes.Add(vaHex);
+            }
         }
 
         foreach (var vaHex in vaHexes)
         {
-            using var cmd = con.CreateCommand();
-            cmd.CommandText = """
-                              SELECT DISTINCT t.namespace, t.name, dm.declaration
-                              FROM dump_methods dm
-                              JOIN types t ON t.id = dm.type_id
-                              WHERE dm.va_hex = $vaHex
-                              """;
-            cmd.Parameters.AddWithValue("$vaHex", vaHex);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            foreach (var alias in index.GetComdatAliasesByVaHex(vaHex))
             {
-                var aliasNs = reader.GetString(0);
-                var aliasType = reader.GetString(1);
-                var decl = reader.GetString(2);
-                var aliasMethod = ExtractMethodName(decl);
-                if (aliasMethod is null) continue;
+                var parsed = Il2CppIndex.ParseDumpMethodDeclaration(alias.Declaration);
+                if (parsed is null) continue;
+                var aliasMethod = parsed.Value.Name;
 
-                if (aliasNs.StartsWith("System.", StringComparison.Ordinal) ||
-                    aliasNs.StartsWith("Mono.", StringComparison.Ordinal))
+                if (alias.Namespace.StartsWith("System.", StringComparison.Ordinal) ||
+                    alias.Namespace.StartsWith("Mono.", StringComparison.Ordinal))
                 {
                     return true;
                 }
 
-                var fullAliasType = string.IsNullOrEmpty(aliasNs) ? aliasType : $"{aliasNs}.{aliasType}";
+                var strippedAliasType = TypeNameHelper.StripGenericArgs(alias.TypeName);
+                var fullAliasType = string.IsNullOrEmpty(alias.Namespace)
+                    ? strippedAliasType
+                    : $"{alias.Namespace}.{strippedAliasType}";
                 var fullKey = $"{fullAliasType}.{aliasMethod}";
-                var shortKey = $"{aliasType}.{aliasMethod}";
+                var shortKey = $"{strippedAliasType}.{aliasMethod}";
                 if (referencedCallees.Contains(fullKey) ||
                     referencedCallees.Contains(shortKey) ||
                     inlinedCallees.Contains(fullKey) ||
@@ -515,7 +435,7 @@ internal static class NativeFactsVerifier
     }
 
     private static List<long> ResolveCandidateCalledVas(
-        SqliteConnection con,
+        Il2CppIndex index,
         HashSet<(string FullType, string MethodName, int ParamCount)> calledMethods,
         HashSet<long> excludeAddresses)
     {
@@ -527,41 +447,18 @@ internal static class NativeFactsVerifier
             if (vas.Count >= MaxExtraFactAddresses)
                 break;
 
-            foreach (var (typeId, _) in ResolveTypeIds(con, calledType))
+            var shortName = calledType.Contains('.') ? calledType[(calledType.LastIndexOf('.') + 1)..] : calledType;
+            foreach (var row in index.ResolveTypes(calledType))
             {
-                using var cmd = con.CreateCommand();
-                if (methodName == ".ctor")
+                var rows = index.GetDumpMethodsByName(
+                    row.Id,
+                    methodName,
+                    ctorShortName: methodName == ".ctor" ? shortName : null);
+                foreach (var (_, va, _) in rows)
                 {
-                    var shortName = calledType.Contains('.') ? calledType[(calledType.LastIndexOf('.') + 1)..] : calledType;
-                    cmd.CommandText = """
-                                      SELECT DISTINCT va
-                                      FROM dump_methods
-                                      WHERE type_id = $tid AND va IS NOT NULL
-                                        AND (declaration LIKE '% .ctor(%' OR declaration LIKE $pat)
-                                      """;
-                    cmd.Parameters.AddWithValue("$tid", typeId);
-                    cmd.Parameters.AddWithValue("$pat", $"% {shortName}(%");
-                }
-                else
-                {
-                    cmd.CommandText = """
-                                      SELECT DISTINCT va
-                                      FROM dump_methods
-                                      WHERE type_id = $tid AND va IS NOT NULL
-                                        AND (declaration LIKE $pat1 OR declaration LIKE $pat2)
-                                      """;
-                    cmd.Parameters.AddWithValue("$tid", typeId);
-                    cmd.Parameters.AddWithValue("$pat1", $"% {methodName}(%");
-                    cmd.Parameters.AddWithValue("$pat2", $"% {methodName}<%");
-                }
-
-                using var reader = cmd.ExecuteReader();
-                while (reader.Read())
-                {
-                    var va = reader.GetInt64(0);
-                    if (seen.Add(va))
+                    if (va is { } v && seen.Add(v))
                     {
-                        vas.Add(va);
+                        vas.Add(v);
                         if (vas.Count >= MaxExtraFactAddresses)
                             return vas;
                     }
@@ -570,18 +467,6 @@ internal static class NativeFactsVerifier
         }
 
         return vas;
-    }
-
-    private static string? ExtractMethodName(string decl)
-    {
-        var open = decl.IndexOf('(');
-        if (open <= 0) return null;
-        var prefix = decl[..open].Trim();
-        var space = prefix.LastIndexOf(' ');
-        var name = space >= 0 ? prefix[(space + 1)..] : prefix;
-        var gen = name.IndexOf('<');
-        if (gen > 0 && !name.StartsWith('<')) name = name[..gen];
-        return name;
     }
 
     private static (string FullKey, string ShortKey, string TypePart, string MethodPart)?
@@ -604,8 +489,8 @@ internal static class NativeFactsVerifier
         }
 
         // Strip generic arguments and IDA collision suffixes (_6447405072)
-        typePart = StripGenerics(typePart);
-        methodPart = StripGenerics(methodPart);
+        typePart = TypeNameHelper.StripGenericArgs(typePart);
+        methodPart = TypeNameHelper.StripGenericArgs(methodPart);
         var underscoreAddr = methodPart.LastIndexOf('_');
         if (underscoreAddr > 0 && long.TryParse(methodPart[(underscoreAddr + 1)..], out _))
             methodPart = methodPart[..underscoreAddr];
@@ -641,11 +526,5 @@ internal static class NativeFactsVerifier
 
         var shortType = typePart.Contains('.') ? typePart[(typePart.LastIndexOf('.') + 1)..] : typePart;
         return ($"{typePart}.{methodPart}", $"{shortType}.{methodPart}", typePart, methodPart);
-    }
-
-    private static string StripGenerics(string s)
-    {
-        var lt = s.IndexOf('<');
-        return lt >= 0 ? s[..lt] : s;
     }
 }

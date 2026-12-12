@@ -44,7 +44,7 @@ public static class Program
                 .WriteTo.Console(standardErrorFromLevel: LogEventLevel.Verbose)
                 .MinimumLevel.Is(parseResult.GetValue(logLevelOpt))
                 .CreateLogger();
-            b.AddSerilog(logger);
+            b.AddSerilog(logger, dispose: true);
         });
         services
             .AddSingleton<ISerializationService, SerializationService>()
