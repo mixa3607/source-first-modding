@@ -2,6 +2,7 @@ using System.Formats.Tar;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
 
 namespace Sfm.Tools.Commands.Lfs;
@@ -34,7 +35,7 @@ public sealed class LfsArchiveService
 
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var resolved = new List<ResolvedLfsArchive>(manifest.Archives.Count);
-        var normalizedRepoRoot = NormalizeDirPath(repoRoot);
+        var normalizedRepoRoot = PathSafety.NormalizeDirectoryPath(repoRoot);
 
         foreach (var entry in manifest.Archives)
         {
@@ -48,15 +49,17 @@ public sealed class LfsArchiveService
                 throw new InvalidOperationException($"Duplicate archive name in manifest: {entry.Name}");
             }
 
-            var archiveFull = ResolveInsideRoot(repoRoot, normalizedRepoRoot, entry.Archive, $"{entry.Name}.archive");
-            var sourceFull = ResolveInsideRoot(repoRoot, normalizedRepoRoot, entry.Source, $"{entry.Name}.source");
+            var archiveFull = ResolveInsideRoot(repoRoot, entry.Archive, $"{entry.Name}.archive");
+            var sourceFull = ResolveInsideRoot(repoRoot, entry.Source, $"{entry.Name}.source");
+            PathSafety.EnsureNoSymlinks(repoRoot, archiveFull);
+            PathSafety.EnsureNoSymlinks(repoRoot, sourceFull);
 
-            if (string.Equals(NormalizeDirPath(sourceFull), normalizedRepoRoot, StringComparison.Ordinal))
+            if (string.Equals(PathSafety.NormalizeDirectoryPath(sourceFull), normalizedRepoRoot, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"Archive '{entry.Name}' source cannot be the repository root.");
             }
 
-            if (IsPathInside(archiveFull, sourceFull))
+            if (PathSafety.IsWithinRoot(sourceFull, archiveFull))
             {
                 throw new InvalidOperationException(
                     $"Archive '{entry.Name}' output '{entry.Archive}' cannot be inside source '{entry.Source}'.");
@@ -284,8 +287,6 @@ public sealed class LfsArchiveService
         var written = new List<string>();
         var skippedCount = 0;
 
-        var normalizedSourceRoot = NormalizeDirPath(entry.SourceFullPath);
-
         using (var fileStream = File.OpenRead(entry.ArchiveFullPath))
         using (var tarReader = new TarReader(fileStream, leaveOpen: false))
         {
@@ -297,7 +298,7 @@ public sealed class LfsArchiveService
                 }
 
                 var relPath = NormalizeAndValidateEntryPath(tarEntry.Name, entry.ArchiveRelativePath);
-                var targetFull = ResolveInsideRoot(entry.SourceFullPath, normalizedSourceRoot, relPath, relPath);
+                var targetFull = ResolveInsideRoot(entry.SourceFullPath, relPath, relPath);
                 var expected = archiveFiles[relPath];
 
                 if (existingSource.TryGetValue(relPath, out var current)
@@ -347,7 +348,7 @@ public sealed class LfsArchiveService
         {
             foreach (var relPath in extra)
             {
-                var targetFull = ResolveInsideRoot(entry.SourceFullPath, normalizedSourceRoot, relPath, relPath);
+                var targetFull = ResolveInsideRoot(entry.SourceFullPath, relPath, relPath);
                 if (File.Exists(targetFull))
                 {
                     File.Delete(targetFull);
@@ -532,7 +533,7 @@ public sealed class LfsArchiveService
         return normalized;
     }
 
-    private static string ResolveInsideRoot(string root, string normalizedRoot, string relativePath, string label)
+    private static string ResolveInsideRoot(string root, string relativePath, string label)
     {
         if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
         {
@@ -540,26 +541,12 @@ public sealed class LfsArchiveService
         }
 
         var fullPath = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
-        if (!IsPathInside(fullPath, normalizedRoot)
-            && !string.Equals(NormalizeDirPath(fullPath), normalizedRoot, StringComparison.Ordinal))
+        if (!PathSafety.IsWithinRoot(root, fullPath, allowEqual: true))
         {
             throw new InvalidOperationException($"Path '{label}' escapes root directory: {relativePath}");
         }
 
         return fullPath;
-    }
-
-    private static bool IsPathInside(string candidatePath, string parentDirPath)
-    {
-        var normalizedParent = NormalizeDirPath(parentDirPath);
-        var fullCandidate = Path.GetFullPath(candidatePath);
-        return fullCandidate.StartsWith(normalizedParent, StringComparison.Ordinal);
-    }
-
-    private static string NormalizeDirPath(string path)
-    {
-        var full = Path.GetFullPath(path);
-        return full.EndsWith(Path.DirectorySeparatorChar) ? full : full + Path.DirectorySeparatorChar;
     }
 
     private static UnixFileMode GetNormalizedMode(string fullPath)

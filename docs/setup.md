@@ -4,7 +4,7 @@
 
 SFM targets **Windows x64 Unity IL2CPP** games on a **Windows + WSL2** host:
 
-- **WSL2 (Linux)** runs Bash recipes, Docker Buildx vendor builds, `.NET 10` tools, `Deno`, `Python`, POSIX hardlink/inode profile sync, and isolated `OpenCode` workers.
+- **WSL2 (Linux)** runs Bash recipes, Docker Buildx vendor builds, `.NET 10` tools, `Deno`, `Python`, layered profile sync, and isolated `OpenCode` workers.
 - **Windows** runs the target game executable, PowerShell process management (`profile` commands), and the standalone Unity Editor workspace on Windows NTFS.
 
 ### Host prerequisites

@@ -467,21 +467,13 @@ internal static class NativeFactsVerifier
             if (vas.Count >= MaxExtraFactAddresses)
                 break;
 
-            var shortName = calledType.Contains('.') ? calledType[(calledType.LastIndexOf('.') + 1)..] : calledType;
-            foreach (var row in index.ResolveTypes(calledType))
+            foreach (var v in index.ResolveMethodVas(calledType, methodName))
             {
-                var rows = index.GetDumpMethodsByName(
-                    row.Id,
-                    methodName,
-                    ctorShortName: methodName == ".ctor" ? shortName : null);
-                foreach (var (_, va, _) in rows)
+                if (seen.Add(v))
                 {
-                    if (va is { } v && seen.Add(v))
-                    {
-                        vas.Add(v);
-                        if (vas.Count >= MaxExtraFactAddresses)
-                            return vas;
-                    }
+                    vas.Add(v);
+                    if (vas.Count >= MaxExtraFactAddresses)
+                        return vas;
                 }
             }
         }
@@ -496,24 +488,19 @@ internal static class NativeFactsVerifier
         var sep = raw.IndexOf("$$", StringComparison.Ordinal);
         if (sep <= 0) return null;
 
-        var typePart = raw[..sep];
-        var methodPart = raw[(sep + 2)..];
-
         // Skip compiler-generated local functions, lambdas, closures, and iterator/async state machines
         // before StripGenerics truncates names starting with '<' to empty strings.
-        if (methodPart.StartsWith('<') ||
-            typePart.StartsWith('<') ||
-            typePart.Contains(".<", StringComparison.Ordinal))
+        var rawType = raw[..sep];
+        var rawMethod = raw[(sep + 2)..];
+        if (rawMethod.StartsWith('<') ||
+            rawType.StartsWith('<') ||
+            rawType.Contains(".<", StringComparison.Ordinal))
         {
             return null;
         }
 
-        // Strip generic arguments and IDA collision suffixes (_6447405072)
-        typePart = TypeNameHelper.StripGenericArgs(typePart);
-        methodPart = TypeNameHelper.StripGenericArgs(methodPart);
-        var underscoreAddr = methodPart.LastIndexOf('_');
-        if (underscoreAddr > 0 && long.TryParse(methodPart[(underscoreAddr + 1)..], out _))
-            methodPart = methodPart[..underscoreAddr];
+        if (!TypeNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart))
+            return null;
 
         // Skip runtime/BCL/operator/compiler-folded internals that have no 1:1 C# call syntax
         if (string.IsNullOrEmpty(typePart) ||

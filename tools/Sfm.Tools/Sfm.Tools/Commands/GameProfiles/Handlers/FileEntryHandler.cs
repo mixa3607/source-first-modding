@@ -1,18 +1,29 @@
-using CliWrap;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.GameProfiles.Profile;
 using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
 
 namespace Sfm.Tools.Commands.GameProfiles.Handlers;
 
-internal sealed class FileEntryHandler(
-    FileMetadataReader metadataReader,
-    ILogger<FileEntryHandler> logger) : IEntryHandler
+internal sealed class FileEntryHandler(ILogger<FileEntryHandler> logger) : IEntryHandler
 {
-    private readonly FileMetadataReader _metadataReader = metadataReader;
+    private const long MaxModifiedDriftTicks = 1; // 100 ns (single NTFS tick)
+
     private readonly ILogger<FileEntryHandler> _logger = logger;
 
     public bool IsApplicable(string virtualPath) => true;
+
+    public bool SupportsOperation(OperationMode mode) => mode == OperationMode.Copy;
+
+    public bool RequiresLayerRoot(OperationMode mode) => mode == OperationMode.Copy;
+
+    public void ValidateOperation(string layerName, Operation operation)
+    {
+        if (operation.BepInExConfigSet is not null)
+        {
+            throw new ArgumentException(
+                $"Layer '{layerName}' operation {operation.Mode} cannot specify 'bepinexConfigSet'.");
+        }
+    }
 
     public DesiredEntry MergeDesired(
         DesiredEntry? existing,
@@ -22,7 +33,7 @@ internal sealed class FileEntryHandler(
         Operation operation,
         string? sourceFsPath)
     {
-        if (operation.Mode is not (OperationMode.Copy or OperationMode.Hardlink))
+        if (operation.Mode != OperationMode.Copy)
         {
             throw new IOException(
                 $"Operation {operation.Mode} in layer '{layer.Name}' is not supported for '/{virtualPath}'.");
@@ -35,15 +46,11 @@ internal sealed class FileEntryHandler(
         IReadOnlyDictionary<string, string> files,
         IReadOnlySet<string> desiredPaths)
     {
-        var metadata = _metadataReader.Read(files
-            .Where(pair => desiredPaths.Contains(pair.Key))
-            .Select(pair => pair.Value));
-
         var result = new Dictionary<string, ActualEntry>(files.Count, StringComparer.Ordinal);
         foreach (var (virtualPath, fsPath) in files)
         {
-            metadata.TryGetValue(fsPath, out var meta);
-            result[virtualPath] = new Actual(this, virtualPath, fsPath, meta);
+            FileStamp? stamp = desiredPaths.Contains(virtualPath) ? ReadStamp(fsPath) : null;
+            result[virtualPath] = new Actual(this, virtualPath, fsPath, stamp);
         }
 
         return result;
@@ -53,21 +60,16 @@ internal sealed class FileEntryHandler(
         IReadOnlyDictionary<string, ActualEntry> actual,
         IReadOnlyDictionary<string, DesiredEntry> desired)
     {
-        var desiredFiles = desired.Values.Cast<Desired>().ToArray();
-        var sourceMetadata = _metadataReader.Read(desiredFiles.Select(entry => entry.SourceFsPath));
         var changes = new List<PlannedChange>();
-
-        foreach (var entry in desiredFiles)
+        foreach (var entry in desired.Values.Cast<Desired>())
         {
-            var actualMeta = actual.TryGetValue(entry.VirtualPath, out var found)
-                ? ((Actual)found).Metadata
+            var actualStamp = actual.TryGetValue(entry.VirtualPath, out var found)
+                ? ((Actual)found).Stamp
                 : null;
-            var sourceMeta = sourceMetadata[entry.SourceFsPath];
+            var sourceStamp = ReadStamp(entry.SourceFsPath);
 
-            if (actualMeta is not null && Matches(actualMeta, sourceMeta, entry.Operation.Mode))
-            {
+            if (actualStamp is not null && Matches(actualStamp.Value, sourceStamp))
                 continue;
-            }
 
             changes.Add(new PlanItem(this, entry.TargetFsPath, entry.Layer, entry.Operation, entry.SourceFsPath));
         }
@@ -79,32 +81,24 @@ internal sealed class FileEntryHandler(
     {
         var item = (PlanItem)change;
         Directory.CreateDirectory(Path.GetDirectoryName(item.TargetFsPath)!);
-        // Never overwrite a hardlink: unlink its name before writing a replacement.
+        // Unlink before copying so an externally hardlinked target is never modified in place.
         File.Delete(item.TargetFsPath);
 
-        if (item.Operation.Mode == OperationMode.Copy)
-        {
-            _logger.LogDebug("Copy {Path}", item.TargetFsPath);
-            File.Copy(item.SourceFsPath, item.TargetFsPath);
-            return;
-        }
-
-        _logger.LogDebug("Link {Path}", item.TargetFsPath);
-        Cli.Wrap("ln")
-            .WithArguments(["--", item.SourceFsPath, item.TargetFsPath,])
-            .WithStandardErrorPipe(PipeTarget.ToStream(Console.OpenStandardError()))
-            .ExecuteAsync()
-            .Task.GetAwaiter().GetResult();
+        _logger.LogDebug("Copy {Path}", item.TargetFsPath);
+        File.Copy(item.SourceFsPath, item.TargetFsPath);
     }
 
-    private const long MaxModifiedDriftNanoseconds = 100;
+    private static FileStamp ReadStamp(string path)
+    {
+        var info = new FileInfo(path);
+        return new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks);
+    }
 
-    private static bool Matches(FileMetadata actual, FileMetadata source, OperationMode mode) =>
-        mode == OperationMode.Hardlink
-            ? actual.Identity == source.Identity
-            : actual.Links == 1
-              && actual.Size == source.Size
-              && Math.Abs(actual.ModifiedUnixNanoseconds - source.ModifiedUnixNanoseconds) <= MaxModifiedDriftNanoseconds;
+    private static bool Matches(FileStamp actual, FileStamp source) =>
+        actual.Size == source.Size &&
+        Math.Abs(actual.ModifiedUtcTicks - source.ModifiedUtcTicks) <= MaxModifiedDriftTicks;
+
+    private readonly record struct FileStamp(long Size, long ModifiedUtcTicks);
 
     private sealed record Desired(
         IEntryHandler Handler,
@@ -119,7 +113,7 @@ internal sealed class FileEntryHandler(
         IEntryHandler Handler,
         string VirtualPath,
         string FsPath,
-        FileMetadata? Metadata)
+        FileStamp? Stamp)
         : ActualEntry(Handler, VirtualPath, FsPath);
 
     private sealed record PlanItem(

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Polish;
 
@@ -34,13 +35,14 @@ internal static class CodeInspector
         {
             if (model.GetDeclaredSymbol(typeDecl) is { } typeSymbol)
             {
-                types.Add(FormatTypeDisplay(typeSymbol));
+                types.Add(RoslynReferenceLoader.FormatDotFullName(typeSymbol));
                 if (typeSymbol.ContainingType is null)
                     topLevelSymbols.Add(typeSymbol.OriginalDefinition);
             }
         }
 
-        var symbols = CollectRenameCandidates(root, model, namedArgIndex);
+        var assemblyName = project.Compilation.AssemblyName ?? "the target assembly";
+        var symbols = CollectRenameCandidates(root, model, namedArgIndex, assemblyName);
         var commentTargets = CollectCommentTargets(root, model);
         var neighbors = CollectNeighbors(project, targetTree, model, root);
         var incomingNeighbors = CollectIncomingNeighbors(project, targetTree, topLevelSymbols, maxIncoming);
@@ -81,7 +83,7 @@ internal static class CodeInspector
                 .OfType<BaseTypeDeclarationSyntax>()
                 .Select(d => model.GetDeclaredSymbol(d))
                 .OfType<INamedTypeSymbol>()
-                .Select(FormatTypeDisplay)
+                .Select(RoslynReferenceLoader.FormatDotFullName)
                 .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(fullPath);
 
             var uninfLocals = 0;
@@ -206,74 +208,45 @@ internal static class CodeInspector
         ConcurrentDictionary<IParameterSymbol, byte> set,
         IParameterSymbol param)
     {
-        set.TryAdd(param.OriginalDefinition, 0);
-        set.TryAdd(param, 0);
-
-        if (param.ContainingSymbol is IMethodSymbol method)
-        {
-            var ordinal = param.Ordinal;
-            for (var cur = method.OriginalDefinition.OverriddenMethod; cur is not null; cur = cur.OverriddenMethod)
-            {
-                if (ordinal < cur.Parameters.Length)
-                    set.TryAdd(cur.Parameters[ordinal].OriginalDefinition, 0);
-            }
-
-            if (method.ContainingType is { } containingType)
-            {
-                foreach (var iface in containingType.AllInterfaces)
-                {
-                    foreach (var ifaceMember in iface.GetMembers(method.Name).OfType<IMethodSymbol>())
-                    {
-                        var impl = containingType.FindImplementationForInterfaceMember(ifaceMember);
-                        if (SymbolEqualityComparer.Default.Equals(impl?.OriginalDefinition, method.OriginalDefinition) &&
-                            ordinal < ifaceMember.Parameters.Length)
-                        {
-                            set.TryAdd(ifaceMember.Parameters[ordinal].OriginalDefinition, 0);
-                        }
-                    }
-                }
-            }
-        }
+        foreach (var related in EnumerateParameterHierarchy(param))
+            set.TryAdd(related, 0);
     }
 
     public static bool IsParameterBlockedByNamedArgs(
         IParameterSymbol param,
-        HashSet<IParameterSymbol> namedArgParams)
+        HashSet<IParameterSymbol> namedArgParams) =>
+        EnumerateParameterHierarchy(param).Any(namedArgParams.Contains);
+
+    private static IEnumerable<IParameterSymbol> EnumerateParameterHierarchy(IParameterSymbol param)
     {
-        if (namedArgParams.Contains(param) || namedArgParams.Contains(param.OriginalDefinition))
-            return true;
+        yield return param;
+        yield return param.OriginalDefinition;
 
-        if (param.ContainingSymbol is IMethodSymbol method)
+        if (param.ContainingSymbol is not IMethodSymbol method)
+            yield break;
+
+        var ordinal = param.Ordinal;
+        for (var cur = method.OriginalDefinition.OverriddenMethod; cur is not null; cur = cur.OverriddenMethod)
         {
-            var ordinal = param.Ordinal;
-            for (var cur = method.OriginalDefinition.OverriddenMethod; cur is not null; cur = cur.OverriddenMethod)
-            {
-                if (ordinal < cur.Parameters.Length &&
-                    namedArgParams.Contains(cur.Parameters[ordinal].OriginalDefinition))
-                {
-                    return true;
-                }
-            }
+            if (ordinal < cur.Parameters.Length)
+                yield return cur.Parameters[ordinal].OriginalDefinition;
+        }
 
-            if (method.ContainingType is { } containingType)
+        if (method.ContainingType is not { } containingType)
+            yield break;
+
+        foreach (var iface in containingType.AllInterfaces)
+        {
+            foreach (var ifaceMember in iface.GetMembers(method.Name).OfType<IMethodSymbol>())
             {
-                foreach (var iface in containingType.AllInterfaces)
+                var impl = containingType.FindImplementationForInterfaceMember(ifaceMember);
+                if (SymbolEqualityComparer.Default.Equals(impl?.OriginalDefinition, method.OriginalDefinition) &&
+                    ordinal < ifaceMember.Parameters.Length)
                 {
-                    foreach (var ifaceMember in iface.GetMembers(method.Name).OfType<IMethodSymbol>())
-                    {
-                        var impl = containingType.FindImplementationForInterfaceMember(ifaceMember);
-                        if (SymbolEqualityComparer.Default.Equals(impl?.OriginalDefinition, method.OriginalDefinition) &&
-                            ordinal < ifaceMember.Parameters.Length &&
-                            namedArgParams.Contains(ifaceMember.Parameters[ordinal].OriginalDefinition))
-                        {
-                            return true;
-                        }
-                    }
+                    yield return ifaceMember.Parameters[ordinal].OriginalDefinition;
                 }
             }
         }
-
-        return false;
     }
 
     public static (string TypeName, string MethodName, string[] ParameterTypes) DescribeOwner(ISymbol symbol)
@@ -318,15 +291,6 @@ internal static class CodeInspector
         return string.Join('.', parts);
     }
 
-    public static string FormatTypeDisplay(INamedTypeSymbol type)
-    {
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, }
-            ? type.ContainingNamespace.ToDisplayString()
-            : "";
-        var nested = FormatNestedTypeName(type);
-        return string.IsNullOrEmpty(ns) ? nested : $"{ns}.{nested}";
-    }
-
     public static bool IsNonPrivateCallable(IMethodSymbol method)
     {
         if (method.MethodKind is MethodKind.AnonymousFunction or MethodKind.LocalFunction)
@@ -337,7 +301,8 @@ internal static class CodeInspector
     private static List<SymbolCandidate> CollectRenameCandidates(
         SyntaxNode root,
         SemanticModel model,
-        HashSet<IParameterSymbol> namedArgIndex)
+        HashSet<IParameterSymbol> namedArgIndex,
+        string assemblyName)
     {
         var list = new List<SymbolCandidate>();
         foreach (var (symbol, token) in EnumerateLocalAndParameterDeclarations(root, model))
@@ -355,31 +320,17 @@ internal static class CodeInspector
                 _ => "?",
             };
 
-            var allowed = true;
             string? disallowReason = null;
-
             if (symbol is IParameterSymbol param)
             {
-                if (param.ContainingSymbol is IMethodSymbol method)
-                {
-                    if (method.MethodKind is MethodKind.DelegateInvoke)
-                    {
-                        allowed = false;
-                        disallowReason = "delegate signature parameter";
-                    }
-                    else if (IsNonPrivateCallable(method) && IsParameterBlockedByNamedArgs(param, namedArgIndex))
-                    {
-                        allowed = false;
-                        disallowReason = "parameter is referenced by a named argument call-site in Assembly-CSharp";
-                    }
-                }
-                else if (param.ContainingSymbol is IPropertySymbol &&
-                         IsParameterBlockedByNamedArgs(param, namedArgIndex))
-                {
-                    allowed = false;
-                    disallowReason = "indexer parameter is referenced by a named argument";
-                }
+                disallowReason = RenameSafetyValidator.GetParameterRenameDisallowReason(
+                    param,
+                    namedArgIndex,
+                    forbidNonPrivateParameters: false,
+                    assemblyName);
             }
+
+            var allowed = disallowReason is null;
 
             list.Add(new SymbolCandidate(
                 Type: typeName,
@@ -525,7 +476,7 @@ internal static class CodeInspector
                 if (IsGeneratedSupportFile(relPath))
                     continue;
 
-                var fullType = FormatTypeDisplay(top);
+                var fullType = RoslynReferenceLoader.FormatDotFullName(top);
                 if (!seen.ContainsKey(fullType))
                     seen[fullType] = new NeighborTypeInfo(fullType, relPath, fullPath);
             }
@@ -610,7 +561,7 @@ internal static class CodeInspector
                 .Select(d => otherModel.GetDeclaredSymbol(d))
                 .OfType<INamedTypeSymbol>()
                 .Where(t => t.ContainingType is null)
-                .Select(FormatTypeDisplay)
+                .Select(RoslynReferenceLoader.FormatDotFullName)
                 .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(otherPath);
 
             incoming.Add(new IncomingNeighborInfo(primaryType, relPath, otherPath, refCount));

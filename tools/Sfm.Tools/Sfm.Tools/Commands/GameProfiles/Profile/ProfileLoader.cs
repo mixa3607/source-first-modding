@@ -10,15 +10,18 @@ internal sealed class ProfileLoader
 {
     private readonly ICommandFileManager _files;
     private readonly ISerializationService _serializer;
+    private readonly IEntryHandler[] _handlers;
     private readonly ILogger<ProfileLoader> _logger;
 
     public ProfileLoader(
         ICommandFileManager files,
         ISerializationService serializer,
+        IEnumerable<IEntryHandler> handlers,
         ILogger<ProfileLoader> logger)
     {
         _files = files;
         _serializer = serializer;
+        _handlers = handlers.ToArray();
         _logger = logger;
     }
 
@@ -107,7 +110,7 @@ internal sealed class ProfileLoader
         return layer;
     }
 
-    private static void ValidateLayer(Layer layer)
+    private void ValidateLayer(Layer layer)
     {
         if (string.IsNullOrWhiteSpace(layer.Name))
         {
@@ -127,55 +130,18 @@ internal sealed class ProfileLoader
                 throw new ArgumentException($"Layer '{layer.Name}' operation must specify 'path'.");
             }
 
-            switch (op.Mode)
-            {
-                case OperationMode.Copy:
-                case OperationMode.Hardlink:
-                    requiresRoot = true;
-                    if (op.BepInExConfigSet is not null)
-                    {
-                        throw new ArgumentException(
-                            $"Layer '{layer.Name}' operation {op.Mode} cannot specify 'bepinexConfigSet'.");
-                    }
+            var handler = _handlers.FirstOrDefault(h => h.SupportsOperation(op.Mode))
+                          ?? throw new ArgumentException($"Unsupported operation mode in layer '{layer.Name}': {op.Mode}");
 
-                    break;
+            if (handler.RequiresLayerRoot(op.Mode))
+                requiresRoot = true;
 
-                case OperationMode.BepInExConfigSet:
-                    ValidateBepInExConfigSetOperation(layer.Name, op);
-                    break;
-
-                default:
-                    throw new ArgumentException($"Unsupported operation mode in layer '{layer.Name}': {op.Mode}");
-            }
+            handler.ValidateOperation(layer.Name, op);
         }
 
         if (requiresRoot && string.IsNullOrWhiteSpace(layer.Root))
         {
             throw new ArgumentException($"Layer '{layer.Name}' must specify 'root'.");
-        }
-    }
-
-    private static void ValidateBepInExConfigSetOperation(string layerName, Operation op)
-    {
-        if (op.BepInExConfigSet is null || op.BepInExConfigSet.Count == 0)
-        {
-            throw new ArgumentException(
-                $"Layer '{layerName}' operation {op.Mode} on '{op.Path}' must specify non-empty 'bepinexConfigSet'.");
-        }
-
-        foreach (var (section, entries) in op.BepInExConfigSet)
-        {
-            if (entries is null || entries.Count == 0)
-            {
-                throw new ArgumentException(
-                    $"Layer '{layerName}' config section '{section}' on '{op.Path}' cannot be empty.");
-            }
-
-            foreach (var (key, value) in entries)
-            {
-                BepInExConfigDocument.ValidateDefinition(section, key);
-                BepInExConfigDocument.ValidateValue(section, key, value);
-            }
         }
     }
 }

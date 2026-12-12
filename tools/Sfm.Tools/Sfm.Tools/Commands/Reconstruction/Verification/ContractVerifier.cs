@@ -1,12 +1,11 @@
 using System.Reflection.PortableExecutable;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
-internal static partial class ContractVerifier
+internal static class ContractVerifier
 {
     public static (Dictionary<string, long> MethodSizes, HashSet<string> PureNoopMethods, HashSet<long> NativeAddresses)
         LoadMethodMetadata(
@@ -97,28 +96,11 @@ internal static partial class ContractVerifier
 
         var fields = index.GetFields(typeId);
 
-        // Only read dump.cs lazily when a backing field actually has a dump_line to inspect
-        string[]? dumpLines = null;
-        string[] GetDumpLines()
-        {
-            if (dumpLines is not null)
-                return dumpLines;
-            var dbDir = Path.GetDirectoryName(index.DatabasePath) ?? Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output");
-            var dumpPath = Path.Combine(dbDir, "dump.cs");
-            dumpLines = File.Exists(dumpPath) ? File.ReadAllLines(dumpPath) : [];
-            return dumpLines;
-        }
-
-        var serializedBackingProps = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
             var fname = field.Name;
-            var backingMatch = BackingFieldRegex().Match(fname);
-            if (backingMatch.Success)
+            if (TypeNameHelper.TryExtractBackingPropertyName(fname, out var propName))
             {
-                var propName = backingMatch.Groups[1].Value;
-                if (field.DumpLine > 1 && HasSerializeFieldInDump(GetDumpLines(), field.DumpLine))
-                    serializedBackingProps.Add(propName);
                 if (!candidatePropsByName.ContainsKey(propName) && !candidateFieldsByName.ContainsKey(fname))
                     mismatches.Add($"Missing property '{propName}' (backing field '{fname}').");
             }
@@ -133,7 +115,7 @@ internal static partial class ContractVerifier
 
         // Verify all non-compiler-generated custom attributes (plus [Serializable] / [NonSerialized])
         // against the reference Cpp2IL assembly metadata, including auto-property [field: ...] attributes.
-        AttributeContractVerifier.Verify(repoRoot, assembly, fullType, symbol, mismatches);
+        var serializedBackingProps = AttributeContractVerifier.Verify(repoRoot, assembly, fullType, symbol, mismatches);
 
         // Detect private-setter auto-properties that are read inside Candidate.cs without ever being assigned
         VerifyPrivateSetterAssignments(symbol, compilation, syntaxTree, serializedBackingProps, mismatches);
@@ -184,22 +166,6 @@ internal static partial class ContractVerifier
         }
 
         return mismatches;
-    }
-
-    private static bool HasSerializeFieldInDump(string[] dumpLines, int dumpLine1Based)
-    {
-        if (dumpLines.Length == 0 || dumpLine1Based <= 1 || dumpLine1Based > dumpLines.Length)
-            return false;
-        for (var idx = dumpLine1Based - 2; idx >= Math.Max(0, dumpLine1Based - 6); idx--)
-        {
-            var trimmed = dumpLines[idx].Trim();
-            if (!trimmed.StartsWith("[", StringComparison.Ordinal))
-                break;
-            if (trimmed.Contains("SerializeField", StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
     }
 
     private static void VerifyPrivateSetterAssignments(
@@ -289,7 +255,4 @@ internal static partial class ContractVerifier
 
         return false;
     }
-
-    [GeneratedRegex("^<([^>]+)>k__BackingField$")]
-    private static partial Regex BackingFieldRegex();
 }

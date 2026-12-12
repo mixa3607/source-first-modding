@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using AsmResolver;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
@@ -9,7 +8,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
-internal static partial class AttributeContractVerifier
+internal static class AttributeContractVerifier
 {
     private static readonly ConcurrentDictionary<(string Path, long LastWriteTicks), ModuleDefinition> ModuleCache = new();
 
@@ -40,24 +39,26 @@ internal static partial class AttributeContractVerifier
         "Sfm.ReconstructionAttribute",
     };
 
-    public static void Verify(
+    public static HashSet<string> Verify(
         string repoRoot,
         string assembly,
         string fullType,
         INamedTypeSymbol candidateType,
         List<string> mismatches)
     {
+        var serializedBackingProps = new HashSet<string>(StringComparer.Ordinal);
         var dllPath = Path.Combine(repoRoot, "extracted", "cpp2il", "output", $"{assembly}.dll");
         if (!File.Exists(dllPath))
-            return;
+            return serializedBackingProps;
 
         var module = LoadReferenceModule(dllPath);
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
         var refType = FindType(module, metadataName);
         if (refType is null)
-            return;
+            return serializedBackingProps;
 
-        VerifyTypeRecursive(refType, candidateType, mismatches);
+        VerifyTypeRecursive(refType, candidateType, mismatches, serializedBackingProps);
+        return serializedBackingProps;
     }
 
     internal static ModuleDefinition LoadReferenceModule(string dllPath)
@@ -98,7 +99,8 @@ internal static partial class AttributeContractVerifier
     private static void VerifyTypeRecursive(
         TypeDefinition refType,
         INamedTypeSymbol candType,
-        List<string> mismatches)
+        List<string> mismatches,
+        HashSet<string>? serializedBackingProps)
     {
         var typeLabel = $"Type '{candType.Name}'";
 
@@ -129,10 +131,15 @@ internal static partial class AttributeContractVerifier
             if (string.IsNullOrEmpty(fname))
                 continue;
 
-            var backingMatch = BackingFieldRegex().Match(fname);
-            if (backingMatch.Success)
+            if (TypeNameHelper.TryExtractBackingPropertyName(fname, out var propName))
             {
-                var propName = backingMatch.Groups[1].Value;
+                if (serializedBackingProps is not null &&
+                    refField.CustomAttributes.Any(ca =>
+                        string.Equals(ca.Constructor?.DeclaringType?.Name, "SerializeField", StringComparison.Ordinal)))
+                {
+                    serializedBackingProps.Add(propName);
+                }
+
                 if (!HasSignificantAttributes(refField.CustomAttributes) && !refField.IsNotSerialized)
                     continue;
 
@@ -268,7 +275,7 @@ internal static partial class AttributeContractVerifier
             if (string.IsNullOrEmpty(nname) || IsCompilerGeneratedName(nname))
                 continue;
             if (candNested.TryGetValue(nname, out var candNestedType))
-                VerifyTypeRecursive(refNested, candNestedType, mismatches);
+                VerifyTypeRecursive(refNested, candNestedType, mismatches, serializedBackingProps: null);
         }
     }
 
@@ -561,7 +568,7 @@ internal static partial class AttributeContractVerifier
                 return cand;
         }
 
-        return candidates[0];
+        return null;
     }
 
     private static IPropertySymbol? MatchProperty(Dictionary<string, List<IPropertySymbol>> candProps, PropertyDefinition refProp)
@@ -629,7 +636,4 @@ internal static partial class AttributeContractVerifier
             return allArgs.Length == 0 ? shortName : $"{shortName}({string.Join(", ", allArgs)})";
         }
     }
-
-    [GeneratedRegex("^<([^>]+)>k__BackingField$")]
-    private static partial Regex BackingFieldRegex();
 }

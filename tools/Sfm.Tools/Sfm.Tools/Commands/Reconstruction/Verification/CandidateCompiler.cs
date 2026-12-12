@@ -130,7 +130,7 @@ internal static class CandidateCompiler
         if (!File.Exists(Path.Combine(refDir, targetImage)))
             throw new FileNotFoundException($"Missing recovered {targetImage}. See extracted/cpp2il/README.md.");
 
-        cacheDir = Path.Combine(cacheDir, $"{RoslynReferenceLoader.PatcherVersion}-{typeof(ModuleDefinition).Assembly.GetName().Version}");
+        cacheDir = Path.Combine(cacheDir, $"{DummyDllMetadataPatcher.PatcherVersion}-{typeof(ModuleDefinition).Assembly.GetName().Version}");
         Directory.CreateDirectory(cacheDir);
         var cachedNames = Directory.GetFiles(cacheDir).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
         var refs = new List<MetadataReference>();
@@ -155,7 +155,7 @@ internal static class CandidateCompiler
                 {
                     module = ModuleDefinition.FromFile(dllPath);
                     GrantInternalsVisibility(module, CandidateAssemblyName);
-                    RoslynReferenceLoader.RestoreMissingDefaultMembers(module);
+                    DummyDllMetadataPatcher.RestoreMissingDefaultMembers(module);
                     WriteReference(module, basePath);
                 }
 
@@ -183,7 +183,7 @@ internal static class CandidateCompiler
             }
 
             var otherModule = ModuleDefinition.FromFile(dllPath);
-            var modified = RoslynReferenceLoader.PatchDummyDllForCandidate(otherModule);
+            var modified = DummyDllMetadataPatcher.PatchCandidateReference(otherModule);
 
             if (modified)
             {

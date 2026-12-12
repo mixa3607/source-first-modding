@@ -299,6 +299,26 @@ internal sealed class Il2CppIndex : IDisposable
         return rows;
     }
 
+    public HashSet<long> ResolveMethodVas(string fullType, string methodName)
+    {
+        var vas = new HashSet<long>();
+        var shortName = fullType.Contains('.') ? fullType[(fullType.LastIndexOf('.') + 1)..] : fullType;
+        foreach (var typeRow in ResolveTypes(fullType))
+        {
+            var rows = GetDumpMethodsByName(
+                typeRow.Id,
+                methodName,
+                ctorShortName: methodName == ".ctor" ? shortName : null);
+            foreach (var (_, va, _) in rows)
+            {
+                if (va is { } v)
+                    vas.Add(v);
+            }
+        }
+
+        return vas;
+    }
+
     public List<(long Va, string Name)> GetOpenGenericScriptMethods(string fullType)
     {
         var stripped = TypeNameHelper.StripGenericArgs(fullType);

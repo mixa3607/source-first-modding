@@ -215,8 +215,8 @@ internal static class IlEquivalenceVerifier
         }
         else
         {
-            var isCompilerGenInTarget = IsCompilerGeneratedType(bt) &&
-                                        IsCompilerGeneratedType(at) &&
+            var isCompilerGenInTarget = IsCompilerGenerated(bt) &&
+                                        IsCompilerGenerated(at) &&
                                         IsTargetOrNestedInTarget(bt.FullName, targetTypeFullNames);
 
             for (var i = 0; i < bt.Fields.Count; i++)
@@ -345,7 +345,7 @@ internal static class IlEquivalenceVerifier
 
         var methodName = bm.Name?.Value ?? "";
         var paramCount = bm.Parameters.Count;
-        var isCompilerGenMethod = IsCompilerGeneratedMember(bm) || IsCompilerGeneratedType(bt);
+        var isCompilerGenMethod = IsCompilerGenerated(bm) || IsCompilerGenerated(bt);
         var inTarget = IsTargetOrNestedInTarget(bt.FullName, targetTypeFullNames);
 
         for (var i = 0; i < bm.ParameterDefinitions.Count; i++)
@@ -656,13 +656,8 @@ internal static class IlEquivalenceVerifier
         string.Equals(candidateFullName, enclosingFullName, StringComparison.Ordinal) ||
         candidateFullName.StartsWith($"{enclosingFullName}+", StringComparison.Ordinal);
 
-    private static bool IsCompilerGeneratedType(TypeDefinition type) =>
-        type.CustomAttributes.Any(ca =>
-            string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal));
-
-    private static bool IsCompilerGeneratedMember(IHasCustomAttribute member) =>
-        member.CustomAttributes.Any(ca =>
+    private static bool IsCompilerGenerated(IHasCustomAttribute target) =>
+        target.CustomAttributes.Any(ca =>
             string.Equals(ca.Constructor?.DeclaringType?.FullName,
                 "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal));
 

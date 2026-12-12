@@ -117,12 +117,6 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
             if (!Directory.Exists(fullDummyDir))
                 throw new DirectoryNotFoundException($"DummyDll directory not found: '{fullDummyDir}'.");
 
-            var refs = new List<MetadataReference>();
-            foreach (var bclPath in RoslynReferenceLoader.ResolveBclReferenceAssemblies())
-            {
-                refs.Add(MetadataReference.CreateFromFile(bclPath));
-            }
-
             var dummySkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 resolvedAssemblyName + ".dll",
@@ -130,14 +124,14 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 "netstandard.dll",
                 "System.dll",
             };
-            foreach (var dll in Directory.EnumerateFiles(fullDummyDir, "*.dll").OrderBy(p => p, StringComparer.Ordinal))
-            {
-                var name = Path.GetFileName(dll);
-                if (dummySkip.Contains(name) || name.StartsWith("System.", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                refs.Add(RoslynReferenceLoader.LoadPatchedProjectReference(dll));
-            }
+            var dummyDlls = Directory.EnumerateFiles(fullDummyDir, "*.dll")
+                .OrderBy(p => p, StringComparer.Ordinal)
+                .Where(dll =>
+                {
+                    var name = Path.GetFileName(dll);
+                    return !dummySkip.Contains(name) && !name.StartsWith("System.", StringComparison.OrdinalIgnoreCase);
+                });
+            var refs = RoslynReferenceLoader.LoadBclAndPatchedReferences(dummyDlls);
 
             var compilation = CSharpCompilation.Create(
                 resolvedAssemblyName,

@@ -16,7 +16,6 @@ public class CommandRegistration
             .AddSingleton<IEntryHandler, BepInExConfigHandler>()
             .AddSingleton<IEntryHandler, FileEntryHandler>()
             .AddSingleton<ProfileFiles>()
-            .AddSingleton<FileMetadataReader>()
             .AddSingleton<GameProcess>()
             ;
 

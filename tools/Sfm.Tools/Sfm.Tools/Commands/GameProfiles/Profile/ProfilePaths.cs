@@ -1,3 +1,5 @@
+using Sfm.Tools.Services;
+
 namespace Sfm.Tools.Commands.GameProfiles.Profile;
 
 internal static class ProfilePaths
@@ -57,5 +59,5 @@ internal static class ProfilePaths
     }
 
     public static bool Within(string path, string root) =>
-        path == root || path.StartsWith(Path.TrimEndingDirectorySeparator(root) + '/', StringComparison.Ordinal);
+        PathSafety.IsWithinRoot(root, path, allowEqual: true);
 }

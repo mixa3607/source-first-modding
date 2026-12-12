@@ -4,15 +4,41 @@ using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
 
 namespace Sfm.Tools.Commands.GameProfiles.Handlers;
 
-internal sealed class BepInExConfigHandler(
-    FileMetadataReader metadataReader,
-    ILogger<BepInExConfigHandler> logger) : IEntryHandler
+internal sealed class BepInExConfigHandler(ILogger<BepInExConfigHandler> logger) : IEntryHandler
 {
-    private readonly FileMetadataReader _metadataReader = metadataReader;
     private readonly ILogger<BepInExConfigHandler> _logger = logger;
 
     public bool IsApplicable(string virtualPath) =>
-        virtualPath.StartsWith("BepInEx/config/", StringComparison.OrdinalIgnoreCase);
+        virtualPath.StartsWith("BepInEx/config/", StringComparison.OrdinalIgnoreCase) &&
+        virtualPath.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase);
+
+    public bool SupportsOperation(OperationMode mode) => mode == OperationMode.BepInExConfigSet;
+
+    public bool RequiresLayerRoot(OperationMode mode) => false;
+
+    public void ValidateOperation(string layerName, Operation operation)
+    {
+        if (operation.BepInExConfigSet is null || operation.BepInExConfigSet.Count == 0)
+        {
+            throw new ArgumentException(
+                $"Layer '{layerName}' operation {operation.Mode} on '{operation.Path}' must specify non-empty 'bepinexConfigSet'.");
+        }
+
+        foreach (var (section, entries) in operation.BepInExConfigSet)
+        {
+            if (entries is null || entries.Count == 0)
+            {
+                throw new ArgumentException(
+                    $"Layer '{layerName}' config section '{section}' on '{operation.Path}' cannot be empty.");
+            }
+
+            foreach (var (key, value) in entries)
+            {
+                BepInExConfigDocument.ValidateDefinition(section, key);
+                BepInExConfigDocument.ValidateValue(section, key, value);
+            }
+        }
+    }
 
     public DesiredEntry MergeDesired(DesiredEntry? existing,
         string virtualPath, string targetFsPath,
@@ -21,7 +47,7 @@ internal sealed class BepInExConfigHandler(
         if (operation.Mode != OperationMode.BepInExConfigSet)
         {
             throw new IOException(
-                $"Operation {operation.Mode} in layer '{layer.Name}' cannot target BepInEx config directory: /{virtualPath}");
+                $"Operation {operation.Mode} in layer '{layer.Name}' cannot target BepInEx .cfg file: /{virtualPath}");
         }
 
         if (!IsCanonicalConfigFile(virtualPath))
@@ -61,18 +87,13 @@ internal sealed class BepInExConfigHandler(
         IReadOnlyDictionary<string, string> files,
         IReadOnlySet<string> desiredPaths)
     {
-        var metadata = _metadataReader.Read(files
-            .Where(pair => desiredPaths.Contains(pair.Key))
-            .Select(pair => pair.Value));
-
         var result = new Dictionary<string, ActualEntry>(files.Count, StringComparer.Ordinal);
         foreach (var (virtualPath, fsPath) in files)
         {
-            metadata.TryGetValue(fsPath, out var meta);
             var doc = desiredPaths.Contains(virtualPath)
                 ? BepInExConfigDocument.Parse(File.ReadAllText(fsPath, BepInExConfigDocument.Encoding))
                 : null;
-            result[virtualPath] = new Actual(this, virtualPath, fsPath, meta?.Links ?? 1, doc);
+            result[virtualPath] = new Actual(this, virtualPath, fsPath, doc);
         }
 
         return result;
@@ -93,11 +114,6 @@ internal sealed class BepInExConfigHandler(
             }
 
             var actualConfig = (Actual)found;
-            if (actualConfig.Links > 1)
-            {
-                throw new IOException($"Conflicting hardlinked BepInEx config file in output: {actualConfig.FsPath}");
-            }
-
             var doc = actualConfig.Document!;
             if (!doc.HasChanges(entry.SettingsMap))
             {
@@ -143,7 +159,6 @@ internal sealed class BepInExConfigHandler(
         IEntryHandler Handler,
         string VirtualPath,
         string FsPath,
-        ulong Links,
         BepInExConfigDocument? Document)
         : ActualEntry(Handler, VirtualPath, FsPath);
 

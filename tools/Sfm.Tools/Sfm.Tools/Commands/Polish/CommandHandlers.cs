@@ -9,12 +9,14 @@ internal sealed class CommandHandlers(
     ICommandFileManager files,
     ISerializationService serializer,
     PolishService service,
+    PolishRunExporter exporter,
     ILogger<CommandHandlers> logger)
 {
     private readonly IRepoManager _repos = repos;
     private readonly ICommandFileManager _files = files;
     private readonly ISerializationService _serializer = serializer;
     private readonly PolishService _service = service;
+    private readonly PolishRunExporter _exporter = exporter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top)
@@ -100,7 +102,7 @@ internal sealed class CommandHandlers(
                 resolvedOutput ??= Path.Combine(repoRoot, "extracted", "polished-cs");
             }
 
-            var summary = _service.Export(resolvedRuns, resolvedOutput, assembly);
+            var summary = _exporter.Export(resolvedRuns, resolvedOutput, assembly);
             _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
             return 0;
         }

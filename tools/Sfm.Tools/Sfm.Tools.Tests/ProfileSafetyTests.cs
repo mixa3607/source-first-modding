@@ -26,7 +26,6 @@ public sealed class ProfileSafetyTests : IDisposable
                       root: /original/files
                       operations:
                         - {mode: copy, path: /}
-                        - {mode: hardlink, path: /asset}
                   """);
     }
 
@@ -35,7 +34,7 @@ public sealed class ProfileSafetyTests : IDisposable
     private Task<int> Prepare() => Program.Main(["profile", "sync", Profile]);
 
     [Fact]
-    public async Task UnchangedCopiesAndHardlinksAreNotRecreated()
+    public async Task UnchangedCopiesAreNotRecreated()
     {
         Assert.Equal(0, await Prepare());
         var paths = new[] { Path.Combine(Output, "Data/settings"), Path.Combine(Output, "asset") };
@@ -45,53 +44,18 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task ChangedCopiesAndMissingHardlinksAreRestored()
+    public async Task ChangedAndMissingCopiesAreRestored()
     {
         Assert.Equal(0, await Prepare());
         File.WriteAllText(Path.Combine(Source, "Data/settings"), "new defaults");
         File.Delete(Path.Combine(Output, "asset"));
         Assert.Equal(0, await Prepare());
         Assert.Equal("new defaults", File.ReadAllText(Path.Combine(Output, "Data/settings")));
-        File.WriteAllText(Path.Combine(Source, "asset"), "updated");
-        Assert.Equal("updated", File.ReadAllText(Path.Combine(Output, "asset")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Output, "asset")));
     }
 
     [Fact]
-    public async Task HardlinkSwitchesSourceEvenWhenSizeAndTimeMatch()
-    {
-        Assert.Equal(0, await Prepare());
-        var replacement = Directory.CreateDirectory(Path.Combine(_repo, "replacement"));
-        var source = Path.Combine(replacement.FullName, "asset");
-        File.Copy(Path.Combine(Source, "asset"), source);
-        Configure("""
-                  layers:
-                    - name: original
-                      root: /original/files
-                      operations:
-                        - {mode: copy, path: /}
-                        - {mode: hardlink, path: /asset}
-                    - name: replacement
-                      root: /replacement
-                      operations:
-                        - {mode: hardlink, path: /asset}
-                  """);
-        Assert.Equal(0, await Prepare());
-        File.WriteAllText(source, "replacement");
-        Assert.Equal("replacement", File.ReadAllText(Path.Combine(Output, "asset")));
-        Assert.Equal("original", File.ReadAllText(Path.Combine(Source, "asset")));
-    }
-
-    private async Task<string> Metadata(string[] paths)
-    {
-        // ctime changes on copy/relink even if size, mtime and inode happen to match.
-        var result = await Cli.Wrap("stat")
-            .WithArguments(["--printf", "%d:%i %h %s %y %z\n", "--", .. paths])
-            .ExecuteBufferedAsync();
-        return result.StandardOutput;
-    }
-
-    [Fact]
-    public async Task CopyOverrideDetachesHardlinkAndKeepsExtraFiles()
+    public async Task LaterLayerCopyReplacesEarlierCopyAndKeepsExtraFiles()
     {
         var cwd = Environment.CurrentDirectory;
         try
@@ -104,23 +68,37 @@ public sealed class ProfileSafetyTests : IDisposable
             Environment.CurrentDirectory = cwd;
         }
 
-        var source = Path.Combine(Source, "asset");
-        var target = Path.Combine(Output, "asset");
-        File.WriteAllText(source, "updated");
-        Assert.Equal("updated", File.ReadAllText(target));
         var extra = Path.Combine(Output, "runtime.log");
         File.WriteAllText(extra, "keep");
+
+        var replacement = Directory.CreateDirectory(Path.Combine(_repo, "replacement"));
+        var replacementAsset = Path.Combine(replacement.FullName, "asset");
+        File.WriteAllText(replacementAsset, "replacement");
+
         Configure("""
                   layers:
                     - name: original
                       root: /original/files
                       operations:
                         - {mode: copy, path: /}
+                    - name: replacement
+                      root: /replacement
+                      operations:
+                        - {mode: copy, path: /asset}
                   """);
         Assert.Equal(0, await Prepare());
-        File.WriteAllText(target, "modified");
-        Assert.Equal("updated", File.ReadAllText(source));
+        Assert.Equal("replacement", File.ReadAllText(Path.Combine(Output, "asset")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Source, "asset")));
         Assert.Equal("keep", File.ReadAllText(extra));
+    }
+
+    private async Task<string> Metadata(string[] paths)
+    {
+        // ctime changes on copy/relink even if size, mtime and inode happen to match.
+        var result = await Cli.Wrap("stat")
+            .WithArguments(["--printf", "%d:%i %h %s %y %z\n", "--", .. paths])
+            .ExecuteBufferedAsync();
+        return result.StandardOutput;
     }
 
     [Theory]
@@ -277,9 +255,9 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task BepInExConfigSetRejectsPathOverlapUnquotedBooleansHardlinksAndSymlinks()
+    public async Task BepInExConfigSetRejectsCfgOverlapUnquotedBooleansAndSymlinksWhileAllowingNonCfgCopies()
     {
-        // Copy operation targeting /BepInEx/config/ fails (even with different casing).
+        // Copy operation targeting /BepInEx/config/*.cfg fails (even with different casing).
         var cfgSourceDir = Directory.CreateDirectory(Path.Combine(_repo, "bad-cfg/bepinex/config"));
         File.WriteAllText(Path.Combine(cfgSourceDir.FullName, "foo.cfg"), "[S]\nK = V\n");
         Configure("""
@@ -290,6 +268,19 @@ public sealed class ProfileSafetyTests : IDisposable
                         - {mode: copy, path: /}
                   """);
         Assert.NotEqual(0, await Prepare());
+
+        // Copy operation targeting non-.cfg files under /BepInEx/config/ succeeds.
+        var jsonConfigDir = Directory.CreateDirectory(Path.Combine(_repo, "json-cfg/BepInEx/config"));
+        File.WriteAllText(Path.Combine(jsonConfigDir.FullName, "mod.json"), "{\"enabled\":true}\n");
+        Configure("""
+                  layers:
+                    - name: json-mod
+                      root: /json-cfg
+                      operations:
+                        - {mode: copy, path: /}
+                  """);
+        Assert.Equal(0, await Prepare());
+        Assert.Equal("{\"enabled\":true}\n", File.ReadAllText(Path.Combine(Output, "BepInEx/config/mod.json")));
 
         // bepinexConfigSet targeting outside /BepInEx/config/*.cfg fails.
         Configure("""
@@ -329,17 +320,11 @@ public sealed class ProfileSafetyTests : IDisposable
                               Key: "true"
                   """);
 
-        // Hardlinked file in .run conflicts with bepinexConfigSet.
+        // Symlinked config file in .run is refused.
         var target = Path.Combine(Output, "BepInEx/config/test.cfg");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var outside = Path.Combine(_repo, "outside.cfg");
         File.WriteAllText(outside, "[Section]\nKey = false\n");
-        await Cli.Wrap("ln").WithArguments(["--", outside, target]).ExecuteAsync(TestContext.Current.CancellationToken);
-        Assert.NotEqual(0, await Prepare());
-        Assert.Equal("[Section]\nKey = false\n", File.ReadAllText(outside));
-
-        // Symlinked config file in .run is refused.
-        File.Delete(target);
         File.CreateSymbolicLink(target, outside);
         Assert.NotEqual(0, await Prepare());
         Assert.Equal("[Section]\nKey = false\n", File.ReadAllText(outside));

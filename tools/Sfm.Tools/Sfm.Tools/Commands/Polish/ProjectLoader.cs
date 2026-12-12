@@ -42,16 +42,7 @@ internal static class ProjectLoader
 
         var parseOptions = new CSharpParseOptions(langVersion, preprocessorSymbols: defineConstants);
 
-        var references = new List<MetadataReference>();
-        var loadedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var bclPath in RoslynReferenceLoader.ResolveBclReferenceAssemblies())
-        {
-            var full = Path.GetFullPath(bclPath);
-            if (loadedPaths.Add(full))
-                references.Add(MetadataReference.CreateFromFile(full));
-        }
-
+        var hintDllPaths = new List<string>();
         foreach (var hintEl in doc.Descendants().Where(e =>
                      string.Equals(e.Name.LocalName, "HintPath", StringComparison.OrdinalIgnoreCase)))
         {
@@ -63,9 +54,10 @@ internal static class ProjectLoader
             if (!File.Exists(full))
                 throw new FileNotFoundException($"Referenced assembly not found: {full}", full);
 
-            if (loadedPaths.Add(full))
-                references.Add(RoslynReferenceLoader.LoadPatchedProjectReference(full));
+            hintDllPaths.Add(full);
         }
+
+        var references = RoslynReferenceLoader.LoadBclAndPatchedReferences(hintDllPaths);
 
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var csFiles = RoslynReferenceLoader.EnumerateCSharpFiles(projectDir);

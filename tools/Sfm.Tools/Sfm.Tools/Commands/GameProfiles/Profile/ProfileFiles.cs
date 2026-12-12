@@ -61,13 +61,12 @@ internal sealed class ProfileFiles(
         }
 
         var copied = changes.Count(c => c.Operation.Mode == OperationMode.Copy);
-        var hardlinked = changes.Count(c => c.Operation.Mode == OperationMode.Hardlink);
         var patched = changes.Count(c => c.Operation.Mode == OperationMode.BepInExConfigSet);
         var unchanged = desiredEntries.Count - changes.Count;
 
         _logger.LogInformation(
-            "Diff: unchanged files={Unchanged}, copy={Copied}, hardlink={Hardlinked}, patched configs={Patched}",
-            unchanged, copied, hardlinked, patched);
+            "Diff: unchanged files={Unchanged}, copy={Copied}, patched configs={Patched}",
+            unchanged, copied, patched);
 
         _logger.LogInformation("Stage: apply plan");
         ApplyPlan(emptyDirsToDelete, changes);
@@ -80,7 +79,7 @@ internal sealed class ProfileFiles(
             _logger.LogDebug("Extra file: {Path}", path);
         }
 
-        return new ProfilePrepareDiff(unchanged, copied, hardlinked, patched, extraFiles.Length);
+        return new ProfilePrepareDiff(unchanged, copied, patched, extraFiles.Length);
     }
 
     private IEntryHandler PickHandler(string virtualPath) =>
@@ -148,7 +147,7 @@ internal sealed class ProfileFiles(
         string output,
         Operation operation)
     {
-        if (operation.Mode is OperationMode.Copy or OperationMode.Hardlink)
+        if (operation.Mode == OperationMode.Copy)
         {
             var source = ProfilePaths.ResolvePath(layerRoot!, operation.Path);
             ProfilePaths.CheckDirectories(Path.GetDirectoryName(source)!);

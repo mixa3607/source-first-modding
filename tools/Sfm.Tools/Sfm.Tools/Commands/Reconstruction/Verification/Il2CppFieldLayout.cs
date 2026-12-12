@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Sfm.Tools.Services.Roslyn;
 
@@ -26,7 +25,7 @@ internal sealed record NativeMethodBinding(
     bool IsStatic,
     int? ParamCount);
 
-internal sealed partial class Il2CppFieldLayout
+internal sealed class Il2CppFieldLayout
 {
     private readonly Il2CppIndex _index;
     private readonly string _assembly;
@@ -70,10 +69,8 @@ internal sealed partial class Il2CppFieldLayout
         {
             foreach (var (va, sname) in _index.GetOpenGenericScriptMethods(fullType))
             {
-                var sep = sname.IndexOf("$$", StringComparison.Ordinal);
-                if (sep <= 0) continue;
-                var declFull = TypeNameHelper.StripGenericArgs(sname[..sep]);
-                var mName = TypeNameHelper.StripGenericArgs(sname[(sep + 2)..]);
+                if (!TypeNameHelper.TryParseNativeMethodName(sname, out var declFull, out var mName))
+                    continue;
                 AddBinding(result, va, new NativeMethodBinding(declFull, mName, mName == ".cctor", null));
             }
         }
@@ -199,21 +196,53 @@ internal sealed partial class Il2CppFieldLayout
         if (PrimitiveSize(returnType.SpecialType) is not null)
             return false;
         // On Windows x64 ABI, structs of size > 8 (or non-power-of-two, e.g. Vector3 = 12B) use hidden retstr in RCX.
-        var name = returnType is INamedTypeSymbol nts ? nts.Name : returnType.Name;
-        if (KnownStructSize(name) is { } ksz)
-            return ksz is not (1 or 2 or 4 or 8);
-        // Any other user/Unity struct: conservatively treat as potentially > 8B if it has > 2 fields or any ref/struct field
-        if (returnType is INamedTypeSymbol structSym)
+        if (returnType is INamedTypeSymbol nts)
         {
-            var instFields = structSym.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).ToList();
-            var totalBytes = 0;
+            if (KnownStructSizeByFullName(FormatSymbolFull(nts)) is { } ksz)
+                return ksz is not (1 or 2 or 4 or 8);
+
+            var instFields = nts.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).ToList();
+            if (instFields.Count == 0)
+                return false;
+
+            var offset = 0;
+            var maxAlign = 1;
             foreach (var f in instFields)
-                totalBytes += f.Type.IsReferenceType ? 8 : (PrimitiveSize(f.Type.SpecialType) ?? KnownStructSize(f.Type.Name) ?? 8);
+            {
+                var (fieldSize, fieldAlign) = EstimateFieldLayout(f.Type);
+                maxAlign = Math.Max(maxAlign, fieldAlign);
+                offset = AlignUp(offset, fieldAlign) + fieldSize;
+            }
+
+            var totalBytes = AlignUp(offset, maxAlign);
             return totalBytes > 8 || totalBytes is 3 or 5 or 6 or 7;
         }
 
         return false;
     }
+
+    private static (int Size, int Align) EstimateFieldLayout(ITypeSymbol type)
+    {
+        if (type.IsReferenceType)
+            return (8, 8);
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            var underlying = (type as INamedTypeSymbol)?.EnumUnderlyingType;
+            var sz = PrimitiveSize(underlying?.SpecialType) ?? 4;
+            return (sz, sz);
+        }
+
+        if (PrimitiveSize(type.SpecialType) is { } ps)
+            return (ps, ps);
+
+        if (type is INamedTypeSymbol nts && KnownStructSizeByFullName(FormatSymbolFull(nts)) is { } ksz)
+            return (ksz, Math.Min(ksz, 8));
+
+        return (8, 8);
+    }
+
+    private static int AlignUp(int value, int alignment) =>
+        alignment <= 1 ? value : (value + alignment - 1) & ~(alignment - 1);
 
     private List<Il2CppFieldSlot> FinalizeLayout(
         List<(RawFieldRow Raw, string DeclaringFull, string Image, IFieldSymbol? RoslynField, INamedTypeSymbol DeclaringSym)> entries,
@@ -238,9 +267,8 @@ internal sealed partial class Il2CppFieldLayout
 
             if (estSize <= 0) estSize = 1;
 
-            var backingMatch = BackingFieldRegex().Match(rf.Name);
-            var isBacking = backingMatch.Success;
-            var logicalName = isBacking ? backingMatch.Groups[1].Value : rf.Name;
+            var isBacking = TypeNameHelper.TryExtractBackingPropertyName(rf.Name, out var backingPropName);
+            var logicalName = isBacking ? backingPropName : rf.Name;
             var isCompilerGen = !isBacking && (rf.Name.StartsWith('<') || rf.Name.StartsWith('$') || rf.Name.StartsWith("CS$<>", StringComparison.Ordinal));
             var isExternal = !string.Equals(image, _assemblyImage, StringComparison.OrdinalIgnoreCase);
             var isExternalInaccessible = isExternal && (
@@ -323,11 +351,11 @@ internal sealed partial class Il2CppFieldLayout
             }
 
             if (PrimitiveSize(roslynType.SpecialType) is { } ps) return ps;
-            if (KnownStructSize(roslynType.Name) is { } ks) return ks;
-            if (roslynType is INamedTypeSymbol nts && nts.TypeKind == TypeKind.Struct)
+            if (roslynType is INamedTypeSymbol nts)
             {
                 var full = FormatSymbolFull(nts);
-                if (_index.FindType(full, null) is { } rec)
+                if (KnownStructSizeByFullName(full) is { } ks) return ks;
+                if (nts.TypeKind == TypeKind.Struct && _index.FindType(full, null) is { } rec)
                     return ComputeStructSize(rec.Id, full, 0);
             }
         }
@@ -340,7 +368,7 @@ internal sealed partial class Il2CppFieldLayout
             "short" or "ushort" or "char" or "Int16" or "UInt16" or "Char" => 2,
             "int" or "uint" or "float" or "Int32" or "UInt32" or "Single" => 4,
             "long" or "ulong" or "double" or "Int64" or "UInt64" or "Double" or "IntPtr" or "UIntPtr" or "string" or "object" => 8,
-            _ when KnownStructSize(clean) is { } ks => ks,
+            _ when KnownStructSizeFromDecl(clean) is { } ks => ks,
             _ => 8,
         };
     }
@@ -399,22 +427,30 @@ internal sealed partial class Il2CppFieldLayout
         _ => null,
     };
 
-    private static int? KnownStructSize(string name)
+    private static int? KnownStructSizeByFullName(string fullName) => fullName switch
     {
-        var shortName = name.Contains('.') ? name[(name.LastIndexOf('.') + 1)..] : name;
-        return shortName switch
-        {
-            "Vector2" or "Vector2Int" or "RangeInt" or "GradientAlphaKey" or "DateTime" or "TimeSpan" => 8,
-            "Vector3" or "Vector3Int" => 12,
-            "Vector4" or "Color" or "Quaternion" or "Rect" or "RectInt" or "Plane" or "Guid" or "Decimal" => 16,
-            "Color32" or "LayerMask" => 4,
-            "GradientColorKey" => 20,
-            "Bounds" or "BoundsInt" or "Ray" or "Ray2D" => 24,
-            "Keyframe" => 28,
-            "RaycastHit" => 44,
-            "Matrix4x4" => 64,
-            _ => null,
-        };
+        "UnityEngine.Vector2" or "UnityEngine.Vector2Int" or "UnityEngine.RangeInt" or "UnityEngine.GradientAlphaKey"
+            or "System.DateTime" or "System.TimeSpan" => 8,
+        "UnityEngine.Vector3" or "UnityEngine.Vector3Int" => 12,
+        "UnityEngine.Vector4" or "UnityEngine.Color" or "UnityEngine.Quaternion" or "UnityEngine.Rect"
+            or "UnityEngine.RectInt" or "UnityEngine.Plane" or "System.Guid" or "System.Decimal" => 16,
+        "UnityEngine.Color32" or "UnityEngine.LayerMask" => 4,
+        "UnityEngine.GradientColorKey" => 20,
+        "UnityEngine.Bounds" or "UnityEngine.BoundsInt" or "UnityEngine.Ray" or "UnityEngine.Ray2D" => 24,
+        "UnityEngine.Keyframe" => 28,
+        "UnityEngine.RaycastHit" => 44,
+        "UnityEngine.Matrix4x4" => 64,
+        _ => null,
+    };
+
+    private static int? KnownStructSizeFromDecl(string declType)
+    {
+        if (declType.Contains('.'))
+            return KnownStructSizeByFullName(declType);
+
+        // dump.cs field declarations omit namespaces; probe known UnityEngine/System struct names only as a fallback.
+        return KnownStructSizeByFullName("UnityEngine." + declType)
+               ?? KnownStructSizeByFullName("System." + declType);
     }
 
     private static string ExtractTypeFromFieldDecl(string raw)
@@ -429,7 +465,4 @@ internal sealed partial class Il2CppFieldLayout
 
         return raw;
     }
-
-    [GeneratedRegex("^<([^>]+)>k__BackingField$")]
-    private static partial Regex BackingFieldRegex();
 }

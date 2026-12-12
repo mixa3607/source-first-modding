@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.Reconstruction.Verification;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
@@ -82,7 +83,7 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
                 candidate.Notes.Count);
 
             var destPath = Path.GetFullPath(Path.Combine(overridesDir, relativePath));
-            if (!destPath.StartsWith(overridesDir + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (!PathSafety.IsWithinRoot(overridesDir, destPath))
                 throw new InvalidDataException($"Resolved destination escapes overrides directory: '{destPath}'.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
@@ -229,7 +230,7 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
     {
         var relative = TypeNameHelper.StripGenericArgs(fullType).Replace('.', Path.DirectorySeparatorChar) + ".cs";
         var fullBaseline = Path.GetFullPath(Path.Combine(baselineDir, relative));
-        if (!fullBaseline.StartsWith(baselineDir + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        if (!PathSafety.IsWithinRoot(baselineDir, fullBaseline))
             throw new InvalidDataException($"Type '{fullType}' resolves outside baseline directory.");
         if (!File.Exists(fullBaseline))
             throw new FileNotFoundException($"Baseline C# file not found for type '{fullType}': '{relative}'.", fullBaseline);

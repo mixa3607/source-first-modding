@@ -11,6 +11,7 @@ internal static class CommandRegistration
         services
             .AddTransient<CommandHandlers>()
             .AddSingleton<PolishService>()
+            .AddSingleton<PolishRunExporter>()
             ;
 
         var command = parentCommand.AddCommand("polish", "IL-verified cross-class polish commands");

@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
+
 namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
-internal static class TypeNameHelper
+internal static partial class TypeNameHelper
 {
     public static string ToMetadataName(string fullType)
     {
@@ -54,6 +56,40 @@ internal static class TypeNameHelper
         return (ns, last[..lt], arity);
     }
 
+    public static bool TryParseNativeMethodName(string rawName, out string typeName, out string methodName)
+    {
+        var sep = rawName.IndexOf("$$", StringComparison.Ordinal);
+        if (sep <= 0)
+        {
+            typeName = "";
+            methodName = "";
+            return false;
+        }
+
+        typeName = StripGenericArgs(rawName[..sep]);
+        methodName = StripGenericArgs(rawName[(sep + 2)..]);
+
+        // Strip IDA collision address suffixes such as Foo$$Bar_6447405072
+        var us = methodName.LastIndexOf('_');
+        if (us > 0 && long.TryParse(methodName[(us + 1)..], out _))
+            methodName = methodName[..us];
+
+        return true;
+    }
+
+    public static bool TryExtractBackingPropertyName(string fieldName, out string propertyName)
+    {
+        var match = BackingFieldRegex().Match(fieldName);
+        if (match.Success)
+        {
+            propertyName = match.Groups[1].Value;
+            return true;
+        }
+
+        propertyName = "";
+        return false;
+    }
+
     private static List<string> SplitSegments(string fullType)
     {
         var result = new List<string>();
@@ -102,4 +138,7 @@ internal static class TypeNameHelper
 
         return count;
     }
+
+    [GeneratedRegex("^<([^>]+)>k__BackingField$")]
+    private static partial Regex BackingFieldRegex();
 }

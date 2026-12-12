@@ -7,6 +7,12 @@ internal interface IEntryHandler
 {
     bool IsApplicable(string virtualPath);
 
+    bool SupportsOperation(OperationMode mode);
+
+    bool RequiresLayerRoot(OperationMode mode);
+
+    void ValidateOperation(string layerName, Operation operation);
+
     DesiredEntry MergeDesired(
         DesiredEntry? existing,
         string virtualPath,
