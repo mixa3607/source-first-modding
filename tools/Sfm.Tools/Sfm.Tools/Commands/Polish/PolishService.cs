@@ -69,6 +69,15 @@ internal sealed class PolishService(ILogger<PolishService> logger)
 
         if (applied.AppliedRenames.Count == 0 && applied.AppliedComments == 0)
         {
+            var baselineErrors = IlEquivalenceVerifier.VerifyBaselineCompiles(project.Compilation);
+            if (baselineErrors.Count > 0)
+            {
+                result.CompileErrors.AddRange(baselineErrors);
+                result.Passed = false;
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                return result;
+            }
+
             result.Passed = true;
             if (outputPath is not null)
             {
@@ -202,6 +211,15 @@ internal sealed class PolishService(ILogger<PolishService> logger)
 
         if (modifiedFiles.Count == 0)
         {
+            var baselineErrors = IlEquivalenceVerifier.VerifyBaselineCompiles(project.Compilation);
+            if (baselineErrors.Count > 0)
+            {
+                result.CompileErrors.AddRange(baselineErrors);
+                result.Passed = false;
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                return result;
+            }
+
             result.Passed = true;
             result.ElapsedMs = sw.ElapsedMilliseconds;
             return result;

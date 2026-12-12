@@ -60,12 +60,14 @@ internal static class ArtifactScanner
         {
             foreach (var callee in callees)
             {
-                if (callee.StartsWith("System.NotImplementedException$$", StringComparison.Ordinal))
-                    observedExceptions.Add("NotImplementedException");
-                else if (callee.StartsWith("System.NotSupportedException$$", StringComparison.Ordinal))
-                    observedExceptions.Add("NotSupportedException");
-                else if (callee.StartsWith("System.NullReferenceException$$", StringComparison.Ordinal))
-                    observedExceptions.Add("NullReferenceException");
+                var sep = callee.IndexOf("$$", StringComparison.Ordinal);
+                if (sep <= 0)
+                    continue;
+                var typeSegment = callee[..sep];
+                var dot = typeSegment.LastIndexOf('.');
+                var simpleName = dot >= 0 ? typeSegment[(dot + 1)..] : typeSegment;
+                if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
+                    observedExceptions.Add(simpleName);
             }
         }
 
@@ -132,6 +134,24 @@ internal static class ArtifactScanner
             }
         }
 
+        // AST check for unbacked 'extern' declarations (without [DllImport] or [MethodImpl(InternalCall)])
+        foreach (var decl in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
+        {
+            if (!decl.Modifiers.Any(SyntaxKind.ExternKeyword))
+                continue;
+
+            var symbol = model.GetDeclaredSymbol(decl);
+            if (HasBackedExternAttribute(symbol))
+                continue;
+
+            var lineNum = decl.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var declName = symbol?.Name ?? decl.Kind().ToString();
+            issues.Add(new ArtifactIssue(
+                lineNum,
+                "UnbackedExternMethod",
+                $"Extern method '{declName}' must have [DllImport] or [MethodImpl(MethodImplOptions.InternalCall)]; reconstruct its managed body instead."));
+        }
+
         // AST check for empty/trivial stub bodies on large native methods, and hallucinated bodies on pure 'ret' no-ops
         foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
         {
@@ -152,7 +172,7 @@ internal static class ArtifactScanner
             if (!methodSizes.TryGetValue(key, out var nativeSize) || nativeSize <= 48)
                 continue;
 
-            if (IsTrivialStubBody(method))
+            if (IsTrivialStubBody(method, model, observedExceptions))
             {
                 var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 issues.Add(new ArtifactIssue(lineNum, "TrivialStubBody",
@@ -525,10 +545,36 @@ internal static class ArtifactScanner
         return stmts is [] or [ReturnStatementSyntax { Expression: null, },];
     }
 
-    private static bool IsTrivialStubBody(MethodDeclarationSyntax method)
+    private static bool HasBackedExternAttribute(IMethodSymbol? symbol)
+    {
+        if (symbol is null)
+            return false;
+
+        foreach (var attr in symbol.GetAttributes())
+        {
+            var fullName = attr.AttributeClass?.ToDisplayString();
+            if (string.Equals(fullName, "System.Runtime.InteropServices.DllImportAttribute", StringComparison.Ordinal))
+                return true;
+
+            if (string.Equals(fullName, "System.Runtime.CompilerServices.MethodImplAttribute", StringComparison.Ordinal)
+                && attr.ConstructorArguments.Length > 0
+                && attr.ConstructorArguments[0].Value is int options
+                && (options & 4096) != 0) // MethodImplOptions.InternalCall == 0x1000
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTrivialStubBody(
+        MethodDeclarationSyntax method,
+        SemanticModel model,
+        HashSet<string> observedExceptions)
     {
         if (method.ExpressionBody is { Expression: var expr, })
-            return IsTrivialExpression(expr);
+            return IsTrivialExpression(expr, model, observedExceptions);
 
         if (method.Body is null)
             return false;
@@ -541,8 +587,8 @@ internal static class ArtifactScanner
         {
             return stmts[0] switch
             {
-                ReturnStatementSyntax ret => ret.Expression is null || IsTrivialExpression(ret.Expression),
-                ThrowStatementSyntax => true,
+                ReturnStatementSyntax ret => ret.Expression is null || IsTrivialExpression(ret.Expression, model, observedExceptions),
+                ThrowStatementSyntax thr => !IsObservedExceptionThrow(thr.Expression, model, observedExceptions),
                 _ => false,
             };
         }
@@ -550,14 +596,32 @@ internal static class ArtifactScanner
         return false;
     }
 
-    private static bool IsTrivialExpression(ExpressionSyntax expr) => expr switch
+    private static bool IsTrivialExpression(
+        ExpressionSyntax expr,
+        SemanticModel model,
+        HashSet<string> observedExceptions) => expr switch
     {
         LiteralExpressionSyntax => true,
         DefaultExpressionSyntax => true,
-        ThrowExpressionSyntax => true,
+        ThrowExpressionSyntax thr => !IsObservedExceptionThrow(thr.Expression, model, observedExceptions),
         PrefixUnaryExpressionSyntax u when
             u.OperatorToken.IsKind(SyntaxKind.MinusToken) &&
             u.Operand is LiteralExpressionSyntax => true,
         _ => false,
     };
+
+    private static bool IsObservedExceptionThrow(
+        ExpressionSyntax? thrownExpression,
+        SemanticModel model,
+        HashSet<string> observedExceptions)
+    {
+        if (thrownExpression is null || observedExceptions.Count == 0)
+            return false;
+
+        var typeName = model.GetTypeInfo(thrownExpression).Type?.Name;
+        if (typeName is null && thrownExpression is ObjectCreationExpressionSyntax explicitCreate)
+            typeName = ExtractSimpleTypeName(explicitCreate.Type);
+
+        return typeName is not null && observedExceptions.Contains(typeName);
+    }
 }

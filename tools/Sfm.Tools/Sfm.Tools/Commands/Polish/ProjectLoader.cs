@@ -68,6 +68,7 @@ internal static class ProjectLoader
             {
                 var module = ModuleDefinition.FromFile(full);
                 var patched = CandidateCompiler.RestoreMissingDefaultMembers(module);
+                patched |= CandidateCompiler.NormalizeBclAssemblyReferences(module);
                 if (string.Equals(Path.GetFileName(full), "UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase))
                     patched |= CandidateCompiler.RestoreStrippedAttributePropertyGetters(module);
 

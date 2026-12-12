@@ -131,6 +131,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 resolvedAssemblyName + ".dll",
                 "mscorlib.dll",
                 "netstandard.dll",
+                "System.dll",
             };
             foreach (var dll in Directory.EnumerateFiles(fullDummyDir, "*.dll").OrderBy(p => p, StringComparer.Ordinal))
             {
@@ -140,6 +141,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
 
                 var module = ModuleDefinition.FromFile(dll);
                 var patched = CandidateCompiler.RestoreMissingDefaultMembers(module);
+                patched |= CandidateCompiler.NormalizeBclAssemblyReferences(module);
                 if (string.Equals(name, "UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase))
                     patched |= CandidateCompiler.RestoreStrippedAttributePropertyGetters(module);
 

@@ -44,6 +44,20 @@ internal static class IlEquivalenceVerifier
             targetTypeFullNames);
     }
 
+    public static List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation)
+    {
+        var compileErrors = new List<string>();
+        using var beforeMs = new MemoryStream();
+        var beforeEmit = beforeCompilation.Emit(beforeMs);
+        if (!beforeEmit.Success)
+        {
+            foreach (var d in beforeEmit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
+                compileErrors.Add($"[before] {FormatDiagnostic(d)}");
+        }
+
+        return compileErrors;
+    }
+
     public static IlVerificationResult VerifyCompilations(
         CSharpCompilation beforeCompilation,
         CSharpCompilation afterCompilation,

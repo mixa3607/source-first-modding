@@ -381,6 +381,47 @@ internal static class CandidateCompiler
         return modified;
     }
 
+    internal static bool NormalizeBclAssemblyReferences(ModuleDefinition module)
+    {
+        var modified = false;
+        byte[] ecmaToken = [0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89];
+        byte[] msToken = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a];
+        byte[] netstandardToken = [0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51];
+
+        foreach (var asmRef in module.AssemblyReferences)
+        {
+            var name = asmRef.Name?.Value;
+            if (string.IsNullOrEmpty(name) || asmRef.PublicKeyOrToken is { Length: > 0 })
+                continue;
+
+            if (string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "System", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "System.Core", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "System.Xml", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "System.Numerics", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "System.Runtime.Serialization", StringComparison.OrdinalIgnoreCase))
+            {
+                asmRef.Version = new Version(4, 0, 0, 0);
+                asmRef.PublicKeyOrToken = ecmaToken;
+                modified = true;
+            }
+            else if (string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase))
+            {
+                asmRef.Version = new Version(2, 1, 0, 0);
+                asmRef.PublicKeyOrToken = netstandardToken;
+                modified = true;
+            }
+            else if (name.StartsWith("System.", StringComparison.OrdinalIgnoreCase))
+            {
+                asmRef.Version = new Version(4, 0, 0, 0);
+                asmRef.PublicKeyOrToken = msToken;
+                modified = true;
+            }
+        }
+
+        return modified;
+    }
+
     private static bool InheritsFromAttribute(TypeDefinition type)
     {
         var baseName = type.BaseType?.FullName;

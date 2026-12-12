@@ -1,4 +1,7 @@
 using System.Text.Json;
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using CliWrap;
 using CliWrap.Buffered;
 using Xunit;
@@ -127,31 +130,40 @@ public sealed class PolishTests
               ]
             }
             """);
-        var outPath = Path.Combine(proj.Root, "out", "Polished.cs");
+        var outDir = Path.Combine(Path.GetTempPath(), "sfm-polish-out-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var outPath = Path.Combine(outDir, "Polished.cs");
 
-        var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", planPath, "--output", outPath);
-        Assert.Equal(0, res.ExitCode);
+            var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", planPath, "--output", outPath);
+            Assert.Equal(0, res.ExitCode);
 
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-        Assert.Equal(2, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
-        Assert.Equal(2, doc.RootElement.GetProperty("appliedComments").GetInt32());
-        Assert.Empty(doc.RootElement.GetProperty("ilDiffs").EnumerateArray());
-        Assert.True(File.Exists(outPath));
-        var polished = await File.ReadAllTextAsync(outPath, TestContext.Current.CancellationToken);
-        Assert.Contains("int delta", polished);
-        Assert.Contains("var isPositive", polished);
-        Assert.Contains("/// <summary>Tracks cumulative positive totals.</summary>", polished);
+            using var doc = JsonDocument.Parse(res.StandardOutput);
+            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+            Assert.Equal(2, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
+            Assert.Equal(2, doc.RootElement.GetProperty("appliedComments").GetInt32());
+            Assert.Empty(doc.RootElement.GetProperty("ilDiffs").EnumerateArray());
+            Assert.True(File.Exists(outPath));
+            var polished = await File.ReadAllTextAsync(outPath, TestContext.Current.CancellationToken);
+            Assert.Contains("int delta", polished);
+            Assert.Contains("var isPositive", polished);
+            Assert.Contains("/// <summary>Tracks cumulative positive totals.</summary>", polished);
 
-        // Empty plan should also pass cleanly and emit untouched source.
-        var emptyPlanPath = proj.WriteFile("empty-plan.json", """{ "renames": [], "comments": [] }""");
-        var emptyOutPath = Path.Combine(proj.Root, "out", "Empty.cs");
-        var emptyRes = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlanPath, "--output", emptyOutPath);
-        Assert.Equal(0, emptyRes.ExitCode);
-        using var emptyDoc = JsonDocument.Parse(emptyRes.StandardOutput);
-        Assert.True(emptyDoc.RootElement.GetProperty("passed").GetBoolean());
-        Assert.Equal(await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken),
-            await File.ReadAllTextAsync(emptyOutPath, TestContext.Current.CancellationToken));
+            // Empty plan should also pass cleanly and emit untouched source.
+            var emptyPlanPath = proj.WriteFile("empty-plan.json", """{ "renames": [], "comments": [] }""");
+            var emptyOutPath = Path.Combine(outDir, "Empty.cs");
+            var emptyRes = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlanPath, "--output", emptyOutPath);
+            Assert.Equal(0, emptyRes.ExitCode);
+            using var emptyDoc = JsonDocument.Parse(emptyRes.StandardOutput);
+            Assert.True(emptyDoc.RootElement.GetProperty("passed").GetBoolean());
+            Assert.Equal(await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken),
+                await File.ReadAllTextAsync(emptyOutPath, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            if (Directory.Exists(outDir))
+                Directory.Delete(outDir, recursive: true);
+        }
     }
 
     [Fact]
@@ -315,5 +327,117 @@ public sealed class PolishTests
             await File.ReadAllTextAsync(Path.Combine(outputDir, "manifests", "Assembly-CSharp.json"), TestContext.Current.CancellationToken));
         Assert.Equal(2, manifest.RootElement.GetProperty("count").GetInt32());
         Assert.Equal(1, manifest.RootElement.GetProperty("withEditsCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task ApplyWithEmptyPlanFailsWhenBaselineDoesNotCompile()
+    {
+        using var proj = new TempProject();
+        var target = proj.WriteFile("Broken.cs", """
+            namespace Demo;
+
+            public sealed class Broken
+            {
+                public int Read() => MissingIdentifier;
+            }
+            """);
+        var emptyPlan = proj.WriteFile("empty-plan.json", """{ "renames": [], "comments": [] }""");
+
+        var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlan);
+        Assert.Equal(1, res.ExitCode);
+
+        using var doc = JsonDocument.Parse(res.StandardOutput);
+        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+        var errors = doc.RootElement.GetProperty("compileErrors").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Contains(errors, e => e.Contains("[before]", StringComparison.Ordinal) && e.Contains("CS0103", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PolishAndLowerNormalizeUnsignedBclReferencesInDummyDlls()
+    {
+        using var proj = new TempProject();
+        var dummyDir = Path.Combine(proj.Root, "DummyDll");
+        Directory.CreateDirectory(dummyDir);
+
+        // Emit a synthetic DummyDll referencing unsigned System, Version=0.0.0.0, PublicKeyToken=null (Il2CppDumper layout).
+        var asm = new AssemblyDefinition("ExtLib", new Version(1, 0, 0, 0));
+        var mod = new ModuleDefinition("ExtLib.dll");
+        asm.Modules.Add(mod);
+        var mscorlibRef = new AssemblyReference("mscorlib", new Version(0, 0, 0, 0));
+        var systemRef = new AssemblyReference("System", new Version(0, 0, 0, 0));
+        mod.AssemblyReferences.Add(mscorlibRef);
+        mod.AssemblyReferences.Add(systemRef);
+
+        var objRef = new TypeReference(mod, mscorlibRef, "System", "Object");
+        var uriRef = new TypeReference(mod, systemRef, "System", "Uri");
+        var helperType = new TypeDefinition("Ext", "UriHelper", TypeAttributes.Public | TypeAttributes.Class, objRef);
+        var methodSig = MethodSignature.CreateStatic(uriRef.ToTypeSignature(isValueType: false));
+        var method = new MethodDefinition("Make", MethodAttributes.Public | MethodAttributes.Static, methodSig);
+        helperType.Methods.Add(method);
+        mod.TopLevelTypes.Add(helperType);
+        mod.Write(Path.Combine(dummyDir, "ExtLib.dll"));
+
+        File.WriteAllText(proj.ProjectPath, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+              <ItemGroup>
+                <Reference Include="ExtLib">
+                  <HintPath>DummyDll/ExtLib.dll</HintPath>
+                </Reference>
+              </ItemGroup>
+            </Project>
+            """);
+
+        var target = proj.WriteFile("Consumer.cs", """
+            using System;
+            using Ext;
+
+            namespace Demo
+            {
+                public sealed class Consumer
+                {
+                    public string ReadHost()
+                    {
+                        Uri u = UriHelper.Make();
+                        return u.Host;
+                    }
+                }
+            }
+            """);
+        var emptyPlan = proj.WriteFile("empty-plan.json", """{ "renames": [], "comments": [] }""");
+
+        var polishRes = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlan);
+        Assert.Equal(0, polishRes.ExitCode);
+        using (var doc = JsonDocument.Parse(polishRes.StandardOutput))
+        {
+            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        }
+
+        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-out-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var lowerRes = await Cli.Wrap("dotnet")
+                .WithArguments([
+                    typeof(Program).Assembly.Location,
+                    "lower",
+                    "--input", proj.Root,
+                    "--output", lowerOut,
+                    "--lang-version", "9.0",
+                    "--assembly-name", "Sample",
+                    "--dummy-dll-dir", dummyDir,
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            Assert.True(lowerRes.ExitCode == 0, $"lower failed ({lowerRes.ExitCode}): {lowerRes.StandardOutput}\n{lowerRes.StandardError}");
+            using var lowerDoc = JsonDocument.Parse(lowerRes.StandardOutput);
+            Assert.True(lowerDoc.RootElement.GetProperty("passed").GetBoolean());
+        }
+        finally
+        {
+            if (Directory.Exists(lowerOut))
+                Directory.Delete(lowerOut, recursive: true);
+        }
     }
 }

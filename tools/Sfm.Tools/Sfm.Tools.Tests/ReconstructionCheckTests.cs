@@ -11,6 +11,9 @@ namespace Sfm.Tools.Tests;
 public sealed class SyntheticReconstructFixture : IDisposable
 {
     public const long TalkPointCtorVa = 0x180010000L;
+    public const long MaybeIntOpImplicitVa = 0x180010700L;
+    public const long MaybeIntUnsupportedVa = 0x180010740L;
+    public const long MaybeIntCtorVa = 0x180010780L;
     public const long DoorOpenVa = 0x180010200L;
     public const long SplineLengthVa = 0x180010300L;
     public const long HighImageBaseVa = 0x195010000L;
@@ -261,7 +264,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (16, 503, 'UnityEngine.CoreModule.dll', 'UnityEngine.Events', 'class', 'InvokableCallList', 'internal class InvokableCallList', 1),
               (17, 504, 'UnityEngine.CoreModule.dll', 'UnityEngine.Networking', 'class', 'DownloadHandler', 'public class DownloadHandler', 1),
               (18, 505, 'mscorlib.dll', '', 'class', 'Interop', 'internal static class Interop', 1),
-              (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1);
+              (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1),
+              (20, 110, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'MaybeInt', 'public struct MaybeInt', 1);
 
             -- Fields
             INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, declaration, dump_line) VALUES
@@ -286,7 +290,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (11, 'sum', 'internal float', 36, '0x24', 0, 0, 'internal float sum', 1),
               (11, 'fractionsum', 'internal float', 40, '0x28', 0, 0, 'internal float fractionsum', 1),
               (11, 'step', 'internal float', 44, '0x2C', 0, 0, 'internal float step', 1),
-              (11, 'LastDecal', 'internal EasyDecal', 48, '0x30', 0, 0, 'internal EasyDecal LastDecal', 1);
+              (11, 'LastDecal', 'internal EasyDecal', 48, '0x30', 0, 0, 'internal EasyDecal LastDecal', 1),
+              (20, 'Value', 'public int', 0, '0x0', 0, 0, 'public int Value', 1);
 
             -- Methods
             INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
@@ -313,7 +318,13 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (19, 67200, '0x10680', 0, 6442518144, '0x180010680', NULL, 'public void .ctor(object object, IntPtr method)', 1),
               (19, 67232, '0x106A0', 0, 6442518176, '0x1800106A0', NULL, 'public virtual bool Invoke(int id)', 1),
               (19, 67264, '0x106C0', 0, 6442518208, '0x1800106C0', NULL, 'public virtual IAsyncResult BeginInvoke(int id, AsyncCallback callback, object object)', 1),
-              (19, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(IAsyncResult result)', 1);
+              (19, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(IAsyncResult result)', 1),
+              (20, 67328, '0x10700', 0, 6442518272, '0x180010700', NULL, 'public static MaybeInt op_Implicit(int value)', 1),
+              (20, 67392, '0x10740', 0, 6442518336, '0x180010740', NULL, 'public int Unsupported()', 1),
+              (20, 67456, '0x10780', 0, 6442518400, '0x180010780', NULL, 'public void .ctor(int value)', 1);
+
+            INSERT INTO function_ranges (start_rva, end_rva, start_va, end_va, name) VALUES
+              (67392, 67456, 6442518336, 6442518400, 'Game.Utility.MaybeInt$$Unsupported');
 
             -- Generic instantiations (SerializableMap<TKey, TVal> and Demo.Plugin.Shims)
             INSERT INTO script_methods (rva, rva_hex, va, va_hex, name, signature, type_signature) VALUES
@@ -469,6 +480,17 @@ public sealed class SyntheticReconstructFixture : IDisposable
             public class SoundManager : MonoBehaviour
             {
                 public void PlayOneShotAudioData(string id) { }
+            }
+        }
+
+        namespace Game.Utility
+        {
+            public struct MaybeInt
+            {
+                public int Value;
+                public MaybeInt(int value) { Value = value; }
+                public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+                public int Unsupported() => throw new NotImplementedException();
             }
         }
 
@@ -1811,6 +1833,115 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         Assert.Contains("DisabledPreprocessorBlock", rules);
         Assert.Contains("DecompilerEvasionTrivia", rules);
         Assert.Equal(2, rules.Count(r => r == "DisabledPreprocessorBlock"));
+    }
+
+    [Fact]
+    public async Task ConversionOperatorsUnbackedExternAndObservedExceptionThrowAreVerified()
+    {
+        var fullType = "Game.Utility.MaybeInt";
+        var candidatePath = Path.Combine(_temp, "MaybeInt.cs");
+        var factsPath = Path.Combine(_temp, "maybeint-facts.json");
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 2,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.MaybeIntOpImplicitVa}},
+                  "name": "Game.Utility.MaybeInt$$op_Implicit",
+                  "size": 32,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                },
+                {
+                  "address": {{SyntheticReconstructFixture.MaybeIntUnsupportedVa}},
+                  "name": "Game.Utility.MaybeInt$$Unsupported",
+                  "size": 64,
+                  "callees": ["System.NotImplementedException$$.ctor"],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                },
+                {
+                  "address": {{SyntheticReconstructFixture.MaybeIntCtorVa}},
+                  "name": "Game.Utility.MaybeInt$$.ctor",
+                  "size": 24,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        // 1. Valid implicit operator + genuine 64-byte native throw new NotImplementedException() must PASS.
+        await File.WriteAllTextAsync(candidatePath, """
+            using System;
+
+            namespace Game.Utility;
+
+            public struct MaybeInt
+            {
+                public int Value;
+
+                public MaybeInt(int value)
+                {
+                    Value = value;
+                }
+
+                public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+
+                public int Unsupported()
+                {
+                    throw new NotImplementedException();
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var passRes = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.Equal(0, passRes.ExitCode);
+        using (var doc = JsonDocument.Parse(passRes.StandardOutput))
+        {
+            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        }
+
+        // 2. Unbacked 'extern' without [DllImport] or [MethodImpl(InternalCall)] must FAIL.
+        await File.WriteAllTextAsync(candidatePath, """
+            using System;
+
+            namespace Game.Utility;
+
+            public struct MaybeInt
+            {
+                public int Value;
+
+                public MaybeInt(int value)
+                {
+                    Value = value;
+                }
+
+                public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+
+                public extern int Unsupported();
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var externRes = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.NotEqual(0, externRes.ExitCode);
+        using var externDoc = JsonDocument.Parse(externRes.StandardOutput);
+        Assert.False(externDoc.RootElement.GetProperty("passed").GetBoolean());
+        var rules = externDoc.RootElement.GetProperty("artifacts")
+            .EnumerateArray()
+            .Select(e => e.GetProperty("rule").GetString()!)
+            .ToList();
+        Assert.Contains("UnbackedExternMethod", rules);
     }
 
     private static Task<BufferedCommandResult> RunCheckAsync(

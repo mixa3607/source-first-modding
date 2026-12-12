@@ -348,6 +348,299 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task ExtractShadersSupportsUnity2022PlayerSubProgramsAndCommonParameters()
+    {
+        var primaryRoot = Path.Combine(_temp, "primary-2022");
+        var outDir = Path.Combine(_temp, "out-2022");
+        var dbPath = Path.Combine(_temp, "unity-2022.sqlite");
+        Directory.CreateDirectory(primaryRoot);
+
+        static byte[] MakeDxbc(int totalSize)
+        {
+            var dxbc = new byte[totalSize];
+            Encoding.ASCII.GetBytes("DXBC").CopyTo(dxbc, 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(dxbc.AsSpan(24, 4), (uint)totalSize);
+            return dxbc;
+        }
+
+        // Entry 0 (seg 1): VS ParamBlob (version 202012090) with CB "$Globals" + field "_Color" and CB binding.
+        byte[] vsParamBlob;
+        using (var ms = new MemoryStream())
+        {
+            WriteU32(ms, 202012090);
+            WriteU32(ms, 1); // cbCount
+            WriteAlignedString(ms, "$Globals");
+            WriteI32(ms, 32);
+            WriteU32(ms, 1); // fieldCount
+            WriteAlignedString(ms, "_Color");
+            WriteI32(ms, 0);
+            WriteI32(ms, 1);
+            WriteI32(ms, 4);
+            WriteI32(ms, 0);
+            WriteI32(ms, 0);
+            WriteI32(ms, 0);
+            WriteU32(ms, 0); // structCount
+            WriteU32(ms, 1); // bindCount
+            WriteAlignedString(ms, "$Globals");
+            WriteI32(ms, 1); // CB binding
+            WriteI32(ms, 0);
+            WriteI32(ms, 0);
+            vsParamBlob = ms.ToArray();
+        }
+
+        // Entry 1 (seg 1): VS SubProg (version 202012090) with unified keyword list + DXBC + channels tail.
+        byte[] vsSubProg;
+        using (var ms = new MemoryStream())
+        {
+            WriteU32(ms, 202012090);
+            WriteU32(ms, 15); // D3D11 Vertex
+            WriteU32(ms, 4);
+            WriteU32(ms, 0);
+            WriteU32(ms, 0);
+            WriteU32(ms, 2);
+            WriteU32(ms, 0); // unified kwCount
+            var dxbc = MakeDxbc(48);
+            var code = new byte[12 + dxbc.Length];
+            dxbc.CopyTo(code, 12);
+            WriteU32(ms, (uint)code.Length);
+            ms.Write(code);
+            WriteU32(ms, 1); // srcMap
+            WriteU32(ms, 1); // chCount
+            WriteI32(ms, 0);
+            WriteI32(ms, 0);
+            vsSubProg = ms.ToArray();
+        }
+
+        // Entry 2 (seg 1): empty PS ParamBlob (shared texture comes from m_CommonParameters).
+        byte[] psParamBlob;
+        using (var ms = new MemoryStream())
+        {
+            WriteU32(ms, 202012090);
+            WriteU32(ms, 0); // cbCount
+            WriteU32(ms, 0); // bindCount
+            psParamBlob = ms.ToArray();
+        }
+
+        // Entry 3 (seg 1): PS SubProg (version 202012090).
+        byte[] psSubProg;
+        using (var ms = new MemoryStream())
+        {
+            WriteU32(ms, 202012090);
+            WriteU32(ms, 17); // D3D11 Fragment
+            WriteU32(ms, 4);
+            WriteU32(ms, 1);
+            WriteU32(ms, 0);
+            WriteU32(ms, 1);
+            WriteU32(ms, 0);
+            var dxbc = MakeDxbc(40);
+            var code = new byte[8 + dxbc.Length];
+            dxbc.CopyTo(code, 8);
+            WriteU32(ms, (uint)code.Length);
+            ms.Write(code);
+            WriteU32(ms, 0);
+            WriteU32(ms, 0);
+            psSubProg = ms.ToArray();
+        }
+
+        // Segment 0: entry table (4 entries pointing into segment 1). Segment 1: payloads.
+        byte[] seg1;
+        int off0, off1, off2, off3;
+        using (var ms = new MemoryStream())
+        {
+            off0 = (int)ms.Position;
+            ms.Write(vsParamBlob);
+            off1 = (int)ms.Position;
+            ms.Write(vsSubProg);
+            off2 = (int)ms.Position;
+            ms.Write(psParamBlob);
+            off3 = (int)ms.Position;
+            ms.Write(psSubProg);
+            seg1 = ms.ToArray();
+        }
+
+        byte[] seg0;
+        using (var ms = new MemoryStream())
+        {
+            WriteU32(ms, 4);
+            WriteU32(ms, (uint)off0); WriteU32(ms, (uint)vsParamBlob.Length); WriteU32(ms, 1);
+            WriteU32(ms, (uint)off1); WriteU32(ms, (uint)vsSubProg.Length); WriteU32(ms, 1);
+            WriteU32(ms, (uint)off2); WriteU32(ms, (uint)psParamBlob.Length); WriteU32(ms, 1);
+            WriteU32(ms, (uint)off3); WriteU32(ms, (uint)psSubProg.Length); WriteU32(ms, 1);
+            seg0 = ms.ToArray();
+        }
+
+        var comp0 = new byte[LZ4Codec.MaximumOutputSize(seg0.Length)];
+        var comp0Len = LZ4Codec.Encode(seg0, 0, seg0.Length, comp0, 0, comp0.Length);
+        var comp1 = new byte[LZ4Codec.MaximumOutputSize(seg1.Length)];
+        var comp1Len = LZ4Codec.Encode(seg1, 0, seg1.Length, comp1, 0, comp1.Length);
+
+        var combinedComp = new byte[comp0Len + comp1Len];
+        Buffer.BlockCopy(comp0, 0, combinedComp, 0, comp0Len);
+        Buffer.BlockCopy(comp1, 0, combinedComp, comp0Len, comp1Len);
+
+        var shaderJsonObj = new
+        {
+            m_Platforms = new[] { 15, 4 }, // D3D11 is at platform index 1
+            m_CompressedBlob = Convert.ToBase64String(combinedComp),
+            m_Offsets = new[] { new[] { 0 }, new[] { 0, comp0Len } },
+            m_CompressedLengths = new[] { new[] { 0 }, new[] { comp0Len, comp1Len } },
+            m_DecompressedLengths = new[] { new[] { 0 }, new[] { seg0.Length, seg1.Length } },
+            m_DefaultTextures = new Dictionary<string, object>(),
+            m_NonModifiableTextures = new Dictionary<string, object>(),
+            m_ParsedForm = new
+            {
+                m_KeywordNames = new[] { "STEREO_INSTANCING_ON", "INSTANCING_ON" },
+                m_PropInfo = new { m_Props = Array.Empty<object>() },
+                m_SubShaders = new[]
+                {
+                    new
+                    {
+                        m_Passes = new[]
+                        {
+                            new
+                            {
+                                m_Type = 0,
+                                m_State = new { m_Name = "Main" },
+                                m_NameIndices = new Dictionary<string, int>
+                                {
+                                    ["UnityPerDraw"] = 0,
+                                    ["unity_ObjectToWorld"] = 1,
+                                    ["_MainTex"] = 2,
+                                },
+                                m_ProgVertex = new
+                                {
+                                    m_SubPrograms = Array.Empty<object>(),
+                                    m_PlayerSubPrograms = new object[]
+                                    {
+                                        Array.Empty<object>(),
+                                        Array.Empty<object>(),
+                                        Array.Empty<object>(),
+                                        new object[]
+                                        {
+                                            new { m_BlobIndex = 99, m_GpuProgramType = 5, m_KeywordIndices = Array.Empty<int>() }, // non-D3D11 ignored
+                                            new { m_BlobIndex = 1, m_GpuProgramType = 15, m_KeywordIndices = Array.Empty<int>() },
+                                        },
+                                    },
+                                    m_ParameterBlobIndices = new[]
+                                    {
+                                        Array.Empty<int>(),
+                                        Array.Empty<int>(),
+                                        Array.Empty<int>(),
+                                        new[] { 99, 0 },
+                                    },
+                                    m_CommonParameters = new
+                                    {
+                                        m_ConstantBuffers = new[]
+                                        {
+                                            new
+                                            {
+                                                m_NameIndex = 0,
+                                                m_Size = 176,
+                                                m_VectorParams = Array.Empty<object>(),
+                                                m_MatrixParams = new[]
+                                                {
+                                                    new { m_NameIndex = 1, m_OffsetInConstantBuffer = 0, m_RowCount = 4, m_ArraySize = 0, m_Type = 0 },
+                                                },
+                                            },
+                                        },
+                                        m_ConstantBufferBindings = new[] { new { m_NameIndex = 0, m_Index = 1 } },
+                                        m_TextureParams = Array.Empty<object>(),
+                                        m_BufferParams = Array.Empty<object>(),
+                                        m_UAVParams = Array.Empty<object>(),
+                                    },
+                                },
+                                m_ProgFragment = new
+                                {
+                                    m_SubPrograms = Array.Empty<object>(),
+                                    m_PlayerSubPrograms = new object[]
+                                    {
+                                        Array.Empty<object>(),
+                                        Array.Empty<object>(),
+                                        Array.Empty<object>(),
+                                        new object[]
+                                        {
+                                            new { m_BlobIndex = 3, m_GpuProgramType = 17, m_KeywordIndices = Array.Empty<int>() },
+                                        },
+                                    },
+                                    m_ParameterBlobIndices = new[]
+                                    {
+                                        Array.Empty<int>(),
+                                        Array.Empty<int>(),
+                                        Array.Empty<int>(),
+                                        new[] { 2 },
+                                    },
+                                    m_CommonParameters = new
+                                    {
+                                        m_ConstantBuffers = Array.Empty<object>(),
+                                        m_ConstantBufferBindings = Array.Empty<object>(),
+                                        m_TextureParams = new[]
+                                        {
+                                            new { m_NameIndex = 2, m_Index = 0, m_SamplerIndex = 0, m_Dim = 2 },
+                                        },
+                                        m_BufferParams = Array.Empty<object>(),
+                                        m_UAVParams = Array.Empty<object>(),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        const string relJsonPath = "shaders/Custom_Unity2022.json";
+        var fullJsonPath = Path.Combine(primaryRoot, relJsonPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullJsonPath)!);
+        await File.WriteAllTextAsync(fullJsonPath, JsonSerializer.Serialize(shaderJsonObj),
+            TestContext.Current.CancellationToken);
+
+        await using (var con = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            await con.OpenAsync(TestContext.Current.CancellationToken);
+            await using var cmd = con.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE shaders (
+                    name TEXT NOT NULL,
+                    json_path TEXT NOT NULL,
+                    fallback_name TEXT NOT NULL
+                );
+                INSERT INTO shaders (name, json_path, fallback_name)
+                VALUES ('Custom/Unity2022', 'shaders/Custom_Unity2022.json', '');
+                """;
+            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var res = await RunUnityCliAsync(
+            _temp,
+            "extract-shaders",
+            "--unity-db", dbPath,
+            "--primary-root", primaryRoot,
+            "--out-dir", outDir,
+            "--name-prefix", "Custom/");
+        Assert.Equal(0, res.ExitCode);
+
+        using var summaryDoc = JsonDocument.Parse(res.StandardOutput);
+        Assert.Equal(1, summaryDoc.RootElement.GetProperty("shadersExtracted").GetInt32());
+        Assert.Equal(2, summaryDoc.RootElement.GetProperty("dxbcExtracted").GetInt32());
+        Assert.Equal(0, summaryDoc.RootElement.GetProperty("parseErrors").GetInt32());
+        Assert.Equal(1, summaryDoc.RootElement.GetProperty("vsWithConstantBuffers").GetInt32());
+
+        var metaPath = Path.Combine(outDir, "Custom__Unity2022", "meta.json");
+        using var metaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, TestContext.Current.CancellationToken));
+        var pass0 = metaDoc.RootElement.GetProperty("passes")[0];
+        Assert.Equal(1, pass0.GetProperty("vpCount").GetInt32());
+        Assert.Equal(1, pass0.GetProperty("fpCount").GetInt32());
+
+        var vsCbs = pass0.GetProperty("variants")[0].GetProperty("params").GetProperty("constantBuffers")
+            .EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
+        Assert.Contains("UnityPerDraw", vsCbs);
+        Assert.Contains("$Globals", vsCbs);
+
+        var psTex = pass0.GetProperty("variants")[1].GetProperty("params").GetProperty("textures")[0].GetProperty("name").GetString();
+        Assert.Equal("_MainTex", psTex);
+    }
+
+    [Fact]
     public async Task DecodeAddressablesResolvesAudioFallbackManifestAndRemapsGuids()
     {
         var projectDir = Path.Combine(_temp, "aa-project");

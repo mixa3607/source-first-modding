@@ -208,6 +208,8 @@ internal static partial class ContractVerifier
                 or MethodKind.EventAdd
                 or MethodKind.EventRemove
                 or MethodKind.UserDefinedOperator
+                or MethodKind.Conversion
+                or MethodKind.Destructor
                 or MethodKind.ExplicitInterfaceImplementation))
             {
                 continue;

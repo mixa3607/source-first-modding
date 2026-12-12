@@ -160,6 +160,29 @@ export async function runPolishBatch(
   const verifySemaphore = new Semaphore(config.verifyConcurrency);
 
   try {
+    const preflightPlanPath = join(privateRoot, "preflight-plan.json");
+    await writeNewText(preflightPlanPath, emptyPlanJson);
+    logger.info(`Running baseline compile preflight on ${assembly}...`);
+    const preflight = await applyAndVerifyPlan({
+      sfmToolsDll: config.sfmToolsDll,
+      projectPath: config.project,
+      targetPath: targets[0].targetPath,
+      planPath: preflightPlanPath,
+      forbidNonPrivateParams: config.forbidNonPrivateParams,
+      signal,
+    });
+    if (!preflight.passed) {
+      const details = [
+        ...preflight.compileErrors.slice(0, 10),
+        ...preflight.validationErrors.slice(0, 10),
+      ].join("\n  ");
+      throw new Error(
+        `Baseline compile preflight failed for ${assembly} (${preflight.compileErrors.length} compile error(s)); ` +
+          `fix baseline compilation before running class-polish${details ? `:\n  ${details}` : ""}`,
+      );
+    }
+    logger.info(`Baseline compile preflight passed (${preflight.elapsedMs} ms).`);
+
     const serverWorkDir = await createExclusiveDir(privateRoot, "work");
     const serverRuntimeDir = await createExclusiveDir(privateRoot, "server-runtime");
     const clientRuntimeDir = await createExclusiveDir(privateRoot, "client-runtime");
