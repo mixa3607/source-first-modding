@@ -13,7 +13,7 @@ Sync, launch, inspect, and stop layered Windows game profiles under `profiles/`.
 
 Each subcommand writes a structured YAML result (`status`, `pid`, `runDir`, and `diff` for `sync`/`run`) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
 
-When `profiles.localDir` is `null` or omitted, the profile's run directory is `<profile>/.run`. When `profiles.localDir` is configured (for example a Windows NTFS directory in `game.local.yaml`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links.
+When `profiles.localDir` is configured (required on Windows NTFS `/mnt/<drive>/...` in `game.local.yaml` because BepInEx/Doorstop fails to initialize from WSL UNC paths `\\wsl.localhost\...`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links. When `profiles.localDir` is `null` or omitted, the runner falls back to `<profile>/.run`.
 
 `profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit.
 

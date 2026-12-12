@@ -19,6 +19,7 @@ const relativePath = z
 
 const localAssemblySchema = z.strictObject({
   name: z.string().trim().min(1),
+  sourceDir: z.string().trim().min(1).nullable().optional(),
   destDir: relativePath,
   stubDll: relativePath.nullable().optional(),
   references: z.array(z.string().trim().min(1)).default([]),
@@ -58,7 +59,7 @@ export type BootstrapPhase = z.infer<typeof phaseSchema>;
 export const bootstrapSectionSchema = z.strictObject({
   targetDir: z.string().trim().min(1).nullable().optional(),
   templateDir: z.string().trim().min(1),
-  primaryAssembly: z.string().trim().min(1).default("Assembly-CSharp"),
+  primaryAssembly: z.string().trim().min(1).nullable().default("Assembly-CSharp"),
   primaryAssemblyDest: relativePath.default("Assets/Scripts/Assembly-CSharp"),
   excludeFiles: z.array(z.string().trim().min(1)).default([]),
   excludeAssets: z.array(z.string().trim().min(1)).default([]),
@@ -117,7 +118,7 @@ export interface UnityBootstrapConfig {
   exportedProjectDir: string;
   loweredRoot: string;
   templateDir: string;
-  primaryAssembly: string;
+  primaryAssembly: string | null;
   primaryAssemblyDest: string;
   excludeFiles: string[];
   excludeAssets: string[];

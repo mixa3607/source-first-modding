@@ -13,6 +13,12 @@ if [[ ! -d "$root/mods/BepInEx--BepInEx/output/payload" ]]; then
     exit 1
 fi
 
+profiles_local_dir="$("$root/tools/sfm-tools.sh" config get profiles.localDir 2>/dev/null || true)"
+if [[ ! "$profiles_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
+    echo "FAIL: profiles.localDir must be set to a Windows NTFS path (/mnt/<drive>/...) in game.local.yaml (got '${profiles_local_dir:-<unset>}'). BepInEx/Doorstop fails to initialize when launched from WSL UNC paths." >&2
+    exit 1
+fi
+
 "$root/original/check.sh"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
@@ -104,7 +110,7 @@ cp -a "$run_dir/BepInEx/interop" "$work/data/interop"
 cp -a "$log_file" "$work/data/LogOutput.log"
 
 test -s "$work/data/core/BepInEx.Unity.IL2CPP.dll"
-test -s "$work/data/interop/Assembly-CSharp.dll"
+test -s "$work/data/interop/UnityEngine.CoreModule.dll"
 test -s "$work/data/interop/Il2Cppmscorlib.dll"
 
 mv "$work/data" "$here/output"

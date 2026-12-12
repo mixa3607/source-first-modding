@@ -29,7 +29,7 @@ mkdir "$work/data"
         "$root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" \
         "$work/data" > extract.log 2>&1
 )
-for file in dump.cs script.json stringliteral.json il2cpp.h DummyDll/Assembly-CSharp.dll; do
+for file in dump.cs script.json stringliteral.json il2cpp.h DummyDll/UnityEngine.CoreModule.dll; do
     test -s "$work/data/$file"
 done
 python3 "$here/build_index.py" "$work/data" >> "$work/extract.log" 2>&1

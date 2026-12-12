@@ -18,7 +18,7 @@ Output: `output/core/` and `output/interop/`, plus `output/LogOutput.log`.
 
 The recipe verifies the baseline, syncs and launches the temporary profile,
 waits for BepInEx chainloader startup to finish generating interop assemblies,
-stops the game, verifies `BepInEx.Unity.IL2CPP.dll`, `Assembly-CSharp.dll`,
+stops the game, verifies `BepInEx.Unity.IL2CPP.dll`, `UnityEngine.CoreModule.dll`,
 and `Il2Cppmscorlib.dll`, publishes `output/`, and removes the temporary
 profile. Failed runs stop the game and retain `.extract.*/` for diagnosis.
 

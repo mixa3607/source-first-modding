@@ -25,7 +25,8 @@ Run `./tools/doctor.sh` from the repository root to verify all host prerequisite
    - Never modify `original/files/` or launch the game there.
 3. **Create local overrides (`game.local.yaml`)**:
    - Copy [`game.local.example.yaml`](../game.local.example.yaml) to `game.local.yaml` (gitignored).
-   - Add your LLM provider definitions (`opencode.providers`), API keys (`opencode.env`), Windows NTFS directories (`unityProject.localDir`, optional `profiles.localDir`), and any machine-local endpoint overrides.
+   - Configure Windows NTFS directories (`/mnt/<drive>/...`): **`profiles.localDir` is required before running any game profile or `extracted/bepinex-libs`** (BepInEx/Doorstop breaks when launched from WSL UNC paths `\\wsl.localhost\...`), and `unityProject.localDir` is required before Stage 3. Keep the main repository itself on the WSL Linux filesystem (`ext4`).
+   - Add your LLM provider definitions (`opencode.providers`), API keys (`opencode.env`), and any machine-local endpoint overrides.
    - Layering order and `config get|dump|root` usage are documented in [`tools/Sfm.Tools/docs/config.md`](../tools/Sfm.Tools/docs/config.md).
 4. **Install pinned vendor tools**:
    - Run the `fetch.sh` scripts for the tools you need:

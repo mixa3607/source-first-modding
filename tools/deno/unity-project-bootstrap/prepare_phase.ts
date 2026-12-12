@@ -43,9 +43,11 @@ async function installLocalAssembly(
   logger: Logger,
   signal?: AbortSignal,
 ): Promise<RebindReport | null> {
-  const srcDir = join(config.loweredRoot, spec.name);
+  const srcDir = spec.sourceDir
+    ? resolve(config.repoRoot, spec.sourceDir)
+    : join(config.loweredRoot, spec.name);
   if (!(await exists(srcDir))) {
-    throw new Error(`Lowered assembly source directory not found for '${spec.name}': ${srcDir}`);
+    throw new Error(`Local assembly source directory not found for '${spec.name}': ${srcDir}`);
   }
   const destRoot = resolve(config.targetDir, spec.destDir);
   logger.info(`Installing local assembly '${spec.name}' -> ${spec.destDir}`);
@@ -75,27 +77,32 @@ async function installLocalAssembly(
   }
 
   const asmdefPath = join(destRoot, `${spec.name}.asmdef`);
-  const asmdefContent = JSON.stringify(
-    {
-      name: spec.name,
-      rootNamespace: "",
-      references: spec.references,
-      includePlatforms: [],
-      excludePlatforms: [],
-      allowUnsafeCode: spec.allowUnsafeCode,
-      overrideReferences: false,
-      precompiledReferences: [],
-      autoReferenced: spec.autoReferenced,
-      defineConstraints: [],
-      versionDefines: [],
-      noEngineReferences: false,
-    },
-    null,
-    4,
-  ) + "\n";
+  const sourceProvidesAsmdef = await exists(join(srcDir, `${spec.name}.asmdef`));
+  if (!sourceProvidesAsmdef) {
+    const asmdefContent = JSON.stringify(
+      {
+        name: spec.name,
+        rootNamespace: "",
+        references: spec.references,
+        includePlatforms: [],
+        excludePlatforms: [],
+        allowUnsafeCode: spec.allowUnsafeCode,
+        overrideReferences: false,
+        precompiledReferences: [],
+        autoReferenced: spec.autoReferenced,
+        defineConstraints: [],
+        versionDefines: [],
+        noEngineReferences: false,
+      },
+      null,
+      4,
+    ) + "\n";
+    if (!config.dryRun) {
+      await Deno.writeTextFile(asmdefPath, asmdefContent);
+    }
+  }
 
   if (!config.dryRun) {
-    await Deno.writeTextFile(asmdefPath, asmdefContent);
     const asmdefMetaPath = `${asmdefPath}.meta`;
     if (!(await exists(asmdefMetaPath))) {
       const relFromProject = relative(config.targetDir, asmdefPath).replaceAll("\\", "/");
@@ -103,7 +110,9 @@ async function installLocalAssembly(
       await Deno.writeTextFile(asmdefMetaPath, buildAsmdefMeta(guid));
     }
   }
-  logger.info(`  Copied ${copied} file(s) and wrote ${spec.name}.asmdef`);
+  logger.info(
+    `  Copied ${copied} file(s) and ${sourceProvidesAsmdef ? "preserved" : "wrote"} ${spec.name}.asmdef`,
+  );
 
   if (!spec.stubDll) return null;
   const stubMeta = resolve(config.targetDir, `${spec.stubDll}.meta`);
@@ -137,8 +146,8 @@ export async function runPreparePhase(
   if (!(await exists(config.exportedProjectDir))) {
     throw new Error(`ExportedProject directory not found: ${config.exportedProjectDir}`);
   }
-  const primarySrc = join(config.loweredRoot, config.primaryAssembly);
-  if (!(await exists(primarySrc))) {
+  const primarySrc = config.primaryAssembly !== null ? join(config.loweredRoot, config.primaryAssembly) : null;
+  if (primarySrc !== null && !(await exists(primarySrc))) {
     throw new Error(`Lowered primary assembly directory not found: ${primarySrc}`);
   }
   for (const ext of config.externalPlugins) {
@@ -204,25 +213,29 @@ export async function runPreparePhase(
   );
   logger.info(`Updated quality: 0 -> 0.75 in ${oggMetasQualityFixed} .ogg.meta file(s)`);
 
-  const primaryDest = resolve(config.targetDir, config.primaryAssemblyDest);
   let primaryScriptsCopied = 0;
   let primaryScriptsSkipped = 0;
-  for await (const entry of walk(primarySrc, { includeDirs: false })) {
-    const rel = relative(primarySrc, entry.path).replaceAll("\\", "/");
-    if (isExcluded(rel, excludeMatchers)) {
-      primaryScriptsSkipped++;
-      continue;
+  if (primarySrc !== null && config.primaryAssembly !== null) {
+    const primaryDest = resolve(config.targetDir, config.primaryAssemblyDest);
+    for await (const entry of walk(primarySrc, { includeDirs: false })) {
+      const rel = relative(primarySrc, entry.path).replaceAll("\\", "/");
+      if (isExcluded(rel, excludeMatchers)) {
+        primaryScriptsSkipped++;
+        continue;
+      }
+      const destFile = join(primaryDest, rel);
+      if (!config.dryRun) {
+        await ensureDir(dirname(destFile));
+        await Deno.copyFile(entry.path, destFile);
+      }
+      primaryScriptsCopied++;
     }
-    const destFile = join(primaryDest, rel);
-    if (!config.dryRun) {
-      await ensureDir(dirname(destFile));
-      await Deno.copyFile(entry.path, destFile);
-    }
-    primaryScriptsCopied++;
+    logger.info(
+      `Overlayed ${config.primaryAssembly}: copied=${primaryScriptsCopied}, skipped=${primaryScriptsSkipped}`,
+    );
+  } else {
+    logger.info("No primaryAssembly configured; skipping primary assembly overlay.");
   }
-  logger.info(
-    `Overlayed ${config.primaryAssembly}: copied=${primaryScriptsCopied}, skipped=${primaryScriptsSkipped}`,
-  );
 
   const localAssembliesInstalled: string[] = [];
   const localRebinds: RebindReport[] = [];

@@ -15,8 +15,8 @@ interop_dir="$root/extracted/bepinex-libs/output/interop"
 core_dir="$root/extracted/bepinex-libs/output/core"
 
 test -x "$ilspy"
-test -s "$cpp2il_dir/Assembly-CSharp.dll"
-test -s "$interop_dir/Assembly-CSharp.dll"
+test -s "$cpp2il_dir/UnityEngine.CoreModule.dll"
+test -s "$interop_dir/UnityEngine.CoreModule.dll"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
@@ -61,8 +61,8 @@ sed -i \
 echo "Decompiling BepInEx interop assemblies..."
 decompile_dir "bepinex-interop" "$interop_dir" "$work/bepinex-interop" -r "$interop_dir" -r "$core_dir"
 
-test -s "$work/cpp2il/Assembly-CSharp/Assembly-CSharp.csproj"
-test -s "$work/bepinex-interop/Assembly-CSharp/Assembly-CSharp.csproj"
+test -s "$work/cpp2il/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
+test -s "$work/bepinex-interop/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
 chmod 755 "$work"
 mv -T "$work" "$here/output"
 echo "Decompiled C# projects extracted to $here/output"

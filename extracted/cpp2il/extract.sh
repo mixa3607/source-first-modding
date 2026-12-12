@@ -40,7 +40,7 @@ echo "Recovering IL assemblies..."
         --ida-hints "$work/ida-hints.json" \
         --output-to "$work/data" >> extract.log 2>&1
 )
-test -s "$work/data/Assembly-CSharp.dll"
+test -s "$work/data/UnityEngine.CoreModule.dll"
 mv "$work/extract.log" "$work/data/extract.log"
 mv -T "$work/data" "$here/output"
 echo "Recovered assemblies extracted to $here/output"

@@ -1,7 +1,9 @@
 # Baseline files
 
 `files/` contains the immutable original game distribution declared in
-[`game.yaml`](../game.yaml), tracked directly in Git LFS.
+[`game.yaml`](../game.yaml). When the baseline is hosted at a pinned external
+release, [`fetch.sh`](fetch.sh) downloads, SHA-256-verifies, and unpacks it into
+gitignored `files/`; otherwise `files/` is tracked directly in Git LFS.
 [layer.yaml](layer.yaml) defines the baseline game layer manifest for profiles.
 
 `extra/` preserves third-party additions separately by source. They are stored

@@ -156,7 +156,9 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     );
   }
 
-  const baseLayout = await readGameLayout();
+  const baseLayout = await readGameLayout({
+    overrides: [["mcpReconstruct.assembly", assembly]],
+  });
   const decompiledRoot = options.decompiledRoot ?? baseLayout.decompiledRoot;
   const sourceRoot = await Deno.realPath(join(decompiledRoot, assembly));
   const layout = { ...baseLayout, sourceRoot };

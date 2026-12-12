@@ -50,8 +50,10 @@ bootstrap phase.
   into `targetDir` (never modifying `.git`), optionally seeds `ProjectSettings/URPProjectSettings.asset` when
   `urpMaterialVersion` is set and the file is absent, patches `ProjectSettings/ProjectSettings.asset` for RGBM lightmap
   encoding when RGBM lightmaps are detected and `m_BuildTargetGroupLightmapEncodingQuality` is empty, fixes AssetRipper
-  `.ogg.meta` `quality: 0` defaults to `0.75`, overlays `primaryAssembly` scripts preserving existing `.cs.meta` GUIDs,
-  installs `localAssemblies` with `.asmdef` and deterministic `.meta` GUIDs and rebinds/removes their stub DLLs,
+  `.ogg.meta` `quality: 0` defaults to `0.75`, overlays `primaryAssembly` scripts preserving existing `.cs.meta` GUIDs
+  (skipped when `primaryAssembly: null` for pure-`.asmdef` games), installs `localAssemblies` (from `loweredRoot` or an
+  optional `sourceDir`, preserving a provided `.asmdef` or generating one) with deterministic `.meta` GUIDs and
+  rebinds/removes their stub DLLs,
   replaces `externalPlugins` in-place preserving `.meta` GUIDs, merges `packages` into `Packages/manifest.json`
   (auto-adding `com.unity.2d.sprite` when Sprite assets are present), and deletes `removePlugins`.
 - **`resolve-packages`**: runs `Tools/unity.sh compile` once to populate `Library/PackageCache` and fails fast if Unity

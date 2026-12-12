@@ -58,6 +58,11 @@ PY
 }
 
 echo "=== Host environment (WSL2 + Windows) ==="
+if [[ "$repo_root" =~ ^/mnt/[a-zA-Z](/|$) ]]; then
+    fail "Repository is located on Windows NTFS ($repo_root); clone on WSL Linux filesystem (ext4) to avoid 9P/drvfs slowdowns and permission/hardlink issues"
+else
+    ok "Repository on WSL Linux filesystem ($repo_root)"
+fi
 if command -v wslpath >/dev/null 2>&1 && command -v powershell.exe >/dev/null 2>&1; then
     ok "WSL2 Windows interop (wslpath, powershell.exe)"
 else
@@ -153,7 +158,27 @@ fi
 if [[ -f "$repo_root/game.local.yaml" ]]; then
     ok "game.local.yaml present"
 else
-    warn "game.local.yaml missing (copy from game.local.example.yaml and configure LLM providers/keys)"
+    warn "game.local.yaml missing (copy from game.local.example.yaml and configure profiles.localDir, unityProject.localDir, and LLM providers/keys)"
+fi
+
+if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" && -f "$repo_root/game.yaml" ]]; then
+    profiles_local_dir="$("$tools_dir/sfm-tools.sh" config get profiles.localDir 2>/dev/null || true)"
+    if [[ -z "$profiles_local_dir" || "$profiles_local_dir" == "null" ]]; then
+        fail "profiles.localDir is not configured in game.local.yaml (required on Windows NTFS /mnt/<drive>/...; BepInEx/Doorstop breaks on WSL UNC paths)"
+    elif [[ "$profiles_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
+        ok "profiles.localDir on Windows NTFS ($profiles_local_dir)"
+    else
+        fail "profiles.localDir must be on Windows NTFS (/mnt/<drive>/...), got: $profiles_local_dir"
+    fi
+
+    unity_local_dir="$("$tools_dir/sfm-tools.sh" config get unityProject.localDir 2>/dev/null || true)"
+    if [[ -z "$unity_local_dir" || "$unity_local_dir" == "null" ]]; then
+        warn "unityProject.localDir is not configured in game.local.yaml (required on Windows NTFS /mnt/<drive>/... at Stage 3)"
+    elif [[ "$unity_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
+        ok "unityProject.localDir on Windows NTFS ($unity_local_dir)"
+    else
+        fail "unityProject.localDir must be on Windows NTFS (/mnt/<drive>/...), got: $unity_local_dir"
+    fi
 fi
 
 if [[ -d "$repo_root/original/files" && -f "$repo_root/original/manifest.json" ]]; then
