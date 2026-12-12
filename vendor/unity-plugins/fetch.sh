@@ -7,4 +7,5 @@ deno run \
     --allow-read \
     --allow-write \
     --allow-net \
+    --allow-run=git,python3 \
     fetch.ts
