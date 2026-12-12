@@ -1,18 +1,17 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { buildWorkerEnvironment, parseWorkerEvents } from "../../lib/opencode.ts";
+import { buildClientEnvironment, buildServerEnvironment, parseWorkerEvents } from "../../lib/opencode.ts";
 
-Deno.test("worker children receive a private allowlisted environment separated from workDir", async () => {
+Deno.test("server and client children receive private allowlisted environments separated from workDir", async () => {
   const root = await Deno.makeTempDir({ prefix: "class-reconstruct-worker-" });
   const workDir = join(root, "work");
   const runtimeDir = join(root, "runtime");
   await Deno.mkdir(workDir);
   await Deno.mkdir(runtimeDir);
   try {
-    const environment = await buildWorkerEnvironment({
+    const serverEnv = await buildServerEnvironment({
       workDir,
       runtimeDir,
-      config: { snapshots: false },
       credentials: { TEST_API_KEY: "credential-value-123456" },
       hostEnv: {
         PATH: "/usr/bin:/bin",
@@ -20,21 +19,33 @@ Deno.test("worker children receive a private allowlisted environment separated f
         HTTPS_PROXY: "http://proxy.local:8080",
       },
     });
-    assertEquals(environment.TEST_API_KEY, "credential-value-123456");
-    assertEquals(environment.OPENCODE_CONFIG_CONTENT, '{"snapshots":false}');
-    assertEquals(environment.OPENCODE_DISABLE_AUTOUPDATE, "1");
-    assertEquals(environment.HTTPS_PROXY, "http://proxy.local:8080");
-    assertEquals(environment.PWD, workDir);
-    assert(environment.HOME.startsWith(runtimeDir));
-    assert(environment.XDG_CONFIG_HOME.startsWith(runtimeDir));
-    assert(!("OPENCODE_SESSION_ID" in environment));
+    assertEquals(serverEnv.TEST_API_KEY, "credential-value-123456");
+    assertEquals(serverEnv.OPENCODE_DISABLE_AUTOUPDATE, "1");
+    assertEquals(serverEnv.HTTPS_PROXY, "http://proxy.local:8080");
+    assertEquals(serverEnv.PWD, workDir);
+    assert(serverEnv.HOME.startsWith(runtimeDir));
+    assert(serverEnv.XDG_CONFIG_HOME.startsWith(runtimeDir));
+    assert(!("OPENCODE_SESSION_ID" in serverEnv));
+
+    const clientEnv = await buildClientEnvironment({
+      workDir,
+      runtimeDir,
+      server: { url: "http://127.0.0.1:4321", password: "server-secret-password" },
+      hostEnv: {
+        PATH: "/usr/bin:/bin",
+        OPENCODE_SESSION_ID: "must-not-leak",
+        TEST_API_KEY: "must-not-leak-to-client",
+      },
+    });
+    assertEquals(clientEnv.OPENCODE_SERVER_PASSWORD, "server-secret-password");
+    assert(!("TEST_API_KEY" in clientEnv));
+    assert(!("OPENCODE_SESSION_ID" in clientEnv));
 
     await assertRejects(
       () =>
-        buildWorkerEnvironment({
+        buildServerEnvironment({
           workDir,
           runtimeDir,
-          config: {},
           credentials: { TEST_API_KEY: "" },
           hostEnv: { PATH: "/usr/bin" },
         }),

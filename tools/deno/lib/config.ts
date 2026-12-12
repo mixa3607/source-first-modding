@@ -20,14 +20,6 @@ export const gameIdentitySchema = z.object({
 
 export type GameIdentity = z.infer<typeof gameIdentitySchema>;
 
-export interface LayeredConfigOptions<T> {
-  basePath: string;
-  profiles?: readonly string[];
-  overrides?: Iterable<Override>;
-  schema: z.ZodType<T>;
-  pathAnchors?: Record<string, string>;
-}
-
 export interface RepoToolConfigOptions<T> {
   tool: string;
   section?: string;
@@ -81,7 +73,7 @@ export function applyOverrides(settings: Settings, overrides: Iterable<Override>
   }
 }
 
-async function mergeConfigLayers(
+export async function mergeConfigLayers(
   baseLayer: Settings,
   anchors: Record<string, string>,
   profiles?: readonly string[],
@@ -103,14 +95,6 @@ async function mergeConfigLayers(
   }
 
   return settings;
-}
-
-export async function loadLayeredConfig<T>(options: LayeredConfigOptions<T>): Promise<T> {
-  const anchors = options.pathAnchors ?? {};
-  const basePath = resolve(options.basePath);
-  const baseLayer = await readSettingsFile(basePath);
-  const settings = await mergeConfigLayers(baseLayer, anchors, options.profiles, options.overrides);
-  return validateSettings(options.schema, settings);
 }
 
 export function defaultSfmToolsDll(repoRoot: string): string {

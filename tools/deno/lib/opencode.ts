@@ -170,12 +170,10 @@ export interface WorkerRunOptions {
   model: string;
   workDir: string;
   runtimeDir: string;
-  config?: Record<string, unknown>;
-  server?: OpenCodeServerConnection;
+  server: OpenCodeServerConnection;
   prompt: string;
   title: string;
   timeoutMs: number;
-  credentials?: Record<string, string>;
   hostEnv: Record<string, string>;
   secrets: Iterable<string>;
   signal?: AbortSignal;
@@ -378,7 +376,7 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
   const configFile = join(configDir, "opencode.json");
   await Deno.writeTextFile(configFile, JSON.stringify(options.config, null, 2) + "\n", { mode: 0o600 });
 
-  const environment = await buildWorkerEnvironment({
+  const environment = await buildServerEnvironment({
     workDir: options.workDir,
     runtimeDir: options.runtimeDir,
     credentials: options.credentials,
@@ -507,7 +505,7 @@ async function drainLines(stream: ReadableStream<Uint8Array>, onLine: (line: str
 }
 
 export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcome> {
-  const secrets = [...options.secrets, ...(options.server ? [options.server.password] : [])];
+  const secrets = [...options.secrets, options.server.password];
   if (options.signal?.aborted) {
     return {
       started: false,
@@ -520,25 +518,17 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
       metrics: emptyMetrics(),
     };
   }
-  const environment = options.server
-    ? await buildClientEnvironment({
-      workDir: options.workDir,
-      runtimeDir: options.runtimeDir,
-      server: options.server,
-      hostEnv: options.hostEnv,
-    })
-    : await buildWorkerEnvironment({
-      workDir: options.workDir,
-      runtimeDir: options.runtimeDir,
-      config: options.config ?? {},
-      credentials: options.credentials ?? {},
-      hostEnv: options.hostEnv,
-    });
-  const modeArgs = options.server ? ["--server", options.server.url] : ["--standalone"];
+  const environment = await buildClientEnvironment({
+    workDir: options.workDir,
+    runtimeDir: options.runtimeDir,
+    server: options.server,
+    hostEnv: options.hostEnv,
+  });
   const command = new Deno.Command(options.opencode, {
     args: [
       "run",
-      ...modeArgs,
+      "--server",
+      options.server.url,
       "--format",
       "json",
       "--agent",
@@ -703,19 +693,15 @@ export async function buildClientEnvironment(
   return environment;
 }
 
-export async function buildWorkerEnvironment(
+export async function buildServerEnvironment(
   options: {
     workDir: string;
     runtimeDir: string;
-    config?: Record<string, unknown>;
     credentials: Record<string, string>;
     hostEnv: Record<string, string>;
   },
 ): Promise<Record<string, string>> {
   const environment = await prepareBaseEnvironment(options.workDir, options.runtimeDir, options.hostEnv);
-  if (options.config !== undefined) {
-    environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(options.config);
-  }
   for (const [name, value] of Object.entries(options.credentials)) {
     if (!value) throw new Error(`Required provider credential '${name}' is empty`);
     environment[name] = value;

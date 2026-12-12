@@ -78,6 +78,14 @@ export async function detectUnityExe(config: UnityBootstrapConfig): Promise<stri
     return config.unityExe;
   }
 
+  const envUnityExe = Deno.env.get("UNITY_EXE")?.trim();
+  if (envUnityExe) {
+    if (!(await exists(envUnityExe))) {
+      throw new Error(`UNITY_EXE environment variable points to a missing file: ${envUnityExe}`);
+    }
+    return envUnityExe;
+  }
+
   const version = config.game.unityVersion;
   const candidates = [
     `/mnt/c/Program Files/Unity/Hub/Editor/${version}/Editor/Unity.exe`,
@@ -87,7 +95,7 @@ export async function detectUnityExe(config: UnityBootstrapConfig): Promise<stri
     if (await exists(candidate)) return candidate;
   }
   throw new Error(
-    `Unity ${version} executable not found in standard Unity Hub directories. Set unityProjectBootstrap.unityExe.`,
+    `Unity ${version} executable not found in standard Unity Hub directories. Set unityProjectBootstrap.unityExe or UNITY_EXE.`,
   );
 }
 

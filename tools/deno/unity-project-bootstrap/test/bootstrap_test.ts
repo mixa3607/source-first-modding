@@ -20,6 +20,7 @@ import {
   SPRITE_PACKAGE_NAME,
   SPRITE_PACKAGE_VERSION,
 } from "../project_fixes.ts";
+import { detectUnityExe } from "../unity_runner.ts";
 
 Deno.test("deterministicGuid produces stable 32-char lowercase hex GUIDs", async () => {
   const first = await deterministicGuid("sfm-cs:Assets/Scripts/Game.StateMachine/State.cs");
@@ -488,6 +489,27 @@ Deno.test("scanAndFixAssetTree and patchProjectSettingsForRgbmLightmaps detect l
     });
     assertEquals(await Deno.readTextFile(settingsPath), expectedLf.replaceAll("\n", "\r\n"));
   } finally {
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
+Deno.test("detectUnityExe honors UNITY_EXE when unityExe is not configured", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "sfm-unity-exe-test-" });
+  const fakeUnity = join(temp, "Unity.exe");
+  await Deno.writeTextFile(fakeUnity, "");
+  const prevEnv = Deno.env.get("UNITY_EXE");
+  try {
+    Deno.env.set("UNITY_EXE", fakeUnity);
+    const resolved = await detectUnityExe(
+      {
+        unityExe: null,
+        game: { name: "Demo", version: "1.0", unityVersion: "2022.3.99f1" },
+      } as Parameters<typeof detectUnityExe>[0],
+    );
+    assertEquals(resolved, fakeUnity);
+  } finally {
+    if (prevEnv === undefined) Deno.env.delete("UNITY_EXE");
+    else Deno.env.set("UNITY_EXE", prevEnv);
     await Deno.remove(temp, { recursive: true });
   }
 });

@@ -1,21 +1,27 @@
-import {
-  WebStandardStreamableHTTPServerTransport,
-} from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { join } from "@std/path";
+import { startAuthenticatedMcpHttpServer } from "../lib/mcp_http.ts";
+import type { McpConnection } from "../lib/opencode.ts";
 import { createChecker } from "./checker.ts";
 import { readBatchConfig, type ReadBatchConfigOptions } from "./config.ts";
 import { openEvidence } from "./evidence.ts";
 import { readGameImage } from "./game_image.ts";
 import { openIdaSession } from "./ida.ts";
-import { createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
-
-const mcpPath = "/mcp";
+import { type Candidate, createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
 
 export type StartServerOptions = ReadBatchConfigOptions & {
   signal?: AbortSignal;
   maxStalledChecks?: number;
   log?: (level: "info" | "warn", message: string) => void;
 };
+
+export interface ReconstructionSlotHandle {
+  index: number;
+  directory: string;
+  sourcePath: string;
+  connection: McpConnection;
+  bindTask: (taskIndex: number) => void;
+  unbindTask: () => void;
+}
 
 export async function startReconstructionServer(options: StartServerOptions = {}) {
   const config = await readBatchConfig(options);
@@ -65,18 +71,27 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   });
 
   const maxStalledChecks = options.maxStalledChecks ?? 0;
-  const entries = candidates.map(({ fullType, directory, sourcePath, addresses }) => {
+  const entries = candidates.map(({ fullType, directory, sourcePath: initialSourcePath, addresses }) => {
     const token = crypto.randomUUID();
     const authorization = `Bearer ${token}`;
     const nativeFactsPath = join(workDir, `${token}.native-facts.json`);
     const notesPath = join(workDir, `${token}.notes.jsonl`);
-    const runCheck = prepareCheck(fullType, addresses, sourcePath, nativeFactsPath);
+    let currentSourcePath = initialSourcePath;
+    let runCheck = initialSourcePath ? prepareCheck(fullType, addresses, initialSourcePath, nativeFactsPath) : null;
     const stallTracker = maxStalledChecks > 0 ? createStallTracker(maxStalledChecks) : undefined;
     let stallListener: ((reason: string) => void) | undefined;
     let pendingStallReason: string | undefined;
+    let toolPrefix: string | undefined;
+
+    function bindSource(sourcePath: string, mcpServerName?: string): void {
+      currentSourcePath = sourcePath;
+      toolPrefix = mcpServerName;
+      runCheck = prepareCheck(fullType, addresses, sourcePath, nativeFactsPath);
+    }
 
     async function check(signal?: AbortSignal) {
       if (shutdown) throw new Error("Reconstruction server is shutting down");
+      if (!runCheck) throw new Error(`Task '${fullType}' is not bound to a candidate source path`);
       const checkSignal = options.signal && signal
         ? AbortSignal.any([options.signal, signal])
         : signal ?? options.signal;
@@ -104,10 +119,16 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       fullType,
       directory,
       workspaceRoot: config.workspaceRoot,
-      sourcePath,
+      get sourcePath() {
+        return currentSourcePath;
+      },
+      get toolPrefix() {
+        return toolPrefix;
+      },
       authorization,
       nativeFactsPath,
       notesPath,
+      bindSource,
       check,
       recordNote,
       stallTracker,
@@ -115,37 +136,80 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       setStallListener,
     };
   });
-  const byAuthorization = new Map(entries.map((entry) => [entry.authorization, entry]));
 
-  const http = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
-    if (new URL(request.url).pathname !== mcpPath) return new Response("Not found", { status: 404 });
-    const authorization = request.headers.get("authorization");
-    const candidate = authorization && byAuthorization.get(authorization);
-    if (!candidate) return new Response("Not found", { status: 404 });
-    if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  const byAuthorization = new Map<string, () => Candidate>();
+  let slotEntries: Array<{
+    index: number;
+    directory: string;
+    sourcePath: string;
+    authorization: string;
+    bindTask: (taskIndex: number) => void;
+    unbindTask: () => void;
+  }> = [];
 
-    const server = createCandidateMcp(candidate, { evidence, ida, image, hexraysHelpers: ida.hexraysHelpers });
-    try {
-      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-      await server.connect(transport);
-      return await transport.handleRequest(request);
-    } finally {
-      await server.close();
+  if (config.slots && config.slots.length > 0) {
+    slotEntries = config.slots.map((slot, index) => {
+      const authorization = `Bearer ${crypto.randomUUID()}`;
+      let active: Candidate | null = null;
+      byAuthorization.set(authorization, () => {
+        if (!active) throw new Error(`No active reconstruction task is bound to slot ${index}`);
+        return active;
+      });
+      return {
+        index,
+        directory: slot.directory,
+        sourcePath: slot.sourcePath,
+        authorization,
+        bindTask(taskIndex: number) {
+          const entry = entries[taskIndex];
+          if (!entry) throw new Error(`Unknown reconstruction task index: ${taskIndex}`);
+          entry.bindSource(slot.sourcePath, slot.mcpServerName);
+          active = entry;
+        },
+        unbindTask() {
+          active = null;
+        },
+      };
+    });
+  } else {
+    for (const entry of entries) {
+      byAuthorization.set(entry.authorization, () => entry);
     }
-  });
-  startup.defer(() => http.shutdown());
+  }
 
-  const url = `http://${http.addr.hostname}:${http.addr.port}${mcpPath}`;
+  const http = startAuthenticatedMcpHttpServer({
+    entries: byAuthorization,
+    createServer: (resolveCandidate) =>
+      createCandidateMcp(resolveCandidate, { evidence, ida, image, hexraysHelpers: ida.hexraysHelpers }),
+  });
+  startup.defer(() => http.close());
+
   const tasks = entries.map((
     { fullType, directory, authorization, nativeFactsPath, notesPath, check, setStallListener },
   ) => ({
-    connection: { fullType, directory, url, headers: { Authorization: authorization }, nativeFactsPath, notesPath },
+    connection: {
+      fullType,
+      directory,
+      url: http.url,
+      headers: { Authorization: authorization },
+      nativeFactsPath,
+      notesPath,
+    },
     check,
     onStall: setStallListener,
   }));
+  const slots: ReconstructionSlotHandle[] = slotEntries.map((slot) => ({
+    index: slot.index,
+    directory: slot.directory,
+    sourcePath: slot.sourcePath,
+    connection: { url: http.url, headers: { Authorization: slot.authorization } },
+    bindTask: slot.bindTask,
+    unbindTask: slot.unbindTask,
+  }));
+
   const resources = startup.move();
   function close(): Promise<void> {
     return shutdown ??= resources.disposeAsync();
   }
-  return { tasks, close, [Symbol.asyncDispose]: close };
+  return { tasks, slots, close, [Symbol.asyncDispose]: close };
 }

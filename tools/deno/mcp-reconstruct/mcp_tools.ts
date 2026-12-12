@@ -86,10 +86,11 @@ export function createStallTracker(maxStalledChecks: number): StallTracker {
   };
 }
 
-interface Candidate {
+export interface Candidate {
   fullType: string;
   workspaceRoot: string;
   sourcePath: string;
+  toolPrefix?: string;
   check: () => Promise<CheckReport>;
   recordNote: (note: TaskNote) => Promise<void>;
   stallTracker?: StallTracker;
@@ -103,8 +104,11 @@ interface EvidenceSources {
   hexraysHelpers?: HexRaysHelpers;
 }
 
-export function createCandidateMcp(candidate: Candidate, sources: EvidenceSources): McpServer {
-  const { fullType, workspaceRoot, sourcePath, check } = candidate;
+export function createCandidateMcp(
+  candidateOrGetter: Candidate | (() => Candidate),
+  sources: EvidenceSources,
+): McpServer {
+  const resolveCandidate = typeof candidateOrGetter === "function" ? candidateOrGetter : () => candidateOrGetter;
   const { evidence } = sources;
   const server = new McpServer({ name: "reconstruct", version: "1" });
 
@@ -112,6 +116,7 @@ export function createCandidateMcp(candidate: Candidate, sources: EvidenceSource
     description: "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
     inputSchema: pageInput.shape,
   }, async ({ page }: z.infer<typeof pageInput>) => {
+    const { fullType, workspaceRoot, sourcePath } = resolveCandidate();
     const source = await readFileWithin(workspaceRoot, sourcePath);
     return textResult(
       [
@@ -132,8 +137,10 @@ export function createCandidateMcp(candidate: Candidate, sources: EvidenceSource
       description: "Search the read-only metadata, recovered C#, strings or Unity asset indexes.",
       inputSchema: lookupInput.shape,
     },
-    async ({ kind, queries, page }: z.infer<typeof lookupInput>) =>
-      textResult(await evidence.lookup(kind, queries), page),
+    async ({ kind, queries, page }: z.infer<typeof lookupInput>) => {
+      resolveCandidate();
+      return textResult(await evidence.lookup(kind, queries), page);
+    },
   );
 
   server.registerTool(
@@ -142,20 +149,25 @@ export function createCandidateMcp(candidate: Candidate, sources: EvidenceSource
       description: "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
       inputSchema: nativeInput.shape,
     },
-    async (query: z.infer<typeof nativeInput>) =>
-      textResult(await describeNative(fullType, query, sources), query.page),
+    async (query: z.infer<typeof nativeInput>) => {
+      const { fullType } = resolveCandidate();
+      return textResult(await describeNative(fullType, query, sources), query.page);
+    },
   );
 
   server.registerTool("check_candidate", {
     description: "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
   }, async () => {
+    const candidate = resolveCandidate();
+    const { fullType, check } = candidate;
     const report = await check();
     let text = describeCheck(fullType, report);
     if (candidate.stallTracker) {
       const status = candidate.stallTracker.record(report);
       if (status.warning) {
+        const noteTool = `${candidate.toolPrefix ?? "reconstruct"}_report_note`;
         text += `\n[STALL WARNING] ${status.stalledCount} consecutive check(s) without reducing issue count ` +
-          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP/ICF issue, call reconstruct_report_note ` +
+          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP/ICF issue, call ${noteTool} ` +
           `and stop; the next non-improving check will abort this task.`;
       } else if (status.stalled) {
         const reason = `Aborted after ${status.stalledCount} consecutive non-improving check_candidate call(s) ` +
@@ -177,6 +189,7 @@ export function createCandidateMcp(candidate: Candidate, sources: EvidenceSource
       "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or native ambiguity. Does not replace passing check_candidate.",
     inputSchema: noteInput.shape,
   }, async ({ category, message }: z.infer<typeof noteInput>) => {
+    const candidate = resolveCandidate();
     await candidate.recordNote({ timestamp: new Date().toISOString(), category, message });
     return { content: [{ type: "text" as const, text: `Recorded ${category} note.` }] };
   });

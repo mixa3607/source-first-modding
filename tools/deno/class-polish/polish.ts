@@ -2,7 +2,6 @@ import type { Logger } from "@std/log";
 import { basename, dirname, join, resolve } from "@std/path";
 import { runWithSlots, Semaphore } from "../lib/concurrency.ts";
 import {
-  emptyMetrics,
   loadAgentFiles,
   makeBatchId,
   type OpenCodeServerHandle,
@@ -13,6 +12,14 @@ import {
   startOpenCodeServer,
   type WorkerMetrics,
 } from "../lib/opencode.ts";
+import {
+  createOpenCodeBatchWorkspace,
+  emptyWorkerSummary,
+  extractBearerSecret,
+  toWorkerSummary,
+  type WorkerSummary,
+  writeWorkerLogs,
+} from "../lib/opencode_batch.ts";
 import { assertFileExists, assertFileWithin, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
 import { buildPolishServerConfig, type PolishSlotConfigSpec } from "./agent.ts";
 import type { ClassPolishConfig } from "./config.ts";
@@ -38,18 +45,7 @@ export interface PolishTaskResult {
   attempts: VerificationAttempt[];
   checkedInstructions: number;
   error?: string;
-  worker: {
-    started: boolean;
-    exitCode: number | null;
-    timedOut: boolean;
-    aborted: boolean;
-    error?: string;
-    steps: number;
-    toolCalls: number;
-    tokens: WorkerMetrics["tokens"];
-    cost: number;
-    eventErrors?: string[];
-  };
+  worker: WorkerSummary;
   finalVerify?: {
     passed: boolean;
     validationErrors: string[];
@@ -166,167 +162,155 @@ export async function runPolishBatch(
     }),
   );
 
-  await Deno.mkdir(config.tempRoot, { recursive: true });
-  const privateRoot = await Deno.realPath(
-    await Deno.makeTempDir({ dir: config.tempRoot, prefix: "class-polish-" }),
-  );
-
   const slotCount = Math.min(config.concurrency, targets.length);
   const verifySemaphore = new Semaphore(config.verifyConcurrency);
 
-  try {
-    const preflightPlanPath = join(privateRoot, "preflight-plan.json");
-    await writeNewText(preflightPlanPath, emptyPlanJson);
-    logger.info(`Running baseline compile preflight on ${assembly}...`);
-    const preflight = await applyAndVerifyPlan({
-      sfmToolsDll: config.sfmToolsDll,
-      projectPath: config.project,
-      targetPath: targets[0].targetPath,
-      planPath: preflightPlanPath,
-      forbidNonPrivateParams: config.forbidNonPrivateParams,
-      signal,
-    });
-    if (!preflight.passed) {
-      const details = [
-        ...preflight.compileErrors.slice(0, 10),
-        ...preflight.validationErrors.slice(0, 10),
-      ].join("\n  ");
-      throw new Error(
-        `Baseline compile preflight failed for ${assembly} (${preflight.compileErrors.length} compile error(s)); ` +
-          `fix baseline compilation before running class-polish${details ? `:\n  ${details}` : ""}`,
+  await using workspace = await createOpenCodeBatchWorkspace({
+    tempRoot: config.tempRoot,
+    prefix: "class-polish-",
+    slotCount,
+  });
+
+  const preflightPlanPath = join(workspace.privateRoot, "preflight-plan.json");
+  await writeNewText(preflightPlanPath, emptyPlanJson);
+  logger.info(`Running baseline compile preflight on ${assembly}...`);
+  const preflight = await applyAndVerifyPlan({
+    sfmToolsDll: config.sfmToolsDll,
+    projectPath: config.project,
+    targetPath: targets[0].targetPath,
+    planPath: preflightPlanPath,
+    forbidNonPrivateParams: config.forbidNonPrivateParams,
+    signal,
+  });
+  if (!preflight.passed) {
+    const details = [
+      ...preflight.compileErrors.slice(0, 10),
+      ...preflight.validationErrors.slice(0, 10),
+    ].join("\n  ");
+    throw new Error(
+      `Baseline compile preflight failed for ${assembly} (${preflight.compileErrors.length} compile error(s)); ` +
+        `fix baseline compilation before running class-polish${details ? `:\n  ${details}` : ""}`,
+    );
+  }
+  logger.info(`Baseline compile preflight passed (${preflight.elapsedMs} ms).`);
+
+  await using mcpServer = startPolishMcpServer({
+    sfmToolsDll: config.sfmToolsDll,
+    projectPath: config.project,
+    assembly,
+    forbidNonPrivateParams: config.forbidNonPrivateParams,
+    slotCount,
+    verifySemaphore,
+    signal,
+  });
+
+  const slots: PolishSlotRuntime[] = await Promise.all(
+    mcpServer.slots.map(async (mcpSlot) => {
+      const slotDirs = workspace.slots[mcpSlot.index];
+      const planRelPath = `${slotDirs.slotName}/plan.json`;
+      const planPath = join(slotDirs.slotDir, "plan.json");
+      await writeNewText(planPath, emptyPlanJson);
+      const mcpServerName = `polish_${mcpSlot.index}`;
+      return {
+        index: mcpSlot.index,
+        agentName: `${agentFiles.agent.name}-${mcpSlot.index}`,
+        mcpServerName,
+        verifyToolName: `${mcpServerName}_verify_plan`,
+        planRelPath,
+        planPath,
+        polishedTempPath: join(workspace.privateRoot, `${slotDirs.slotName}-Polished.cs`),
+        clientRuntimeDir: slotDirs.clientRuntimeDir,
+        connection: mcpSlot.connection,
+      };
+    }),
+  );
+
+  const serverConfig = buildPolishServerConfig({
+    agent: agentFiles.agent,
+    game: config.game,
+    assembly,
+    providers: config.providers,
+    model: config.model,
+    steps: config.steps,
+    assemblyRoot,
+    slots,
+  });
+
+  const allSecrets = [
+    ...secrets,
+    ...slots.map((s) => extractBearerSecret(s.connection)),
+  ];
+
+  logger.info(
+    `Starting shared OpenCode server for ${slotCount} slot(s) (verifyConcurrency=${config.verifyConcurrency})...`,
+  );
+  await using openCodeServer = await startOpenCodeServer({
+    opencode: config.opencode,
+    workDir: workspace.serverWorkDir,
+    runtimeDir: workspace.serverRuntimeDir,
+    config: serverConfig,
+    credentials,
+    hostEnv,
+    secrets: allSecrets,
+    signal,
+    onUnexpectedExit: (code, logs) => {
+      logger.error(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
+    },
+  });
+
+  const batchDirectory = await createExclusiveDir(config.output, batchId);
+  logger.info(`Batch directory: ${batchDirectory}`);
+
+  const results = new Array<PolishTaskResult>(targets.length);
+  const taskCtx: PolishTaskContext = {
+    config,
+    hostEnv,
+    logger,
+    signal,
+    promptTemplate: agentFiles.prompt,
+    serverWorkDir: workspace.serverWorkDir,
+    batchDirectory,
+    openCodeServer,
+    verifySemaphore,
+    allSecrets,
+    redactionSecrets: [...allSecrets, openCodeServer.password],
+  };
+
+  let completedCount = 0;
+  logger.info(
+    `Launching ${targets.length} polish task(s) across ${slotCount} slot(s) (${config.model})...`,
+  );
+
+  await runWithSlots(slotCount, targets, async (task, slotIndex) => {
+    const taskResult = await runPolishTask(taskCtx, task, slots[slotIndex], mcpServer.slots[slotIndex]);
+    results[task.index] = taskResult;
+    completedCount++;
+    if (taskResult.status === "infra-failed" && !taskResult.worker.started) {
+      logger.error(
+        `[${completedCount}/${targets.length}] ${task.relativePath}: INSPECT FAILED (${taskResult.error})`,
+      );
+    } else if (taskResult.status !== "not-run" || taskResult.worker.started) {
+      logger.info(
+        `[${completedCount}/${targets.length}] ${taskResult.primaryType}: ${taskResult.status.toUpperCase()} ` +
+          `(renames=${taskResult.appliedRenames}/${taskResult.uninformativeCandidates}, ` +
+          `comments=${taskResult.appliedComments}, rejected=${taskResult.rejectedAttempts}, ` +
+          `steps=${taskResult.worker.steps}, ${(taskResult.durationMs / 1000).toFixed(1)}s)`,
       );
     }
-    logger.info(`Baseline compile preflight passed (${preflight.elapsedMs} ms).`);
+  });
 
-    const serverWorkDir = await createExclusiveDir(privateRoot, "work");
-    const serverRuntimeDir = await createExclusiveDir(privateRoot, "server-runtime");
-
-    await using mcpServer = startPolishMcpServer({
-      sfmToolsDll: config.sfmToolsDll,
-      projectPath: config.project,
-      assembly,
-      forbidNonPrivateParams: config.forbidNonPrivateParams,
-      slotCount,
-      verifySemaphore,
-      signal,
-    });
-
-    const slots: PolishSlotRuntime[] = await Promise.all(
-      mcpServer.slots.map(async (mcpSlot) => {
-        const slotName = `slot-${mcpSlot.index}`;
-        const slotDir = await createExclusiveDir(serverWorkDir, slotName);
-        const clientRuntimeDir = await createExclusiveDir(privateRoot, `${slotName}-runtime`);
-        const planRelPath = `${slotName}/plan.json`;
-        const planPath = join(slotDir, "plan.json");
-        await writeNewText(planPath, emptyPlanJson);
-        const mcpServerName = `polish_${mcpSlot.index}`;
-        return {
-          index: mcpSlot.index,
-          agentName: `${agentFiles.agent.name}-${mcpSlot.index}`,
-          mcpServerName,
-          verifyToolName: `${mcpServerName}_verify_plan`,
-          planRelPath,
-          planPath,
-          polishedTempPath: join(privateRoot, `${slotName}-Polished.cs`),
-          clientRuntimeDir,
-          connection: mcpSlot.connection,
-        };
-      }),
-    );
-
-    const serverConfig = buildPolishServerConfig({
-      agent: agentFiles.agent,
-      game: config.game,
-      assembly,
-      providers: config.providers,
-      model: config.model,
-      steps: config.steps,
-      assemblyRoot,
-      slots,
-    });
-
-    const allSecrets = [
-      ...secrets,
-      ...slots.map((s) => (s.connection.headers.Authorization ?? "").replace(/^Bearer\s+/i, "")),
-    ];
-
-    logger.info(
-      `Starting shared OpenCode server for ${slotCount} slot(s) (verifyConcurrency=${config.verifyConcurrency})...`,
-    );
-    await using openCodeServer = await startOpenCodeServer({
-      opencode: config.opencode,
-      workDir: serverWorkDir,
-      runtimeDir: serverRuntimeDir,
-      config: serverConfig,
-      credentials,
-      hostEnv,
-      secrets: allSecrets,
-      signal,
-      onUnexpectedExit: (code, logs) => {
-        logger.error(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
-      },
-    });
-
-    const batchDirectory = await createExclusiveDir(config.output, batchId);
-    logger.info(`Batch directory: ${batchDirectory}`);
-
-    const results = new Array<PolishTaskResult>(targets.length);
-    const taskCtx: PolishTaskContext = {
-      config,
-      hostEnv,
-      logger,
-      signal,
-      promptTemplate: agentFiles.prompt,
-      serverWorkDir,
-      batchDirectory,
-      openCodeServer,
-      verifySemaphore,
-      allSecrets,
-      redactionSecrets: [...allSecrets, openCodeServer.password],
-    };
-
-    let completedCount = 0;
-    logger.info(
-      `Launching ${targets.length} polish task(s) across ${slotCount} slot(s) (${config.model})...`,
-    );
-
-    await runWithSlots(slotCount, targets, async (task, slotIndex) => {
-      const taskResult = await runPolishTask(taskCtx, task, slots[slotIndex], mcpServer.slots[slotIndex]);
-      results[task.index] = taskResult;
-      completedCount++;
-      if (taskResult.status === "infra-failed" && !taskResult.worker.started) {
-        logger.error(
-          `[${completedCount}/${targets.length}] ${task.relativePath}: INSPECT FAILED (${taskResult.error})`,
-        );
-      } else if (taskResult.status !== "not-run" || taskResult.worker.started) {
-        logger.info(
-          `[${completedCount}/${targets.length}] ${taskResult.primaryType}: ${taskResult.status.toUpperCase()} ` +
-            `(renames=${taskResult.appliedRenames}/${taskResult.uninformativeCandidates}, ` +
-            `comments=${taskResult.appliedComments}, rejected=${taskResult.rejectedAttempts}, ` +
-            `steps=${taskResult.worker.steps}, ${(taskResult.durationMs / 1000).toFixed(1)}s)`,
-        );
-      }
-    });
-
-    const summary = buildPolishSummary({
-      config,
-      assembly,
-      batchId,
-      batchDirectory,
-      startedMs,
-      startedAt,
-      aborted: Boolean(signal?.aborted),
-      results,
-    });
-    await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-    return summary;
-  } finally {
-    try {
-      await Deno.remove(privateRoot, { recursive: true });
-    } catch {
-      // Ignore cleanup errors
-    }
-  }
+  const summary = buildPolishSummary({
+    config,
+    assembly,
+    batchId,
+    batchDirectory,
+    startedMs,
+    startedAt,
+    aborted: Boolean(signal?.aborted),
+    results,
+  });
+  await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  return summary;
 }
 
 async function runPolishTask(
@@ -362,7 +346,6 @@ async function runPolishTask(
   } catch (error) {
     const durationMs = Date.now() - taskStart;
     const message = redactSecrets(String(error), redactionSecrets);
-    const m = emptyMetrics();
     return {
       index: task.index,
       relativePath: task.relativePath,
@@ -380,16 +363,7 @@ async function runPolishTask(
       attempts: [],
       checkedInstructions: 0,
       error: `Roslyn inspect/setup failed: ${message}`,
-      worker: {
-        started: false,
-        exitCode: null,
-        timedOut: false,
-        aborted: Boolean(signal?.aborted),
-        steps: m.steps,
-        toolCalls: m.toolCalls,
-        tokens: m.tokens,
-        cost: m.cost,
-      },
+      worker: emptyWorkerSummary({ aborted: Boolean(signal?.aborted) }),
     };
   }
 
@@ -440,12 +414,12 @@ async function runPolishTask(
 
   const savedPlanPath = join(outputDir, "plan.json");
   let planSaved = false;
+  const logWrite = await writeWorkerLogs(outputDir, outcome);
+  if (logWrite.error) {
+    recordInfraError("Failed to persist worker logs", logWrite.error);
+  }
   try {
-    await Promise.all([
-      writeNewText(join(outputDir, "stdout.jsonl"), outcome.stdout),
-      writeNewText(join(outputDir, "stderr.log"), outcome.stderr),
-      writeNewText(join(outputDir, "prompt.md"), prompt),
-    ]);
+    await writeNewText(join(outputDir, "prompt.md"), prompt);
 
     let planText = emptyPlanJson;
     try {
@@ -459,10 +433,12 @@ async function runPolishTask(
     recordInfraError("Failed to persist worker artifacts", error);
   }
 
-  // Authoritative final apply + IL verification against the saved snapshot
+  // Authoritative final apply + IL verification against the saved snapshot.
+  // Only verify clean worker completions: timed-out or crashed runs are always classified
+  // as infra-failed (an untouched empty plan would otherwise falsely appear to pass IL verification).
   let finalResult: ApplyResult | undefined;
-  const shouldVerify = planSaved && outcome.started && !outcome.aborted && !signal?.aborted &&
-    (outcome.exitCode === 0 || outcome.timedOut || outcome.metrics.steps > 0);
+  const shouldVerify = planSaved && outcome.started && !outcome.aborted && !outcome.timedOut &&
+    outcome.exitCode === 0 && !signal?.aborted;
   if (shouldVerify) {
     const finalPolishedPath = join(outputDir, "Polished.cs");
     try {
@@ -524,18 +500,7 @@ async function runPolishTask(
     attempts,
     checkedInstructions: finalResult?.checkedInstructions ?? 0,
     ...(errorMsg ? { error: errorMsg } : {}),
-    worker: {
-      started: outcome.started,
-      exitCode: outcome.exitCode,
-      timedOut: outcome.timedOut,
-      aborted: outcome.aborted,
-      ...(outcome.error ? { error: outcome.error } : {}),
-      steps: outcome.metrics.steps,
-      toolCalls: outcome.metrics.toolCalls,
-      tokens: outcome.metrics.tokens,
-      cost: outcome.metrics.cost,
-      ...(outcome.metrics.errors.length > 0 ? { eventErrors: outcome.metrics.errors } : {}),
-    },
+    worker: toWorkerSummary(outcome),
     ...(finalResult
       ? {
         finalVerify: {
@@ -700,7 +665,6 @@ function buildNotRunResult(
   primaryType: string,
   directory: string,
 ): PolishTaskResult {
-  const m = emptyMetrics();
   return {
     index,
     relativePath,
@@ -717,15 +681,6 @@ function buildNotRunResult(
     rejectedAttempts: 0,
     attempts: [],
     checkedInstructions: 0,
-    worker: {
-      started: false,
-      exitCode: null,
-      timedOut: false,
-      aborted: true,
-      steps: m.steps,
-      toolCalls: m.toolCalls,
-      tokens: m.tokens,
-      cost: m.cost,
-    },
+    worker: emptyWorkerSummary({ aborted: true }),
   };
 }

@@ -33,6 +33,16 @@ const taskSchema = z.strictObject({
   directory: z.string().trim().min(1),
 });
 
+const slottedTaskSchema = z.strictObject({
+  fullType: fullTypeName,
+  directory: z.string().trim().min(1).optional(),
+});
+
+const slotSchema = z.strictObject({
+  directory: z.string().trim().min(1),
+  mcpServerName: z.string().trim().min(1).optional(),
+});
+
 const preloadedInlineSchema = z.strictObject({
   idaUrl: httpUrl,
   assembly: z.string().trim().min(1).default("Assembly-CSharp"),
@@ -40,7 +50,8 @@ const preloadedInlineSchema = z.strictObject({
   checkerDll: z.string().trim().min(1).optional(),
   workspaceRoot: z.string().trim().min(1),
   workRoot: z.string().trim().min(1).optional(),
-  tasks: z.array(taskSchema).min(1),
+  tasks: z.array(slottedTaskSchema).min(1),
+  slots: z.array(slotSchema).min(1).optional(),
 });
 
 const schema = z.object({
@@ -74,7 +85,8 @@ export interface BatchConfigInput {
   checkerDll?: string;
   workspaceRoot: string;
   workRoot?: string;
-  tasks: { fullType: string; directory: string }[];
+  tasks: { fullType: string; directory?: string }[];
+  slots?: { directory: string; mcpServerName?: string }[];
 }
 
 export interface GameLayout {
@@ -100,7 +112,7 @@ export interface ReadBatchConfigOptions {
   preloaded?: LoadedReconstructionContext;
 }
 
-const inlineKeyMap: Record<keyof BatchConfigInput, string> = {
+const inlineKeyMap: Partial<Record<keyof BatchConfigInput, string>> = {
   idaUrl: "mcp.idaPro.url",
   assembly: "mcpReconstruct.assembly",
   sourceRoot: "mcpReconstruct.sourceRoot",
@@ -126,6 +138,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
         workspaceRoot: parsed.workspaceRoot,
         workRoot: parsed.workRoot,
         tasks: parsed.tasks,
+        slots: parsed.slots,
         hexraysHelpers: options.preloaded.hexraysHelpers,
       },
       layout: {
@@ -139,7 +152,8 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
   if (options.inline) {
     for (const [key, value] of Object.entries(options.inline)) {
       if (value === undefined) continue;
-      overrides.push([inlineKeyMap[key as keyof BatchConfigInput], value]);
+      const mapped = inlineKeyMap[key as keyof BatchConfigInput];
+      if (mapped) overrides.push([mapped, value]);
     }
   }
   if (options.overrides) overrides.push(...options.overrides);
@@ -175,6 +189,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
       workspaceRoot: mcpReconstruct.workspaceRoot,
       workRoot: mcpReconstruct.workRoot,
       tasks: mcpReconstruct.tasks,
+      slots: undefined as { directory: string; mcpServerName?: string }[] | undefined,
       hexraysHelpers: mcpReconstruct.hexraysHelpers as HexRaysHelpers,
     },
     layout: {
@@ -198,17 +213,44 @@ export async function readBatchConfig(options: ReadBatchConfigOptions = {}) {
   await assertFileExists(config.checkerDll);
   const workspaceRoot = await Deno.realPath(config.workspaceRoot);
 
-  const paths = new Set<string>();
-  const tasks = [];
-  for (const task of config.tasks) {
-    const directory = resolve(workspaceRoot, task.directory);
+  const validateCandidateDir = async (
+    relativeDir: string,
+    seenPaths: Set<string>,
+  ): Promise<string> => {
+    const directory = resolve(workspaceRoot, relativeDir);
     if (!isWithin(workspaceRoot, directory) || await Deno.realPath(directory) !== directory) {
-      throw new Error(`Candidate directory must be a real subdirectory of the workspace: ${task.directory}`);
+      throw new Error(`Candidate directory must be a real subdirectory of the workspace: ${relativeDir}`);
     }
     const sourcePath = await assertFileWithin(workspaceRoot, join(directory, "Candidate.cs"));
-    if (paths.has(sourcePath)) throw new Error(`Candidate is already registered: ${sourcePath}`);
-    paths.add(sourcePath);
-    tasks.push({ ...task, sourcePath });
+    if (seenPaths.has(sourcePath)) throw new Error(`Candidate is already registered: ${sourcePath}`);
+    seenPaths.add(sourcePath);
+    return sourcePath;
+  };
+
+  let slots: { directory: string; mcpServerName?: string; sourcePath: string }[] | undefined;
+  let tasks: { fullType: string; directory: string; sourcePath: string }[];
+  if (config.slots && config.slots.length > 0) {
+    const slotPaths = new Set<string>();
+    slots = [];
+    for (const slot of config.slots) {
+      const sourcePath = await validateCandidateDir(slot.directory, slotPaths);
+      slots.push({ ...slot, sourcePath });
+    }
+    tasks = config.tasks.map((task) => ({
+      fullType: task.fullType,
+      directory: task.directory ?? "",
+      sourcePath: "",
+    }));
+  } else {
+    const paths = new Set<string>();
+    tasks = [];
+    for (const task of config.tasks) {
+      if (!task.directory) {
+        throw new Error(`Task '${task.fullType}' requires a directory when slots are not configured`);
+      }
+      const sourcePath = await validateCandidateDir(task.directory, paths);
+      tasks.push({ fullType: task.fullType, directory: task.directory, sourcePath });
+    }
   }
 
   return {
@@ -218,6 +260,7 @@ export async function readBatchConfig(options: ReadBatchConfigOptions = {}) {
     workspaceRoot,
     workRoot: config.workRoot ?? componentDirectory,
     tasks,
+    slots,
     hexraysHelpers: config.hexraysHelpers,
     layout,
   };

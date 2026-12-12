@@ -1,11 +1,17 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join, resolve } from "@std/path";
 import { z } from "zod";
 import { memoizeAsync } from "../cache.ts";
-import { loadLayeredConfig, parseOverrideValue } from "../config.ts";
+import {
+  loadRepoToolConfigWithRoot,
+  mergeConfigLayers,
+  parseOverrideValue,
+  readSettingsFile,
+  validateSettings,
+} from "../config.ts";
 import { assertFileExists, assertFileWithin } from "../paths.ts";
 
-Deno.test("loadLayeredConfig resolves paths per layer, supports repeatable profiles, null, and array indexing", async () => {
+Deno.test("mergeConfigLayers resolves paths per layer, supports repeatable profiles, null, and array indexing", async () => {
   const root = await Deno.makeTempDir({ prefix: "deno-lib-config-" });
   const baseDir = join(root, "base");
   const profileDir = join(root, "profiles");
@@ -28,49 +34,81 @@ Deno.test("loadLayeredConfig resolves paths per layer, supports repeatable profi
       optional: z.string().nullable(),
       types: z.array(z.string()),
     });
+    const anchors = { dataPath: root, outputPath: baseDir };
 
-    const config = await loadLayeredConfig({
-      basePath,
-      profiles: [firstProfile, secondProfile],
-      overrides: [
+    const merged = await mergeConfigLayers(
+      await readSettingsFile(basePath),
+      anchors,
+      [firstProfile, secondProfile],
+      [
         ["optional", parseOverrideValue("null")],
         ["types[0]", "B.Zero"],
         ["types[2]", "B.Two"],
       ],
-      schema,
-      pathAnchors: {
-        dataPath: root,
-        outputPath: baseDir,
-      },
-    });
+    );
+    const config = validateSettings(schema, merged);
 
     assertEquals(config.dataPath, join(root, "data.db"));
     assertEquals(config.outputPath, join(profileDir, "custom-out"));
     assertEquals(config.optional, null);
     assertEquals(config.types, ["B.Zero", "A.Two", "B.Two"]);
 
-    const overridden = await loadLayeredConfig({
-      basePath,
-      overrides: [
-        ["dataPath", "relative-override.db"],
-        ["types", parseOverrideValue("[C.Only]")],
-      ],
+    const overridden = validateSettings(
       schema,
-      pathAnchors: { dataPath: root, outputPath: baseDir },
-    });
+      await mergeConfigLayers(
+        await readSettingsFile(basePath),
+        anchors,
+        undefined,
+        [
+          ["dataPath", "relative-override.db"],
+          ["types", parseOverrideValue("[C.Only]")],
+        ],
+      ),
+    );
     assertEquals(overridden.dataPath, resolve(Deno.cwd(), "relative-override.db"));
     assertEquals(overridden.outputPath, join(baseDir, "out"));
     assertEquals(overridden.types, ["C.Only"]);
 
     await assertRejects(
-      () =>
-        loadLayeredConfig({
-          basePath,
-          overrides: [["__proto__.polluted", true]],
-          schema,
-        }),
+      async () =>
+        await mergeConfigLayers(
+          await readSettingsFile(basePath),
+          {},
+          undefined,
+          [["__proto__.polluted", true]],
+        ),
       Error,
     );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("loadRepoToolConfigWithRoot loads layered repo config via Sfm.Tools and applies profile/override layers", async () => {
+  const root = await Deno.makeTempDir({ prefix: "deno-lib-repo-config-" });
+  try {
+    const profilePath = join(root, "override.yaml");
+    await Deno.writeTextFile(profilePath, "classPolish:\n  steps: 9\n");
+
+    const schema = z.object({
+      game: z.object({ name: z.string().min(1), unityVersion: z.string().min(1) }),
+      datasets: z.object({ reconstructedRoot: z.string().min(1) }),
+      classPolish: z.object({ steps: z.number().int().positive(), concurrency: z.number().int().positive() }),
+    });
+
+    const loaded = await loadRepoToolConfigWithRoot({
+      tool: "class-polish",
+      startDirectory: import.meta.dirname!,
+      profiles: [profilePath],
+      overrides: [["classPolish.concurrency", 3]],
+      schema,
+      pathAnchors: (repoRoot) => ({ "datasets.reconstructedRoot": repoRoot }),
+    });
+
+    assert(loaded.repoRoot.length > 0);
+    assert(loaded.config.datasets.reconstructedRoot.startsWith(loaded.repoRoot));
+    assertEquals(loaded.config.classPolish.steps, 9);
+    assertEquals(loaded.config.classPolish.concurrency, 3);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -115,7 +153,7 @@ Deno.test("memoizeAsync evicts rejected promises and caches resolved values", as
   assertEquals(calls, 2);
 });
 
-Deno.test("loadLayeredConfig resolves path anchors inside arrays of objects per layer", async () => {
+Deno.test("mergeConfigLayers resolves path anchors inside arrays of objects per layer", async () => {
   const root = await Deno.makeTempDir({ prefix: "deno-lib-array-anchors-" });
   const baseDir = join(root, "base");
   const profileDir = join(root, "profiles");
@@ -130,12 +168,14 @@ Deno.test("loadLayeredConfig resolves path anchors inside arrays of objects per 
     const schema = z.strictObject({
       plugins: z.array(z.strictObject({ source: z.string() })),
     });
-    const resolved = await loadLayeredConfig({
-      basePath,
-      profiles: [profilePath],
+    const resolved = validateSettings(
       schema,
-      pathAnchors: { "plugins.*.source": baseDir },
-    });
+      await mergeConfigLayers(
+        await readSettingsFile(basePath),
+        { "plugins.*.source": baseDir },
+        [profilePath],
+      ),
+    );
     assertEquals(resolved.plugins[0].source, join(profileDir, "local/custom.dll"));
   } finally {
     await Deno.remove(root, { recursive: true });

@@ -4,6 +4,23 @@ import { join, relative } from "@std/path";
 import { exists } from "./fs_ops.ts";
 
 const LIGHTMAP_CANDIDATE_SUFFIXES = [".texture2d", ".asset", ".exr.meta", ".png.meta"] as const;
+const TEXTURE_META_SUFFIXES = [
+  ".png.meta",
+  ".jpg.meta",
+  ".jpeg.meta",
+  ".tga.meta",
+  ".psd.meta",
+  ".tif.meta",
+  ".tiff.meta",
+  ".bmp.meta",
+  ".gif.meta",
+  ".webp.meta",
+  ".exr.meta",
+  ".hdr.meta",
+  ".dds.meta",
+  ".ktx.meta",
+  ".pvr.meta",
+] as const;
 const LIGHTMAP_HEADER_READ_BYTES = 65_536;
 const RGBM_LIGHTMAP_PATTERN = /^[ \t]*m_LightmapFormat:[ \t]*2[ \t]*\r?$/m;
 const EMPTY_LIGHTMAP_ENCODING_PATTERN = /^([ \t]*)m_BuildTargetGroupLightmapEncodingQuality:[ \t]*\[\][ \t]*(\r?)$/m;
@@ -22,9 +39,12 @@ export interface RgbmLightmapPatchResult {
   patched: boolean;
 }
 
-function isLightmapCandidate(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
-  return LIGHTMAP_CANDIDATE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+function isLightmapCandidate(lowerFileName: string): boolean {
+  return LIGHTMAP_CANDIDATE_SUFFIXES.some((suffix) => lowerFileName.endsWith(suffix));
+}
+
+function isTextureMetaCandidate(lowerFileName: string): boolean {
+  return TEXTURE_META_SUFFIXES.some((suffix) => lowerFileName.endsWith(suffix));
 }
 
 async function readHeadText(path: string, maxBytes = LIGHTMAP_HEADER_READ_BYTES): Promise<string> {
@@ -77,11 +97,6 @@ export async function scanAndFixAssetTree(
   for await (const entry of walk(assetsDir, { includeDirs: false })) {
     const lower = entry.name.toLowerCase();
 
-    if (!rgbmDetected && isLightmapCandidate(lower)) {
-      const head = await readHeadText(entry.path);
-      if (RGBM_LIGHTMAP_PATTERN.test(head)) rgbmDetected = true;
-    }
-
     if (lower.endsWith(".ogg.meta")) {
       const content = await Deno.readTextFile(entry.path);
       if (AUDIO_IMPORTER_PATTERN.test(content)) {
@@ -99,13 +114,20 @@ export async function scanAndFixAssetTree(
       continue;
     }
 
-    if (!spritesDetected && lower.endsWith(".meta")) {
+    const checkLightmap = !rgbmDetected && isLightmapCandidate(lower);
+    let checkSprite = !spritesDetected && isTextureMetaCandidate(lower);
+    if (checkSprite) {
       const rel = relative(assetsDir, entry.path).replaceAll("\\", "/");
-      if (rel === "Editor.meta" || rel.startsWith("Editor/")) continue;
-      const content = await Deno.readTextFile(entry.path);
-      if (TEXTURE_IMPORTER_PATTERN.test(content) && SPRITE_TEXTURE_TYPE_PATTERN.test(content)) {
-        spritesDetected = true;
-      }
+      if (rel === "Editor.meta" || rel.startsWith("Editor/")) checkSprite = false;
+    }
+
+    if (!checkLightmap && !checkSprite) continue;
+
+    // Texture .meta files are small YAML; read once when both RGBM and Sprite checks apply.
+    const text = checkSprite ? await Deno.readTextFile(entry.path) : await readHeadText(entry.path);
+    if (checkLightmap && RGBM_LIGHTMAP_PATTERN.test(text)) rgbmDetected = true;
+    if (checkSprite && TEXTURE_IMPORTER_PATTERN.test(text) && SPRITE_TEXTURE_TYPE_PATTERN.test(text)) {
+      spritesDetected = true;
     }
   }
 

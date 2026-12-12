@@ -45,22 +45,22 @@ and `2` on invalid arguments or startup validation failure (before creating outp
 
 1. Validates model, reasoning variant, provider credentials, checker binary, OpenCode binary, and resolves all target
    types against the shared IL2CPP index and decompiled C# reference tree.
-2. Stages private per-task workspaces (`work/Candidate.cs` separate from OpenCode's `runtime/` directories) and starts
-   the shared reconstruction MCP server.
-3. Creates a new exclusive batch directory under `output` and runs `opencode run --standalone` workers in parallel with
-   only the selected provider configured and per-task MCP bearer credentials.
+2. Stages private slot workspaces (`work/slot-<N>/Candidate.cs` separate from OpenCode's runtime directories) and starts
+   the shared reconstruction MCP server and one shared `opencode serve` process.
+3. Creates a new exclusive batch directory under `output` and runs `opencode run --server` workers across the slots with
+   only the selected provider configured and per-slot MCP bearer credentials.
 4. Copies `Candidate.cs`, writes redacted `stdout.jsonl` and `stderr.log`, and runs `check()` (skipped when the batch
    was aborted or the worker failed to start; still executed after a worker timeout).
 5. Writes `summary.json` without credentials, tokens, or `env`.
 
 ## Isolation
 
-- Each worker's `cwd` contains only `Candidate.cs`; OpenCode's `HOME`, `XDG_*`, and `TMPDIR` live in a sibling
-  `runtime/` directory under `tempRoot` and are deleted after the batch.
+- Each slot's writable file is `slot-<N>/Candidate.cs`; OpenCode's `HOME`, `XDG_*`, and `TMPDIR` live in sibling runtime
+  directories under `tempRoot` and are deleted after the batch.
 - `Deno.Command` uses `clearEnv: true` with an explicit allowlist (private runtime dirs, `PATH`, locale, proxy/CA vars,
-  selected provider credentials, and `OPENCODE_CONFIG_CONTENT`).
-- Agent permissions deny everything, then allow only `Candidate.cs` read/edit, the read-only decompiled reference tree,
-  and `reconstruct_*` tools.
+  selected provider credentials on the shared server only, and the per-run server password on clients).
+- Agent permissions deny everything, then allow only that slot's `Candidate.cs` read/edit, the read-only decompiled
+  reference tree, and that slot's `reconstruct_<N>_*` tools.
 
 ## Verification
 

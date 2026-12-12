@@ -1,19 +1,28 @@
-import { pooledMap } from "@std/async/pool";
 import { join, relative } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
+import { runWithSlots } from "../lib/concurrency.ts";
 import type { GameIdentity, Override } from "../lib/config.ts";
 import {
   type AgentFiles,
   emptyMetrics,
   loadAgentFiles,
   makeBatchId,
+  type OpenCodeServerHandle,
   prepareOpenCodeBatch,
   type ProvidersMap,
   redactSecrets,
   renderTemplate,
   runWorker,
-  type WorkerMetrics,
+  startOpenCodeServer,
 } from "../lib/opencode.ts";
+import {
+  createOpenCodeBatchWorkspace,
+  emptyWorkerSummary,
+  extractBearerSecret,
+  toWorkerSummary,
+  type WorkerSummary,
+  writeWorkerLogs,
+} from "../lib/opencode_batch.ts";
 import { assertFileExists, copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
 import { parseFullType } from "../lib/reconstruction.ts";
 import type { CheckReport } from "../mcp-reconstruct/checker.ts";
@@ -21,8 +30,8 @@ import { readGameLayout } from "../mcp-reconstruct/config.ts";
 import { createCSharpReference } from "../mcp-reconstruct/csharp.ts";
 import { resolveAssemblyType } from "../mcp-reconstruct/il2cpp.ts";
 import type { TaskNote } from "../mcp-reconstruct/mcp_tools.ts";
-import { startReconstructionServer } from "../mcp-reconstruct/server.ts";
-import { buildWorkerConfig } from "./agent.ts";
+import { type ReconstructionSlotHandle, startReconstructionServer } from "../mcp-reconstruct/server.ts";
+import { buildReconstructServerConfig, reconstructSlotAgentName, type ReconstructSlotConfigSpec } from "./agent.ts";
 import { defaultStepBudget, resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
 
 export type TaskStatus = "passed" | "check-failed" | "infra-failed" | "not-run";
@@ -71,11 +80,14 @@ interface PreparedTask {
   index: number;
   source: ResolvedSource;
   name: string;
-  workDir: string;
-  runtimeDir: string;
-  candidatePath: string;
+  stepBudget: number;
   outputDir: string;
 }
+
+type ReconstructSlotRuntime = ReconstructSlotConfigSpec & {
+  clientRuntimeDir: string;
+  mcpSlot: ReconstructionSlotHandle;
+};
 
 export interface TaskResult {
   index: number;
@@ -86,19 +98,7 @@ export interface TaskResult {
   durationMs: number;
   stepBudget?: number;
   error?: string;
-  worker: {
-    started: boolean;
-    exitCode: number | null;
-    timedOut: boolean;
-    aborted: boolean;
-    stalled?: boolean;
-    error?: string;
-    steps: number;
-    toolCalls: number;
-    tokens: WorkerMetrics["tokens"];
-    cost: number;
-    eventErrors?: string[];
-  };
+  worker: WorkerSummary;
   check?: {
     passed: boolean;
     artifacts: number;
@@ -154,7 +154,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   if (!agent) throw new Error("BatchOptions requires agent or agentDir");
 
   await assertFileExists(options.checkerDll);
-  const { credentials } = await prepareOpenCodeBatch({
+  const { credentials, secrets } = await prepareOpenCodeBatch({
     opencode: options.opencode,
     model: options.model,
     providers: options.providers,
@@ -173,68 +173,123 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
 
   const startedAt = new Date().toISOString();
   const batchId = makeBatchId(startedAt);
+  const slotCount = Math.min(options.concurrency, sources.length);
+  const padWidth = Math.max(2, String(sources.length).length);
+  const taskSpecs = sources.map((source, index) => ({
+    index,
+    source,
+    name: `${String(index + 1).padStart(padWidth, "0")}-${sanitizeName(source.fullType)}`,
+    stepBudget: resolveTaskSteps(source.sourceBytes, options.steps, options.stepBudget),
+  }));
+  const distinctBudgets = [...new Set(taskSpecs.map((t) => t.stepBudget))].sort((a, b) => a - b);
+  const singleBudget = distinctBudgets.length === 1;
 
-  await Deno.mkdir(options.tempRoot, { recursive: true });
-  const privateRoot = await Deno.realPath(
-    await Deno.makeTempDir({ dir: options.tempRoot, prefix: "class-reconstruct-" }),
+  await using workspace = await createOpenCodeBatchWorkspace({
+    tempRoot: options.tempRoot,
+    prefix: "class-reconstruct-",
+    slotCount,
+    onCleanupError: (error, privateRoot) => {
+      options.progress?.(`Could not remove private batch directory ${privateRoot}: ${String(error)}`);
+    },
+  });
+
+  await Promise.all(
+    workspace.slots.map((slotDirs) => writeNewText(join(slotDirs.slotDir, "Candidate.cs"), "")),
   );
 
-  try {
-    const staged = await stagePrivateTasks(privateRoot, sources);
-    options.progress?.(`Starting reconstruction server for ${staged.length} task(s) in ${assembly}...`);
-    await using server = await startReconstructionServer({
-      preloaded: {
-        layout,
-        hexraysHelpers: baseLayout.hexraysHelpers,
-      },
-      inline: {
-        idaUrl: options.idaUrl,
-        assembly,
-        sourceRoot,
-        checkerDll: options.checkerDll,
-        workspaceRoot: privateRoot,
-        tasks: staged.map(({ source, workDir }) => ({
-          fullType: source.fullType,
-          directory: relative(privateRoot, workDir),
-        })),
-      },
-      signal: options.signal,
-      maxStalledChecks: options.maxStalledChecks ?? 0,
-      log: (level, message) => {
-        if (level === "warn") (options.warn ?? options.progress)?.(message);
-        else options.progress?.(message);
-      },
-    });
-    assertServerTaskOrder(server.tasks, staged);
+  options.progress?.(`Starting reconstruction server for ${taskSpecs.length} task(s) in ${assembly}...`);
+  await using server = await startReconstructionServer({
+    preloaded: {
+      layout,
+      hexraysHelpers: baseLayout.hexraysHelpers,
+    },
+    inline: {
+      idaUrl: options.idaUrl,
+      assembly,
+      sourceRoot,
+      checkerDll: options.checkerDll,
+      workspaceRoot: workspace.serverWorkDir,
+      tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
+      slots: workspace.slots.map((slotDirs) => ({
+        directory: slotDirs.slotName,
+        mcpServerName: `reconstruct_${slotDirs.index}`,
+      })),
+    },
+    signal: options.signal,
+    maxStalledChecks: options.maxStalledChecks ?? 0,
+    log: (level, message) => {
+      if (level === "warn") (options.warn ?? options.progress)?.(message);
+      else options.progress?.(message);
+    },
+  });
+  assertServerTaskOrder(server.tasks, taskSpecs);
 
-    const batchDirectory = await createExclusiveDir(options.output, batchId);
-    options.progress?.(`Batch: ${batchDirectory}`);
-    const prepared: PreparedTask[] = [];
-    for (const task of staged) {
-      const outputDir = await createExclusiveDir(batchDirectory, task.name);
-      prepared.push({ ...task, outputDir });
-    }
+  const slots: ReconstructSlotRuntime[] = server.slots.map((mcpSlot) => {
+    const slotDirs = workspace.slots[mcpSlot.index];
+    return {
+      index: mcpSlot.index,
+      mcpServerName: `reconstruct_${mcpSlot.index}`,
+      candidateRelPath: `${slotDirs.slotName}/Candidate.cs`,
+      candidatePath: mcpSlot.sourcePath,
+      clientRuntimeDir: slotDirs.clientRuntimeDir,
+      connection: mcpSlot.connection,
+      mcpSlot,
+    };
+  });
 
-    options.progress?.(`Starting ${prepared.length} task(s) with concurrency ${options.concurrency}`);
-    const results = await runTasks({
-      options,
-      agent,
-      credentials,
-      referenceRoot: layout.sourceRoot,
-      privateRoot,
-      prepared,
-      serverTasks: server.tasks,
-    });
-    return await writeSummary(options, agent.agent.name, batchDirectory, batchId, startedAt, results);
-  } finally {
-    try {
-      await Deno.remove(privateRoot, { recursive: true });
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) {
-        options.progress?.(`Could not remove private batch directory ${privateRoot}: ${String(error)}`);
-      }
-    }
+  const serverConfig = buildReconstructServerConfig({
+    agent: agent.agent,
+    game: options.game,
+    assembly,
+    providers: options.providers,
+    model: options.model,
+    stepBudgets: distinctBudgets,
+    referenceRoot: layout.sourceRoot,
+    slots,
+  });
+
+  const allSecrets = [
+    ...secrets,
+    ...slots.map((s) => extractBearerSecret(s.connection)),
+  ].filter((secret) => secret.length >= 6);
+
+  options.progress?.(`Starting shared OpenCode server for ${slotCount} slot(s)...`);
+  await using openCodeServer = await startOpenCodeServer({
+    opencode: options.opencode,
+    workDir: workspace.serverWorkDir,
+    runtimeDir: workspace.serverRuntimeDir,
+    config: serverConfig,
+    credentials,
+    hostEnv: options.hostEnv,
+    secrets: allSecrets,
+    signal: options.signal,
+    onUnexpectedExit: (code, logs) => {
+      (options.warn ?? options.progress)?.(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
+    },
+  });
+
+  const batchDirectory = await createExclusiveDir(options.output, batchId);
+  options.progress?.(`Batch: ${batchDirectory}`);
+  const prepared: PreparedTask[] = [];
+  for (const spec of taskSpecs) {
+    const outputDir = await createExclusiveDir(batchDirectory, spec.name);
+    prepared.push({ ...spec, outputDir });
   }
+
+  options.progress?.(`Starting ${prepared.length} task(s) across ${slotCount} slot(s)`);
+  const results = await runTasks({
+    options,
+    agent,
+    openCodeServer,
+    serverWorkDir: workspace.serverWorkDir,
+    privateRoot: workspace.privateRoot,
+    allSecrets,
+    singleBudget,
+    prepared,
+    slots,
+    serverTasks: server.tasks,
+  });
+  return await writeSummary(options, agent.agent.name, batchDirectory, batchId, startedAt, results);
 }
 
 async function resolveTypeSources(
@@ -272,26 +327,6 @@ async function resolveTypeSources(
   }
 }
 
-async function stagePrivateTasks(
-  privateRoot: string,
-  sources: ResolvedSource[],
-): Promise<Omit<PreparedTask, "outputDir">[]> {
-  const privateTasks = join(privateRoot, "tasks");
-  await Deno.mkdir(privateTasks);
-  const staged: Omit<PreparedTask, "outputDir">[] = [];
-  const padWidth = Math.max(2, String(sources.length).length);
-  for (const [index, source] of sources.entries()) {
-    const name = `${String(index + 1).padStart(padWidth, "0")}-${sanitizeName(source.fullType)}`;
-    const taskRoot = await createExclusiveDir(privateTasks, name);
-    const workDir = await createExclusiveDir(taskRoot, "work");
-    const runtimeDir = await createExclusiveDir(taskRoot, "runtime");
-    const candidatePath = join(workDir, "Candidate.cs");
-    await copyFileNew(source.sourcePath, candidatePath);
-    staged.push({ index, source, name, workDir, runtimeDir, candidatePath });
-  }
-  return staged;
-}
-
 function assertServerTaskOrder(
   serverTasks: ServerTask[],
   staged: Pick<PreparedTask, "source">[],
@@ -309,29 +344,35 @@ function assertServerTaskOrder(
 async function runTasks(context: {
   options: BatchOptions;
   agent: AgentFiles;
-  credentials: Record<string, string>;
-  referenceRoot: string;
+  openCodeServer: OpenCodeServerHandle;
+  serverWorkDir: string;
   privateRoot: string;
+  allSecrets: string[];
+  singleBudget: boolean;
   prepared: PreparedTask[];
+  slots: ReconstructSlotRuntime[];
   serverTasks: ServerTask[];
 }): Promise<TaskResult[]> {
-  const { options, prepared, serverTasks } = context;
-  return await Array.fromAsync(
-    pooledMap(Math.min(options.concurrency, prepared.length), prepared, async (task) => {
-      if (options.signal?.aborted) return notRunResult(task);
-      const serverTask = serverTasks[task.index];
-      const taskSteps = resolveTaskSteps(task.source.sourceBytes, options.steps, options.stepBudget);
-      options.progress?.(
-        `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: started (budget=${taskSteps} steps)`,
-      );
-      const result = await runTask(context, task, serverTask, taskSteps);
-      options.progress?.(
-        `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: ${result.status} ` +
-          `(${(result.durationMs / 1000).toFixed(1)}s)`,
-      );
-      return result;
-    }),
-  );
+  const { options, prepared, slots, serverTasks } = context;
+  const results = new Array<TaskResult>(prepared.length);
+  await runWithSlots(slots.length, prepared, async (task, slotIndex) => {
+    if (options.signal?.aborted) {
+      results[task.index] = notRunResult(task);
+      return;
+    }
+    const slot = slots[slotIndex];
+    const serverTask = serverTasks[task.index];
+    options.progress?.(
+      `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: started (budget=${task.stepBudget} steps)`,
+    );
+    const result = await runTask(context, task, slot, serverTask);
+    options.progress?.(
+      `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: ${result.status} ` +
+        `(${(result.durationMs / 1000).toFixed(1)}s)`,
+    );
+    results[task.index] = result;
+  });
+  return results;
 }
 
 function notRunResult(task: PreparedTask): TaskResult {
@@ -342,17 +383,7 @@ function notRunResult(task: PreparedTask): TaskResult {
     source: task.source.sourceRelative,
     status: "not-run",
     durationMs: 0,
-    worker: {
-      started: false,
-      exitCode: null,
-      timedOut: false,
-      aborted: true,
-      error: "Batch was stopped before this task started",
-      steps: 0,
-      toolCalls: 0,
-      tokens: emptyMetrics().tokens,
-      cost: 0,
-    },
+    worker: emptyWorkerSummary({ aborted: true, error: "Batch was stopped before this task started" }),
   };
 }
 
@@ -360,35 +391,29 @@ async function runTask(
   context: {
     options: BatchOptions;
     agent: AgentFiles;
-    credentials: Record<string, string>;
-    referenceRoot: string;
+    openCodeServer: OpenCodeServerHandle;
+    serverWorkDir: string;
     privateRoot: string;
+    allSecrets: string[];
+    singleBudget: boolean;
   },
   task: PreparedTask,
+  slot: ReconstructSlotRuntime,
   serverTask: ServerTask,
-  taskSteps: number,
 ): Promise<TaskResult> {
-  const { options, agent, credentials, referenceRoot, privateRoot } = context;
+  const { options, agent, openCodeServer, serverWorkDir, privateRoot, allSecrets, singleBudget } = context;
   const start = performance.now();
-  const authorization = serverTask.connection.headers.Authorization ?? "";
-  const token = authorization.replace(/^Bearer\s+/i, "");
-  const secrets = [...Object.values(credentials), token].filter((secret) => secret.length >= 6);
+  const secrets = [...allSecrets, openCodeServer.password].filter((secret) => secret.length >= 6);
 
-  const workerConfig = buildWorkerConfig({
-    agent: agent.agent,
-    game: options.game,
-    assembly: options.assembly?.trim() || "Assembly-CSharp",
-    providers: options.providers,
-    model: options.model,
-    steps: taskSteps,
-    connection: {
-      url: serverTask.connection.url,
-      headers: { ...serverTask.connection.headers },
-    },
-    candidatePath: task.candidatePath,
-    referenceRoot,
+  await Deno.copyFile(task.source.sourcePath, slot.candidatePath);
+  slot.mcpSlot.bindTask(task.index);
+
+  const agentName = reconstructSlotAgentName(agent.agent.name, slot.index, task.stepBudget, singleBudget);
+  const prompt = renderTemplate(agent.prompt, {
+    fullType: task.source.fullType,
+    candidateFile: slot.candidateRelPath,
+    mcpPrefix: slot.mcpServerName,
   });
-  const prompt = renderTemplate(agent.prompt, { fullType: task.source.fullType });
   const title = `reconstruct-${task.name}-${crypto.randomUUID().slice(0, 8)}`;
 
   const stallAbort = new AbortController();
@@ -401,84 +426,73 @@ async function runTask(
 
   let worker;
   try {
-    worker = await runWorker({
-      opencode: options.opencode,
-      agentName: agent.agent.name,
-      model: options.model,
-      workDir: task.workDir,
-      runtimeDir: task.runtimeDir,
-      config: workerConfig,
-      prompt,
-      title,
-      timeoutMs: options.timeoutMinutes * 60_000,
-      credentials,
-      hostEnv: options.hostEnv,
-      secrets,
-      signal: taskSignal,
-    });
-  } catch (error) {
-    worker = {
-      started: false,
-      exitCode: null,
-      timedOut: false,
-      aborted: taskSignal.aborted,
-      stdout: "",
-      stderr: "",
-      error: redactSecrets(String(error), secrets),
-      metrics: emptyMetrics(),
+    try {
+      worker = await runWorker({
+        opencode: options.opencode,
+        agentName,
+        model: options.model,
+        workDir: serverWorkDir,
+        runtimeDir: slot.clientRuntimeDir,
+        server: openCodeServer,
+        prompt,
+        title,
+        timeoutMs: options.timeoutMinutes * 60_000,
+        hostEnv: options.hostEnv,
+        secrets: allSecrets,
+        signal: taskSignal,
+      });
+    } catch (error) {
+      worker = {
+        started: false,
+        exitCode: null,
+        timedOut: false,
+        aborted: taskSignal.aborted,
+        stdout: "",
+        stderr: "",
+        error: redactSecrets(String(error), secrets),
+        metrics: emptyMetrics(),
+      };
+    }
+
+    const batchAborted = options.signal?.aborted ?? false;
+    const stalled = Boolean(stalledReason) && !batchAborted;
+    const outputs = await writeWorkerLogs(task.outputDir, worker);
+    const candidate = await persistCandidate(privateRoot, slot.candidatePath, task.outputDir);
+    const notes = await persistNotes(serverTask.connection.notesPath, task.outputDir, secrets);
+    const shouldCheck = worker.started && !batchAborted && (!worker.aborted || stalled);
+    const check = shouldCheck
+      ? await runFinalCheck(serverTask, task.outputDir, secrets)
+      : { nativeFacts: false, checkFile: false, checkErrorFile: false };
+    const status = classify(worker, check, outputs.error, candidate.error, stalled);
+    const errors = [stalledReason, outputs.error, candidate.error, notes.error, check.error].filter(
+      (error): error is string => Boolean(error),
+    );
+
+    return {
+      index: task.index,
+      fullType: task.source.fullType,
+      directory: task.name,
+      source: task.source.sourceRelative,
+      status,
+      durationMs: Math.round(performance.now() - start),
+      stepBudget: task.stepBudget,
+      ...(errors.length > 0 ? { error: redactSecrets(errors.join("; "), secrets) } : {}),
+      worker: toWorkerSummary(worker, { stalled, secrets }),
+      ...(check.report ? { check: summarizeCheck(check.report) } : {}),
+      ...(notes.items.length > 0 ? { notes: notes.items } : {}),
+      files: {
+        candidate: candidate.written ? "Candidate.cs" : null,
+        check: check.checkFile ? "check.json" : null,
+        checkError: check.checkErrorFile ? "check-error.json" : null,
+        nativeFacts: check.nativeFacts ? "native-facts.json" : null,
+        notes: notes.written ? "notes.jsonl" : null,
+        stdout: outputs.stdoutWritten ? "stdout.jsonl" : null,
+        stderr: outputs.stderrWritten ? "stderr.log" : null,
+      },
     };
+  } finally {
+    slot.mcpSlot.unbindTask();
   }
-
-  const batchAborted = options.signal?.aborted ?? false;
-  const stalled = Boolean(stalledReason) && !batchAborted;
-  const outputs = await writeWorkerOutputs(task.outputDir, worker);
-  const candidate = await persistCandidate(privateRoot, task);
-  const notes = await persistNotes(serverTask.connection.notesPath, task.outputDir, secrets);
-  const shouldCheck = worker.started && !batchAborted && (!worker.aborted || stalled);
-  const check = shouldCheck
-    ? await runFinalCheck(serverTask, task.outputDir, secrets)
-    : { nativeFacts: false, checkFile: false, checkErrorFile: false };
-  const status = classify(worker, check, outputs.error, candidate.error, stalled);
-  const errors = [stalledReason, outputs.error, candidate.error, notes.error, check.error].filter(
-    (error): error is string => Boolean(error),
-  );
-
-  return {
-    index: task.index,
-    fullType: task.source.fullType,
-    directory: task.name,
-    source: task.source.sourceRelative,
-    status,
-    durationMs: Math.round(performance.now() - start),
-    stepBudget: taskSteps,
-    ...(errors.length > 0 ? { error: redactSecrets(errors.join("; "), secrets) } : {}),
-    worker: {
-      started: worker.started,
-      exitCode: worker.exitCode,
-      timedOut: worker.timedOut,
-      aborted: worker.aborted,
-      ...(stalled ? { stalled: true } : {}),
-      ...(worker.error ? { error: worker.error } : {}),
-      steps: worker.metrics.steps,
-      toolCalls: worker.metrics.toolCalls,
-      tokens: worker.metrics.tokens,
-      cost: worker.metrics.cost,
-      ...(worker.metrics.errors.length > 0
-        ? { eventErrors: worker.metrics.errors.map((error) => redactSecrets(error, secrets)) }
-        : {}),
-    },
-    ...(check.report ? { check: summarizeCheck(check.report) } : {}),
-    ...(notes.items.length > 0 ? { notes: notes.items } : {}),
-    files: {
-      candidate: candidate.written ? "Candidate.cs" : null,
-      check: check.checkFile ? "check.json" : null,
-      checkError: check.checkErrorFile ? "check-error.json" : null,
-      nativeFacts: check.nativeFacts ? "native-facts.json" : null,
-      notes: notes.written ? "notes.jsonl" : null,
-      stdout: outputs.stdoutWritten ? "stdout.jsonl" : null,
-      stderr: outputs.stderrWritten ? "stderr.log" : null,
-    },
-  };
 }
 
 function classify(
@@ -496,34 +510,13 @@ function classify(
   return "check-failed";
 }
 
-async function writeWorkerOutputs(
-  outputDir: string,
-  worker: Awaited<ReturnType<typeof runWorker>>,
-): Promise<{ stdoutWritten: boolean; stderrWritten: boolean; error?: string }> {
-  const errors: string[] = [];
-  let stdoutWritten = false;
-  let stderrWritten = false;
-  try {
-    await writeNewText(join(outputDir, "stdout.jsonl"), worker.stdout);
-    stdoutWritten = true;
-  } catch (error) {
-    errors.push(String(error));
-  }
-  try {
-    await writeNewText(join(outputDir, "stderr.log"), worker.stderr);
-    stderrWritten = true;
-  } catch (error) {
-    errors.push(String(error));
-  }
-  return { stdoutWritten, stderrWritten, ...(errors.length > 0 ? { error: errors.join("; ") } : {}) };
-}
-
 async function persistCandidate(
   privateRoot: string,
-  task: PreparedTask,
+  candidatePath: string,
+  outputDir: string,
 ): Promise<{ written: boolean; error?: string }> {
   try {
-    await copyFileNew(task.candidatePath, join(task.outputDir, "Candidate.cs"), privateRoot);
+    await copyFileNew(candidatePath, join(outputDir, "Candidate.cs"), privateRoot);
     return { written: true };
   } catch (error) {
     return { written: false, error: String(error) };

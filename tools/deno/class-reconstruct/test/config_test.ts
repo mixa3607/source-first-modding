@@ -8,7 +8,7 @@ import {
   validateModelSelection,
 } from "../../lib/opencode.ts";
 import { parseModelRef } from "../../lib/reconstruction.ts";
-import { buildWorkerConfig } from "../agent.ts";
+import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
 import { defaultStepBudget, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
@@ -43,49 +43,79 @@ const testGame = {
   unityVersion: "2022.3.62f2",
 };
 
-Deno.test("worker config isolates permissions, MCP token, and selected provider only", async () => {
+Deno.test("server config isolates per-slot permissions, MCP tokens, dynamic step budgets, and selected provider only", async () => {
   const agent = await loadAgentFiles(agentDirectory);
   assertEquals(agent.agent.name, "reconstruct");
-  const token = "worker-token-123456";
-  const workerConfig = buildWorkerConfig({
+  const token0 = "worker-token-slot0-123456";
+  const token1 = "worker-token-slot1-654321";
+  const serverConfig = buildReconstructServerConfig({
     agent: { ...agent.agent, name: "test-agent" },
     game: testGame,
     assembly: "Assembly-CSharp",
     providers: testProviders,
     model,
-    steps: 12,
-    connection: {
-      url: "http://127.0.0.1:4321/mcp",
-      headers: { Authorization: `Bearer ${token}` },
-    },
-    candidatePath: "/tmp/example/work/Candidate.cs",
+    stepBudgets: [12, 24],
     referenceRoot: "/tmp/example/reference",
+    slots: [
+      {
+        index: 0,
+        mcpServerName: "reconstruct_0",
+        candidateRelPath: "slot-0/Candidate.cs",
+        candidatePath: "/tmp/example/work/slot-0/Candidate.cs",
+        connection: {
+          url: "http://127.0.0.1:4321/mcp",
+          headers: { Authorization: `Bearer ${token0}` },
+        },
+      },
+      {
+        index: 1,
+        mcpServerName: "reconstruct_1",
+        candidateRelPath: "slot-1/Candidate.cs",
+        candidatePath: "/tmp/example/work/slot-1/Candidate.cs",
+        connection: {
+          url: "http://127.0.0.1:4321/mcp",
+          headers: { Authorization: `Bearer ${token1}` },
+        },
+      },
+    ],
   });
 
-  const providers = workerConfig.providers as Record<string, unknown>;
+  const providers = serverConfig.providers as Record<string, unknown>;
   assertEquals(Object.keys(providers), ["nous"]);
 
-  const mcp = workerConfig.mcp as { servers: Record<string, Record<string, unknown>> };
-  const server = mcp.servers.reconstruct;
-  assertEquals(server.type, "remote");
-  assertEquals(server.url, "http://127.0.0.1:4321/mcp");
-  assertEquals(server.oauth, false);
-  assertEquals(server.codemode, false);
-  assertEquals((server.headers as Record<string, string>).Authorization, `Bearer ${token}`);
+  const mcp = serverConfig.mcp as { servers: Record<string, Record<string, unknown>> };
+  assertEquals(Object.keys(mcp.servers), ["reconstruct_0", "reconstruct_1"]);
+  const server0 = mcp.servers.reconstruct_0;
+  assertEquals(server0.type, "remote");
+  assertEquals(server0.url, "http://127.0.0.1:4321/mcp");
+  assertEquals(server0.oauth, false);
+  assertEquals(server0.codemode, false);
+  assertEquals((server0.headers as Record<string, string>).Authorization, `Bearer ${token0}`);
 
-  const agents = workerConfig.agents as Record<string, { steps: number; system: string; permissions: unknown[] }>;
-  assertEquals(Object.keys(agents), ["test-agent"]);
-  const configuredAgent = agents["test-agent"];
+  const agents = serverConfig.agents as Record<string, { steps: number; system: string; permissions: unknown[] }>;
+  assertEquals(Object.keys(agents), [
+    reconstructSlotAgentName("test-agent", 0, 12, false),
+    reconstructSlotAgentName("test-agent", 0, 24, false),
+    reconstructSlotAgentName("test-agent", 1, 12, false),
+    reconstructSlotAgentName("test-agent", 1, 24, false),
+  ]);
+  const configuredAgent = agents["test-agent-0-s12"];
   assertEquals(configuredAgent.steps, 12);
   assert(configuredAgent.system.includes("up to 12 model steps"));
+  assert(configuredAgent.system.includes("`slot-0/Candidate.cs`"));
+  assert(configuredAgent.system.includes("`reconstruct_0_get_task_context`"));
   assert(
     configuredAgent.system.replaceAll(/\s+/g, " ").includes(
       "DemoGame v1.2.3 (Unity 2022.3.62f2 IL2CPP, `Assembly-CSharp`)",
     ),
   );
-  const permissions = configuredAgent.permissions as { action: string; effect: string }[];
+  const permissions = configuredAgent.permissions as { action: string; resource: string; effect: string }[];
   assertEquals(permissions[0].action, "*");
   assertEquals(permissions[0].effect, "deny");
+  assert(permissions.some((p) => p.action === "edit" && p.resource === "slot-0/Candidate.cs" && p.effect === "allow"));
+  assert(!permissions.some((p) => p.resource.includes("slot-1")));
+  assert(permissions.some((p) => p.action === "reconstruct_0_*" && p.effect === "allow"));
+  assert(!permissions.some((p) => p.action === "reconstruct_1_*"));
   for (const action of ["shell", "glob", "grep", "webfetch", "websearch", "skill"]) {
     assert(!permissions.some((permission) => permission.action === action && permission.effect === "allow"));
   }
