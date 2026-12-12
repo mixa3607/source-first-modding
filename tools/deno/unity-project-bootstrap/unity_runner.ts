@@ -1,8 +1,17 @@
 import { ensureDir } from "@std/fs/ensure-dir";
 import type { Logger } from "@std/log";
 import { join } from "@std/path";
+import { z } from "zod";
+import { runSfmToolsJson } from "../lib/sfm_tools.ts";
 import type { UnityBootstrapConfig } from "./config.ts";
 import { exists } from "./fs_ops.ts";
+
+const jsonObjectSchema = z.record(z.string(), z.unknown());
+const parseLogSchema = z.looseObject({
+  totalErrors: z.number(),
+  totalWarnings: z.number(),
+  errorsByCode: z.array(z.unknown()).default([]),
+});
 
 export interface RebindReport {
   label: string;
@@ -88,16 +97,17 @@ async function runSfmJsonCommand(
   subcommandArgs: string[],
   signal?: AbortSignal,
 ): Promise<RebindReport> {
-  const args = [config.sfmToolsDll, ...subcommandArgs];
+  const args = [...subcommandArgs];
   if (config.dryRun) args.push("--dry-run");
-  const result = await runChecked("dotnet", args, { allowNonZero: true, signal });
-  let summary: Record<string, unknown> = {};
-  try {
-    summary = JSON.parse(result.stdout);
-  } catch {
-    summary = { rawStdout: result.stdout.slice(0, 2000), rawStderr: result.stderr.slice(0, 2000) };
-  }
-  return { label, exitCode: result.code, summary };
+  const { exitCode, data } = await runSfmToolsJson({
+    dll: config.sfmToolsDll,
+    args,
+    schema: jsonObjectSchema,
+    allowedExitCodes: [0, 1],
+    signal,
+    label: `Sfm.Tools ${label}`,
+  });
+  return { label, exitCode, summary: data };
 }
 
 export function runSfmRebind(
@@ -159,19 +169,18 @@ export async function runSfmParseLog(
     return { unityExitCode: 0, errors: 0, warnings: 0, sampleErrors: [] };
   }
   const logPath = join(config.targetDir, "Logs", "batch-compile.log");
-  const parseRes = await runChecked(
-    "dotnet",
-    [config.sfmToolsDll, "unity", "parse-log", "--log", logPath],
-    { allowNonZero: true, signal },
-  );
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = JSON.parse(parseRes.stdout);
-  } catch {
-    parsed = { rawStdout: parseRes.stdout };
-  }
-  const errors = typeof parsed.totalErrors === "number" ? parsed.totalErrors : (unityExitCode === 0 ? 0 : 1);
-  const warnings = typeof parsed.totalWarnings === "number" ? parsed.totalWarnings : 0;
-  const sampleErrors = Array.isArray(parsed.errorsByCode) ? parsed.errorsByCode : [];
-  return { unityExitCode, errors, warnings, sampleErrors };
+  const { data } = await runSfmToolsJson({
+    dll: config.sfmToolsDll,
+    args: ["unity", "parse-log", "--log", logPath],
+    schema: parseLogSchema,
+    allowedExitCodes: [0, 1],
+    signal,
+    label: "Sfm.Tools unity parse-log",
+  });
+  return {
+    unityExitCode,
+    errors: data.totalErrors,
+    warnings: data.totalWarnings,
+    sampleErrors: data.errorsByCode,
+  };
 }

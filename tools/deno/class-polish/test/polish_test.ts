@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
-import { loadAgentFiles, type ProvidersMap, runWithSlots, Semaphore } from "../../lib/opencode.ts";
+import { runWithSlots, Semaphore } from "../../lib/concurrency.ts";
+import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode.ts";
 import { buildPolishServerConfig } from "../agent.ts";
 import { loadConfig } from "../config.ts";
 import { classifyPolishTask, formatIncomingNeighborList, formatSymbolTable, renderPolishPrompt } from "../polish.ts";

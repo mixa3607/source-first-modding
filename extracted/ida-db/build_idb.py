@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -125,7 +126,7 @@ def run_py(client: McpClient, instance_id: str, code: str, timeout: int = 600, h
         print(stdout.rstrip(), flush=True)
     if stderr.strip():
         print(stderr.rstrip(), file=sys.stderr, flush=True)
-    if "Traceback" in stderr or "Error" in stderr:
+    if "Traceback (most recent call last):" in stderr or re.search(r"^[A-Za-z_][A-Za-z0-9_]*Error:", stderr, re.M):
         raise RuntimeError(f"IDAPython error:\n{stderr}")
     return res.get("result")
 

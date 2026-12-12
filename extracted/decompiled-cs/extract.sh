@@ -34,6 +34,7 @@ decompile_dir() {
     local ref_args=("$@")
 
     local dll name
+    shopt -s nullglob
     for dll in "$src_dir"/*.dll; do
         name="$(basename -- "$dll" .dll)"
         printf '=== [%s] %s ===\n' "$label" "$name" >> "$log"

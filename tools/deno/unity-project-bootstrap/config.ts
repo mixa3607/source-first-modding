@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { defaultSfmToolsDll, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import {
+  defaultSfmToolsDll,
+  type GameIdentity,
+  gameIdentitySchema,
+  loadRepoToolConfigWithRoot,
+  type Override,
+} from "../lib/config.ts";
 
 const directory = import.meta.dirname!;
 
@@ -81,12 +87,7 @@ export const bootstrapSectionSchema = z.strictObject({
 });
 
 const schema = z.object({
-  game: z.object({
-    name: z.string().trim().min(1),
-    version: z.string().trim().min(1),
-    unityVersion: z.string().trim().min(1),
-    langVersion: z.string().trim().min(1).optional(),
-  }),
+  game: gameIdentitySchema,
   datasets: z.object({
     exportedProjectDir: z.string().trim().min(1),
     loweredRoot: z.string().trim().min(1),
@@ -106,12 +107,7 @@ export type UnpackPackageResourceSpec = z.infer<typeof unpackPackageResourceSche
 
 export interface UnityBootstrapConfig {
   repoRoot: string;
-  game: {
-    name: string;
-    version: string;
-    unityVersion: string;
-    langVersion?: string;
-  };
+  game: GameIdentity;
   targetDir: string;
   exportedProjectDir: string;
   loweredRoot: string;

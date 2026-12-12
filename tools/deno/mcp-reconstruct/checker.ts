@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { memoizeAsync } from "../lib/cache.ts";
 import { readFileWithin } from "../lib/paths.ts";
+import { runSfmToolsJson } from "../lib/sfm_tools.ts";
 import type { IdaSession, NativeFieldAccess, NativeFloatConst } from "./ida.ts";
 import { splitFullType } from "./il2cpp.ts";
 
@@ -40,7 +41,6 @@ export function createChecker(
   resolveStringLiteral: (id: number) => string | undefined,
   assembly = "Assembly-CSharp",
 ) {
-  const decoder = new TextDecoder();
   const extraFactsCache = new Map<number, Promise<ExtraFactMethod>>();
 
   function resolveStrings(stringIds: number[]): string[] {
@@ -102,10 +102,7 @@ export function createChecker(
     extraFactsPath: string | undefined,
     signal?: AbortSignal,
   ): Promise<CheckReport> {
-    const timeout = AbortSignal.timeout(checkerTimeout);
-    const commandSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const args = [
-      checkerDll,
       "reconstruct",
       "check",
       "--file",
@@ -120,18 +117,17 @@ export function createChecker(
       repoRoot,
     ];
     if (extraFactsPath) args.push("--extra-facts", extraFactsPath);
-    const result = await new Deno.Command("dotnet", {
+    const { data: report, success } = await runSfmToolsJson({
+      dll: checkerDll,
       args,
+      schema: reportSchema,
+      allowedExitCodes: [0, 1],
       cwd: repoRoot,
-      stdout: "piped",
-      stderr: "piped",
-      signal: commandSignal,
-    }).output();
-    if (result.code !== 0 && result.code !== 1) {
-      throw new Error(`Reconstruction check could not complete: ${decoder.decode(result.stderr).trim()}`);
-    }
-    const report = reportSchema.parse(JSON.parse(decoder.decode(result.stdout)));
-    if (report.passed !== result.success) throw new Error("Checker report and exit status disagree");
+      timeoutMs: checkerTimeout,
+      signal,
+      label: "Reconstruction check",
+    });
+    if (report.passed !== success) throw new Error("Checker report and exit status disagree");
     return report;
   }
 

@@ -333,65 +333,37 @@ export function redactSecrets(text: string, secrets: Iterable<string>): string {
   return redacted;
 }
 
-export class Semaphore {
-  #active = 0;
-  readonly #limit: number;
-  readonly #waiters: Array<() => void> = [];
-
-  constructor(limit: number) {
-    if (!Number.isInteger(limit) || limit < 1) {
-      throw new Error(`Semaphore limit must be a positive integer, got ${limit}`);
-    }
-    this.#limit = limit;
-  }
-
-  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    if (this.#active >= this.#limit) {
-      await new Promise<void>((resolveWaiter, rejectWaiter) => {
-        const onAcquire = () => {
-          signal?.removeEventListener("abort", onAbort);
-          resolveWaiter();
-        };
-        const onAbort = () => {
-          const idx = this.#waiters.indexOf(onAcquire);
-          if (idx >= 0) this.#waiters.splice(idx, 1);
-          rejectWaiter(signal?.reason ?? new DOMException("Aborted", "AbortError"));
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        this.#waiters.push(onAcquire);
-      });
-    } else {
-      this.#active++;
-    }
-    try {
-      return await fn();
-    } finally {
-      const next = this.#waiters.shift();
-      if (next) {
-        next();
-      } else {
-        this.#active--;
-      }
-    }
+export async function assertOpenCodeBinary(opencodePath: string): Promise<void> {
+  try {
+    await assertFileExists(opencodePath);
+  } catch (error) {
+    throw new Error(
+      `OpenCode binary not found at '${opencodePath}'. Install it with ./vendor/opencode/fetch.sh (${String(error)})`,
+      { cause: error },
+    );
   }
 }
 
-export async function runWithSlots<T>(
-  slotCount: number,
-  items: readonly T[],
-  worker: (item: T, slotIndex: number) => Promise<void>,
-): Promise<void> {
-  const count = Math.min(slotCount, items.length);
-  if (count <= 0) return;
-  let nextIndex = 0;
-  const runners = Array.from({ length: count }, async (_, slotIndex) => {
-    while (nextIndex < items.length) {
-      const current = nextIndex++;
-      await worker(items[current], slotIndex);
-    }
-  });
-  await Promise.all(runners);
+export function makeBatchId(startedAt = new Date().toISOString()): string {
+  return `${startedAt.replaceAll(":", "-").replaceAll(".", "-")}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export async function prepareOpenCodeBatch(options: {
+  opencode: string;
+  model: string;
+  providers: ProvidersMap;
+  env: Record<string, string>;
+  hostEnv: Record<string, string>;
+}): Promise<{
+  provider: ProviderConfig;
+  credentials: Record<string, string>;
+  secrets: string[];
+}> {
+  const selection = parseModelRef(options.model);
+  const provider = validateModelSelection(options.providers, selection);
+  const credentials = resolveProviderCredentials(provider, options.env, options.hostEnv);
+  await assertOpenCodeBinary(options.opencode);
+  return { provider, credentials, secrets: Object.values(credentials) };
 }
 
 export async function startOpenCodeServer(options: OpenCodeServerOptions): Promise<OpenCodeServerHandle> {

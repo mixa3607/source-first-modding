@@ -39,23 +39,22 @@ for asm in "${assemblies[@]}"; do
     mkdir -p "$dest"
     cp -a "$baseline_dir/." "$dest/"
 
-    if [[ "$asm" == "Assembly-CSharp" ]]; then
-        rm -f "$dest"/--f__AnonymousType*.cs "$dest/-PrivateImplementationDetails-.cs"
-    else
-        rm -rf "$dest/Cpp2ILInjected" "$dest/Properties"
-        rm -f "$dest/UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs"
-    fi
+    rm -rf "$dest/Cpp2ILInjected" "$dest/Properties"
+    rm -f "$dest"/--f__AnonymousType*.cs "$dest/-PrivateImplementationDetails-.cs" \
+        "$dest/UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs"
 
     # Retarget <asm>.csproj to Library/net10.0 so the SDK provides modern BCL APIs, and point
     # non-BCL references at Il2CppDumper's DummyDll/ which preserves [DefaultMember] attributes.
-    python3 - "$dest/$asm.csproj" "$dummy_dir" "$asm" <<'PY'
+    python3 - "$dest/$asm.csproj" "$here/output/$asm" "$dummy_dir" "$asm" <<'PY'
+import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 csproj_path = Path(sys.argv[1])
-dummy_dir = Path(sys.argv[2])
-asm = sys.argv[3]
+final_asm_dir = Path(sys.argv[2])
+dummy_dir = Path(sys.argv[3])
+asm = sys.argv[4]
 tree = ET.parse(csproj_path)
 root = tree.getroot()
 
@@ -75,7 +74,7 @@ for dll in sorted(dummy_dir.glob("*.dll")):
         continue
     ref = ET.SubElement(ref_group, "Reference", Include=stem)
     hint = ET.SubElement(ref, "HintPath")
-    hint.text = f"../../../il2cpp-metadata/output/DummyDll/{dll.name}"
+    hint.text = os.path.relpath(dll, final_asm_dir).replace(os.sep, "/")
 
 ET.indent(tree, space="  ")
 tree.write(csproj_path, encoding="utf-8", xml_declaration=False)

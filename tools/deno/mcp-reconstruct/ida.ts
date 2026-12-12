@@ -44,6 +44,7 @@ const nativeMethod = z.object({
   floatConstants: z.array(nativeFloatConst).default([]),
   catchCount: z.number().int().nonnegative().default(0),
   missing: z.boolean().optional(),
+  ctreeError: z.string().optional(),
 });
 
 const detectedHelpersSchema = z.object({
@@ -129,7 +130,9 @@ export async function openIdaSession(
         timeout: seconds,
       }, (seconds + 30) * 1000);
       const { result, stderr } = pythonResponse.parse(response);
-      if (stderr && (/Traceback/.test(stderr) || /\b[A-Za-z_]*Error:/.test(stderr))) {
+      if (
+        stderr && (/Traceback \(most recent call last\):/.test(stderr) || /^[A-Za-z_][A-Za-z0-9_]*Error:/m.test(stderr))
+      ) {
         throw new Error(`IDA Python failed: ${stderr.trim()}`);
       }
       return schema.parse(result);
@@ -205,7 +208,13 @@ def run(db):
       addresses,
       gcWriteBarrierGlobals: [...hexraysHelpers.gcWriteBarrierGlobals],
     });
-    return await run(collectScript, z.array(nativeMethod).length(addresses.length), 180);
+    const rows = await run(collectScript, z.array(nativeMethod).length(addresses.length), 180);
+    return rows.map(({ ctreeError, ...method }) => {
+      if (ctreeError) {
+        log("warn", `Hex-Rays ctree extraction failed for ${method.name}: ${ctreeError}`);
+      }
+      return method;
+    });
   }
 
   const lease = startup.move();

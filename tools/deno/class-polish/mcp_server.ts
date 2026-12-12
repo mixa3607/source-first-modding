@@ -3,7 +3,8 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { formatError } from "../lib/cli.ts";
-import type { McpConnection, Semaphore } from "../lib/opencode.ts";
+import type { Semaphore } from "../lib/concurrency.ts";
+import type { McpConnection } from "../lib/opencode.ts";
 import { applyAndVerifyPlan, type ApplyResult, formatApplyReport } from "./sfm_polish.ts";
 
 const mcpPath = "/mcp";

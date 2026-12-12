@@ -10,7 +10,7 @@ from pathlib import Path
 
 RE_NS = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.]+)", re.M)
 RE_TYPE = re.compile(
-    r"^\s*(?:public|internal|private|protected)?\s*(?:abstract|sealed|static|partial)?\s*(?:class|struct)\s+([A-Za-z0-9_]+)",
+    r"^\s*(?:(?:public|internal|private|protected|abstract|sealed|static|partial|new|unsafe|readonly|ref)\s+)*(?:class|struct)\s+([A-Za-z0-9_]+)",
     re.M,
 )
 
@@ -210,7 +210,7 @@ def collect_scripts(
 
     plugins_dir = up_root / "Assets" / "Plugins"
     if plugins_dir.is_dir():
-        for dll in sorted(plugins_dir.glob("*.dll")):
+        for dll in sorted(plugins_dir.rglob("*.dll")):
             rel = dll.relative_to(up_root).as_posix()
             guid = meta_guids.get(rel)
             if not guid:

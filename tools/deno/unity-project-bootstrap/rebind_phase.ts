@@ -8,6 +8,7 @@ import { type RebindReport, runSfmFixSerializeRefs, runSfmRebind } from "./unity
 export interface RebindPhaseResult {
   unpackedResources: UnpackUnityPackageResult[];
   report: RebindReport;
+  relaxedReport?: RebindReport;
   pluginsRemoved: string[];
   serializeRefFix?: RebindReport;
 }
@@ -21,47 +22,71 @@ export async function runRebindPhase(
   logger.info("=== Phase 3: rebind (package resources + UPM plugins + shaders) ===");
   const unpackedResources = await unpackConfiguredPackageResources(config, logger);
 
-  const rebindArgs: string[] = [];
+  const commonArgs: string[] = [];
   if (unityDataDir && (await exists(unityDataDir))) {
-    rebindArgs.push("--unity-data", unityDataDir);
+    commonArgs.push("--unity-data", unityDataDir);
   }
 
+  const strictMetas: string[] = [];
+  const relaxedMetas: string[] = [];
   const activeDlls: string[] = [];
-  let requireZeroUnresolved = true;
   for (const plugin of config.rebindPlugins) {
     const metaPath = resolve(config.targetDir, `${plugin.dll}.meta`);
     if (await exists(metaPath)) {
-      rebindArgs.push("--dll-meta", metaPath);
       activeDlls.push(plugin.dll);
-      if (plugin.allowUnresolved) requireZeroUnresolved = false;
+      if (plugin.allowUnresolved) relaxedMetas.push(metaPath);
+      else strictMetas.push(metaPath);
     } else {
       logger.info(`  Skipping absent plugin meta: ${plugin.dll}.meta`);
     }
   }
 
+  const assetRemapArgs: string[] = [];
   if (config.remapShaders) {
     for (const dir of config.dummyShaderDirs) {
       const fullDir = resolve(config.targetDir, dir);
-      if (await exists(fullDir)) rebindArgs.push("--dummy-shader-dir", fullDir);
+      if (await exists(fullDir)) assetRemapArgs.push("--dummy-shader-dir", fullDir);
     }
   }
   if (config.dedupDummyShaders) {
-    rebindArgs.push("--dedup-dummy-shaders");
+    assetRemapArgs.push("--dedup-dummy-shaders");
   }
   if (config.remapComputes) {
     for (const dir of config.dummyComputeDirs) {
       const fullDir = resolve(config.targetDir, dir);
-      if (await exists(fullDir)) rebindArgs.push("--dummy-compute-dir", fullDir);
+      if (await exists(fullDir)) assetRemapArgs.push("--dummy-compute-dir", fullDir);
     }
   }
-  if (requireZeroUnresolved) {
-    rebindArgs.push("--fail-on-unresolved");
-  }
 
-  const report = await runSfmRebind(config, "upm-plugins", rebindArgs, signal);
+  const runRelaxedOnly = strictMetas.length === 0 && relaxedMetas.length > 0;
+  const primaryArgs = [
+    ...commonArgs,
+    ...(runRelaxedOnly ? relaxedMetas : strictMetas).flatMap((m) => ["--dll-meta", m]),
+    ...assetRemapArgs,
+    ...(runRelaxedOnly ? [] : ["--fail-on-unresolved"]),
+  ];
+
+  const report = await runSfmRebind(config, "upm-plugins", primaryArgs, signal);
   logger.info(`UPM rebind finished (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
   if (report.exitCode !== 0) {
     throw new Error(`UPM plugin rebind failed (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
+  }
+
+  let relaxedReport: RebindReport | undefined;
+  if (!runRelaxedOnly && relaxedMetas.length > 0) {
+    const relaxedArgs = [
+      ...commonArgs,
+      ...relaxedMetas.flatMap((m) => ["--dll-meta", m]),
+    ];
+    relaxedReport = await runSfmRebind(config, "upm-plugins-relaxed", relaxedArgs, signal);
+    logger.info(
+      `Relaxed UPM rebind finished (exit ${relaxedReport.exitCode}): ${JSON.stringify(relaxedReport.summary)}`,
+    );
+    if (relaxedReport.exitCode !== 0) {
+      throw new Error(
+        `Relaxed UPM plugin rebind failed (exit ${relaxedReport.exitCode}): ${JSON.stringify(relaxedReport.summary)}`,
+      );
+    }
   }
 
   const pluginsRemoved: string[] = [];
@@ -89,5 +114,5 @@ export async function runRebindPhase(
     }
   }
 
-  return { unpackedResources, report, pluginsRemoved, serializeRefFix };
+  return { unpackedResources, report, ...(relaxedReport ? { relaxedReport } : {}), pluginsRemoved, serializeRefFix };
 }

@@ -1,0 +1,61 @@
+import type { z } from "zod";
+
+export interface RunSfmToolsJsonOptions<T> {
+  dll: string;
+  args: string[];
+  schema: z.ZodType<T>;
+  allowedExitCodes?: readonly number[];
+  cwd?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  label?: string;
+}
+
+export interface SfmToolsJsonResult<T> {
+  exitCode: number;
+  success: boolean;
+  data: T;
+  stderr: string;
+}
+
+export async function runSfmToolsJson<T>(
+  options: RunSfmToolsJsonOptions<T>,
+): Promise<SfmToolsJsonResult<T>> {
+  const allowedExitCodes = options.allowedExitCodes ?? [0];
+  const label = options.label ?? `Sfm.Tools ${options.args[0] ?? ""}`.trim();
+
+  let commandSignal = options.signal;
+  if (options.timeoutMs !== undefined) {
+    const timeout = AbortSignal.timeout(options.timeoutMs);
+    commandSignal = commandSignal ? AbortSignal.any([commandSignal, timeout]) : timeout;
+  }
+
+  const output = await new Deno.Command("dotnet", {
+    args: [options.dll, ...options.args],
+    cwd: options.cwd,
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+    signal: commandSignal,
+  }).output();
+
+  const decoder = new TextDecoder();
+  const stdout = decoder.decode(output.stdout);
+  const stderr = decoder.decode(output.stderr);
+
+  if (!allowedExitCodes.includes(output.code)) {
+    throw new Error(
+      `${label} exited with ${output.code}: ${stderr.trim() || stdout.trim() || "(no output)"}`,
+    );
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stdout);
+  } catch (error) {
+    throw new Error(`Failed to parse ${label} JSON (${String(error)}): ${stdout.slice(0, 500)}`, { cause: error });
+  }
+
+  const data = options.schema.parse(raw);
+  return { exitCode: output.code, success: output.success, data, stderr };
+}

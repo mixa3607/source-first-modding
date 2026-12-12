@@ -33,6 +33,16 @@ const taskSchema = z.strictObject({
   directory: z.string().trim().min(1),
 });
 
+const preloadedInlineSchema = z.strictObject({
+  idaUrl: httpUrl,
+  assembly: z.string().trim().min(1).default("Assembly-CSharp"),
+  sourceRoot: z.string().trim().min(1).optional(),
+  checkerDll: z.string().trim().min(1).optional(),
+  workspaceRoot: z.string().trim().min(1),
+  workRoot: z.string().trim().min(1).optional(),
+  tasks: z.array(taskSchema).min(1),
+});
+
 const schema = z.object({
   mcp: z.object({
     idaPro: z.strictObject({
@@ -102,21 +112,20 @@ const inlineKeyMap: Record<keyof BatchConfigInput, string> = {
 
 async function loadConfig(options: ReadBatchConfigOptions = {}) {
   if (options.preloaded && options.inline) {
-    const inline = options.inline;
-    const assembly = inline.assembly ?? "Assembly-CSharp";
-    const sourceRoot = inline.sourceRoot ?? options.preloaded.layout.sourceRoot;
-    const checkerDll = inline.checkerDll ?? defaultSfmToolsDll(options.preloaded.layout.repoRoot);
-    if (!inline.idaUrl) {
-      throw new Error("Preloaded batch configuration requires inline.idaUrl");
+    if (options.profiles?.length || options.overrides?.length) {
+      throw new Error("Preloaded batch configuration cannot be combined with profiles or overrides");
     }
+    const parsed = preloadedInlineSchema.parse(options.inline);
+    const sourceRoot = parsed.sourceRoot ?? options.preloaded.layout.sourceRoot;
+    const checkerDll = parsed.checkerDll ?? defaultSfmToolsDll(options.preloaded.layout.repoRoot);
     return {
       config: {
-        idaUrl: inline.idaUrl,
-        assembly,
+        idaUrl: parsed.idaUrl,
+        assembly: parsed.assembly,
         checkerDll,
-        workspaceRoot: inline.workspaceRoot,
-        workRoot: inline.workRoot,
-        tasks: inline.tasks,
+        workspaceRoot: parsed.workspaceRoot,
+        workRoot: parsed.workRoot,
+        tasks: parsed.tasks,
         hexraysHelpers: options.preloaded.hexraysHelpers,
       },
       layout: {

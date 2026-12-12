@@ -6,26 +6,19 @@ import {
   type AgentFiles,
   emptyMetrics,
   loadAgentFiles,
+  makeBatchId,
+  prepareOpenCodeBatch,
   type ProvidersMap,
   redactSecrets,
   renderTemplate,
-  resolveProviderCredentials,
   runWorker,
-  validateModelSelection,
   type WorkerMetrics,
 } from "../lib/opencode.ts";
-import {
-  assertFileExists,
-  assertFileWithin,
-  copyFileNew,
-  createExclusiveDir,
-  isWithin,
-  sanitizeName,
-  writeNewText,
-} from "../lib/paths.ts";
-import { parseFullType, parseModelRef } from "../lib/reconstruction.ts";
+import { assertFileExists, copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
+import { parseFullType } from "../lib/reconstruction.ts";
 import type { CheckReport } from "../mcp-reconstruct/checker.ts";
 import { readGameLayout } from "../mcp-reconstruct/config.ts";
+import { createCSharpReference } from "../mcp-reconstruct/csharp.ts";
 import { resolveAssemblyType } from "../mcp-reconstruct/il2cpp.ts";
 import type { TaskNote } from "../mcp-reconstruct/mcp_tools.ts";
 import { startReconstructionServer } from "../mcp-reconstruct/server.ts";
@@ -160,20 +153,14 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   const agent = options.agent ?? (options.agentDir ? await loadAgentFiles(options.agentDir) : undefined);
   if (!agent) throw new Error("BatchOptions requires agent or agentDir");
 
-  const selection = parseModelRef(options.model);
-  const provider = validateModelSelection(options.providers, selection);
-  const credentials = resolveProviderCredentials(provider, options.env, options.hostEnv);
   await assertFileExists(options.checkerDll);
-  try {
-    await assertFileExists(options.opencode);
-  } catch (error) {
-    throw new Error(
-      `OpenCode binary not found at '${options.opencode}'. Install it with ./vendor/opencode/fetch.sh (${
-        String(error)
-      })`,
-      { cause: error },
-    );
-  }
+  const { credentials } = await prepareOpenCodeBatch({
+    opencode: options.opencode,
+    model: options.model,
+    providers: options.providers,
+    env: options.env,
+    hostEnv: options.hostEnv,
+  });
 
   const baseLayout = await readGameLayout({
     profiles: options.profiles,
@@ -185,7 +172,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   const sources = await resolveTypeSources(layout, options.types, assembly);
 
   const startedAt = new Date().toISOString();
-  const batchId = `${startedAt.replaceAll(":", "-").replaceAll(".", "-")}-${crypto.randomUUID().slice(0, 8)}`;
+  const batchId = makeBatchId(startedAt);
 
   await Deno.mkdir(options.tempRoot, { recursive: true });
   const privateRoot = await Deno.realPath(
@@ -256,6 +243,7 @@ async function resolveTypeSources(
   assembly: string,
 ): Promise<ResolvedSource[]> {
   const image = `${assembly}.dll`;
+  const csharp = createCSharpReference(layout.sourceRoot);
   const database = new DatabaseSync(layout.il2cppDatabase, { readOnly: true });
   try {
     const resolved: ResolvedSource[] = [];
@@ -264,25 +252,11 @@ async function resolveTypeSources(
       const match = resolveAssemblyType(database, fullType, image);
       if (!match) throw new Error(`Type '${fullType}' is not present in ${image}`);
 
-      const outerName = match.name.split(".")[0].replace(/<.*$/, "");
-      const sourcePath = join(
-        layout.sourceRoot,
-        ...match.namespace.split(".").filter(Boolean),
-        `${outerName}.cs`,
-      );
-      if (!isWithin(layout.sourceRoot, sourcePath)) {
-        throw new Error(`Resolved source escapes the decompiled reference tree: ${sourcePath}`);
+      const sourcePath = await csharp.findTypeSource(match.namespace, match.name);
+      if (!sourcePath) {
+        throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
       }
-      let sourceBytes = 0;
-      try {
-        await assertFileWithin(layout.sourceRoot, sourcePath);
-        sourceBytes = (await Deno.stat(sourcePath)).size;
-      } catch (error) {
-        if (error instanceof Deno.errors.NotFound) {
-          throw new Error(`No decompiled source for '${fullType}' at ${sourcePath}`);
-        }
-        throw error;
-      }
+      const sourceBytes = (await Deno.stat(sourcePath)).size;
       resolved.push({
         fullType,
         namespace: match.namespace,

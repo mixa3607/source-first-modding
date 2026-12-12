@@ -20,7 +20,9 @@ import idc
 _STATE: dict[str, object] = {}
 
 _RE_NS = re.compile(r"^// Namespace:\s*(.*)$")
-_RE_ENUM = re.compile(r"^(?:public|internal|private|protected)?\s*enum\s+([^\s/]+)\s*// TypeDefIndex:\s*\d+\s*$")
+_RE_ENUM = re.compile(
+    r"^(?:(?:public|internal|private|protected)\s+)*enum\s+([^\s/]+)\s*// TypeDefIndex:\s*\d+\s*$"
+)
 _RE_VALUE_FIELD = re.compile(r"^\tpublic\s+(\S+)\s+value__;")
 _RE_ENUM_CONST = re.compile(r"^\tpublic\s+const\s+\S+\s+(\S+)\s*=\s*(-?(?:0x[0-9A-Fa-f]+|\d+));")
 
@@ -59,18 +61,6 @@ def _set_name(addr: int, name: str) -> bool:
     if idc.set_name(addr, name, flags):
         return True
     return bool(idc.set_name(addr, f"{name}_{addr}", flags))
-
-
-def _apply_type_str(addr: int, sig: str) -> bool:
-    if not sig:
-        return False
-    if not sig.endswith(";"):
-        sig += ";"
-    idati = ida_typeinf.get_idati()
-    tif = ida_typeinf.tinfo_t()
-    if ida_typeinf.parse_decl(tif, idati, sig, ida_typeinf.PT_SIL) is None:
-        return False
-    return bool(ida_typeinf.apply_tinfo(addr, tif, ida_typeinf.TINFO_DEFINITE))
 
 
 def _make_function(start: int, end: int) -> bool:

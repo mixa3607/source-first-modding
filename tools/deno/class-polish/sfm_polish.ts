@@ -1,132 +1,117 @@
-export interface ScanFileEntry {
-  relativePath: string;
-  absolutePath: string;
-  primaryType: string;
-  isOverride: boolean;
-  lineCount: number;
-  uninformativeLocals: number;
-  uninformativeParameters: number;
-  totalUninformative: number;
-  sampleCounts: Record<string, number>;
-}
+import { z } from "zod";
+import { runSfmToolsJson } from "../lib/sfm_tools.ts";
 
-export interface ScanResult {
-  totalFiles: number;
-  overrideFiles: number;
-  filesWithUninformative: number;
-  entries: ScanFileEntry[];
-}
+const scanFileEntrySchema = z.object({
+  relativePath: z.string(),
+  absolutePath: z.string(),
+  primaryType: z.string(),
+  isOverride: z.boolean(),
+  lineCount: z.number(),
+  uninformativeLocals: z.number(),
+  uninformativeParameters: z.number(),
+  totalUninformative: z.number(),
+  sampleCounts: z.record(z.string(), z.number()),
+});
 
-export interface SymbolCandidate {
-  type: string;
-  method: string;
-  parameterTypes: string[];
-  kind: string;
-  name: string;
-  symbolType: string;
-  line: number;
-  isUninformative: boolean;
-  renameAllowed: boolean;
-  disallowReason: string | null;
-}
+const scanResultSchema = z.object({
+  totalFiles: z.number(),
+  overrideFiles: z.number(),
+  filesWithUninformative: z.number(),
+  entries: z.array(scanFileEntrySchema),
+});
 
-export interface NeighborTypeInfo {
-  fullType: string;
-  relativePath: string;
-  absolutePath: string;
-}
+const symbolCandidateSchema = z.object({
+  type: z.string(),
+  method: z.string(),
+  parameterTypes: z.array(z.string()),
+  kind: z.string(),
+  name: z.string(),
+  symbolType: z.string(),
+  line: z.number(),
+  isUninformative: z.boolean(),
+  renameAllowed: z.boolean(),
+  disallowReason: z.string().nullable(),
+});
 
-export interface IncomingNeighborInfo {
-  fullType: string;
-  relativePath: string;
-  absolutePath: string;
-  referenceCount: number;
-}
+const neighborTypeInfoSchema = z.object({
+  fullType: z.string(),
+  relativePath: z.string(),
+  absolutePath: z.string(),
+});
 
-export interface MemberSummaryTarget {
-  target: string;
-  type: string;
-  name: string;
-  parameterTypes: string[] | null;
-  line: number;
-  hasDocComment: boolean;
-}
+const incomingNeighborInfoSchema = z.object({
+  fullType: z.string(),
+  relativePath: z.string(),
+  absolutePath: z.string(),
+  referenceCount: z.number(),
+});
 
-export interface InspectResult {
-  targetFile: string;
-  relativePath: string;
-  types: string[];
-  uninformativeCount: number;
-  symbols: SymbolCandidate[];
-  commentTargets: MemberSummaryTarget[];
-  neighbors: NeighborTypeInfo[];
-  incomingNeighbors: IncomingNeighborInfo[];
-}
+const memberSummaryTargetSchema = z.object({
+  target: z.string(),
+  type: z.string(),
+  name: z.string(),
+  parameterTypes: z.array(z.string()).nullable(),
+  line: z.number(),
+  hasDocComment: z.boolean(),
+});
 
-export interface AppliedRenameInfo {
-  containingTypeFullName: string;
-  methodName: string;
-  parameterTypes: string[];
-  kind: string;
-  oldName: string;
-  newName: string;
-  declarationLine: number;
-  tokenCount: number;
-  parameterOrdinal: number | null;
-}
+const inspectResultSchema = z.object({
+  targetFile: z.string(),
+  relativePath: z.string(),
+  types: z.array(z.string()),
+  uninformativeCount: z.number(),
+  symbols: z.array(symbolCandidateSchema),
+  commentTargets: z.array(memberSummaryTargetSchema),
+  neighbors: z.array(neighborTypeInfoSchema),
+  incomingNeighbors: z.array(incomingNeighborInfoSchema),
+});
 
-export interface IlDiffEntry {
-  typeName: string;
-  memberName: string | null;
-  category: string;
-  instructionIndex: number | null;
-  before: string;
-  after: string;
-}
+const appliedRenameInfoSchema = z.object({
+  containingTypeFullName: z.string(),
+  methodName: z.string(),
+  parameterTypes: z.array(z.string()),
+  kind: z.string(),
+  oldName: z.string(),
+  newName: z.string(),
+  declarationLine: z.number(),
+  tokenCount: z.number(),
+  parameterOrdinal: z.number().nullable(),
+});
 
-export interface ApplyResult {
-  passed: boolean;
-  targetFile: string;
-  outputFile: string | null;
-  appliedRenames: AppliedRenameInfo[];
-  appliedComments: number;
-  validationErrors: string[];
-  compileErrors: string[];
-  ilDiffs: IlDiffEntry[];
-  checkedTypes: number;
-  checkedMethods: number;
-  checkedInstructions: number;
-  elapsedMs: number;
-}
+const ilDiffEntrySchema = z.object({
+  typeName: z.string(),
+  memberName: z.string().nullable(),
+  category: z.string(),
+  instructionIndex: z.number().nullable(),
+  before: z.string(),
+  after: z.string(),
+});
 
-async function runDotnetJson<T>(
-  sfmToolsDll: string,
-  args: string[],
-  allowedExitCodes: number[],
-  signal?: AbortSignal,
-): Promise<{ exitCode: number; data: T }> {
-  const cmd = new Deno.Command("dotnet", {
-    args: [sfmToolsDll, ...args],
-    stdin: "null",
-    stdout: "piped",
-    stderr: "piped",
-    signal,
-  });
-  const output = await cmd.output();
-  const stdout = new TextDecoder().decode(output.stdout);
-  const stderr = new TextDecoder().decode(output.stderr);
+const applyResultSchema = z.object({
+  passed: z.boolean(),
+  targetFile: z.string(),
+  outputFile: z.string().nullable(),
+  appliedRenames: z.array(appliedRenameInfoSchema),
+  appliedComments: z.number(),
+  validationErrors: z.array(z.string()),
+  compileErrors: z.array(z.string()),
+  ilDiffs: z.array(ilDiffEntrySchema),
+  checkedTypes: z.number(),
+  checkedMethods: z.number(),
+  checkedInstructions: z.number(),
+  elapsedMs: z.number(),
+});
 
-  if (!allowedExitCodes.includes(output.code)) {
-    throw new Error(
-      `Sfm.Tools polish exited with ${output.code}: ${stderr.trim() || stdout.trim() || "(no output)"}`,
-    );
-  }
-  try {
-    return { exitCode: output.code, data: JSON.parse(stdout) as T };
-  } catch (error) {
-    throw new Error(`Failed to parse Sfm.Tools JSON (${String(error)}): ${stdout.slice(0, 500)}`);
-  }
-}
+export type ScanFileEntry = z.infer<typeof scanFileEntrySchema>;
+export type ScanResult = z.infer<typeof scanResultSchema>;
+export type SymbolCandidate = z.infer<typeof symbolCandidateSchema>;
+export type NeighborTypeInfo = z.infer<typeof neighborTypeInfoSchema>;
+export type IncomingNeighborInfo = z.infer<typeof incomingNeighborInfoSchema>;
+export type MemberSummaryTarget = z.infer<typeof memberSummaryTargetSchema>;
+export type InspectResult = z.infer<typeof inspectResultSchema>;
+export type AppliedRenameInfo = z.infer<typeof appliedRenameInfoSchema>;
+export type IlDiffEntry = z.infer<typeof ilDiffEntrySchema>;
+export type ApplyResult = z.infer<typeof applyResultSchema>;
 
 export async function scanProject(
   sfmToolsDll: string,
@@ -134,12 +119,14 @@ export async function scanProject(
   top = 0,
   signal?: AbortSignal,
 ): Promise<ScanResult> {
-  const { data } = await runDotnetJson<ScanResult>(
-    sfmToolsDll,
-    ["polish", "scan", "--project", projectPath, "--top", String(top)],
-    [0],
+  const { data } = await runSfmToolsJson({
+    dll: sfmToolsDll,
+    args: ["polish", "scan", "--project", projectPath, "--top", String(top)],
+    schema: scanResultSchema,
+    allowedExitCodes: [0],
     signal,
-  );
+    label: "Sfm.Tools polish scan",
+  });
   return data;
 }
 
@@ -150,9 +137,9 @@ export async function inspectTarget(
   maxIncoming = 20,
   signal?: AbortSignal,
 ): Promise<InspectResult> {
-  const { data } = await runDotnetJson<InspectResult>(
-    sfmToolsDll,
-    [
+  const { data } = await runSfmToolsJson({
+    dll: sfmToolsDll,
+    args: [
       "polish",
       "inspect",
       "--project",
@@ -162,9 +149,11 @@ export async function inspectTarget(
       "--max-incoming",
       String(maxIncoming),
     ],
-    [0],
+    schema: inspectResultSchema,
+    allowedExitCodes: [0],
     signal,
-  );
+    label: "Sfm.Tools polish inspect",
+  });
   return data;
 }
 
@@ -190,7 +179,14 @@ export async function applyAndVerifyPlan(options: {
   if (options.outputPath) args.push("--output", options.outputPath);
   if (options.forbidNonPrivateParams) args.push("--forbid-non-private-params");
 
-  const { data } = await runDotnetJson<ApplyResult>(options.sfmToolsDll, args, [0, 1], options.signal);
+  const { data } = await runSfmToolsJson({
+    dll: options.sfmToolsDll,
+    args,
+    schema: applyResultSchema,
+    allowedExitCodes: [0, 1],
+    signal: options.signal,
+    label: "Sfm.Tools polish apply",
+  });
   return data;
 }
 
