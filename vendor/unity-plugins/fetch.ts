@@ -1,6 +1,6 @@
 import { ensureDir } from "@std/fs/ensure-dir";
 import { walk } from "@std/fs/walk";
-import { dirname, join, relative, resolve } from "@std/path";
+import { basename, dirname, join, relative, resolve } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
 import { z } from "zod";
 
@@ -208,7 +208,8 @@ async function copyFileOrTree(srcPath: string, destPath: string, stagingRoot: st
     throw new Error(`Refusing symlink in fetched source: '${srcPath}'`);
   }
   if (info.isFile) {
-    const safeDest = assertInsideDir(stagingRoot, destPath, "Extracted destination");
+    const resolvedDest = resolve(destPath) === resolve(stagingRoot) ? join(stagingRoot, basename(srcPath)) : destPath;
+    const safeDest = assertInsideDir(stagingRoot, resolvedDest, "Extracted destination");
     await ensureDir(dirname(safeDest));
     await Deno.copyFile(srcPath, safeDest);
     return;

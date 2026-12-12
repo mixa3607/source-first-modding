@@ -25,10 +25,11 @@ internal static class CandidateCompiler
     }
 
     public static (CSharpCompilation Compilation, SyntaxTree Tree, List<string> CompileErrors) Compile(
-        string repoRoot, string sourceText, string fullType, ILogger logger, string assembly = "Assembly-CSharp")
+        string repoRoot, string sourceText, string fullType, ILogger logger, string assembly = "Assembly-CSharp",
+        string? cpp2ilOutputDir = null)
     {
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var refDir = Path.Combine(repoRoot, "extracted", "cpp2il", "output");
+        var refDir = cpp2ilOutputDir ?? Path.Combine(repoRoot, "extracted", "cpp2il", "output");
         var cacheDir = Path.Combine(repoRoot, "tools", "Sfm.Tools", ".cache", "reconstruction", "references");
         var references = BuildReferences(refDir, cacheDir, metadataName, assembly, logger);
         var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(LanguageVersion.CSharp14));

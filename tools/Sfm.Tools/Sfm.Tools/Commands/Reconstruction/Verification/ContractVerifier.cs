@@ -69,7 +69,7 @@ internal static class ContractVerifier
     }
 
     public static List<string> Verify(string repoRoot, Il2CppIndex index, string fullType, CSharpCompilation compilation,
-        SyntaxTree syntaxTree, string assembly = "Assembly-CSharp")
+        SyntaxTree syntaxTree, string assembly = "Assembly-CSharp", string? cpp2ilOutputDir = null)
     {
         var mismatches = new List<string>();
         var symbol = compilation.Assembly.GetTypeByMetadataName(TypeNameHelper.ToMetadataName(fullType));
@@ -115,7 +115,8 @@ internal static class ContractVerifier
 
         // Verify all non-compiler-generated custom attributes (plus [Serializable] / [NonSerialized])
         // against the reference Cpp2IL assembly metadata, including auto-property [field: ...] attributes.
-        var serializedBackingProps = AttributeContractVerifier.Verify(repoRoot, assembly, fullType, symbol, mismatches);
+        var serializedBackingProps = AttributeContractVerifier.Verify(
+            repoRoot, assembly, fullType, symbol, mismatches, cpp2ilOutputDir);
 
         // Detect private-setter auto-properties that are read inside Candidate.cs without ever being assigned
         VerifyPrivateSetterAssignments(symbol, compilation, syntaxTree, serializedBackingProps, mismatches);

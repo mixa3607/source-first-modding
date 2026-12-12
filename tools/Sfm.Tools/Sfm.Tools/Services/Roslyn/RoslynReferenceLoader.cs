@@ -19,19 +19,21 @@ internal static class RoslynReferenceLoader
     public static List<MetadataReference> LoadBclAndPatchedReferences(IEnumerable<string> additionalDllPaths)
     {
         var references = new List<MetadataReference>();
-        var loadedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loadedAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var bclPath in ResolveBclReferenceAssemblies())
         {
             var full = Path.GetFullPath(bclPath);
-            if (loadedPaths.Add(full))
+            var asmName = Path.GetFileNameWithoutExtension(full);
+            if (loadedAssemblyNames.Add(asmName))
                 references.Add(MetadataReference.CreateFromFile(full));
         }
 
         foreach (var dllPath in additionalDllPaths)
         {
             var full = Path.GetFullPath(dllPath);
-            if (loadedPaths.Add(full))
+            var asmName = Path.GetFileNameWithoutExtension(full);
+            if (loadedAssemblyNames.Add(asmName))
                 references.Add(LoadPatchedProjectReference(full));
         }
 

@@ -22,11 +22,24 @@ internal static class SemanticFactVerifier
         if (targetSymbol is null)
             return;
 
-        if (!methods.Any(m => m.FieldAccesses.Length > 0 || m.FloatConstants.Length > 0 || m.CatchCount > 0))
-            return;
-
         var strippedTarget = TypeNameHelper.StripGenericArgs(fullType);
         var shadowedFullName = CandidateCompiler.GetShadowedFullName(fullType);
+
+        if (!methods.Any(m => m.FieldAccesses.Length > 0 || m.FloatConstants.Length > 0 || m.CatchCount > 0))
+        {
+            // Still collect IOperation-level external calls (operators, delegate method groups, `: base(...)`)
+            // so pass-2 extra-fact requests don't miss them when native methods carry only Calls/Strings.
+            var model = compilation.GetSemanticModel(syntaxTree);
+            CSharpFactExtractor.CollectFromNode(
+                syntaxTree.GetRoot(),
+                model,
+                compilation,
+                shadowedFullName,
+                strippedTarget,
+                new CSharpFactsBag(),
+                calledExternalMethods);
+            return;
+        }
 
         var layout = new Il2CppFieldLayout(index, assembly);
         var bindingsByVa = layout.LoadMethodBindings(fullType);

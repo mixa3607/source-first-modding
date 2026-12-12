@@ -114,9 +114,6 @@ internal static class UnityShaderBlobParser
         if (segIdx >= 0 && segIdx < segments.Length && off >= 0 && length >= 0 && off + length <= segments[segIdx].Length)
             return segments[segIdx].AsSpan(off, length);
 
-        if (off >= 0 && length >= 0 && off + length <= segments[0].Length)
-            return segments[0].AsSpan(off, length);
-
         throw new InvalidDataException(
             $"Shader blob entry {blobIndex} (seg={segIdx}, off={off}, len={length}) exceeds decompressed segment bounds.");
     }
@@ -199,49 +196,70 @@ internal static class UnityShaderBlobParser
         JsonElement? commonParameters = null,
         Dictionary<int, string>? invNameIndices = null)
     {
-        var reader = new BlobReader(chunk);
-        var version = reader.ReadU32();
-        var programType = reader.ReadU32();
-        _ = reader.ReadU32(); // statsAlu
-        _ = reader.ReadU32(); // statsTex
-        _ = reader.ReadU32(); // statsFlow
-        _ = reader.ReadU32(); // tierOrFlags
-
-        if (version >= Unity2021SubProgramVersion)
+        uint version = 0;
+        uint programType = 0;
+        try
         {
-            var kwCount = (int)reader.ReadU32();
-            var keywords = new List<string>(kwCount);
-            for (var i = 0; i < kwCount; i++)
-                keywords.Add(reader.ReadAlignedString());
+            var reader = new BlobReader(chunk);
+            version = reader.ReadU32();
+            programType = reader.ReadU32();
+            _ = reader.ReadU32(); // statsAlu
+            _ = reader.ReadU32(); // statsTex
+            _ = reader.ReadU32(); // statsFlow
+            _ = reader.ReadU32(); // tierOrFlags
 
-            var code2021 = reader.ReadAlignedBytes();
-            var dxbc2021 = ExtractDxbcBytes(code2021);
-            var parameters2021 = new ShaderSubProgramParams();
+            if (version >= Unity2021SubProgramVersion)
+            {
+                var kwCount = (int)reader.ReadU32();
+                if (kwCount < 0)
+                    throw new InvalidDataException($"Negative keyword count ({kwCount}) in ShaderSubProgram.");
+                var keywords = new List<string>(kwCount);
+                for (var i = 0; i < kwCount; i++)
+                    keywords.Add(reader.ReadAlignedString());
 
-            ParseChannelsTail(chunk, reader.Position, parameters2021);
-            if (commonParameters is { ValueKind: JsonValueKind.Object } common && invNameIndices is not null)
-                MergeCommonParameters(common, invNameIndices, parameters2021);
-            if (!paramBlob.IsEmpty)
-                MergeParameterBlob2021(paramBlob, parameters2021);
+                var code2021 = reader.ReadAlignedBytes();
+                var dxbc2021 = ExtractDxbcBytes(code2021);
+                var parameters2021 = new ShaderSubProgramParams();
 
-            return new ShaderSubProgramEntry(version, programType, keywords, [], dxbc2021, parameters2021);
+                ParseChannelsTail(chunk, reader.Position, parameters2021);
+                if (commonParameters is { ValueKind: JsonValueKind.Object } common && invNameIndices is not null)
+                    MergeCommonParameters(common, invNameIndices, parameters2021);
+                if (!paramBlob.IsEmpty)
+                    MergeParameterBlob2021(paramBlob, parameters2021);
+
+                return new ShaderSubProgramEntry(version, programType, keywords, [], dxbc2021, parameters2021);
+            }
+
+            var gkwCount = (int)reader.ReadU32();
+            if (gkwCount < 0)
+                throw new InvalidDataException($"Negative global keyword count ({gkwCount}) in ShaderSubProgram.");
+            var globalKeywords = new List<string>(gkwCount);
+            for (var i = 0; i < gkwCount; i++)
+                globalKeywords.Add(reader.ReadAlignedString());
+
+            var lkwCount = (int)reader.ReadU32();
+            if (lkwCount < 0)
+                throw new InvalidDataException($"Negative local keyword count ({lkwCount}) in ShaderSubProgram.");
+            var localKeywords = new List<string>(lkwCount);
+            for (var i = 0; i < lkwCount; i++)
+                localKeywords.Add(reader.ReadAlignedString());
+
+            var code = reader.ReadAlignedBytes();
+            var dxbc = ExtractDxbcBytes(code);
+            var parameters = ParseParamsTail(chunk, reader.Position);
+
+            return new ShaderSubProgramEntry(version, programType, globalKeywords, localKeywords, dxbc, parameters);
         }
-
-        var gkwCount = (int)reader.ReadU32();
-        var globalKeywords = new List<string>(gkwCount);
-        for (var i = 0; i < gkwCount; i++)
-            globalKeywords.Add(reader.ReadAlignedString());
-
-        var lkwCount = (int)reader.ReadU32();
-        var localKeywords = new List<string>(lkwCount);
-        for (var i = 0; i < lkwCount; i++)
-            localKeywords.Add(reader.ReadAlignedString());
-
-        var code = reader.ReadAlignedBytes();
-        var dxbc = ExtractDxbcBytes(code);
-        var parameters = ParseParamsTail(chunk, reader.Position);
-
-        return new ShaderSubProgramEntry(version, programType, globalKeywords, localKeywords, dxbc, parameters);
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidDataException or OverflowException or IndexOutOfRangeException)
+        {
+            return new ShaderSubProgramEntry(
+                version,
+                programType,
+                [],
+                [],
+                [],
+                new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
+        }
     }
 
     private static void ParseChannelsTail(ReadOnlySpan<byte> chunk, int startPos, ShaderSubProgramParams result)

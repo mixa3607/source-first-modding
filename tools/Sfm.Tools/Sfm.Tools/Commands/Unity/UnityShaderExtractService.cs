@@ -92,14 +92,24 @@ internal sealed class UnityShaderExtractService(
                     foreach (var (tag, sp) in picked)
                     {
                         var blobIndex = sp.Element.GetProperty("m_BlobIndex").GetInt32();
-                        var paramBlob = sp.ParameterBlobIndex is { } pIdx
-                            ? UnityShaderBlobParser.ReadBlobEntry(decompressed, pIdx)
-                            : ReadOnlySpan<byte>.Empty;
-                        var entry = UnityShaderBlobParser.ParseSubProgramEntry(
-                            UnityShaderBlobParser.ReadBlobEntry(decompressed, blobIndex),
-                            paramBlob,
-                            commonParams,
-                            invNameIndices);
+                        ShaderSubProgramEntry entry;
+                        try
+                        {
+                            var paramBlob = sp.ParameterBlobIndex is { } pIdx
+                                ? UnityShaderBlobParser.ReadBlobEntry(decompressed, pIdx)
+                                : ReadOnlySpan<byte>.Empty;
+                            entry = UnityShaderBlobParser.ParseSubProgramEntry(
+                                UnityShaderBlobParser.ReadBlobEntry(decompressed, blobIndex),
+                                paramBlob,
+                                commonParams,
+                                invNameIndices);
+                        }
+                        catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException)
+                        {
+                            entry = new ShaderSubProgramEntry(
+                                0, 0, [], [], [],
+                                new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
+                        }
 
                         if (entry.Params.ParseError is not null)
                             parseErrors++;
@@ -107,9 +117,13 @@ internal sealed class UnityShaderExtractService(
                             vsWithCbs++;
 
                         var fname = $"p{passIndex}_{stage}_{tag}.dxbc";
-                        var dxbcPath = Path.Combine(shaderDir, fname);
-                        await File.WriteAllBytesAsync(dxbcPath, entry.Dxbc, cancellationToken);
-                        dxbcTasks.Add((dxbcPath, entry.Params));
+                        if (entry.Dxbc.Length > 0)
+                        {
+                            var dxbcPath = Path.Combine(shaderDir, fname);
+                            await File.WriteAllBytesAsync(dxbcPath, entry.Dxbc, cancellationToken);
+                            dxbcTasks.Add((dxbcPath, entry.Params));
+                        }
+
                         variantsCount++;
 
                         variants.Add(new ShaderVariantMeta(
@@ -118,8 +132,10 @@ internal sealed class UnityShaderExtractService(
                             BlobIndex: blobIndex,
                             GlobalKeywords: entry.GlobalKeywords,
                             LocalKeywords: entry.LocalKeywords,
-                            DxbcFile: fname,
-                            HlslFile: fname.Replace(".dxbc", ".annotated.hlsl", StringComparison.Ordinal),
+                            DxbcFile: entry.Dxbc.Length > 0 ? fname : "",
+                            HlslFile: entry.Dxbc.Length > 0
+                                ? fname.Replace(".dxbc", ".annotated.hlsl", StringComparison.Ordinal)
+                                : "",
                             DxbcBytes: entry.Dxbc.Length,
                             Params: entry.Params));
                     }

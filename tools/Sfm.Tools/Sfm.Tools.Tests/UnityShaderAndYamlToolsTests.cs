@@ -1094,4 +1094,212 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task FixSerializeRefsProcessesUtf8BomAsset()
+    {
+        var projectDir = Path.Combine(_temp, "bom-project");
+        var assetsDir = Path.Combine(projectDir, "Assets");
+        Directory.CreateDirectory(assetsDir);
+
+        var ridYaml = """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              references:
+                version: 1
+                RefIds:
+                - rid: 1000
+                  type: {class: Foo, ns: Demo, asm: Assembly-CSharp}
+
+                  data:
+                    value: 7
+            """;
+        var bomAsset = Path.Combine(assetsDir, "WithBom.asset");
+        await File.WriteAllTextAsync(bomAsset, ridYaml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+            TestContext.Current.CancellationToken);
+
+        var res = await RunUnityCliAsync(_temp, "fix-serialize-refs", "--project", projectDir);
+        Assert.Equal(0, res.ExitCode);
+        var updated = await File.ReadAllTextAsync(bomAsset, TestContext.Current.CancellationToken);
+        Assert.Contains("000003e8:", updated);
+    }
+
+    [Fact]
+    public async Task DecodeAddressablesDoesNotPolluteLabelsWithSpriteSubAssets()
+    {
+        var projectDir = Path.Combine(_temp, "aa-subassets");
+        var uiDir = Path.Combine(projectDir, "Assets", "UI");
+        Directory.CreateDirectory(uiDir);
+        await File.WriteAllBytesAsync(Path.Combine(uiDir, "Icons.png"), [1, 2, 3], TestContext.Current.CancellationToken);
+
+        var catalogPath = Path.Combine(_temp, "catalog-subassets.json");
+        var manifestPath = Path.Combine(_temp, "manifest-subassets.json");
+
+        // Sub-asset encountered BEFORE main asset, plus another sub-asset, with sub-asset GUID keys and one real label.
+        var internalIds = new[]
+        {
+            "{RuntimePath}\\StandaloneWindows64\\ui_assets_all_1111.bundle",
+            "Assets/UI/Icons.png[icon_0]",
+            "Assets/UI/Icons.png",
+            "Assets/UI/Icons.png[icon_1]",
+        };
+        var buckets = new (string Key, int[] Entries)[]
+        {
+            ("bundle_0", [0]),
+            ("Assets/UI/Icons.png[icon_0]", [1]),
+            ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[icon_0]", [1]),
+            ("Assets/UI/Icons.png", [2]),
+            ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", [2]),
+            ("Assets/UI/Icons.png[icon_1]", [3]),
+            ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[icon_1]", [3]),
+            ("UI", [1, 2, 3]),
+        };
+        var entries = new (int InternalId, int Provider, int DepKey, int PrimaryKey)[]
+        {
+            (0, 0, -1, 0),
+            (1, 1, 0, 1),
+            (2, 1, 0, 3),
+            (3, 1, 0, 5),
+        };
+
+        using var keyMs = new MemoryStream();
+        WriteI32(keyMs, buckets.Length);
+        var keyOffsets = new int[buckets.Length];
+        for (var i = 0; i < buckets.Length; i++)
+        {
+            keyOffsets[i] = (int)keyMs.Position;
+            WriteAsciiKey(keyMs, buckets[i].Key);
+        }
+
+        using var bucketMs = new MemoryStream();
+        WriteI32(bucketMs, buckets.Length);
+        for (var i = 0; i < buckets.Length; i++)
+        {
+            WriteI32(bucketMs, keyOffsets[i]);
+            WriteI32(bucketMs, buckets[i].Entries.Length);
+            foreach (var entryIdx in buckets[i].Entries)
+                WriteI32(bucketMs, entryIdx);
+        }
+
+        using var entryMs = new MemoryStream();
+        WriteI32(entryMs, entries.Length);
+        foreach (var e in entries)
+            WriteEntry(entryMs, e.InternalId, e.Provider, e.DepKey, e.PrimaryKey);
+
+        var catalogJson = JsonSerializer.Serialize(new
+        {
+            m_ProviderIds = new[]
+            {
+                "UnityEngine.ResourceManagement.ResourceProviders.AssetBundleProvider",
+                "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider",
+            },
+            m_InternalIds = internalIds,
+            m_InternalIdPrefixes = Array.Empty<string>(),
+            m_KeyDataString = Convert.ToBase64String(keyMs.ToArray()),
+            m_BucketDataString = Convert.ToBase64String(bucketMs.ToArray()),
+            m_EntryDataString = Convert.ToBase64String(entryMs.ToArray()),
+            m_ExtraDataString = "",
+        });
+        await File.WriteAllTextAsync(catalogPath, catalogJson, TestContext.Current.CancellationToken);
+
+        var res = await RunUnityCliAsync(
+            _temp,
+            "decode-addressables",
+            "--catalog", catalogPath,
+            "--project", projectDir,
+            "--out-manifest", manifestPath);
+        Assert.Equal(0, res.ExitCode);
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, TestContext.Current.CancellationToken));
+        var manifestEntries = doc.RootElement.GetProperty("entries").EnumerateArray().ToList();
+        Assert.Single(manifestEntries);
+        Assert.Equal("Assets/UI/Icons.png", manifestEntries[0].GetProperty("address").GetString());
+        var labels = manifestEntries[0].GetProperty("labels").EnumerateArray().Select(e => e.GetString()).ToList();
+        Assert.Equal(["UI"], labels);
+    }
+
+    [Fact]
+    public async Task ExtractShadersRecordsParseErrorAndExitsNonZeroOnMalformedSubProgram()
+    {
+        var primaryRoot = Path.Combine(_temp, "shader-bad-primary");
+        var outDir = Path.Combine(_temp, "shader-bad-out");
+        var dbPath = Path.Combine(_temp, "shader-bad.sqlite");
+        Directory.CreateDirectory(primaryRoot);
+
+        // Single blob entry containing a truncated 8-byte ShaderSubProgram header.
+        var truncatedChunk = new byte[8];
+        var seg0 = new MemoryStream();
+        WriteU32(seg0, 1); // count
+        WriteU32(seg0, 16); // offset right after table (4 + 12)
+        WriteU32(seg0, (uint)truncatedChunk.Length);
+        WriteU32(seg0, 0); // segIdx
+        seg0.Write(truncatedChunk);
+        var seg0Bytes = seg0.ToArray();
+        var compressed = new byte[LZ4Codec.MaximumOutputSize(seg0Bytes.Length)];
+        var compLen = LZ4Codec.Encode(seg0Bytes, 0, seg0Bytes.Length, compressed, 0, compressed.Length);
+        var blobPayload = compressed[..compLen];
+
+        var shaderJsonPath = Path.Combine(primaryRoot, "Bad.json");
+        var shaderObj = new
+        {
+            m_Platforms = new[] { 4 },
+            m_Offsets = new[] { new[] { 0 } },
+            m_CompressedLengths = new[] { new[] { blobPayload.Length } },
+            m_DecompressedLengths = new[] { new[] { seg0Bytes.Length } },
+            m_CompressedBlob = Convert.ToBase64String(blobPayload),
+            m_ParsedForm = new
+            {
+                m_PropInfo = new { m_Props = Array.Empty<object>() },
+                m_SubShaders = new[]
+                {
+                    new
+                    {
+                        m_Passes = new[]
+                        {
+                            new
+                            {
+                                m_Type = 0,
+                                m_NameIndices = Array.Empty<object>(),
+                                m_State = new { m_Name = "Pass0" },
+                                m_ProgVertex = new
+                                {
+                                    m_SubPrograms = new[]
+                                    {
+                                        new { m_BlobIndex = 0, m_GpuProgramType = 15, m_KeywordIndices = Array.Empty<int>() },
+                                    },
+                                },
+                                m_ProgFragment = new { m_SubPrograms = Array.Empty<object>() },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        await File.WriteAllTextAsync(shaderJsonPath, JsonSerializer.Serialize(shaderObj), TestContext.Current.CancellationToken);
+
+        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            await conn.OpenAsync(TestContext.Current.CancellationToken);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE shaders (name TEXT, json_path TEXT, fallback_name TEXT);
+                INSERT INTO shaders (name, json_path, fallback_name) VALUES ('Custom/BadShader', 'Bad.json', '');
+                """;
+            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var res = await RunUnityCliAsync(
+            _temp,
+            "extract-shaders",
+            "--unity-db", dbPath,
+            "--primary-root", primaryRoot,
+            "--out-dir", outDir,
+            "--name-prefix", "Custom/");
+        Assert.Equal(1, res.ExitCode);
+        Assert.True(!string.IsNullOrWhiteSpace(res.StandardOutput), $"Expected JSON summary on stdout, stderr={res.StandardError}");
+        using var summary = JsonDocument.Parse(res.StandardOutput);
+        Assert.Equal(1, summary.RootElement.GetProperty("parseErrors").GetInt32());
+    }
 }

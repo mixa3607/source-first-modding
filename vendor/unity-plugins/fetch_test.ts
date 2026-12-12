@@ -134,6 +134,8 @@ Deno.test("fetchPlugins extracts verified .nupkg archives and pinned git repos i
       paths:
         - from: Assets/ColorPicker
           to: ColorPicker
+        - from: Assets/ColorPicker/Picker.cs
+          to: ""
 `,
       );
 
@@ -147,6 +149,10 @@ Deno.test("fetchPlugins extracts verified .nupkg archives and pinned git repos i
       );
       assertEquals(
         await Deno.readTextFile(join(baseDir, "install", "demo-git", "ColorPicker", "Picker.cs")),
+        "public class Picker {}",
+      );
+      assertEquals(
+        await Deno.readTextFile(join(baseDir, "install", "demo-git", "Picker.cs")),
         "public class Picker {}",
       );
       assertEquals(requestCount, 1);

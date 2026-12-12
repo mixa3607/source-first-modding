@@ -103,6 +103,9 @@ run_unity_batch() {
   if [[ -n "${SFM_BUILD_DIR:-}" ]]; then
     wslenv_val="${wslenv_val}:SFM_BUILD_DIR"
   fi
+  if [[ -n "${SFM_EXE_NAME:-}" ]]; then
+    wslenv_val="${wslenv_val}:SFM_EXE_NAME"
+  fi
 
   set +e
   (

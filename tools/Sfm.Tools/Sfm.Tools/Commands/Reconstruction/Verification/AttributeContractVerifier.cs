@@ -44,10 +44,12 @@ internal static class AttributeContractVerifier
         string assembly,
         string fullType,
         INamedTypeSymbol candidateType,
-        List<string> mismatches)
+        List<string> mismatches,
+        string? cpp2ilOutputDir = null)
     {
         var serializedBackingProps = new HashSet<string>(StringComparer.Ordinal);
-        var dllPath = Path.Combine(repoRoot, "extracted", "cpp2il", "output", $"{assembly}.dll");
+        var refDir = cpp2ilOutputDir ?? Path.Combine(repoRoot, "extracted", "cpp2il", "output");
+        var dllPath = Path.Combine(refDir, $"{assembly}.dll");
         if (!File.Exists(dllPath))
             return serializedBackingProps;
 

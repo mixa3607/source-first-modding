@@ -80,7 +80,7 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
         var catalog = AddressablesCatalogReader.Read(catalogPath);
         var assetIndex = BuildAssetCaseInsensitiveIndex(projectDir, assetsDir);
 
-        var entriesByAssetPath = new Dictionary<string, (string Group, string Address, SortedSet<string> Labels)>(
+        var entriesByAssetPath = new Dictionary<string, (string Group, string Address, bool FromSubAsset, SortedSet<string> Labels)>(
             StringComparer.Ordinal);
         var bundlesByGroup = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var catalogToNewGuid = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -94,7 +94,9 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
             var provider = entry.ProviderIndex >= 0 && entry.ProviderIndex < catalog.ProviderIds.Length
                 ? catalog.ProviderIds[entry.ProviderIndex]
                 : "";
-            var baseId = StripSubAsset(catalog.InternalIds[entry.InternalIdIndex]);
+            var rawInternalId = catalog.InternalIds[entry.InternalIdIndex];
+            var baseId = StripSubAsset(rawInternalId);
+            var isSubAsset = !string.Equals(rawInternalId, baseId, StringComparison.Ordinal);
 
             // Non-bundled build-settings scenes (e.g. "Scenes/Initialization") can still carry an original GUID.
             var isBundledAssetOrScene =
@@ -140,10 +142,17 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
             var primaryKey = entry.PrimaryKeyIndex >= 0 && entry.PrimaryKeyIndex < catalog.Buckets.Count
                 ? catalog.Buckets[entry.PrimaryKeyIndex].Key.ToString() ?? matchedAssetPath
                 : matchedAssetPath;
+            var basePrimaryKey = StripSubAsset(primaryKey);
 
             if (!entriesByAssetPath.TryGetValue(matchedAssetPath, out var acc))
             {
-                acc = (group, primaryKey, new SortedSet<string>(StringComparer.Ordinal));
+                acc = (group, isSubAsset ? basePrimaryKey : primaryKey, isSubAsset,
+                    new SortedSet<string>(StringComparer.Ordinal));
+                entriesByAssetPath[matchedAssetPath] = acc;
+            }
+            else if (acc.FromSubAsset && !isSubAsset)
+            {
+                acc = (acc.Group, primaryKey, false, acc.Labels);
                 entriesByAssetPath[matchedAssetPath] = acc;
             }
 
@@ -151,10 +160,22 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
             {
                 foreach (var k in keys)
                 {
-                    if (k is not string ks || string.Equals(ks, acc.Address, StringComparison.Ordinal))
+                    if (k is not string ks)
                         continue;
-                    if (GuidOnlyRegex().IsMatch(ks))
+                    if (string.Equals(ks, acc.Address, StringComparison.Ordinal) ||
+                        string.Equals(ks, primaryKey, StringComparison.Ordinal))
+                    {
                         continue;
+                    }
+
+                    var baseKey = StripSubAsset(ks);
+                    if (GuidOnlyRegex().IsMatch(baseKey) ||
+                        string.Equals(baseKey, acc.Address, StringComparison.Ordinal) ||
+                        string.Equals(baseKey, basePrimaryKey, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     acc.Labels.Add(ks);
                 }
             }

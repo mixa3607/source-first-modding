@@ -70,7 +70,7 @@ for ig in list(root.findall("ItemGroup")):
 ref_group = ET.SubElement(root, "ItemGroup")
 for dll in sorted(dummy_dir.glob("*.dll")):
     stem = dll.stem
-    if stem in {asm, "Assembly-CSharp", "mscorlib", "netstandard", "System"} or stem.startswith(("System.", "Mono.")):
+    if stem in {asm, "mscorlib", "netstandard", "System"} or stem.startswith(("System.", "Mono.")):
         continue
     ref = ET.SubElement(ref_group, "Reference", Include=stem)
     hint = ET.SubElement(ref, "HintPath")

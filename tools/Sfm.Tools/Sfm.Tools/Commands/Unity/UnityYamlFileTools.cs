@@ -1,4 +1,5 @@
 using System.Text;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -56,10 +57,13 @@ internal static class UnityYamlFileTools
         using (var fs = File.OpenRead(fullPath))
             read = fs.Read(buf);
 
-        if (read < 5)
+        var span = buf[..read];
+        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+            span = span[3..];
+        if (span.Length < 5)
             return true;
 
-        var header = Encoding.ASCII.GetString(buf[..read]);
+        var header = Encoding.ASCII.GetString(span);
         if (!header.StartsWith("%YAML", StringComparison.Ordinal))
             return true;
 
@@ -81,7 +85,7 @@ internal static class UnityYamlFileTools
 
     public static void DeleteFileSafely(string projectDir, string fullPath)
     {
-        if (!File.Exists(fullPath) && new FileInfo(fullPath).LinkTarget is null)
+        if (!File.Exists(fullPath) && !PathSafety.IsSymbolicLink(fullPath))
             return;
         var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
         UnityProjectPaths.ResolveWithin(projectDir, relPath);

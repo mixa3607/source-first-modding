@@ -61,7 +61,7 @@ internal sealed class CommandHandlers(
         {
             var result = await _shaderExtractService.ExtractAsync(options, cancellationToken);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
-            return 0;
+            return result.ParseErrors == 0 && result.DecompiledFailed == 0 ? 0 : 1;
         }
         catch (Exception error)
         {

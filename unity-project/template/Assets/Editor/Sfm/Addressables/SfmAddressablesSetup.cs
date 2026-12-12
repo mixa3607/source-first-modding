@@ -34,8 +34,6 @@ public static class SfmAddressablesSetup
         if (!string.IsNullOrEmpty(addrResult.Error))
         {
             Debug.LogError($"[SfmBuild] Addressables build FAILED: {addrResult.Error}");
-            if (Application.isBatchMode)
-                EditorApplication.Exit(1);
             return false;
         }
 

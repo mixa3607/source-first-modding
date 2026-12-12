@@ -14,8 +14,12 @@ internal sealed class CandidateVerifier(
         ExtraNativeFacts? extraFacts = null, string assembly = "Assembly-CSharp")
     {
         var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
-        var dbPath = ResolveIl2CppDatabasePath(config, repoRoot);
-        var gameAssemblyPath = ResolveGameAssemblyPath(config, repoRoot);
+        var dbPath = ResolveDatasetPath(
+            config, "datasets.il2cppDatabase", Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "il2cpp.sqlite"));
+        var gameAssemblyPath = ResolveDatasetPath(
+            config, "datasets.gameAssembly", Path.Combine(repoRoot, "original", "files", "GameAssembly.dll"));
+        var cpp2ilOutputDir = ResolveDatasetPath(
+            config, "datasets.cpp2ilOutput", Path.Combine(repoRoot, "extracted", "cpp2il", "output"));
         var icfAliases = LoadIcfAliases(config);
         var userAssemblies = LoadUserAssemblies(config, assembly);
 
@@ -26,7 +30,7 @@ internal sealed class CandidateVerifier(
         var validatedExtra = extraFacts is not null ? ExtraNativeFacts.Validate(extraFacts) : null;
 
         var (compilation, syntaxTree, compileErrors) =
-            CandidateCompiler.Compile(repoRoot, source, fullType, _logger, assembly);
+            CandidateCompiler.Compile(repoRoot, source, fullType, _logger, assembly, cpp2ilOutputDir);
 
         List<ExtraMethodFacts>? extraTargetMethods = null;
         if (validatedExtra is not null)
@@ -37,7 +41,8 @@ internal sealed class CandidateVerifier(
 
         var (artifacts, unresolvedGenericExceptionMethods) = ArtifactScanner.Scan(
             source, syntaxTree, compilation, methodSizes, pureNoops, methods, extraTargetMethods, fullType);
-        var contractMismatches = ContractVerifier.Verify(repoRoot, index, fullType, compilation, syntaxTree, assembly);
+        var contractMismatches = ContractVerifier.Verify(
+            repoRoot, index, fullType, compilation, syntaxTree, assembly, cpp2ilOutputDir);
         var (semanticMismatches, semanticWarnings, requestedCalleeVas) = NativeFactsVerifier.Verify(
             index, fullType, methods, compilation, syntaxTree, expectedAddresses, validatedExtra, assembly, icfAliases,
             userAssemblies);
@@ -60,32 +65,16 @@ internal sealed class CandidateVerifier(
             coverage, requestedExtraFacts);
     }
 
-    private static string ResolveGameAssemblyPath(ResolvedConfig config, string repoRoot)
+    internal static string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)
     {
-        if (config.TrySelect("datasets.gameAssembly", out var node) && node is not null)
+        if (config.TrySelect(key, out var node) && node is not null)
         {
-            var configured = config.Bind<string>("datasets.gameAssembly");
+            var configured = config.Bind<string>(key);
             if (!string.IsNullOrWhiteSpace(configured))
-            {
                 return config.ResolvePath(configured);
-            }
         }
 
-        return Path.Combine(repoRoot, "original", "files", "GameAssembly.dll");
-    }
-
-    private static string ResolveIl2CppDatabasePath(ResolvedConfig config, string repoRoot)
-    {
-        if (config.TrySelect("datasets.il2cppDatabase", out var node) && node is not null)
-        {
-            var configured = config.Bind<string>("datasets.il2cppDatabase");
-            if (!string.IsNullOrWhiteSpace(configured))
-            {
-                return config.ResolvePath(configured);
-            }
-        }
-
-        return Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "il2cpp.sqlite");
+        return defaultPath;
     }
 
     private static IReadOnlyDictionary<string, HashSet<string>> LoadIcfAliases(ResolvedConfig config)

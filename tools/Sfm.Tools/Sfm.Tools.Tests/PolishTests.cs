@@ -527,4 +527,75 @@ public sealed class PolishTests
                 Directory.Delete(lowerOut, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ExportRejectsEscapingTaskDirectoryAndDanglingSymlinkOutput()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "sfm-polish-export-safety-" + Guid.NewGuid().ToString("N"));
+        var runsDir = Path.Combine(tempRoot, "runs");
+        var runDir = Path.Combine(runsDir, "run-01");
+        var taskDir = Path.Combine(runDir, "01-Foo");
+        var outsideDir = Path.Combine(tempRoot, "outside");
+        var outDir = Path.Combine(tempRoot, "out");
+        Directory.CreateDirectory(taskDir);
+        Directory.CreateDirectory(outsideDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(outsideDir, "plan.json"),
+            """{"renames":[],"comments":[]}""",
+            TestContext.Current.CancellationToken);
+
+        try
+        {
+            // 1. Escaping task.Directory in summary.json must be rejected.
+            await File.WriteAllTextAsync(
+                Path.Combine(runDir, "summary.json"),
+                """
+                {
+                  "batchId": "run-01",
+                  "assembly": "Assembly-CSharp",
+                  "finishedAt": "2026-12-12T00:00:00Z",
+                  "tasks": [
+                    { "index": 0, "relativePath": "Foo.cs", "directory": "../../outside", "status": "passed" }
+                  ]
+                }
+                """,
+                TestContext.Current.CancellationToken);
+
+            var escapeRes = await RunPolish("export", "--runs", runsDir, "--output", outDir);
+            Assert.NotEqual(0, escapeRes.ExitCode);
+
+            // 2. Dangling symlink at destination plan path must be rejected by PathSafety.
+            await File.WriteAllTextAsync(
+                Path.Combine(taskDir, "plan.json"),
+                """{"renames":[],"comments":[{"target":"type","type":"Foo","name":"Foo","summary":"Demo."}]}""",
+                TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(
+                Path.Combine(runDir, "summary.json"),
+                """
+                {
+                  "batchId": "run-01",
+                  "assembly": "Assembly-CSharp",
+                  "finishedAt": "2026-12-12T00:00:00Z",
+                  "tasks": [
+                    { "index": 0, "relativePath": "Foo.cs", "directory": "01-Foo", "status": "passed" }
+                  ]
+                }
+                """,
+                TestContext.Current.CancellationToken);
+
+            var plansAsmDir = Path.Combine(outDir, "plans", "Assembly-CSharp");
+            Directory.CreateDirectory(plansAsmDir);
+            File.CreateSymbolicLink(
+                Path.Combine(plansAsmDir, "Foo.cs.json"),
+                Path.Combine(tempRoot, "nonexistent-target.json"));
+
+            var danglingRes = await RunPolish("export", "--runs", runsDir, "--output", outDir);
+            Assert.NotEqual(0, danglingRes.ExitCode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

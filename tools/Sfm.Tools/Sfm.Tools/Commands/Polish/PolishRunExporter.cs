@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
@@ -7,14 +6,6 @@ namespace Sfm.Tools.Commands.Polish;
 
 internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
 {
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private readonly ILogger<PolishRunExporter> _logger = logger;
 
     public PolishExportSummary Export(string runsDir, string outputDir, string assembly = "Assembly-CSharp")
@@ -50,8 +41,8 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                 File.WriteAllText(
                     destPath,
-                    JsonSerializer.Serialize(plan, WriteJsonOptions) + "\n",
-                    Utf8NoBom);
+                    JsonSerializer.Serialize(plan, RunExportHelper.WriteJsonOptions) + "\n",
+                    RunExportHelper.Utf8NoBom);
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
                 plansWritten++;
@@ -72,7 +63,7 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
                 VerifiedAt: item.VerifiedAt));
         }
 
-        var removedStale = RemoveStalePlans(plansDir, writtenFiles);
+        var removedStale = RunExportHelper.RemoveStaleFiles(plansDir, "*.json", writtenFiles);
         var manifest = new PolishManifestDocument(
             SchemaVersion: 1,
             Assembly: assembly,
@@ -83,10 +74,11 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
         var manifestsDir = Path.Combine(fullOutputDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
         var manifestPath = Path.Combine(manifestsDir, $"{assembly}.json");
+        PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            JsonSerializer.Serialize(manifest, WriteJsonOptions) + "\n",
-            Utf8NoBom);
+            JsonSerializer.Serialize(manifest, RunExportHelper.WriteJsonOptions) + "\n",
+            RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(
             "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans, {Stale} stale removed) to {PlansDir}",
@@ -109,27 +101,14 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
     {
         var selected = new Dictionary<string, SelectedPolishTask>(StringComparer.Ordinal);
 
-        foreach (var runPath in Directory.EnumerateDirectories(runsDir).OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<PolishRunSummaryJson>(
+                     runsDir, assembly, PolishService.ReadJsonOptions, s => s.Assembly, s => s.Tasks is not null))
         {
-            var summaryPath = Path.Combine(runPath, "summary.json");
-            if (!File.Exists(summaryPath))
-                continue;
-
-            var summary = JsonSerializer.Deserialize<PolishRunSummaryJson>(
-                File.ReadAllText(summaryPath),
-                PolishService.ReadJsonOptions);
-            if (summary?.Tasks is null)
-                continue;
-
-            var runAssembly = string.IsNullOrWhiteSpace(summary.Assembly) ? "Assembly-CSharp" : summary.Assembly;
-            if (!string.Equals(runAssembly, assembly, StringComparison.OrdinalIgnoreCase))
-                continue;
-
             var runId = summary.BatchId ?? Path.GetFileName(runPath);
             var fallbackVerifiedAt = summary.FinishedAt ?? summary.StartedAt ?? runId;
             var model = summary.Model ?? "unknown";
 
-            foreach (var task in summary.Tasks)
+            foreach (var task in summary.Tasks!)
             {
                 if (!string.Equals(task.Status, "passed", StringComparison.Ordinal))
                     continue;
@@ -179,45 +158,17 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
         return normalized;
     }
 
-    private static string ResolveTaskDirectory(string runPath, PolishRunTaskJson task)
-    {
-        if (!string.IsNullOrWhiteSpace(task.Directory))
-        {
-            var combined = Path.IsPathRooted(task.Directory)
-                ? task.Directory
-                : Path.Combine(runPath, task.Directory);
-            if (Directory.Exists(combined))
-                return combined;
-        }
-
-        var prefix = $"{task.Index + 1:D2}-";
-        var match = Directory.EnumerateDirectories(runPath)
-            .FirstOrDefault(d => Path.GetFileName(d).StartsWith(prefix, StringComparison.Ordinal));
-        return match ?? throw new DirectoryNotFoundException(
-            $"Could not find task directory for '{task.RelativePath}' in '{runPath}'.");
-    }
-
-    private static int RemoveStalePlans(string plansDir, HashSet<string> keep)
-    {
-        var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(plansDir, "*.json", SearchOption.AllDirectories))
-        {
-            var full = Path.GetFullPath(file);
-            if (keep.Contains(full))
-                continue;
-            File.Delete(full);
-            removed++;
-        }
-
-        foreach (var dir in Directory.EnumerateDirectories(plansDir, "*", SearchOption.AllDirectories)
-                     .OrderByDescending(d => d.Length))
-        {
-            if (!Directory.EnumerateFileSystemEntries(dir).Any())
-                Directory.Delete(dir);
-        }
-
-        return removed;
-    }
+    private static string ResolveTaskDirectory(string runPath, PolishRunTaskJson task) =>
+        RunExportHelper.ResolveTaskDirectoryWithinRun(
+            runPath,
+            task.Directory,
+            () =>
+            {
+                var prefix = $"{task.Index + 1:D2}-";
+                return Directory.EnumerateDirectories(runPath)
+                    .FirstOrDefault(d => Path.GetFileName(d).StartsWith(prefix, StringComparison.Ordinal));
+            },
+            task.RelativePath ?? $"task#{task.Index}");
 
     private sealed record SelectedPolishTask(
         string RelativePath,

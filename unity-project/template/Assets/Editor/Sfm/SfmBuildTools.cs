@@ -96,25 +96,30 @@ public static class SfmBuildTools
         var outExe = Path.Combine(outDir, ResolveExecutableName());
 
         var prevBackend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
-        BuildReport report;
+        BuildReport report = null;
+        var addressablesFailed = false;
         try
         {
             if (prevBackend != backend)
                 PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
 
             if (!TryBuildAddressablesContent())
-                return;
-
-            var options = new BuildPlayerOptions
             {
-                scenes = scenes,
-                locationPathName = outExe,
-                target = BuildTarget.StandaloneWindows64,
-                options = BuildOptions.CompressWithLz4HC,
-            };
+                addressablesFailed = true;
+            }
+            else
+            {
+                var options = new BuildPlayerOptions
+                {
+                    scenes = scenes,
+                    locationPathName = outExe,
+                    target = BuildTarget.StandaloneWindows64,
+                    options = BuildOptions.CompressWithLz4HC,
+                };
 
-            Debug.Log($"[SfmBuild] Building StandaloneWindows64 ({backend}, {scenes.Length} scenes, LZ4HC) -> {outExe}");
-            report = BuildPipeline.BuildPlayer(options);
+                Debug.Log($"[SfmBuild] Building StandaloneWindows64 ({backend}, {scenes.Length} scenes, LZ4HC) -> {outExe}");
+                report = BuildPipeline.BuildPlayer(options);
+            }
         }
         finally
         {
@@ -123,6 +128,13 @@ public static class SfmBuildTools
                 PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, prevBackend);
                 AssetDatabase.SaveAssets();
             }
+        }
+
+        if (addressablesFailed)
+        {
+            if (Application.isBatchMode)
+                EditorApplication.Exit(1);
+            return;
         }
 
         var summary = report.summary;

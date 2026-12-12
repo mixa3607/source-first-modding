@@ -14,8 +14,8 @@ public static class SfmFixDynamicFonts
 
     public static void Run()
     {
-        string[] fontGuids = AssetDatabase.FindAssets("t:TMP_FontAsset");
-        var fixedAtlases = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        string[] fontGuids = AssetDatabase.FindAssets("t:TMP_FontAsset", new[] { "Assets" });
+        var availableAtlases = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         int fixedCount = 0;
 
         foreach (string guid in fontGuids)
@@ -27,7 +27,11 @@ public static class SfmFixDynamicFonts
 
             Texture2D[] atlases = font.atlasTextures;
             bool needsFix = atlases == null || atlases.Length == 0 || atlases[0] == null;
-            if (!needsFix) continue;
+            if (!needsFix)
+            {
+                availableAtlases[font.name] = atlases[0];
+                continue;
+            }
 
             int width = font.atlasWidth > 0 ? font.atlasWidth : 1024;
             int height = font.atlasHeight > 0 ? font.atlasHeight : 1024;
@@ -65,7 +69,7 @@ public static class SfmFixDynamicFonts
             }
 
             EditorUtility.SetDirty(font);
-            fixedAtlases[font.name] = tex;
+            availableAtlases[font.name] = tex;
             fixedCount++;
             Debug.Log($"[SfmFixDynamicFonts] Fixed dynamic atlas on '{path}' ({width}x{height})");
         }
@@ -73,9 +77,9 @@ public static class SfmFixDynamicFonts
         // Rebind secondary TMP material presets (e.g., "<FontName> Overlay.mat") whose _MainTex was dangling.
         int fixedPresets = 0;
         int unresolvedPresets = 0;
-        if (fixedAtlases.Count > 0)
+        if (availableAtlases.Count > 0)
         {
-            string[] matGuids = AssetDatabase.FindAssets("t:Material");
+            string[] matGuids = AssetDatabase.FindAssets("t:Material", new[] { "Assets" });
             foreach (string matGuid in matGuids)
             {
                 string matPath = AssetDatabase.GUIDToAssetPath(matGuid);
@@ -86,7 +90,7 @@ public static class SfmFixDynamicFonts
 
                 Texture2D matchedAtlas = null;
                 int bestLen = -1;
-                foreach (var kv in fixedAtlases)
+                foreach (var kv in availableAtlases)
                 {
                     if (mat.name.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase) && kv.Key.Length > bestLen)
                     {

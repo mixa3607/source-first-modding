@@ -6,10 +6,14 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.Reconstruction.Verification;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Config;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
-internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger<ReconstructionExporter> logger)
+internal sealed class ReconstructionExporter(
+    IRepoConfigService configService,
+    CandidateVerifier verifier,
+    ILogger<ReconstructionExporter> logger)
 {
     private const string AttributeFileName = "SfmReconstructionAttribute.cs";
 
@@ -32,12 +36,7 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         PropertyNameCaseInsensitive = true,
     };
 
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
+    private readonly IRepoConfigService _configService = configService;
     private readonly CandidateVerifier _verifier = verifier;
     private readonly ILogger<ReconstructionExporter> _logger = logger;
 
@@ -48,8 +47,12 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         IReadOnlyDictionary<string, string> verifiedOverrides,
         string assembly = "Assembly-CSharp")
     {
-        var baselineDir = Path.GetFullPath(
-            Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il", assembly));
+        var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
+        var decompiledRoot = CandidateVerifier.ResolveDatasetPath(
+            config,
+            "datasets.decompiledRoot",
+            Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il"));
+        var baselineDir = Path.GetFullPath(Path.Combine(decompiledRoot, assembly));
         if (!Directory.Exists(baselineDir))
         {
             throw new DirectoryNotFoundException(
@@ -71,9 +74,10 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
         var manifestEntries = new List<ManifestEntry>(latestByType.Count);
 
-        var attrPath = Path.Combine(overridesDir, AttributeFileName);
-        File.WriteAllText(attrPath, AttributeSource + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        writtenFiles.Add(Path.GetFullPath(attrPath));
+        var attrPath = Path.GetFullPath(Path.Combine(overridesDir, AttributeFileName));
+        PathSafety.EnsureNoSymlinks(overridesDir, attrPath);
+        File.WriteAllText(attrPath, AttributeSource + "\n", RunExportHelper.Utf8NoBom);
+        writtenFiles.Add(attrPath);
 
         foreach (var candidate in latestByType.Values.OrderBy(c => c.FullType, StringComparer.Ordinal))
         {
@@ -85,9 +89,10 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
             var destPath = Path.GetFullPath(Path.Combine(overridesDir, relativePath));
             if (!PathSafety.IsWithinRoot(overridesDir, destPath))
                 throw new InvalidDataException($"Resolved destination escapes overrides directory: '{destPath}'.");
+            PathSafety.EnsureNoSymlinks(overridesDir, destPath);
 
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-            File.WriteAllText(destPath, stamped, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllText(destPath, stamped, RunExportHelper.Utf8NoBom);
             writtenFiles.Add(destPath);
 
             manifestEntries.Add(new ManifestEntry(
@@ -99,15 +104,16 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
                 candidate.Notes));
         }
 
-        var removedStale = RemoveStaleFiles(overridesDir, writtenFiles);
+        var removedStale = RunExportHelper.RemoveStaleFiles(overridesDir, "*.cs", writtenFiles);
         var manifest = new ManifestDocument(1, assembly, manifestEntries.Count, manifestEntries);
         var manifestsDir = Path.Combine(fullOutputDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
         var manifestPath = Path.Combine(manifestsDir, $"{assembly}.json");
+        PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            JsonSerializer.Serialize(manifest, WriteJsonOptions) + "\n",
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            JsonSerializer.Serialize(manifest, RunExportHelper.WriteJsonOptions) + "\n",
+            RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(
             "Exported {Count} reconstructed classes to {OverridesDir} (removed {Stale} stale files)",
@@ -128,25 +134,14 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         var selected = new Dictionary<string, SelectedCandidate>(StringComparer.Ordinal);
         var matchedOverrides = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var runPath in Directory.EnumerateDirectories(runsDir).OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<RunSummaryJson>(
+                     runsDir, assembly, ReadJsonOptions, s => s.Assembly, s => s.Tasks is not null))
         {
-            var summaryPath = Path.Combine(runPath, "summary.json");
-            if (!File.Exists(summaryPath))
-                continue;
-
-            var summary = JsonSerializer.Deserialize<RunSummaryJson>(File.ReadAllText(summaryPath), ReadJsonOptions);
-            if (summary?.Tasks is null)
-                continue;
-
-            var runAssembly = string.IsNullOrWhiteSpace(summary.Assembly) ? "Assembly-CSharp" : summary.Assembly;
-            if (!string.Equals(runAssembly, assembly, StringComparison.OrdinalIgnoreCase))
-                continue;
-
             var runId = summary.BatchId ?? Path.GetFileName(runPath);
             var verifiedAt = summary.FinishedAt ?? summary.StartedAt ?? runId;
             var model = summary.Model ?? "unknown";
 
-            foreach (var task in summary.Tasks)
+            foreach (var task in summary.Tasks!)
             {
                 if (string.IsNullOrEmpty(task.FullType))
                     continue;
@@ -204,27 +199,21 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         return selected;
     }
 
-    private static string ResolveTaskDirectory(string runPath, RunTaskJson task)
-    {
-        if (!string.IsNullOrEmpty(task.Directory))
-        {
-            var combined = Path.IsPathRooted(task.Directory)
-                ? task.Directory
-                : Path.Combine(runPath, task.Directory);
-            if (Directory.Exists(combined))
-                return combined;
-        }
+    private static string ResolveTaskDirectory(string runPath, RunTaskJson task) =>
+        RunExportHelper.ResolveTaskDirectoryWithinRun(
+            runPath,
+            task.Directory,
+            () =>
+            {
+                var prefix = $"{task.Index + 1:D2}-{task.FullType}";
+                var direct = Path.Combine(runPath, prefix);
+                if (Directory.Exists(direct))
+                    return direct;
 
-        var prefix = $"{task.Index + 1:D2}-{task.FullType}";
-        var direct = Path.Combine(runPath, prefix);
-        if (Directory.Exists(direct))
-            return direct;
-
-        var match = Directory.EnumerateDirectories(runPath)
-            .FirstOrDefault(d => Path.GetFileName(d).EndsWith($"-{task.FullType}", StringComparison.Ordinal));
-        return match ?? throw new DirectoryNotFoundException(
-            $"Could not find task directory for '{task.FullType}' in '{runPath}'.");
-    }
+                return Directory.EnumerateDirectories(runPath)
+                    .FirstOrDefault(d => Path.GetFileName(d).EndsWith($"-{task.FullType}", StringComparison.Ordinal));
+            },
+            task.FullType ?? $"task#{task.Index}");
 
     private static string ResolveRelativePath(string baselineDir, string fullType)
     {
@@ -355,28 +344,6 @@ internal sealed class ReconstructionExporter(CandidateVerifier verifier, ILogger
         }
 
         return string.Empty;
-    }
-
-    private static int RemoveStaleFiles(string overridesDir, HashSet<string> keep)
-    {
-        var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(overridesDir, "*.cs", SearchOption.AllDirectories))
-        {
-            var full = Path.GetFullPath(file);
-            if (keep.Contains(full))
-                continue;
-            File.Delete(full);
-            removed++;
-        }
-
-        foreach (var dir in Directory.EnumerateDirectories(overridesDir, "*", SearchOption.AllDirectories)
-                     .OrderByDescending(d => d.Length))
-        {
-            if (!Directory.EnumerateFileSystemEntries(dir).Any())
-                Directory.Delete(dir);
-        }
-
-        return removed;
     }
 
     private sealed record SelectedCandidate(

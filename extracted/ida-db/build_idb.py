@@ -165,10 +165,11 @@ def main() -> None:
 
     try:
         setup_code = f"""
-import sys
+import importlib, sys
 if {str(helper_dir)!r} not in sys.path:
     sys.path.insert(0, {str(helper_dir)!r})
 import apply_il2cpp
+importlib.reload(apply_il2cpp)
 apply_il2cpp.phase_begin()
 """
         begin_res = run_py(client, instance_id, setup_code, timeout=120)
@@ -233,6 +234,15 @@ apply_il2cpp.phase_begin()
         saved = client.call_tool("save_database", {"instance_id": instance_id}, timeout=600.0)
         print(f"Saved database: {saved}", flush=True)
     finally:
+        try:
+            run_py(
+                client,
+                instance_id,
+                "import sys\nif 'apply_il2cpp' in sys.modules:\n    sys.modules['apply_il2cpp']._STATE.clear()\n",
+                timeout=30,
+            )
+        except Exception:
+            pass
         try:
             closed = client.call_tool("close_database", {"instance_id": instance_id}, timeout=300.0)
             print(f"Closed database: {closed}", flush=True)
