@@ -4,6 +4,8 @@ Recover compiling, IL2CPP-verified, clean C# sources targeting `game.langVersion
 
 Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/Sfm.Tools/docs/reconstruct.md`](../../tools/Sfm.Tools/docs/reconstruct.md), [`tools/Sfm.Tools/docs/polish.md`](../../tools/Sfm.Tools/docs/polish.md), and [`tools/Sfm.Tools/docs/lower.md`](../../tools/Sfm.Tools/docs/lower.md).
 
+**Prerequisites:** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
+
 ## 1. Choose assembly scope with the operator
 
 Inspect all non-Unity/non-BCL assemblies in `extracted/il2cpp-metadata/output/il2cpp.sqlite` alongside their `Properties/AssemblyInfo.cs` versions, then agree on one of two modes:
@@ -13,16 +15,16 @@ Inspect all non-Unity/non-BCL assemblies in `extracted/il2cpp-metadata/output/il
 
 Write the selected target assemblies into [`config/reconstruct.yaml`](../../config/reconstruct.yaml) under `reconstruct.userAssemblies` so cross-assembly mangled IL2CPP types resolve cleanly.
 
-## 2. Quality triage & mandatory budget approval
+## 2. Quality triage & budget estimate
 
-1. Run Cpp2IL's analyzer (`vendor/cpp2il/sources/utils/measure.py --report-only`) per target assembly for an assembly-wide health scorecard (`NoteDecompilerIssue`, `goto_IL`, silent semantic corruption patterns, Roslyn error count).
+1. Optionally run Cpp2IL's quality analyzer (`measure.py --report-only`, see [`vendor/cpp2il/README.md`](../../vendor/cpp2il/README.md)) per target assembly for an assembly-wide health scorecard.
 2. Scan candidate types per assembly:
    - Exclude pure `enum`, `interface`, and zero-method POD/const-only types (types with zero non-empty `rva` rows in `il2cpp.sqlite` `dump_methods`, which `class-reconstruct` rejects because there is no native code to inspect).
    - Flag files with Cpp2IL/ILSpy artifacts (`NoteDecompilerIssue`, `Cpp2ILHelpers`, `goto IL_`, `//IL_`, `IL_xxxx:`, `_002Ector`, `DecompilerException`, or `measure.py` silent corruption markers such as `null_init_deref`, `discarded_out`, `ptr_deref_cast`, `unsafe_as`, `empty_if`).
-3. **Budget disclosure before calling paid APIs**:
-   - Confirm configured providers/models in `game.local.yaml` and recommend setting an API spend cap.
-   - Estimate volume (`~250k–500k` combined tokens per class for `class-reconstruct`, mostly prompt-cache reads; `~25k–45k` tokens per file for `class-polish`, roughly 10x cheaper).
+3. **Confirm scope and budget before launching workers**:
+   - Verify configured providers/models in `game.local.yaml` and estimate class volume + token cost using the reference figures in [`docs/tested-stack.md`](../tested-stack.md) (recommend setting an API spend cap).
    - Recommend an **errors-first policy**: reconstruct artifact-bearing classes first (plus any compile-broken classes caught in Step 4.3), treating already-clean classes as an optional follow-up pass. Polishing entire assemblies is usually cheap enough to run on all files.
+   - **Zero-artifact assemblies**: if a modular `.asmdef` assembly has zero classes to reconstruct, it will not produce a `reconstructed-cs/manifests/<asm>.json` — either wire it directly at Hard-Lock #2 via `localAssemblies` (`sourceDir: extracted/decompiled-cs/output/cpp2il/<asm>`), or run 1 class if you want it passed through `polish` + `lower`.
 
 ## 3. Persist batch configs under `config/runs/`
 
@@ -44,7 +46,7 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
    deno task run --config ../../../config/runs/class-reconstruct/01-<asm>-errors.yaml
    ```
    - **Audit worker notes between every batch**: inspect `notes.jsonl` (`reconstruct_report_note`), slow tasks, and `check-failed` `check.json` files. Add verified MSVC `/OPT:ICF` COMDAT aliases to `config/reconstruct.yaml` (`reconstruct.icfAliases`) before launching the next batch so later workers do not fight the same folded symbol.
-   - Retry failed tasks with a higher step cap if needed, or close genuine checker edge cases via surgical edits verified by 2-pass `reconstruct check` (`audit-verified/surgical-fix`).
+   - Retry failed tasks with a higher step cap if needed. For genuine checker edge cases closed via manual surgical edits verified by 2-pass `reconstruct check` (`audit-verified/surgical-fix`), write the edited `.cs` directly into `extracted/reconstructed-cs/overrides/<asm>/` and record it in `manifests/<asm>.json` **after** the final `reconstruct export` for that assembly (a subsequent `reconstruct export` regenerates the manifest and prunes overrides absent from `runs/`).
 2. **Export & materialize `reconstructed-cs`**:
    ```bash
    ./tools/sfm-tools.sh reconstruct export --assembly <asm>
@@ -80,9 +82,8 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
 
 ## 5. Scale across remaining assemblies (bottom-up)
 
-Process remaining assemblies **bottom-up in dependency order** (leaf data/format/utility assemblies first, top-level gameplay/UI assemblies last) so cross-assembly references compile cleanly at every step:
+Process remaining assemblies **bottom-up by domain dependency** (leaf data/format/utility assemblies first, top-level gameplay/UI assemblies last) so domain types are already understood before tackling callers (note: Stage 2 compiles each assembly against `DummyDll/*.dll`, not sibling `reconstructed-cs` outputs):
 
-- Confirm with the operator before launching any single batch expected to run longer than 30 minutes.
 - Audit `notes.jsonl` and `check.json` between batches to harvest `/OPT:ICF` aliases early.
 - Commit `config/runs/`, `extracted/reconstructed-cs/{overrides,manifests}/`, and `extracted/polished-cs/{plans,manifests}/` incrementally per assembly.
 

@@ -8,7 +8,7 @@ Use the repository wrappers instead of calling `powershell.exe`, `cmd.exe`, or r
 
 ### PowerShell queries & Windows system tasks → `./tools/win-ps.sh`
 
-See `./tools/win-ps.sh --help` for options (`-t SECONDS`, `-C DIR`, `--raw`). It enforces `-NoProfile -NonInteractive -InputFormat None`, UTF-8 output encoding, UTF-16LE `-EncodedCommand` (eliminating bash/PowerShell quoting bugs), CRLF stripping, and a default 30s timeout.
+See `./tools/win-ps.sh --help` for options. Handles UTF-8 output, safe quoting via `-EncodedCommand`, CRLF stripping, and timeouts.
 
 ```bash
 # Single command
@@ -20,13 +20,11 @@ Get-ChildItem 'D:\Program Files\Unity\Hub\Editor' | Select-Object -ExpandPropert
 EOF
 ```
 
-Operational gotchas:
-- `Get-Process <name> -ErrorAction SilentlyContinue` still sets `$? = $false` (exit code `1`) when no process matches; append `; exit 0` whenever "not running" is a valid outcome.
-- Pass `-t 0` for long-running tasks or `-t <seconds>` for a bounded wait (timeouts exit `124`).
+Gotcha: `Get-Process <name> -ErrorAction SilentlyContinue` still sets `$? = $false` (exit code `1`) when no process matches; append `; exit 0` whenever "not running" is a valid outcome.
 
 ### Direct Windows binaries (`Unity.exe`, `git.exe`, game `.exe`) → `./tools/win-exe.sh`
 
-See `./tools/win-exe.sh --help`. It avoids PowerShell startup overhead and argument-quoting mangling, closes stdin (`< /dev/null`), switches `$PWD` to `/mnt/c` when invoked from WSL ext4 (preventing `\\wsl.localhost\...` UNC cwd failures), strips `\r`, and enforces a timeout.
+See `./tools/win-exe.sh --help` for options. Avoids PowerShell overhead/quoting, closes stdin, falls back to `/mnt/c` when invoked from WSL ext4, strips `\r`, and enforces a timeout.
 
 ```bash
 # Windows git on an NTFS Unity repository
@@ -39,8 +37,6 @@ See `./tools/win-exe.sh --help`. It avoids PowerShell startup overhead and argum
   -projectPath 'D:\Projects\MyGame-unity-project' \
   -logFile 'D:\Temp\unity.log'
 ```
-
-Pass `--raw` when a binary emits binary stdout or exact `\r` bytes must be preserved.
 
 ## 2. Hard rules
 

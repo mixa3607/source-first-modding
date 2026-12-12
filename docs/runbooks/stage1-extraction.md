@@ -11,7 +11,7 @@ Dataset dependency graph and per-recipe contracts live in [`extracted/README.md`
 
 Run `./tools/doctor.sh` and confirm `0 failed`:
 - `original/files/` and `original/manifest.json` present.
-- `IDA Pro 9.5 MCP` reachable at `mcp.idaPro.url` (if `[WARN]`, ask the operator to start IDA Pro MCP before Wave 2).
+- `IDA Pro 9.5 MCP` reachable at `mcp.idaPro.url` with the repository mounted at the same POSIX path (if `[WARN]`, ask the operator to start IDA Pro MCP before Wave 2).
 - `profiles.localDir` configured on Windows NTFS (`/mnt/<drive>/...`).
 - Core vendor tools installed (`il2cpp-dumper`, `cpp2il`, `ilspy`, `asset-ripper`).
 
@@ -61,7 +61,7 @@ flowchart LR
 ./extracted/ida-db/extract.sh
 ./extracted/bepinex-libs/extract.sh
 ```
-- `ida-db` typically takes 10–25 minutes on a ~40 MB `GameAssembly.dll` (confirm with the operator if a much larger binary is expected to exceed 30 minutes). Monitor per-phase progress in `extracted/ida-db/.extract.*/extract.log`.
+- `ida-db` typically takes 10–25 minutes on a ~40 MB `GameAssembly.dll`. Monitor per-phase progress in `extracted/ida-db/.extract.*/extract.log`.
 - `bepinex-libs` launches the game briefly on Windows NTFS to generate `output/core/` and `output/interop/`. If it hangs without creating `BepInEx/LogOutput.log`, verify the run directory resolves to `/mnt/<drive>/...` (never `\\wsl.localhost\...`).
 
 ### Wave 3 (after `ida-db` finishes)
@@ -74,6 +74,9 @@ flowchart LR
 ./extracted/decompiled-cs/extract.sh
 ```
 
+> [!NOTE]
+> Extraction recipes refuse to overwrite an existing `output/` and keep `.extract.XXXXXX/` on failure. After diagnosing a failed run from its `.extract.*/` log, delete that temporary directory before retrying.
+
 ## 3. Dataset triage (prepares Stage 2 & Stage 3)
 
 Run read-only queries against both SQLite indexes:
@@ -85,10 +88,14 @@ Run read-only queries against both SQLite indexes:
    - List custom shaders (`shaders` table) and identify the render pipeline (Built-in RP, URP, HDRP) plus major packages (`TextMeshPro`, `PostProcessing`, `Addressables`, `Localization`, `InputSystem`).
    - Check `extracted/decompiled-cs/output/extract.log` for decompiler exception counts.
 
-## 4. Large-artifact storage choice & exit check
+## 4. Storage choice, LFS packing & exit check
 
-1. Check disk sizes of heavy Stage 1 outputs (`extracted/ida-db/output/GameAssembly.dll.i64` often exceeds 500 MB–1 GB; `bepinex-libs` tar via `sfm-tools lfs pack` can exceed 50 MB). Ask the operator before committing >50 MB:
-   - **Mode A (Git LFS)**: commit `.i64` / LFS tar archives so fresh clones skip re-running `ida-db`.
+1. Because `extracted/bepinex-libs/output/` is gitignored, pack it into its Git LFS archive if you want fresh clones to skip re-running `bepinex-libs`:
+   ```bash
+   ./tools/sfm-tools.sh lfs pack bepinex-libs
+   ```
+2. Check disk sizes of heavy Stage 1 outputs (`extracted/ida-db/output/GameAssembly.dll.i64` often exceeds 500 MB–1 GB; `extracted/bepinex-libs/output.tar` can exceed 50 MB) and choose storage with the operator:
+   - **Mode A (Git LFS)**: commit `.i64` / `output.tar` so fresh clones skip re-running `ida-db` / `bepinex-libs`.
    - **Mode B (Local only)**: ignore `/output/` in `extracted/ida-db/.gitignore` and keep the local `.i64` + `.bak` (re-running `ida-db/extract.sh` on a fresh clone).
-2. Check off Stage 1a and Stage 1b in [`STATUS.md`](../../STATUS.md) and commit tracking changes.
-3. Report per-step durations, assembly/type counts, shader/pipeline findings, and the proposed `reconstruct.userAssemblies` list before entering [Stage 2: Source Loop](stage2-source-loop.md) (or [Stage 3b: Runtime Mods](stage3-mods.md) if jumping straight to a runtime mod).
+3. Check off Stage 1a and Stage 1b in [`STATUS.md`](../../STATUS.md) and commit tracking changes.
+4. Report per-step durations, assembly/type counts, shader/pipeline findings, and the proposed `reconstruct.userAssemblies` list before entering [Stage 2: Source Loop](stage2-source-loop.md) (or [Stage 3b: Runtime Mods](stage3-mods.md) if jumping straight to a runtime mod).

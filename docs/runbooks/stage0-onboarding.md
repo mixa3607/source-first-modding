@@ -7,7 +7,7 @@ Reference contract: [`docs/setup.md`](../setup.md) and [`original/README.md`](..
 ## 1. Host pre-flight
 
 Run `./tools/doctor.sh`.
-- Stop and report any `[FAIL]` items caused by missing host software (installing host software requires operator approval).
+- Stop and report any `[FAIL]` items caused by missing host software.
 - `[WARN]` items for `game.local.yaml`, `original/`, `vendor/*`, and matching Unity Editor (before `game.yaml` is customized) are expected at the start of Stage 0.
 - `profiles.localDir` will report `[FAIL]` until `game.local.yaml` is created in Step 5.
 
@@ -28,9 +28,7 @@ Prefer this when a version-pinned archive exists (avoids duplicating 100+ MB of 
 ### Mode B — Local directory or archive
 Use when no reproducible external source exists:
 1. Copy the untouched game directory into `original/files/`.
-2. Track `original/files/**` in Git LFS (already configured in `.gitattributes`). Obtain explicit operator approval before committing if the total exceeds 50 MB.
-
-Never launch the game inside `original/files/` or edit files inside it.
+2. Track `original/files/**` in Git LFS (already configured in `.gitattributes`).
 
 ## 3. Inspect baseline and populate `game.yaml`
 

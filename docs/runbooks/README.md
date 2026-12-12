@@ -30,17 +30,15 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 
 Whenever invoking Windows executables (`Unity.exe`, `git.exe`, game `.exe`), PowerShell, or heavy operations on `/mnt/<drive>/...`, follow [WSL ↔ Windows Interop](wsl-windows-interop.md).
 
-## 3. Mandatory operator gates
+## 3. Stage-specific operator decisions
 
-Never cross these boundaries without explicit operator confirmation:
+In addition to repository-wide rules in [`AGENTS.md`](../../AGENTS.md) (baseline immutability, >50 MB commits, >30 min runs, paid external APIs, host software installs), confirm these stage decisions before proceeding:
 
-- **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh` vs Git LFS). Once `original/manifest.json` exists, never modify `original/files/` or launch the game there.
+- **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh` vs Git LFS).
 - **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `ida-db`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
-- **Large artifacts & commits**: Confirm before committing more than 50 MB total (including `original/files/`, `ida-db/output/GameAssembly.dll.i64`, or the initial Unity project commit).
-- **Paid external APIs (Stage 2)**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and approximate class/token budget before running `class-reconstruct` or `class-polish`.
-- **Long runs**: Confirm before launching any single run expected to exceed 30 minutes.
-- **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), and Git LFS toggle before bootstrapping.
-- **Subagent delegation & live launches (Stage 3a)**: Confirm before spawning parallel subagents for bulk shader recovery, before Phase A static bug hunting, and **separately** before Phase B live visual parity (which launches game executables).
+- **Stage 2 scope & strategy**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and errors-first vs full reconstruction.
+- **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), and Git LFS toggle.
+- **Stage 3a delegation & live launches**: Confirm before spawning parallel subagents for bulk shader recovery, before Phase A static bug hunting, and **separately** before Phase B live visual parity (which launches game executables).
 
 ## 4. Stage completion hygiene
 

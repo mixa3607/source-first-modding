@@ -2,7 +2,9 @@
 
 Turn the bootstrapped Unity project (`0` C# compile errors from Hard-Lock #2) into a visually faithful, shader-complete, launchable `StandaloneWindows64` rebuild.
 
-All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity batchmode commands live in `Tools/unity.sh` (see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
+All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
+
+For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`).
 
 ## 1. Clean up ComputeShaders & third-party dummy shaders
 
@@ -32,8 +34,15 @@ Confirm `MissingReferenceException` count for font atlases drops to `0`.
 ## 3. Decode Addressables & Localization (if present)
 
 When the game uses `com.unity.addressables` (`original/files/<DataDir>/StreamingAssets/aa/catalog.json`):
-1. Decode and remap GUIDs with `./tools/sfm-tools.sh unity decode-addressables` (see [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md)).
-2. Import the generated manifest inside Unity Editor (`SFM/` menu) so Addressables groups and Localization tables build cleanly.
+1. Decode and remap GUIDs directly to the path expected by `SfmAddressablesSetup.ApplyManifest`:
+   ```bash
+   ./tools/sfm-tools.sh unity decode-addressables \
+     --catalog "original/files/<DataDir>/StreamingAssets/aa/catalog.json" \
+     --project "<unityProject.localDir>" \
+     --out-manifest "<unityProject.localDir>/Logs/sfm-addressables-manifest.json" \
+     --remap-guids
+   ```
+2. Apply the manifest via **SFM → Apply Addressables Manifest** in Unity Editor (or headless batchmode `-executeMethod SfmAddressablesSetup.ApplyManifest`) so Addressables groups and Localization tables build cleanly.
 
 ## 4. Extract & reconstruct custom shaders (operator delegation gate)
 
@@ -84,30 +93,27 @@ Spawn disjoint read-only audit subagents (no edits and no `Unity.exe` calls insi
 
 1. **C#, OSS plugins & scene wiring**:
    - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and known Stage 2 blind spots: dropped `try`/`catch`/`finally` around I/O or async paths, swapped same-typed struct fields, boxed JSON `(int)` vs `(int)(long)` unboxing, and duplicated inlined constructors.
-   - Compare every UPM and vendored third-party plugin against `extracted/decompiled-cs/output/cpp2il/` and `dump.cs` for game-specific forks, schema drift, and **`PackageCache/.../Resources/` prefabs silently shadowing `Assets/Resources/`** (if shadowed, vendor the plugin without its conflicting `Resources/` prefabs).
+   - Compare every UPM and vendored third-party plugin against `extracted/decompiled-cs/output/cpp2il/` and `dump.cs` for game-specific forks, schema drift, and `PackageCache` resource shadowing (see recurring Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md)).
    - Audit `Awake`/`Start`/`OnEnable`/`OnDisable`/`OnDestroy` lifecycles for fresh-install `PlayerPrefs` nulls, destroyed Unity object checks through interfaces, and event subscription leaks (`+=` in `OnDestroy`).
 2. **Shaders, materials, fonts & rendering**:
    - Check every `.mat` shader/texture GUID (including secondary TMP presets).
-   - Cross-check all `Shader.Find` / `Shader.PropertyToID` calls against `GraphicsSettings.asset` and reconstructed `.shader` files.
-   - Check `GraphicsSettings.asset` `m_InstancingStripping` if the game uses dynamic `Graphics.DrawMeshInstanced` (`0` Strip Unused can break instanced shaders in builds vs `2` Keep All).
+   - Cross-check all `Shader.Find` / `Shader.PropertyToID` calls against `GraphicsSettings.asset` and reconstructed `.shader` files (including instancing stripping for `DrawMeshInstanced`).
    - Verify TMP settings, fallback font chains, sprite assets, and PostProcessing/URP profiles.
 3. **`ProjectSettings`, `StreamingAssets`, `Resources` & asset importers**:
-   - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/`.
+   - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/` (excluding `aa/` when Addressables are enabled).
    - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets, and dangling GUIDs in active scenes/prefabs.
-   - Check AssetRipper `.png.meta` `platformSettings` for lossy BC7 over-compression on cursors (`Cursor.SetCursor` requires uncompressed RGBA + Cursor type), LUTs, blue noise, and static TMP SDF atlases; check `.ogg.meta` audio quality.
+   - Check AssetRipper `.png.meta` `platformSettings` for lossy BC7 over-compression on cursors (`Cursor.SetCursor` requires uncompressed RGBA + Cursor type), LUTs, blue noise, and static TMP SDF atlases.
 
 Triage findings, apply confirmed fixes in the NTFS Unity repo, re-run `compile`, `verify-shaders`, and `build`, and commit.
 
 ### Phase B — Live visual & behavioral parity (separate operator approval)
 
-> [!CAUTION]
-> **Never launch the original game inside `original/files/`!** Create and sync a clean vanilla NTFS profile (e.g. `profiles/vanilla/profile.yaml` referencing only `/original/layer.yaml`) via `./tools/sfm-tools.sh profile sync profiles/vanilla`, and launch only from that NTFS run directory.
+Sync a clean vanilla NTFS profile (e.g. `profiles/vanilla/profile.yaml` referencing only `/original/layer.yaml`) via `./tools/sfm-tools.sh profile sync profiles/vanilla`, and launch the original game only from that NTFS run directory.
 
 Run Original and Rebuilt **sequentially** (never simultaneously) at identical windowed resolution (`-screen-width 1280 -screen-height 720 -screen-fullscreen 0 -logFile <log>`):
 
 1. Capture client-area PNG screenshots of the main screens and key modals on both builds (back up/restore shared `PlayerPrefs` layout keys if needed; confirm `0` leftover processes).
-2. Compare screenshots visually and compute per-pixel diff heatmaps + MAE.
-   - **Recurring AssetRipper visual bug**: standalone 1:1 `Assets/Sprite/*.asset` files with tight-trimmed `m_Rect < Texture2D size` and `textureRectOffset == (0, 0)` stretch `UI.Image` icons/logos. When remapping references to native `Texture2D` `{fileID: 21300000, guid: <pngGuid>, type: 3}` (excluding multi-sprite sheets), **transform `m_Border` and `m_Pivot` from tight-rect space back to full-texture space using `textureRectOffset`** so 9-slice borders do not shrink.
+2. Compare screenshots visually and compute per-pixel diff heatmaps + MAE (see [`docs/tested-stack.md`](../tested-stack.md) for recurring AssetRipper UI sprite/rendering pitfalls).
 3. Compare player logs for shader warmup parity and `0` runtime/shutdown exceptions.
 4. Fix confirmed discrepancies, rebuild, re-verify visual and log parity, and commit.
 

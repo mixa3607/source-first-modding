@@ -24,12 +24,22 @@ Batch reconstruction and polishing run through the vendored `OpenCode` CLI (`ven
 
 - **`class-reconstruct` (heavy semantic recovery)**:
   - Verified workhorse: `deepseek-v4.1-flash` with **`high`** reasoning effort (`opencode-go/deepseek-v4.1-flash#high` or `nous/deepseek/deepseek-v4.1-flash-1017#high`).
-  - Typical settings: `steps: 120`, `timeoutMinutes: 45`, `concurrency: 8` (all workers share one private IDA database copy).
+  - Typical settings: dynamic `stepBudget` (`steps: null`), `timeoutMinutes: 45`, `concurrency: 8` (all workers share one private IDA database copy).
+  - Observed token volume on `deepseek-v4.1-flash#high`: `~250k–500k` combined tokens per class (mostly prompt-cache reads).
 - **`class-polish` (local/parameter renames + cross-class XML docs)**:
   - Verified workhorse: `deepseek-v4.1-flash` with **`low`** reasoning effort (`opencode-go/deepseek-v4.1-flash#low`).
   - Typical settings: `steps: 14`, `timeoutMinutes: 15`, `concurrency: 8–24` with `verifyConcurrency: 4` to cap Roslyn peak memory independently of LLM parallelism.
+  - Observed token volume on `deepseek-v4.1-flash#low`: `~25k–45k` tokens per file (~10x cheaper than reconstruction).
 
 Any OpenCode-compatible model with reliable tool calling and reasoning support can be declared in `game.local.yaml`; `reconstruct check` and `polish apply` act as deterministic gates regardless of the model used.
+
+## Recurring Unity & AssetRipper pitfalls
+
+Field notes observed across recovered Unity projects (useful during Stage 3a bug hunting):
+
+- **UPM `Resources/` shadowing**: `PackageCache/.../Resources/` prefabs can silently shadow identically named prefabs in `Assets/Resources/`. If a package shadows game resources, vendor the plugin into `Assets/` without its conflicting `Resources/` prefabs.
+- **Instancing shader stripping**: `GraphicsSettings.asset` `m_InstancingStripping` set to `0` (Strip Unused) can break shaders used only via dynamic `Graphics.DrawMeshInstanced` in standalone builds; set it to `2` (Keep All) if instanced meshes fail to render.
+- **Tight-trimmed standalone `Sprite` assets**: AssetRipper can export standalone 1:1 `Assets/Sprite/*.asset` files with tight-trimmed `m_Rect < Texture2D size` and `textureRectOffset == (0, 0)`, stretching `UI.Image` icons/logos. When remapping references to native `Texture2D` `{fileID: 21300000, guid: <pngGuid>, type: 3}` (excluding multi-sprite sheets), transform `m_Border` and `m_Pivot` from tight-rect space back to full-texture space using `textureRectOffset` so 9-slice borders do not shrink.
 
 ## Known boundaries and non-goals
 

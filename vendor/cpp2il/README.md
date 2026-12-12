@@ -18,6 +18,10 @@ IDA hints exporter. No host .NET SDK or runtime is needed. Move an existing
 
 Extraction: [`extracted/cpp2il/`](../../extracted/cpp2il/README.md).
 
+## Quality analyzer (optional)
+
+After `fetch.sh` initializes `sources/`, the fork includes `sources/utils/measure.py` (`--report-only`) for assembly-wide decompilation quality scorecards (`NoteDecompilerIssue`, `goto_IL`, silent semantic corruption patterns, and Roslyn error counts) used during Stage 2 triage.
+
 ## Update
 
 Set `repo`, `ref`, and `commit` in `fetch.sh`, and commit the matching `sources/`

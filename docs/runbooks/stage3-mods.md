@@ -18,26 +18,12 @@ Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b ou
 
 ## 2. Author a BepInEx IL2CPP mod
 
-Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`):
+Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, core/interop references, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)):
 
-1. **Project file (`.csproj`)**:
-   - Keep `<TargetFramework>net6.0</TargetFramework>` and `<IsBepinExTarget>true</IsBepinExTarget>`.
-   - Declare required BepInEx/Harmony DLLs in `<BepinExCoreReference Include="..." />`.
-   - Declare game and Unity interop DLLs from `extracted/bepinex-libs/output/interop/` in `<BepinExInteropReference Include="..." />`.
-   - Reference `../../Shared/Sfm.Mods.Shared/Sfm.Mods.Shared.csproj` with `<Private>false</Private>` when sharing helpers (AssetBundle/shader loading, logging, etc.).
-2. **Code quality & runtime conventions**:
-   - Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).
-   - Use `Config.Bind(...)` and subscribe to `SettingChanged` so `Sfm.Mods.ConfigReloader` hot-reloads settings live.
-   - Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick non-inlined IL2CPP methods as Harmony targets.
-3. **Layer manifest (`layer.yaml`)** next to the `.csproj`:
-   ```yaml
-   name: <mod-slug>
-   root: /mods/mixa3607--SfmMods/src/Mods.<ModName>/Sfm.Mods.<ModName>/bin/publish
-   operations:
-     - mode: copy
-       path: /
-   ```
-4. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
+1. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
+2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).
+3. Use `Config.Bind(...)` and subscribe to `SettingChanged` so `Sfm.Mods.ConfigReloader` hot-reloads settings live.
+4. Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick non-inlined IL2CPP methods as Harmony targets.
 
 ## 3. Build, test, and publish
 
@@ -53,14 +39,8 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
 
 ## 4. Wire a layered profile & verify live on Windows NTFS
 
-1. Create `profiles/<profile-name>/profile.yaml` layering:
-   - `/original/layer.yaml`
-   - `/mods/BepInEx--BepInEx/layer.yaml` (plus `bepinexConfigSet` overrides for `BepInEx.cfg` as needed)
-   - Optional `/mods/mixa3607--UnityExplorer/layer.yaml`
-   - `/mods/mixa3607--SfmMods/src/Shared/Sfm.Mods.Shared/layer.yaml`
-   - `/mods/mixa3607--SfmMods/src/Mods.ConfigReloader/Sfm.Mods.ConfigReloader/layer.yaml`
-   - Your mod's `layer.yaml`
-2. Sync and launch on NTFS (never launch inside `original/files/`):
+1. Create `profiles/<profile-name>/profile.yaml` starting from [`profiles/baseline/profile.yaml`](../../profiles/baseline/profile.yaml) (which already wires `/original/layer.yaml`, BepInEx, `UnityExplorer` with MCP enabled, `Sfm.Mods.Shared`, and `ConfigReloader`), and append your mod's `layer.yaml`.
+2. Sync and launch on NTFS:
    ```bash
    ./tools/sfm-tools.sh profile run profiles/<profile-name>
    ```
@@ -70,7 +50,8 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
    cat "<runDir>/BepInEx/LogOutput.log"
    ./tools/sfm-tools.sh profile stop profiles/<profile-name>
    ```
-4. Confirm in `BepInEx/LogOutput.log`:
+4. While the game is running with `UnityExplorer` enabled, you can use the `unity-explorer` MCP bridge ([`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)) to inspect live scene objects, verify runtime state, and test mod behavior directly in-game.
+5. Confirm in `BepInEx/LogOutput.log`:
    - `Chainloader startup complete`
    - Your plugin loaded with `0` exceptions
    - Your Harmony patch or runtime feature actually fired in-game (a clean build or sync alone is not proof of in-game behavior).
