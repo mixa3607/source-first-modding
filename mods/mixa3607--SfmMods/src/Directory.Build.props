@@ -11,7 +11,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
-  <!-- Unity and BepinEx -->
+  <!-- Unity and BepInEx -->
   <PropertyGroup>
     <!-- One language level and one compiler behavior for the plugin and its tests. -->
     <LangVersion>14.0</LangVersion>
@@ -23,7 +23,7 @@
     <!-- Nearest ancestor that holds the game baseline, not a fixed ../.. depth. -->
     <RepoRootPath>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'game.yaml'))</RepoRootPath>
     <GamePath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
-    <BepinExLibsPath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepinExLibsPath>
+    <BepInExLibsPath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepInExLibsPath>
 
     <!-- net6.0 is the plugin runtime on purpose; the end-of-life warning would drown the build. -->
     <CheckEolTargetFramework>false</CheckEolTargetFramework>

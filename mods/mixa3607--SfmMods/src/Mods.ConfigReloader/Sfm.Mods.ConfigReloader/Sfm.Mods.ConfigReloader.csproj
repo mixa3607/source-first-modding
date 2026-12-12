@@ -3,13 +3,13 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <IsBepinExTarget>true</IsBepinExTarget>
+    <IsBepInExTarget>true</IsBepInExTarget>
   </PropertyGroup>
 
   <ItemGroup>
-    <BepinExCoreReference
+    <BepInExCoreReference
       Include="BepInEx.Core;BepInEx.Unity.Common;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common;0Harmony" />
-    <BepinExInteropReference
+    <BepInExInteropReference
       Include="Il2Cppmscorlib;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule" />
   </ItemGroup>
 

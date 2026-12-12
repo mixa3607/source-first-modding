@@ -8,7 +8,7 @@ dotnet test src/Sfm.Mods.slnx -c Release
 dotnet publish src/Sfm.Mods.slnx -c Release
 ```
 
-Projects with `IsBepinExTarget=true` publish game-root-relative payloads to
+Projects with `IsBepInExTarget=true` publish game-root-relative payloads to
 `bin/publish/`, and each installable project provides a `layer.yaml` next to
 its project file. Published files go under `BepInEx/plugins/<AssemblyName>/`,
 preserving asset subpaths. Select the required `layer.yaml` files as profile
