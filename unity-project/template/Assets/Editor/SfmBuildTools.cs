@@ -50,6 +50,9 @@ public static class SfmBuildTools
     [MenuItem("SFM/Clean Missing Scripts")]
     public static void CleanMissingScripts() => SfmProjectAudit.CleanMissingScripts();
 
+    [MenuItem("SFM/Fix Dynamic TMP Fonts")]
+    public static void FixDynamicFonts() => SfmFixDynamicFonts.Run();
+
     [MenuItem("SFM/Build Windows64 (Mono)")]
     public static void BuildWindows64() =>
         BuildWindows64WithBackend(ScriptingImplementation.Mono2x, "StandaloneWindows64");

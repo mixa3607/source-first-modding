@@ -10,9 +10,10 @@ Usage: ./Tools/unity.sh <command>
 
 Commands:
   compile         Run Unity in batchmode and report C# compiler errors/warnings
-  verify-shaders  Check all project shaders for Unity shader compiler errors
-  audit           Audit scenes, materials, AnimatorController masks, AnimationClips, and wiring
-  smoke-test      Run automated PlayMode smoke test across subsystems and scenes
+  verify-shaders    Check all project shaders for Unity shader compiler errors
+  audit             Audit scenes, materials, AnimatorController masks, AnimationClips, and wiring
+  fix-dynamic-fonts Restore cleared Alpha8 atlases on dynamic TMP_FontAsset assets and material presets
+  smoke-test        Run automated PlayMode smoke test across subsystems and scenes
   build           Build StandaloneWindows64 Mono player (Builds/StandaloneWindows64)
   build-il2cpp    Build StandaloneWindows64 IL2CPP player (Builds/StandaloneWindows64-IL2CPP)
   open            Launch Unity Editor GUI with Unity MCP enabled
@@ -146,6 +147,26 @@ case "$cmd" in
     set -e
     echo "unity_exit_code=$unity_rc" >&2
     grep "\[SfmAudit\]" "$WSL_LOG_DIR/audit-project.log" || true
+    exit "$unity_rc"
+    ;;
+  fix-dynamic-fonts)
+    ensure_editor_stopped
+    prepare_log_dir
+    set +e
+    (
+      cd "$REPO_ROOT"
+      UNITY_MCP_DISABLE=1 WSLENV="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE" "$UNITY_EXE" \
+        -batchmode \
+        -nographics \
+        -quit \
+        -projectPath "$WIN_PROJECT" \
+        -executeMethod SfmBuildTools.FixDynamicFonts \
+        -logFile "$WIN_LOG_DIR\\fix-dynamic-fonts.log"
+    )
+    unity_rc=$?
+    set -e
+    echo "unity_exit_code=$unity_rc" >&2
+    grep "\[SfmFixDynamicFonts\]" "$WSL_LOG_DIR/fix-dynamic-fonts.log" || true
     exit "$unity_rc"
     ;;
   smoke-test)

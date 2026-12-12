@@ -13,14 +13,15 @@ standalone Unity Git LFS repository:
   heavy binaries and `.asset` files while keeping `ProjectSettings` and
   `ScriptableObject` assets diffable in plain Git.
 - `Tools/unity.sh` — WSL-to-Windows batchmode wrapper (`compile`,
-  `verify-shaders`, `audit`, `smoke-test`, `build`, `build-il2cpp`, `open`,
-  `status`, `stop`).
+  `verify-shaders`, `audit`, `fix-dynamic-fonts`, `smoke-test`, `build`,
+  `build-il2cpp`, `open`, `status`, `stop`).
 - `Assets/Editor/` (`Sfm.Editor.asmdef`, `SfmBuildTools.cs`, `SfmProjectAudit.cs`,
-  `SfmPlayModeSmokeRunner.cs`, `SfmAddressablesSetup.cs`) — shader verification,
-  full-scene/material/clip audit, missing-script cleanup, unbaked `ReflectionProbe`
-  build fix, Mono/IL2CPP player builds (with automatic Addressables content build
-  when `com.unity.addressables` is present), Addressables/Localization manifest
-  import, and PlayMode smoke-test runner.
+  `SfmFixDynamicFonts.cs`, `SfmPlayModeSmokeRunner.cs`, `SfmAddressablesSetup.cs`) —
+  shader verification, full-scene/material/clip audit, dynamic TMP font atlas
+  repair, missing-script cleanup, unbaked `ReflectionProbe` build fix, Mono/IL2CPP
+  player builds (with automatic Addressables content build when
+  `com.unity.addressables` is present), Addressables/Localization manifest import,
+  and PlayMode smoke-test runner.
 
 ## Attaching a standalone Unity Git LFS repository (`sources/`)
 
