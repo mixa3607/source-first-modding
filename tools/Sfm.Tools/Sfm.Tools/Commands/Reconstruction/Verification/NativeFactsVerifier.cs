@@ -263,21 +263,55 @@ internal static class NativeFactsVerifier
     private static string NormalizeTypeName(INamedTypeSymbol type) =>
         RoslynReferenceLoader.FormatDotFullName(type);
 
-    private static INamedTypeSymbol? ResolveTypeSymbol(CSharpCompilation compilation, string typePart)
+    private static List<INamedTypeSymbol> ResolveTypeSymbols(CSharpCompilation compilation, string typePart)
     {
-        if (compilation.GetTypeByMetadataName(typePart) is { } direct)
-            return direct;
+        if (string.IsNullOrEmpty(typePart))
+            return [];
 
-        // Metadata names use '+' for nested types (e.g. "UnityEngine.Events.UnityEvent+Invokable")
-        var candidate = typePart;
-        while (candidate.LastIndexOf('.') is >= 0 and var dot)
+        var current = new List<INamespaceOrTypeSymbol> { compilation.GlobalNamespace, };
+        foreach (var segment in typePart.Split('.'))
         {
-            candidate = string.Concat(candidate.AsSpan(0, dot), "+", candidate.AsSpan(dot + 1));
-            if (compilation.GetTypeByMetadataName(candidate) is { } nested)
-                return nested;
+            if (segment.Length == 0)
+                return [];
+
+            var next = new List<INamespaceOrTypeSymbol>();
+            foreach (var container in current)
+            {
+                foreach (var member in container.GetMembers(segment))
+                {
+                    if (member is INamespaceSymbol or INamedTypeSymbol)
+                        next.Add((INamespaceOrTypeSymbol)member);
+                }
+            }
+
+            if (next.Count == 0)
+                return [];
+            current = next;
         }
 
-        return null;
+        return current.OfType<INamedTypeSymbol>().ToList();
+    }
+
+    private static bool HasAccessibleMethod(
+        INamedTypeSymbol extSymbol,
+        INamedTypeSymbol? targetSymbol,
+        string methodPart)
+    {
+        var canAccessProtected = DerivesFrom(targetSymbol, extSymbol);
+        for (var current = extSymbol; current is not null; current = current.BaseType)
+        {
+            foreach (var m in current.GetMembers(methodPart).OfType<IMethodSymbol>())
+            {
+                if (m.DeclaredAccessibility == Accessibility.Public ||
+                    (canAccessProtected && m.DeclaredAccessibility is Accessibility.Protected
+                        or Accessibility.ProtectedOrInternal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool DerivesFrom(INamedTypeSymbol? derived, INamedTypeSymbol baseType)
@@ -321,35 +355,21 @@ internal static class NativeFactsVerifier
         // External assembly types (e.g. UnityEngine.*, TMPro.*, mscorlib): if the type itself is non-public
         // or exposes no accessible overload of methodPart, valid C# cannot call it directly —
         // it only appeared in native code via C++ inlining.
-        var extSymbol = ResolveTypeSymbol(compilation, typePart);
-        if (extSymbol is not null &&
-            !string.Equals(extSymbol.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase))
+        var resolvedSymbols = ResolveTypeSymbols(compilation, typePart);
+        var externalSymbols = resolvedSymbols
+            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (externalSymbols.Count > 0 && externalSymbols.Count == resolvedSymbols.Count)
         {
-            if (!IsPubliclyAccessibleType(extSymbol))
-                return true;
-
-            var canAccessProtected = DerivesFrom(targetSymbol, extSymbol);
-            var hasAccessible = false;
-            for (var current = extSymbol; current is not null && !hasAccessible; current = current.BaseType)
-            {
-                foreach (var m in current.GetMembers(methodPart).OfType<IMethodSymbol>())
-                {
-                    if (m.DeclaredAccessibility == Accessibility.Public ||
-                        (canAccessProtected && m.DeclaredAccessibility is Accessibility.Protected
-                            or Accessibility.ProtectedOrInternal))
-                    {
-                        hasAccessible = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!hasAccessible)
+            var anyCallable = externalSymbols.Any(extSymbol =>
+                IsPubliclyAccessibleType(extSymbol) &&
+                HasAccessibleMethod(extSymbol, targetSymbol, methodPart));
+            if (!anyCallable)
                 return true;
         }
 
         var typeRows = index.ResolveTypes(typePart);
-        if (extSymbol is null && typeRows.Any(r =>
+        if (resolvedSymbols.Count == 0 && typeRows.Any(r =>
                 !string.Equals(r.Image, assemblyImage, StringComparison.OrdinalIgnoreCase)))
         {
             return true;

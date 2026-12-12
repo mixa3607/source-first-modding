@@ -265,7 +265,9 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (17, 504, 'UnityEngine.CoreModule.dll', 'UnityEngine.Networking', 'class', 'DownloadHandler', 'public class DownloadHandler', 1),
               (18, 505, 'mscorlib.dll', '', 'class', 'Interop', 'internal static class Interop', 1),
               (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1),
-              (20, 110, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'MaybeInt', 'public struct MaybeInt', 1);
+              (20, 110, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'MaybeInt', 'public struct MaybeInt', 1),
+              (21, 506, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'ExternalBox<T>', 'public sealed class ExternalBox<T>', 1),
+              (22, 507, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'struct', 'InternalArray<T>', 'internal struct InternalArray<T>', 1);
 
             -- Fields
             INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, declaration, dump_line) VALUES
@@ -434,6 +436,17 @@ public sealed class SyntheticReconstructFixture : IDisposable
             {
                 void OnBeforeSerialize();
                 void OnAfterDeserialize();
+            }
+
+            public sealed class ExternalBox<T>
+            {
+                public void Upsert(T value) { }
+                internal void InternalHelper() { }
+            }
+
+            internal struct InternalArray<T>
+            {
+                public void Append(T value) { }
             }
         }
 
@@ -1942,6 +1955,101 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             .Select(e => e.GetProperty("rule").GetString()!)
             .ToList();
         Assert.Contains("UnbackedExternMethod", rules);
+    }
+
+    [Fact]
+    public async Task NativeFactsVerifier_DistinguishesPublicAndInternalExternalGenericTypes()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("sfm-reconstruct-ext-generic-");
+        try
+        {
+            const string fullType = "Game.World.DoorController";
+            var candidatePath = Path.Combine(tempDir.FullName, "DoorController.cs");
+            var factsPath = Path.Combine(tempDir.FullName, "native-facts.json");
+
+            await File.WriteAllTextAsync(candidatePath, """
+                using UnityEngine;
+
+                namespace Game.World;
+
+                public class DoorController : MonoBehaviour
+                {
+                    public void Open()
+                    {
+                    }
+                }
+                """, TestContext.Current.CancellationToken);
+
+            // 1. Missing call to a PUBLIC method on a PUBLIC external generic type MUST be flagged.
+            await File.WriteAllTextAsync(factsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                      "name": "Game.World.DoorController$$Open",
+                      "size": 64,
+                      "callees": [
+                        "UnityEngine.ExternalBox<object>$$Upsert"
+                      ],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            var missingPublicRes = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+            Assert.NotEqual(0, missingPublicRes.ExitCode);
+            using (var doc = JsonDocument.Parse(missingPublicRes.StandardOutput))
+            {
+                Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+                var mismatches = doc.RootElement.GetProperty("semanticMismatches")
+                    .EnumerateArray()
+                    .Select(e => e.GetString()!)
+                    .ToList();
+                Assert.Contains(mismatches, m => m.Contains("UnityEngine.ExternalBox.Upsert", StringComparison.Ordinal));
+            }
+
+            // 2. Calls to an INTERNAL external generic type or INTERNAL method on a public external generic type
+            // cannot be written in valid C# and must be ignored as inlined helpers.
+            await File.WriteAllTextAsync(factsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                      "name": "Game.World.DoorController$$Open",
+                      "size": 64,
+                      "callees": [
+                        "UnityEngine.InternalArray<object>$$Append",
+                        "UnityEngine.ExternalBox<object>$$InternalHelper"
+                      ],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            var inlinedRes = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+            Assert.Equal(0, inlinedRes.ExitCode);
+            using (var doc = JsonDocument.Parse(inlinedRes.StandardOutput))
+            {
+                Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+            }
+        }
+        finally
+        {
+            if (tempDir.Exists)
+                tempDir.Delete(recursive: true);
+        }
     }
 
     private static Task<BufferedCommandResult> RunCheckAsync(
