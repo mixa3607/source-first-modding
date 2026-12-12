@@ -15,13 +15,14 @@ standalone Unity Git LFS repository:
 - `Tools/unity.sh` — WSL-to-Windows batchmode wrapper (`compile`,
   `verify-shaders`, `audit`, `fix-dynamic-fonts`, `smoke-test`, `build`,
   `build-il2cpp`, `open`, `status`, `stop`).
-- `Assets/Editor/` (`Sfm.Editor.asmdef`, `SfmBuildTools.cs`, `SfmProjectAudit.cs`,
-  `SfmFixDynamicFonts.cs`, `SfmPlayModeSmokeRunner.cs`, `SfmAddressablesSetup.cs`) —
-  shader verification, full-scene/material/clip audit, dynamic TMP font atlas
-  repair, missing-script cleanup, unbaked `ReflectionProbe` build fix, Mono/IL2CPP
-  player builds (with automatic Addressables content build when
-  `com.unity.addressables` is present), Addressables/Localization manifest import,
-  and PlayMode smoke-test runner.
+- `Assets/Editor/Sfm/` — conditional editor assemblies (`Sfm.Editor`, plus
+  optional `Addressables/` and `TMP/` sub-assemblies) for shader verification,
+  full-scene/material/clip audit, dynamic TMP font atlas repair, missing-script
+  cleanup, unbaked `ReflectionProbe` build fix, Mono/IL2CPP player builds (with
+  automatic Addressables content build when `com.unity.addressables` is present),
+  Addressables/Localization manifest import, and PlayMode smoke-test runner.
+  Isolated under `Sfm/` so its `.asmdef` never captures AssetRipper patches or
+  custom editor scripts placed directly in `Assets/Editor/`.
 
 ## Attaching a standalone Unity Git LFS repository (`sources/`)
 
