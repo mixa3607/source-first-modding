@@ -11,6 +11,7 @@ Before taking action on any pipeline request:
 1. Read [`STATUS.md`](../../STATUS.md) and [`game.yaml`](../../game.yaml).
 2. Run `./tools/doctor.sh` to check host prerequisites, NTFS path locality, IDA MCP reachability, Unity Editor, and installed vendor tools.
 3. Check [`AGENTS.md`](../../AGENTS.md) for project-specific boundaries.
+4. At onboarding, optionally offer to track stage metrics and toolkit friction under `research/YYYY-MM-DD-<topic>/README.md` (skip by default for normal runs; useful for toolkit evaluation, backports, or bug reports).
 
 ## 2. Route to the active stage
 
