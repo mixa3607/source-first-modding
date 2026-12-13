@@ -1,5 +1,10 @@
 using BepInEx.Configuration;
+#if SFM_MONO
+using BepInEx.Unity.Mono;
+using BepInEx.Unity.Mono.Bootstrap;
+#else
 using BepInEx.Unity.IL2CPP;
+#endif
 
 namespace Sfm.Mods.ConfigReloader;
 
@@ -19,6 +24,16 @@ internal sealed class ConfigChangeTracker
 
         AddTarget("BepInEx", ConfigFile.CoreConfig, targets, seenPaths);
 
+#if SFM_MONO
+        var plugins = UnityChainloader.Instance.Plugins.Values
+            .OrderBy(p => p.Metadata.Name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var plugin in plugins)
+        {
+            if (plugin.Instance is BaseUnityPlugin basePlugin)
+                AddTarget(plugin.Metadata.Name, basePlugin.Config, targets, seenPaths);
+        }
+#else
         var plugins = IL2CPPChainloader.Instance.Plugins.Values
             .OrderBy(p => p.Metadata.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -27,13 +42,18 @@ internal sealed class ConfigChangeTracker
             if (plugin.Instance is BasePlugin basePlugin)
                 AddTarget(plugin.Metadata.Name, basePlugin.Config, targets, seenPaths);
         }
+#endif
 
         return targets;
     }
 
     public void SyncSubscriptions(bool force = false)
     {
+#if SFM_MONO
+        var pluginCount = UnityChainloader.Instance.Plugins.Count;
+#else
         var pluginCount = IL2CPPChainloader.Instance.Plugins.Count;
+#endif
         if (!force && pluginCount == _lastSyncedPluginCount)
             return;
 

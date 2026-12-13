@@ -21,13 +21,13 @@ Run from the repository root:
 ```
 
 Requires [`extracted/reconstructed-cs/`](../reconstructed-cs/README.md) (`output/<assembly>/`),
-[`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/`), and a Release build of
+reference DLLs (`extracted/il2cpp-metadata/output/DummyDll/` on `il2cpp` or `datasets.managedDir` on `mono`), and a Release build of
 [`Sfm.Tools`](../../tools/Sfm.Tools/README.md).
 
 Outputs:
 
 - `output/<assembly>/` — independent copy of `reconstructed-cs/output/<assembly>/`
-  for each assembly in `manifests/*.json`, with all committed
+  for each assembly in `manifests/*.json` (or discovered from `reconstructed-cs/output/` in pass-through mode on `mono` when `plans/` is absent), with all committed
   `plans/<assembly>/**/*.cs.json` applied and verified in a single whole-assembly
   Roslyn + AsmResolver IL equivalence pass.
 

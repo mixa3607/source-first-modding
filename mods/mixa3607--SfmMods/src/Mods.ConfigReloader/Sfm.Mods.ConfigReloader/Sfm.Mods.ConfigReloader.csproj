@@ -1,16 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>$(BepInExTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsBepInExTarget>true</IsBepInExTarget>
   </PropertyGroup>
 
   <ItemGroup>
-    <BepInExCoreReference
-      Include="BepInEx.Core;BepInEx.Unity.Common;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common;0Harmony" />
-    <BepInExInteropReference
-      Include="Il2Cppmscorlib;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule" />
+    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
+    <BepInExGameReference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule" />
   </ItemGroup>
 
 </Project>

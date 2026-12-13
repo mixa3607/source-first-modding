@@ -1,6 +1,11 @@
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
+#if SFM_MONO
+using BepInEx.Unity.Mono;
+#else
 using BepInEx.Unity.IL2CPP;
+#endif
 using UnityEngine;
 
 namespace Sfm.Mods.ConfigReloader;
@@ -9,7 +14,11 @@ namespace Sfm.Mods.ConfigReloader;
 ///     Watches BepInEx .cfg files, reloads changed settings on the fly, and shows an in-game notification.
 /// </summary>
 [BepInPlugin(PluginInfo.Guid, PluginInfo.Name, PluginInfo.Version)]
+#if SFM_MONO
+public sealed class Plugin : BaseUnityPlugin
+#else
 public sealed class Plugin : BasePlugin
+#endif
 {
     private readonly ConfigChangeTracker _tracker = new();
     private readonly NotificationOverlay _overlay = new();
@@ -25,8 +34,31 @@ public sealed class Plugin : BasePlugin
     private ConfigEntry<int> _maxVisibleItems = null!;
     private ConfigEntry<bool> _notifyOnCodeChanges = null!;
 
+#if SFM_MONO
+    private ManualLogSource PluginLog => Logger;
+
+    private void Awake()
+    {
+        Initialize();
+    }
+
+    private void Start() => OnStart();
+    private void Update() => OnUpdate();
+    private void OnGUI() => OnDrawGui();
+    private void OnDestroy() => OnShutdown();
+#else
+    private ManualLogSource PluginLog => Log;
+
     /// <inheritdoc />
     public override void Load()
+    {
+        Initialize();
+        ConfigReloaderBehaviour.Owner = this;
+        AddComponent<ConfigReloaderBehaviour>();
+    }
+#endif
+
+    private void Initialize()
     {
         _enabled = Config.Bind("General", "Enabled", true,
             "Enable hot-reloading of BepInEx .cfg files.");
@@ -57,11 +89,8 @@ public sealed class Plugin : BasePlugin
                 _watcher.DebounceMs = _debounceMs.Value;
         };
 
-        ConfigReloaderBehaviour.Owner = this;
-        AddComponent<ConfigReloaderBehaviour>();
-
-        Log.LogInfo($"{PluginInfo.Name} {PluginInfo.Version} loaded; " +
-                    $"AutoWatch={_autoWatch.Value}, ReloadKey={_reloadKey.Value}");
+        PluginLog.LogInfo($"{PluginInfo.Name} {PluginInfo.Version} loaded; " +
+                          $"AutoWatch={_autoWatch.Value}, ReloadKey={_reloadKey.Value}");
     }
 
     private void OnStart()
@@ -118,7 +147,7 @@ public sealed class Plugin : BasePlugin
         if (!_enabled.Value || !_notifyOnCodeChanges.Value)
             return;
 
-        Log.LogInfo($"Setting changed in memory: {change.FormatDisplayLine()}");
+        PluginLog.LogInfo($"Setting changed in memory: {change.FormatDisplayLine()}");
         if (_showNotifications.Value)
             _overlay.ShowChanges([change,], _notificationDuration.Value);
     }
@@ -136,7 +165,7 @@ public sealed class Plugin : BasePlugin
             }
             catch (Exception ex)
             {
-                Log.LogWarning($"Failed to reload {target.FullPath}: {ex.Message}");
+                PluginLog.LogWarning($"Failed to reload {target.FullPath}: {ex.Message}");
             }
         }
 
@@ -168,12 +197,12 @@ public sealed class Plugin : BasePlugin
             catch (IOException ex)
             {
                 if (_watcher?.TryScheduleRetry(path) != true)
-                    Log.LogWarning($"Failed to reload {path} after retries: {ex.Message}");
+                    PluginLog.LogWarning($"Failed to reload {path} after retries: {ex.Message}");
             }
             catch (Exception ex)
             {
                 _watcher?.ClearRetry(path);
-                Log.LogWarning($"Failed to reload {path}: {ex.Message}");
+                PluginLog.LogWarning($"Failed to reload {path}: {ex.Message}");
             }
         }
 
@@ -185,19 +214,20 @@ public sealed class Plugin : BasePlugin
         if (changes.Count > 0)
         {
             foreach (var change in changes)
-                Log.LogInfo($"Reloaded: {change.FormatDisplayLine()}");
+                PluginLog.LogInfo($"Reloaded: {change.FormatDisplayLine()}");
 
             if (_showNotifications.Value)
                 _overlay.ShowChanges(changes, _notificationDuration.Value);
         }
         else if (manual)
         {
-            Log.LogInfo("Manual config reload: no changes detected.");
+            PluginLog.LogInfo("Manual config reload: no changes detected.");
             if (_showNotifications.Value)
                 _overlay.ShowStatus("Configs reloaded: no changes", 2.0f);
         }
     }
 
+#if !SFM_MONO
     private sealed class ConfigReloaderBehaviour : MonoBehaviour
     {
         internal static Plugin Owner = null!;
@@ -207,4 +237,5 @@ public sealed class Plugin : BasePlugin
         private void OnGUI() => Owner.OnDrawGui();
         private void OnDestroy() => Owner.OnShutdown();
     }
+#endif
 }

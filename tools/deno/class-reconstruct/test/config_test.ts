@@ -41,6 +41,7 @@ const testGame = {
   name: "DemoGame",
   version: "1.2.3",
   unityVersion: "2022.3.62f2",
+  scriptingBackend: "il2cpp" as const,
 };
 
 Deno.test("server config isolates per-slot permissions, MCP tokens, dynamic step budgets, and selected provider only", async () => {

@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>$(BepInExTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsBepInExTarget>true</IsBepInExTarget>
   </PropertyGroup>
@@ -11,10 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <BepInExCoreReference
-      Include="BepInEx.Core;BepInEx.Unity.Common;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common;0Harmony" />
-    <BepInExInteropReference
-      Include="Il2Cppmscorlib;UnityEngine;UnityEngine.AssetBundleModule;UnityEngine.CoreModule" />
+    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
+    <BepInExGameReference Include="UnityEngine;UnityEngine.AssetBundleModule;UnityEngine.CoreModule" />
   </ItemGroup>
 
 </Project>

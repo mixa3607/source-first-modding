@@ -1,6 +1,6 @@
 # Stage 3b Runbook — Runtime Mods & Profiles
 
-Author, build, and verify live BepInEx Unity IL2CPP mods against the immutable baseline in `original/files/` using layered Windows NTFS profiles.
+Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`, selected automatically from `game.scriptingBackend` in [`game.yaml`](../../game.yaml)) against the immutable baseline in `original/files/` using layered Windows NTFS profiles.
 
 Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), and [`tools/Sfm.Tools/docs/profile.md`](../../tools/Sfm.Tools/docs/profile.md).
 
@@ -10,20 +10,20 @@ Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b ou
 
 - `./tools/doctor.sh` reports `[OK]` for WSL repo locality and Windows NTFS `profiles.localDir`.
 - `mods/BepInEx--BepInEx/output/payload/` exists.
-- `extracted/bepinex-libs/output/{core,interop}/` exists.
+- `extracted/bepinex-libs/output/core/` exists (plus `output/interop/` when `game.scriptingBackend: il2cpp`).
 - If the profile includes UnityExplorer (e.g. `profiles/baseline/profile.yaml`), build it once:
   ```bash
   ./mods/mixa3607--UnityExplorer/build.sh
   ```
 
-## 2. Author a BepInEx IL2CPP mod
+## 2. Author a BepInEx mod
 
-Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, core/interop references, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)):
+Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)). `Directory.Build.props` and `BepInEx.Plugin.targets` automatically select `net6.0` + `SFM_IL2CPP` (`BasePlugin`, `interop/`) or `netstandard2.1` + `SFM_MONO` (`BaseUnityPlugin`, `Managed/`) from `game.yaml`:
 
 1. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
 2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).
 3. Use `Config.Bind(...)` and subscribe to `SettingChanged` so `Sfm.Mods.ConfigReloader` hot-reloads settings live.
-4. Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick non-inlined IL2CPP methods as Harmony targets.
+4. Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick reliable Harmony targets (avoiding inlined methods on `il2cpp`).
 5. If the mod needs custom Unity assets (AssetBundles), build the bundle in the matching-version Unity project (`unityProject.localDir` from Stage 3a) and include it under the mod's published `BepInEx/plugins/<AssemblyName>/` payload.
 
 ## 3. Build, test, and publish

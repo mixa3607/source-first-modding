@@ -14,7 +14,7 @@ For interactive scene/material inspection or screenshots, launch Unity Editor wi
      --project "<unityProject.localDir>" \
      --dummy-compute-dir "<unityProject.localDir>/Assets/ComputeShader"
    ```
-2. Audit `Assets/Shader/*.shader` for `DummyShader` stubs and cross-check which `.shader.meta` GUIDs are still referenced across `.mat`, `.prefab`, `.unity`, `.asset`, and `.controller` files:
+2. Audit `Assets/` (both `Assets/Shader/` and `Assets/Resources/`) for `DummyShader` stubs and cross-check which `.shader.meta` GUIDs are still referenced across `.mat`, `.prefab`, `.unity`, `.asset`, and `.controller` files:
    - Delete zero-reference package/built-in dummy duplicates and their `.meta` files.
    - For open-source third-party shaders, replace only the `.shader` body from upstream while preserving its `.shader.meta` GUID.
 
@@ -59,12 +59,12 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
      --name-prefix "<Prefix1/>"
    ```
 3. **Subagent delegation & quota gate**: For more than a handful of shaders, outsource disjoint shader families to parallel subagents instead of pulling all DXBC dumps into the coordinator's context — report the shader count and confirm with the operator first so a large fan-out does not unexpectedly burn quota:
-   - Overwrite **only** `Assets/Shader/<name>.shader` in-place — **never** modify or delete `.shader.meta` files.
+   - Overwrite **only** the existing `.shader` file in-place (`Assets/Shader/` or `Assets/Resources/`) — **never** modify or delete `.shader.meta` files.
    - Match exact `Shader "..."` name, `Properties`, `Tags`, `GrabPass`, render state (`Cull`, `ZWrite`, `ZTest`, `Blend`, `BlendOp`, `ColorMask`, `Stencil`), `#pragma multi_compile*` keywords, GPU instancing buffers, and constant-buffer uniform bindings.
 4. Verify in `unityProject.localDir`:
    ```bash
-   grep -l 'DummyShader' Assets/Shader/*.shader | wc -l   # expect 0
-   ./Tools/unity.sh verify-shaders                        # expect errorShaders=0, totalErrors=0
+   grep -rl 'DummyShader' Assets/ | wc -l   # expect 0
+   ./Tools/unity.sh verify-shaders          # expect errorShaders=0, totalErrors=0
    ```
 
 ## 5. Build & smoke-test `StandaloneWindows64`
@@ -98,7 +98,8 @@ Delegate three disjoint read-only audit domains to subagents so the coordinator'
 3. **`ProjectSettings`, `StreamingAssets`, `Resources` & asset importers**:
    - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/` (excluding `aa/` when Addressables are enabled).
    - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets, and dangling GUIDs in active scenes/prefabs.
-   - Check AssetRipper `.png.meta` `platformSettings` for lossy BC7 over-compression on cursors (`Cursor.SetCursor` requires uncompressed RGBA + Cursor type), LUTs, blue noise, and static TMP SDF atlases.
+   - Check AssetRipper `.png.meta` `platformSettings` for lossy BC7/DXT5 over-compression on cursors (`Cursor.SetCursor` requires uncompressed RGBA + Cursor type), LUTs, blue noise, and static `Alpha8` TMP SDF atlases.
+   - Verify no ext4-to-NTFS case-only asset collisions dropped `.meta` GUIDs (`ExportedProject/Assets/` vs `unityProject.localDir/Assets/`), and copy native x64 plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
 
 Triage findings, apply confirmed fixes in the NTFS Unity repo, re-run `compile`, `verify-shaders`, and `build`, and commit.
 

@@ -8,6 +8,11 @@ if [[ -e output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+if [[ "$scripting_backend" != "il2cpp" ]]; then
+    echo "il2cpp-metadata extraction requires game.scriptingBackend=il2cpp (got '$scripting_backend')." >&2
+    exit 1
+fi
 "$root/original/check.sh"
 
 game_assembly_rel="$("$root/tools/sfm-tools.sh" config get datasets.gameAssembly)"

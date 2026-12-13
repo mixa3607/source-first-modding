@@ -162,11 +162,23 @@ echo
 echo "=== Repository & native tools ==="
 ida_url=""
 unity_version=""
+scripting_backend="il2cpp"
+data_dir=""
 if [[ -f "$repo_root/game.yaml" ]]; then
     ok "game.yaml present"
     if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" ]]; then
         ida_url="$("$tools_dir/sfm-tools.sh" config get mcp.idaPro.url 2>/dev/null || true)"
         unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion 2>/dev/null || true)"
+        scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --default il2cpp 2>/dev/null || echo il2cpp)"
+        data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir 2>/dev/null || true)"
+        case "$scripting_backend" in
+            il2cpp|mono)
+                ok "game.scriptingBackend = $scripting_backend"
+                ;;
+            *)
+                fail "game.scriptingBackend must be 'mono' or 'il2cpp', got: $scripting_backend"
+                ;;
+        esac
     fi
 else
     fail "game.yaml missing at $repo_root/game.yaml"
@@ -200,11 +212,26 @@ fi
 
 if [[ -d "$repo_root/original/files" && -f "$repo_root/original/manifest.json" ]]; then
     ok "original/files/ and original/manifest.json present"
+    if [[ "$scripting_backend" == "mono" && -n "$data_dir" ]]; then
+        if [[ -d "$repo_root/original/files/$data_dir/Managed" ]]; then
+            ok "Mono Managed assemblies present (original/files/$data_dir/Managed)"
+        else
+            fail "game.scriptingBackend is 'mono' but original/files/$data_dir/Managed is missing"
+        fi
+    elif [[ "$scripting_backend" == "il2cpp" && -n "$data_dir" ]]; then
+        if [[ -f "$repo_root/original/files/GameAssembly.dll" && -f "$repo_root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" ]]; then
+            ok "IL2CPP baseline files present (GameAssembly.dll, global-metadata.dat)"
+        else
+            warn "game.scriptingBackend is 'il2cpp' but GameAssembly.dll or global-metadata.dat is missing under original/files/"
+        fi
+    fi
 else
     warn "Game baseline not initialized yet (populate original/files/ and run ./original/init-manifest.sh)"
 fi
 
-if [[ -n "$ida_url" ]]; then
+if [[ "$scripting_backend" == "mono" ]]; then
+    ok "IDA Pro MCP skipped (not required for Mono backend)"
+elif [[ -n "$ida_url" ]]; then
     http_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "$ida_url" 2>/dev/null || true)"
     if [[ -n "$http_code" && "$http_code" != "000" ]]; then
         ok "IDA Pro 9.5 MCP reachable at $ida_url (HTTP $http_code)"
@@ -235,7 +262,15 @@ fi
 
 echo
 echo "=== Pinned vendor tools ==="
-for tool in il2cpp-dumper cpp2il ilspy asset-ripper opencode; do
+if [[ "$scripting_backend" == "mono" ]]; then
+    core_vendor_tools=(ilspy asset-ripper opencode)
+    for tool in il2cpp-dumper cpp2il; do
+        ok "vendor/$tool skipped (not required for Mono backend)"
+    done
+else
+    core_vendor_tools=(il2cpp-dumper cpp2il ilspy asset-ripper opencode)
+fi
+for tool in "${core_vendor_tools[@]}"; do
     if [[ -d "$repo_root/vendor/$tool/install" ]]; then
         ok "vendor/$tool installed"
     else

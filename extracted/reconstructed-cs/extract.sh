@@ -9,10 +9,30 @@ if [[ -e output ]]; then
     exit 1
 fi
 
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+case "$scripting_backend" in
+    il2cpp|mono)
+        ;;
+    *)
+        echo "Unsupported game.scriptingBackend '$scripting_backend' (expected 'il2cpp' or 'mono')." >&2
+        exit 1
+        ;;
+esac
+
 decompiled_rel="$("$root/tools/sfm-tools.sh" config get datasets.decompiledRoot)"
 decompiled_root="$([[ "$decompiled_rel" = /* ]] && printf '%s' "$decompiled_rel" || printf '%s/%s' "$root" "$decompiled_rel")"
-dummy_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
-test -s "$dummy_dir/UnityEngine.CoreModule.dll"
+
+if [[ "$scripting_backend" == "mono" ]]; then
+    managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
+    if [[ -z "$managed_rel" ]]; then
+        data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
+        managed_rel="original/files/$data_dir/Managed"
+    fi
+    ref_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
+else
+    ref_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
+fi
+test -s "$ref_dir/UnityEngine.CoreModule.dll"
 
 shopt -s nullglob
 assemblies=()
@@ -20,6 +40,12 @@ for manifest in "$here"/manifests/*.json; do
     test -s "$manifest"
     assemblies+=("$(basename "$manifest" .json)")
 done
+if [[ "${#assemblies[@]}" -eq 0 && "$scripting_backend" == "mono" ]]; then
+    while IFS= read -r asm; do
+        [[ -n "$asm" ]] && assemblies+=("$asm")
+    done < <("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct --format json 2>/dev/null \
+        | python3 -c 'import json,sys; [print(x) for x in json.load(sys.stdin)]' 2>/dev/null || true)
+fi
 if [[ "${#assemblies[@]}" -eq 0 ]]; then
     echo "No manifests found under $here/manifests/." >&2
     exit 1
@@ -33,7 +59,9 @@ for asm in "${assemblies[@]}"; do
     baseline_dir="$decompiled_root/$asm"
     overrides_dir="$here/overrides/$asm"
     test -s "$baseline_dir/$asm.csproj"
-    test -s "$overrides_dir/SfmReconstructionAttribute.cs"
+    if [[ "$scripting_backend" == "il2cpp" ]]; then
+        test -s "$overrides_dir/SfmReconstructionAttribute.cs"
+    fi
 
     dest="$work/data/$asm"
     mkdir -p "$dest"
@@ -44,8 +72,8 @@ for asm in "${assemblies[@]}"; do
         "$dest/UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs"
 
     # Retarget <asm>.csproj to Library/net10.0 so the SDK provides modern BCL APIs, and point
-    # non-BCL references at Il2CppDumper's DummyDll/ which preserves [DefaultMember] attributes.
-    python3 - "$dest/$asm.csproj" "$here/output/$asm" "$dummy_dir" "$asm" <<'PY'
+    # non-BCL references at DummyDll/ (IL2CPP) or Managed/ (Mono).
+    python3 - "$dest/$asm.csproj" "$here/output/$asm" "$ref_dir" "$asm" <<'PY'
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -53,7 +81,7 @@ from pathlib import Path
 
 csproj_path = Path(sys.argv[1])
 final_asm_dir = Path(sys.argv[2])
-dummy_dir = Path(sys.argv[3])
+ref_dir = Path(sys.argv[3])
 asm = sys.argv[4]
 tree = ET.parse(csproj_path)
 root = tree.getroot()
@@ -68,7 +96,7 @@ for ig in list(root.findall("ItemGroup")):
         root.remove(ig)
 
 ref_group = ET.SubElement(root, "ItemGroup")
-for dll in sorted(dummy_dir.glob("*.dll")):
+for dll in sorted(ref_dir.glob("*.dll")):
     stem = dll.stem
     if stem in {asm, "mscorlib", "netstandard", "System"} or stem.startswith(("System.", "Mono.")):
         continue
@@ -81,9 +109,13 @@ tree.write(csproj_path, encoding="utf-8", xml_declaration=False)
 csproj_path.write_text(csproj_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 PY
 
-    cp -a "$overrides_dir/." "$dest/"
+    if [[ -d "$overrides_dir" ]] && [[ -n "$(ls -A "$overrides_dir")" ]]; then
+        cp -a "$overrides_dir/." "$dest/"
+    fi
     test -s "$dest/$asm.csproj"
-    test -s "$dest/SfmReconstructionAttribute.cs"
+    if [[ "$scripting_backend" == "il2cpp" ]]; then
+        test -s "$dest/SfmReconstructionAttribute.cs"
+    fi
 done
 
 mv "$work/data" "$here/output"

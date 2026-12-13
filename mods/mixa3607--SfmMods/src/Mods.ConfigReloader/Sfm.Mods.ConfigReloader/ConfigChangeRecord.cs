@@ -18,6 +18,6 @@ internal readonly record struct ConfigChangeRecord(
         if (string.IsNullOrEmpty(value))
             return "\"\"";
 
-        return value.Length <= maxLength ? value : string.Concat(value.AsSpan(0, maxLength - 3), "...");
+        return value.Length <= maxLength ? value : string.Concat(value.Substring(0, maxLength - 3), "...");
     }
 }

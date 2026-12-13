@@ -13,6 +13,16 @@ if [[ ! -d "$root/mods/BepInEx--BepInEx/output/payload" ]]; then
     exit 1
 fi
 
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+case "$scripting_backend" in
+    il2cpp|mono)
+        ;;
+    *)
+        echo "Unsupported game.scriptingBackend '$scripting_backend' (expected 'il2cpp' or 'mono')." >&2
+        exit 1
+        ;;
+esac
+
 profiles_local_dir="$("$root/tools/sfm-tools.sh" config get profiles.localDir 2>/dev/null || true)"
 if [[ ! "$profiles_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
     echo "FAIL: profiles.localDir must be set to a Windows NTFS path (/mnt/<drive>/...) in game.local.yaml (got '${profiles_local_dir:-<unset>}'). BepInEx/Doorstop fails to initialize when launched from WSL UNC paths." >&2
@@ -80,12 +90,18 @@ deadline=$((SECONDS + timeout_seconds))
 
 while true; do
     if [[ -f "$log_file" ]]; then
-        if grep -qF "Failed to generate Il2Cpp interop assemblies" "$log_file"; then
-            echo "BepInEx failed to generate Il2Cpp interop assemblies; see $log_file" >&2
-            exit 1
-        fi
-        if grep -qF "Chainloader startup complete" "$log_file" && [[ -s "$hash_file" ]]; then
-            break
+        if [[ "$scripting_backend" == "il2cpp" ]]; then
+            if grep -qF "Failed to generate Il2Cpp interop assemblies" "$log_file"; then
+                echo "BepInEx failed to generate Il2Cpp interop assemblies; see $log_file" >&2
+                exit 1
+            fi
+            if grep -qF "Chainloader startup complete" "$log_file" && [[ -s "$hash_file" ]]; then
+                break
+            fi
+        else
+            if grep -qF "Chainloader startup complete" "$log_file"; then
+                break
+            fi
         fi
     fi
 
@@ -106,12 +122,17 @@ done
 
 mkdir -p "$work/data"
 cp -a "$run_dir/BepInEx/core" "$work/data/core"
-cp -a "$run_dir/BepInEx/interop" "$work/data/interop"
 cp -a "$log_file" "$work/data/LogOutput.log"
 
-test -s "$work/data/core/BepInEx.Unity.IL2CPP.dll"
-test -s "$work/data/interop/UnityEngine.CoreModule.dll"
-test -s "$work/data/interop/Il2Cppmscorlib.dll"
+if [[ "$scripting_backend" == "il2cpp" ]]; then
+    cp -a "$run_dir/BepInEx/interop" "$work/data/interop"
+    test -s "$work/data/core/BepInEx.Unity.IL2CPP.dll"
+    test -s "$work/data/interop/UnityEngine.CoreModule.dll"
+    test -s "$work/data/interop/Il2Cppmscorlib.dll"
+else
+    test -s "$work/data/core/BepInEx.Unity.Mono.dll"
+    test -s "$work/data/core/BepInEx.Unity.Mono.Preloader.dll"
+fi
 
 mv "$work/data" "$here/output"
-echo "BepInEx libraries extracted to $here/output"
+echo "BepInEx ($scripting_backend) libraries extracted to $here/output"

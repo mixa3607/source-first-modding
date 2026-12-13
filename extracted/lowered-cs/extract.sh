@@ -9,8 +9,28 @@ if [[ -e output ]]; then
     exit 1
 fi
 
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+case "$scripting_backend" in
+    il2cpp|mono)
+        ;;
+    *)
+        echo "Unsupported game.scriptingBackend '$scripting_backend' (expected 'il2cpp' or 'mono')." >&2
+        exit 1
+        ;;
+esac
+
 polished_root="$root/extracted/polished-cs/output"
-dummy_dll_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
+if [[ "$scripting_backend" == "mono" ]]; then
+    managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
+    if [[ -z "$managed_rel" ]]; then
+        data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
+        managed_rel="original/files/$data_dir/Managed"
+    fi
+    ref_dll_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
+else
+    ref_dll_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
+fi
+
 lang_version="$("$root/tools/sfm-tools.sh" config get game.langVersion)"
 test -n "$lang_version"
 
@@ -18,8 +38,8 @@ if [[ ! -d "$polished_root" ]]; then
     echo "Polished C# output not found at $polished_root; run extracted/polished-cs/extract.sh first." >&2
     exit 1
 fi
-if [[ ! -d "$dummy_dll_dir" ]]; then
-    echo "IL2CPP DummyDll directory not found at $dummy_dll_dir; run extracted/il2cpp-metadata/extract.sh first." >&2
+if [[ ! -d "$ref_dll_dir" ]]; then
+    echo "Reference DLL directory not found at $ref_dll_dir." >&2
     exit 1
 fi
 
@@ -48,7 +68,7 @@ for asm in "${assemblies[@]}"; do
         --output "$dest" \
         --lang-version "$lang_version" \
         --assembly-name "$asm" \
-        --dummy-dll-dir "$dummy_dll_dir"
+        --dummy-dll-dir "$ref_dll_dir"
 
     sed "s|<LangVersion>[^<]*</LangVersion>|<LangVersion>${lang_version}</LangVersion>|" \
         "$src_dir/$asm.csproj" > "$dest/$asm.csproj"

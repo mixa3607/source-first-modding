@@ -5,8 +5,8 @@
 
 ## Target game & engine
 
-- **Distribution**: Windows x64 Standalone Unity IL2CPP (`GameAssembly.dll` + `global-metadata.dat`).
-- **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2`, IL2CPP `v31.1`, C# 9.0, `netstandard2.1`).
+- **Distribution**: Windows x64 Standalone Unity **IL2CPP** (`GameAssembly.dll` + `global-metadata.dat`) or **Mono** (`MonoBleedingEdge/` + `<DataDir>/Managed/*.dll`).
+- **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2` IL2CPP `v31.1` and `2022.3.26f1` Mono, C# 9.0, `netstandard2.1`).
   - [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) lowers modern C# syntax to the target `game.langVersion` declared in [`game.yaml`](../game.yaml).
   - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `Il2CppDumper`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
 
@@ -48,11 +48,15 @@ Field notes observed across recovered Unity projects (useful during Stage 3a bug
 - **UPM `Resources/` shadowing**: `PackageCache/.../Resources/` prefabs can silently shadow identically named prefabs in `Assets/Resources/`. If a package shadows game resources, vendor the plugin into `Assets/` without its conflicting `Resources/` prefabs.
 - **Instancing shader stripping**: `GraphicsSettings.asset` `m_InstancingStripping` set to `0` (Strip Unused) can break shaders used only via dynamic `Graphics.DrawMeshInstanced` in standalone builds; set it to `2` (Keep All) if instanced meshes fail to render.
 - **Tight-trimmed standalone `Sprite` assets**: AssetRipper can export standalone 1:1 `Assets/Sprite/*.asset` files with tight-trimmed `m_Rect < Texture2D size` and `textureRectOffset == (0, 0)`, stretching `UI.Image` icons/logos. When remapping references to native `Texture2D` `{fileID: 21300000, guid: <pngGuid>, type: 3}` (excluding multi-sprite sheets), transform `m_Border` and `m_Pivot` from tight-rect space back to full-texture space using `textureRectOffset` so 9-slice borders do not shrink.
+- **ext4-to-NTFS case-only filename collisions**: AssetRipper running on WSL2 ext4 can emit case-colliding pairs (such as `Water.asset`/`water.asset`, `Base.asset`/`base.asset`, or `Rig.cs`/`rig.cs`). Copying them onto case-insensitive Windows NTFS silently overwrites one file and drops its `.meta` GUID, causing null `MeshFilter`/`MeshCollider` references or missing scripts. Preserve both assets by renaming the colliding non-script `.asset` + `.asset.meta` pair (retaining its original GUID) and audit `ExportedProject/Assets/` for case collisions.
+- **Stale `Library/PlayerDataCache` after restoring missing GUIDs**: Unity's incremental player cache can skip re-serializing `data.unity3d` when newly restored `.asset` files resolve previously dangling GUIDs without touching scene files. Delete `Library/PlayerDataCache/<Target>` before rebuilding when restoring missing assets.
+- **`Assets/Resources/` dummy shaders**: Shaders loaded via `Resources.Load` are exported under `Assets/Resources/` rather than `Assets/Shader/`. Check `grep -rl 'DummyShader' Assets/` (not only `Assets/Shader/`) before declaring shader recovery complete.
+- **Legacy `.png.meta` `textureFormat` on Unity 2022**: AssetRipper can emit legacy `TextureImporter` `textureFormat` fields without matching `platformSettings.format`, causing Unity 2022 to fall back to lossy `DXT5`/`BC7` on `Alpha8` TMP SDF atlases, blue noise, LUTs, and uncompressed UI palettes/cursors.
 
 ## Known boundaries and non-goals
 
 - **No game-version bump workflow**: Stage 0 (`original/files/`) is permanently frozen for a given game version.
-- **No non-IDA disassembler backend**: `ida-db`, `cpp2il --ida-hints`, and `mcp-reconstruct` require IDA Pro 9.5 + `ida-mcp`.
+- **No non-IDA disassembler backend (IL2CPP)**: `ida-db`, `cpp2il --ida-hints`, and `mcp-reconstruct` require IDA Pro 9.5 + `ida-mcp` (not used when `game.scriptingBackend: mono`).
 - **No pure-Linux or pure-Windows host mode**: the supported environment is Windows + WSL2.
-- **No Android / ARM64 `libil2cpp.so` support**: x64 Windows PE (`GameAssembly.dll`) is assumed throughout.
+- **No Android / ARM64 `libil2cpp.so` support**: Windows x64 standalone builds (`GameAssembly.dll` or `MonoBleedingEdge/`) are assumed throughout.
 - **No reverse sync from Unity project to `extracted/`**: once Unity Handoff occurs, `extracted/` stays frozen.

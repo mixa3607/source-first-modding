@@ -1,6 +1,6 @@
 # SFM (Source-First Modding)
 
-Source-First Modding (`SFM`) is a Windows + WSL2 workshop for recovering compiling, IL-verified C# sources from compiled Unity IL2CPP games, then building standalone Unity Editor projects and runtime mods from real sources instead of blind `DummyDll` stubs.
+Source-First Modding (`SFM`) is a Windows + WSL2 workshop for recovering compiling, verified C# sources from compiled Unity games (`IL2CPP` and `Mono`), then building standalone Unity Editor projects and runtime mods from real sources instead of blind `DummyDll` stubs.
 
 This repository is currently configured for the target declared in [`game.yaml`](game.yaml); live pipeline progress is tracked in [`STATUS.md`](STATUS.md).
 
@@ -35,7 +35,7 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 
 ## Documentation
 
-- [Setup & onboarding](docs/setup.md) — hard host requirements (Windows + WSL2, IDA Pro 9.5), game onboarding, `game.yaml` / `game.local.yaml`, and vendor tool setup.
+- [Setup & onboarding](docs/setup.md) — hard host requirements (Windows + WSL2, IDA Pro 9.5 for IL2CPP), game onboarding, `game.yaml` / `game.local.yaml`, and vendor tool setup.
 - [Pipeline workflow & stage locks](docs/workflow.md) — stage boundaries, change propagation rules, and exit criteria.
 - [Operator runbooks](docs/runbooks/README.md) — stage-by-stage execution playbooks, operator gates, and WSL ↔ Windows interop rules.
 - [Tested stack & field notes](docs/tested-stack.md) — verified Unity line, RE tools, workhorse LLM models, and known boundaries.

@@ -9,9 +9,34 @@ Dataset dependency graph and per-recipe contracts live in [`extracted/README.md`
 
 ## 1. Pre-flight check
 
-Run `./tools/doctor.sh` and confirm `0 failed`, baseline present, core vendor tools installed, and `IDA Pro 9.5 MCP` reachable at `mcp.idaPro.url` (if `[WARN]`, ask the operator to start IDA Pro MCP with the repo mounted at the same POSIX path before Wave 2).
+Run `./tools/doctor.sh` and confirm `0 failed`, baseline present, and required vendor tools installed. On `game.scriptingBackend: il2cpp`, also confirm `IDA Pro 9.5 MCP` is reachable at `mcp.idaPro.url` (if `[WARN]`, ask the operator to start IDA Pro MCP with the repo mounted at the same POSIX path before Wave 2). On `game.scriptingBackend: mono`, IDA MCP, `il2cpp-metadata`, `ida-db`, and `cpp2il` are skipped.
 
-## 2. Execute extraction in 4 waves
+## 2. Execute extraction
+
+### Mono backend (`game.scriptingBackend: mono`)
+
+All three Stage 1 recipes (`decompiled-cs`, `unity-assets`, and `BepInEx` build -> `bepinex-libs`) are independent of IDA Pro and run in two waves:
+
+```mermaid
+flowchart LR
+    subgraph W1["Wave 1 (parallel)"]
+        dec["decompiled-cs (Managed/*.dll)"]
+        bepBuild["mods/BepInEx--BepInEx/build.sh"]
+        assets["unity-assets"]
+    end
+
+    subgraph W2["Wave 2"]
+        bepLibs["bepinex-libs (NTFS launch)"]
+    end
+
+    bepBuild --> bepLibs
+```
+
+1. **Wave 1 (parallel)**: `./extracted/decompiled-cs/extract.sh`, `./mods/BepInEx--BepInEx/build.sh`, `./extracted/unity-assets/extract.sh`.
+2. **Wave 2 (after `BepInEx` finishes)**: `./extracted/bepinex-libs/extract.sh` (launches the game briefly on Windows NTFS to verify `BepInEx.Unity.Mono` chainloader startup and capture `output/core/` + `output/LogOutput.log`).
+3. Mark `il2cpp-metadata`, `ida-db`, and `cpp2il` as N/A in `STATUS.md`.
+
+### IL2CPP backend (`game.scriptingBackend: il2cpp`) — 4 waves
 
 Respect two hard concurrency constraints:
 1. **Only one IDA MCP job at a time** — `ida-db` must finish completely before `cpp2il` exports IDA hints.
@@ -77,10 +102,10 @@ flowchart LR
 
 ## 3. Dataset triage (prepares Stage 2 & Stage 3)
 
-Run read-only queries against both SQLite indexes:
+Run read-only queries against the extracted SQLite indexes:
 
-1. **`extracted/il2cpp-metadata/output/il2cpp.sqlite`**:
-   - Group non-Unity/non-BCL `types` by `image` with total and top-level type counts.
+1. **Assembly classification** (`extracted/il2cpp-metadata/output/il2cpp.sqlite` on `il2cpp`, or `<DataDir>/Managed/*.dll` + `<DataDir>/ScriptingAssemblies.json` on `mono`):
+   - Group non-Unity/non-BCL types by assembly with total and top-level type counts.
    - Separate first-party game assemblies (`Assembly-CSharp` and/or modular `.asmdef` assemblies) from third-party libraries, UPM packages, and Asset Store plugins to propose `config/reconstruct.yaml` (`reconstruct.userAssemblies`) for Stage 2.
 2. **`extracted/unity-assets/output/unity-assets.sqlite`**:
    - List custom shaders (`shaders` table) and identify the render pipeline (Built-in RP, URP, HDRP) plus major packages (`TextMeshPro`, `PostProcessing`, `Addressables`, `Localization`, `InputSystem`).

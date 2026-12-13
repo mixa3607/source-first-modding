@@ -37,9 +37,12 @@ Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS pat
 
 ## 3. Classify third-party dependencies & configure bootstrap
 
-Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions, classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/deno/unity-project-bootstrap/README.md`](../../tools/deno/unity-project-bootstrap/README.md) and its `appsettings.yaml` for exact schema keys):
+Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/deno/unity-project-bootstrap/README.md`](../../tools/deno/unity-project-bootstrap/README.md) and its `appsettings.yaml` for exact schema keys):
 
-- **Unity Registry & Git UPM packages (`packages` + `rebindPlugins`)**: pin exact versions or Git tags/commits matching the game's compiled API surface — check breaking changes (serialization formats, UGUI vs TMP migrations, renamed methods) against `extracted/decompiled-cs/output/cpp2il/<ThirdPartyAsm>/`.
+> [!TIP]
+> **Mono plugin advantage (`game.scriptingBackend: mono`):** AssetRipper exports real compiled Mono assemblies into `ExportedProject/Assets/Plugins/*.dll` (not empty IL2CPP stubs). Third-party DLLs that do not collide with UPM packages or Unity's BCL can stay in `Assets/Plugins/` directly without hunting down upstream sources; only rebind UPM packages, first-party `localAssemblies`, and strip BCL-colliding shims (such as `System.Runtime.CompilerServices.Unsafe.dll`).
+
+- **Unity Registry & Git UPM packages (`packages` + `rebindPlugins`)**: pin exact versions or Git tags/commits matching the game's compiled API surface — check breaking changes (serialization formats, UGUI vs TMP migrations, renamed methods) against `extracted/decompiled-cs/output/{cpp2il,managed}/<ThirdPartyAsm>/`.
 - **Precompiled binary DLLs (`externalPlugins`)**: pin sources in `vendor/unity-plugins/plugins.yaml`, run `./vendor/unity-plugins/fetch.sh`, and preserve `.dll.meta` GUIDs.
   - **Gotcha**: never list precompiled `.dll` filenames in `.asmdef` `references:` when `overrideReferences: false` — Unity auto-references them and rejects `.dll` names in `references:`.
 - **Non-UPM open-source script packages (`localAssemblies` with `sourceDir`)**: pin by 40-char commit SHA in `vendor/unity-plugins/plugins.yaml`, exclude `Editor/` unless needed, preserve subdirectory layout and upstream `.asmdef` `versionDefines`, and rebind the matching stub DLL.
@@ -57,9 +60,10 @@ deno task run
 ```
 
 Verify in the JSON summary:
-- `prepare.localRebinds`: `0` unresolved script references across local assemblies.
+- `prepare.localRebinds`: `0` unresolved script references across local assemblies (set `allowUnresolved: true` on a `localAssemblies` entry only when stripped/deleted script refs in experimental scenes are confirmed).
 - `rebind.rebindPlugins`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
 - `verifyCompile.errors`: **`0`**.
+- **NTFS case-collision check**: verify `ExportedProject/Assets/` on WSL ext4 contains no case-only filename collisions (for example `Water.asset`/`water.asset`, `Rig.cs`/`rig.cs`) that were silently overwritten on NTFS; restore any colliding non-script `.asset` + `.asset.meta` pairs under unambiguous names while preserving their original `.meta` GUIDs.
 
 Common first-compile issues to resolve before re-running `--set unityProjectBootstrap.phase=verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).
@@ -77,7 +81,7 @@ From `unityProject.localDir`:
 
 Triage findings before committing the handoff baseline:
 - **Missing scripts**: distinguish broken wiring in active scenes from platform-excluded scenes (e.g. mobile-only assemblies absent from Windows `original/files/` and logged as `Assembly '...' hasn't been found` in `extracted/unity-assets/output/asset-ripper.log`).
-- **Dummy shaders**: count remaining stubs via `grep -l 'DummyShader' Assets/Shader/*.shader | wc -l`. `verify-shaders` passes on empty AssetRipper dummy shaders — actual shader recovery happens in Stage 3a.
+- **Dummy shaders**: count remaining stubs across all of `Assets/` (both `Assets/Shader/` and `Assets/Resources/`) via `grep -rl 'DummyShader' Assets/ | wc -l`. `verify-shaders` passes on empty AssetRipper dummy shaders — actual shader recovery happens in Stage 3a.
 - **Asset warnings**: note dynamic `TMP_FontAsset` `MissingReferenceException` or material warnings in `Logs/audit-project.log` for Stage 3a.
 
 ## 6. Commit the handoff baseline

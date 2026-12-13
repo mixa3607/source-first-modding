@@ -6,23 +6,24 @@ dispatcher is required. Outputs are not edited by hand.
 
 | Dataset | Recipe | Inputs | Producer |
 | --- | --- | --- | --- |
-| [IL2CPP metadata](il2cpp-metadata/README.md) | `il2cpp-metadata/extract.sh` | `original/files/` | [Il2CppDumper](../vendor/il2cpp-dumper/README.md) |
-| [Recovered IL](cpp2il/README.md) | `cpp2il/extract.sh` | `original/files/`, `ida-db/output/` | [Cpp2IL](../vendor/cpp2il/README.md) |
+| [IL2CPP metadata](il2cpp-metadata/README.md) | `il2cpp-metadata/extract.sh` | `original/files/` (`il2cpp` only) | [Il2CppDumper](../vendor/il2cpp-dumper/README.md) |
+| [Recovered IL](cpp2il/README.md) | `cpp2il/extract.sh` | `original/files/`, `ida-db/output/` (`il2cpp` only) | [Cpp2IL](../vendor/cpp2il/README.md) |
 | [Unity assets](unity-assets/README.md) | `unity-assets/extract.sh` | `original/files/` | [AssetRipper](../vendor/asset-ripper/README.md) |
 | [BepInEx libraries](bepinex-libs/README.md) | `bepinex-libs/extract.sh` | `original/layer.yaml`, `mods/BepInEx--BepInEx/` | [BepInEx](../mods/BepInEx--BepInEx/README.md) |
-| [Decompiled C#](decompiled-cs/README.md) | `decompiled-cs/extract.sh` | `cpp2il/output/`, `bepinex-libs/output/` | [ILSpy](../vendor/ilspy/README.md) |
-| [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (unstable) |
-| [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable) |
-| [Lowered C# 9.0](lowered-cs/README.md) | `lowered-cs/extract.sh` | `polished-cs/output/`, `il2cpp-metadata/output/` | [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) |
-| [IDA Pro 9.5 database](ida-db/README.md) | `ida-db/extract.sh` | `original/files/`, `il2cpp-metadata/output/` | IDA Pro 9.5 (`ida-mcp`) |
+| [Decompiled C#](decompiled-cs/README.md) | `decompiled-cs/extract.sh` | `cpp2il/output/` + `bepinex-libs/output/` (`il2cpp`), or `datasets.managedDir` (`mono`) | [ILSpy](../vendor/ilspy/README.md) |
+| [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (`il2cpp`) or passthrough (`mono`) |
+| [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable; optional passthrough on `mono`) |
+| [Lowered C#](lowered-cs/README.md) | `lowered-cs/extract.sh` | `polished-cs/output/`, `il2cpp-metadata/output/` (`il2cpp`) or `datasets.managedDir` (`mono`) | [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) |
+| [IDA Pro 9.5 database](ida-db/README.md) | `ida-db/extract.sh` | `original/files/`, `il2cpp-metadata/output/` (`il2cpp` only) | IDA Pro 9.5 (`ida-mcp`) |
 
 ```mermaid
 flowchart LR
-    original["original/files"] --> il2cpp["il2cpp-metadata"]
-    original --> cpp2il["cpp2il"]
+    original["original/files"] --> il2cpp["il2cpp-metadata (il2cpp)"]
+    original --> cpp2il["cpp2il (il2cpp)"]
+    original -. "Managed/*.dll (mono)" .-> decompiled
     original --> assets["unity-assets"]
     original --> bepinex["bepinex-libs"]
-    original --> idadb["ida-db"]
+    original --> idadb["ida-db (il2cpp)"]
     bepinexMod["mods/BepInEx--BepInEx"] --> bepinex
 
     il2cppDumper["vendor/il2cpp-dumper"] -.-> il2cpp

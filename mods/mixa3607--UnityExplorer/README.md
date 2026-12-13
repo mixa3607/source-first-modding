@@ -1,7 +1,9 @@
 # UnityExplorer
 
 Builds the [mixa3607 fork](https://github.com/mixa3607/UnityExplorer/tree/master)
-for BepInEx Unity IL2CPP CoreCLR on the repository's game baseline.
+for BepInEx Unity (`IL2CPP` CoreCLR or `Mono`, selected automatically from
+`game.scriptingBackend` in [`game.yaml`](../../game.yaml)) on the repository's
+game baseline.
 The source submodule records a revision of master; its nested UniverseLib
 submodule records the matching dependency. Builds never advance either pin.
 

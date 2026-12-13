@@ -6,7 +6,7 @@ Materializes Unity-compatible C# source trees targeting `game.langVersion` from
 [`Sfm.Tools`](../../tools/Sfm.Tools/docs/lower.md) while preserving XML
 documentation comments, and verifying each assembly compiles under that C#
 version against [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md)
-`DummyDll/`.
+`DummyDll/` (`il2cpp`) or `datasets.managedDir` (`mono`).
 
 ## Materialize `output/`
 
@@ -17,7 +17,7 @@ Run from the repository root:
 ```
 
 Requires [`extracted/polished-cs/`](../polished-cs/README.md) (`output/<assembly>/`),
-[`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/`),
+reference DLLs (`extracted/il2cpp-metadata/output/DummyDll/` on `il2cpp` or `datasets.managedDir` on `mono`),
 `game.langVersion` set in [`game.yaml`](../../game.yaml), and a Release build of
 [`Sfm.Tools`](../../tools/Sfm.Tools/README.md).
 

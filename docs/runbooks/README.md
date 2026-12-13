@@ -1,6 +1,6 @@
 # SFM Operator Runbooks
 
-Operational playbooks for driving a Windows x64 Unity IL2CPP game end-to-end through Source-First Modding — from raw game binaries to recovered C# sources, a standalone Unity Editor project, and runtime BepInEx mods.
+Operational playbooks for driving a Windows x64 Unity game (`game.scriptingBackend: il2cpp | mono`) end-to-end through Source-First Modding — from raw game binaries to recovered C# sources, a standalone Unity Editor project, and runtime BepInEx mods.
 
 Architectural rules and stage lock contracts live in [`docs/workflow.md`](../workflow.md); host prerequisites live in [`docs/setup.md`](../setup.md); CLI flags and config schemas live beside their owning components.
 
@@ -20,11 +20,11 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 | Stage | Exit gate in `STATUS.md` | Runbook |
 | --- | --- | --- |
 | **Stage 0 — Baseline** | `original/files/` verified, `game.yaml` + `game.local.yaml` configured, core `vendor/*` installed | [Stage 0: Onboarding](stage0-onboarding.md) |
-| **Stage 1 — Static Extraction** | `il2cpp-metadata`, `ida-db`, `cpp2il`, `decompiled-cs`, `unity-assets`, `bepinex-libs` | [Stage 1: Static Extraction](stage1-extraction.md) |
+| **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `ida-db`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
 | **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs`, `lowered-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
 | **Hard-Lock #2 — Unity Handoff** | Freeze Git tag + bootstrapped NTFS Unity repo (`0` compile errors) | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
 | **Stage 3a — Unity Recovery** | Custom shaders, dynamic TMP fonts, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
-| **Stage 3b — Runtime Mods** | BepInEx IL2CPP mod in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |
+| **Stage 3b — Runtime Mods** | BepInEx mod (`IL2CPP` or `Mono`) in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |
 
 > [!TIP]
 > **Two-track rule:** Stage 3b (runtime BepInEx mods) depends only on Stage 1b (`bepinex-libs` + `BepInEx` payload) and can start before Stage 2 or Hard-Lock #2 if the user wants an immediate mod. However, Stage 2 recovered sources make Harmony target selection dramatically more reliable.

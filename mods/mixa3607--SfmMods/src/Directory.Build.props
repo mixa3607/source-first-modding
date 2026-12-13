@@ -22,10 +22,26 @@
 
     <!-- Nearest ancestor that holds the game baseline, not a fixed ../.. depth. -->
     <RepoRootPath>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'game.yaml'))</RepoRootPath>
+    <GameYamlPath>$(RepoRootPath)/game.yaml</GameYamlPath>
+    <_GameYamlContent Condition="Exists('$(GameYamlPath)')">$([System.IO.File]::ReadAllText('$(GameYamlPath)'))</_GameYamlContent>
+    <_ScriptingBackendMatch Condition="'$(_GameYamlContent)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_GameYamlContent)', '(?m)^\s*scriptingBackend:\s*["'']?([A-Za-z0-9_-]+)["'']?').Groups[1].Value.Trim().ToLowerInvariant())</_ScriptingBackendMatch>
+    <ScriptingBackend Condition="'$(ScriptingBackend)' == '' And '$(_ScriptingBackendMatch)' != ''">$(_ScriptingBackendMatch)</ScriptingBackend>
+    <ScriptingBackend Condition="'$(ScriptingBackend)' == ''">il2cpp</ScriptingBackend>
+
+    <_GameDataDirMatch Condition="'$(_GameYamlContent)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_GameYamlContent)', '(?m)^\s*dataDir:\s*["'']?([^"''\r\n#]+)["'']?').Groups[1].Value.Trim())</_GameDataDirMatch>
+    <GameDataDir Condition="'$(GameDataDir)' == '' And '$(_GameDataDirMatch)' != ''">$(_GameDataDirMatch)</GameDataDir>
+
     <GamePath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
+    <GameManagedPath Condition="'$(GameDataDir)' != ''">$([System.IO.Path]::GetFullPath('$(GamePath)/$(GameDataDir)/Managed'))</GameManagedPath>
     <BepInExLibsPath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepInExLibsPath>
 
-    <!-- net6.0 is the plugin runtime on purpose; the end-of-life warning would drown the build. -->
+    <BepInExTargetFramework Condition="'$(ScriptingBackend)' == 'mono'">netstandard2.1</BepInExTargetFramework>
+    <BepInExTargetFramework Condition="'$(ScriptingBackend)' != 'mono'">net6.0</BepInExTargetFramework>
+
+    <DefineConstants Condition="'$(ScriptingBackend)' == 'mono'">$(DefineConstants);SFM_MONO</DefineConstants>
+    <DefineConstants Condition="'$(ScriptingBackend)' != 'mono'">$(DefineConstants);SFM_IL2CPP</DefineConstants>
+
+    <!-- net6.0 is the IL2CPP plugin runtime on purpose; the end-of-life warning would drown the build. -->
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
   </PropertyGroup>
 

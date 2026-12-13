@@ -1,6 +1,7 @@
 # BepInEx
 
-Builds the Windows x64 Unity IL2CPP runtime for the repository's game baseline
+Builds the Windows x64 Unity BepInEx runtime (`IL2CPP` or `Mono`, selected
+automatically from `game.scriptingBackend` in [`game.yaml`](../../game.yaml))
 from [upstream master](https://github.com/BepInEx/BepInEx/tree/master).
 The source submodule records the exact revision; builds never advance it.
 
@@ -26,11 +27,12 @@ The generated `output/payload/` is a game-root-relative layer defined in
 [layer.yaml](layer.yaml). Reference it in a profile after the original game
 layer and before plugins that require BepInEx.
 
-Packaging follows upstream's distribution recipe for the one supported target,
-without building other runtimes or platforms. The payload contains the loader,
-Doorstop configuration, native dependencies, and embedded .NET runtime; it does
-not contain generated game interop assemblies or profile-specific settings.
-Those are created in the profile when the game runs.
+Packaging follows upstream's distribution recipe for the active backend target
+(`il2cpp` or `mono`), without building other runtimes or platforms. The payload
+contains the loader, Doorstop configuration, and native/runtime dependencies
+(CoreCLR + Dobby on `il2cpp`; Mono preloader on `mono`); it does not contain
+generated game interop assemblies or profile-specific settings. Those are
+created in the profile when the game runs.
 
 The payload build has been verified. Injection and plugin loading in the game
 remain unverified; the build does not launch the game.

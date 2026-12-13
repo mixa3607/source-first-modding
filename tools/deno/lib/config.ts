@@ -12,10 +12,14 @@ const mergeOptions = { arrays: "replace" } as const;
 
 export const httpUrl = z.url({ protocol: /^https?$/ });
 
+export const scriptingBackendSchema = z.enum(["il2cpp", "mono"]);
+export type ScriptingBackend = z.infer<typeof scriptingBackendSchema>;
+
 export const gameIdentitySchema = z.object({
   name: z.string().trim().min(1),
   version: z.string().trim().min(1),
   unityVersion: z.string().trim().min(1),
+  scriptingBackend: scriptingBackendSchema.default("il2cpp"),
 });
 
 export type GameIdentity = z.infer<typeof gameIdentitySchema>;

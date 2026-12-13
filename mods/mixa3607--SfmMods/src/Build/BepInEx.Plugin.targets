@@ -3,12 +3,40 @@
     <PublishDir>$(MSBuildProjectDirectory)/bin/publish/</PublishDir>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(IsBepInExTarget)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)Polyfills.cs"
+             Link="Polyfills.cs"
+             Condition="'$(TargetFramework)' == 'netstandard2.1'" />
+    <BepInExCoreReference Include="BepInEx.Unity.Mono"
+                          Condition="'$(ScriptingBackend)' == 'mono'" />
+    <BepInExCoreReference Include="BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;Il2CppInterop.Common"
+                          Condition="'$(ScriptingBackend)' != 'mono'" />
+  </ItemGroup>
+
   <ItemGroup>
     <_GameReference Include="@(BepInExCoreReference)">
       <HintPath>$(BepInExLibsPath)/core/%(Identity).dll</HintPath>
     </_GameReference>
-    <_GameReference Include="@(BepInExInteropReference)">
+    <_GameReference Include="@(BepInExInteropReference)"
+                    Condition="'$(ScriptingBackend)' != 'mono'">
       <HintPath>$(BepInExLibsPath)/interop/%(Identity).dll</HintPath>
+    </_GameReference>
+    <_GameReference Include="@(BepInExGameReference)"
+                    Condition="'$(ScriptingBackend)' != 'mono'">
+      <HintPath>$(BepInExLibsPath)/interop/%(Identity).dll</HintPath>
+    </_GameReference>
+    <_GameReference Include="Il2Cppmscorlib"
+                    Condition="'$(IsBepInExTarget)' == 'true' And '$(ScriptingBackend)' != 'mono'">
+      <HintPath>$(BepInExLibsPath)/interop/Il2Cppmscorlib.dll</HintPath>
+    </_GameReference>
+    <_GameReference Include="@(BepInExInteropReference)"
+                    Exclude="Il2Cppmscorlib"
+                    Condition="'$(ScriptingBackend)' == 'mono'">
+      <HintPath>$(GameManagedPath)/%(Identity).dll</HintPath>
+    </_GameReference>
+    <_GameReference Include="@(BepInExGameReference)"
+                    Condition="'$(ScriptingBackend)' == 'mono'">
+      <HintPath>$(GameManagedPath)/%(Identity).dll</HintPath>
     </_GameReference>
     <Reference Include="@(_GameReference)">
       <Private>false</Private>

@@ -6,15 +6,15 @@ Stage definitions, propagation rules, and exit criteria live in [`docs/workflow.
 ## Stage 0 — Baseline (Hard-Lock #1)
 
 - [ ] `original/files/` verified with `original/manifest.json` (`./original/check.sh`)
-- [ ] `game.yaml` configured (`game.name`, `game.version`, `game.exeName`, `game.dataDir`, `game.unityVersion`)
+- [ ] `game.yaml` configured (`game.name`, `game.version`, `game.exeName`, `game.dataDir`, `game.unityVersion`, `game.scriptingBackend`)
 - [ ] Local providers and secrets configured in gitignored `game.local.yaml`
 
 ## Stage 1 — Static Extraction (Soft-Lock)
 
 ### Stage 1a — Binary & code extraction
-- [ ] `extracted/il2cpp-metadata`
-- [ ] `extracted/ida-db`
-- [ ] `extracted/cpp2il`
+- [ ] `extracted/il2cpp-metadata` (`il2cpp` only)
+- [ ] `extracted/ida-db` (`il2cpp` only)
+- [ ] `extracted/cpp2il` (`il2cpp` only)
 - [ ] `extracted/decompiled-cs`
 
 ### Stage 1b — Independent extracts

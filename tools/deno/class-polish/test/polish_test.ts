@@ -32,6 +32,7 @@ const testGame = {
   name: "DemoGame",
   version: "1.2.3",
   unityVersion: "2022.3.62f2",
+  scriptingBackend: "il2cpp" as const,
 };
 
 Deno.test("loadConfig validates all vs files, verifyConcurrency, derived project/dll, and rejects escaping paths", async () => {

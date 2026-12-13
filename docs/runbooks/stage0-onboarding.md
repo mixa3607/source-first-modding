@@ -14,7 +14,10 @@ Run `./tools/doctor.sh`.
 ## 2. Validate & acquire the game baseline into `original/files/`
 
 Before copying multi-GB game trees into `original/files/`, perform a quick read-only check on the source directory:
-- Confirm it is a Windows x64 Unity IL2CPP build: `GameAssembly.dll` (x64 PE) and `<DataDir>/il2cpp_data/Metadata/global-metadata.dat` with unencrypted magic `AF 1B B1 FA` (flag Mono builds, x86 builds, encrypted metadata, or kernel anti-cheat/DRM early).
+- Confirm it is a Windows x64 Unity build and detect its scripting backend (`game.scriptingBackend`):
+  - **IL2CPP (`il2cpp`)**: `GameAssembly.dll` (x64 PE) and `<DataDir>/il2cpp_data/Metadata/global-metadata.dat` with unencrypted magic `AF 1B B1 FA`.
+  - **Mono (`mono`)**: `MonoBleedingEdge/` and `<DataDir>/Managed/*.dll` (no `GameAssembly.dll`).
+  - Flag x86 builds, encrypted IL2CPP metadata, or kernel anti-cheat/DRM early.
 - Confirm the source directory is clean and unmodded (no pre-existing `winhttp.dll`, `doorstop_config.ini`, `BepInEx/`, or `MelonLoader/`). Always **copy** into `original/files/` — never move or symlink a live Steam/install directory.
 
 Choose the storage strategy with the operator (proposing a default based on source and size):
@@ -44,10 +47,12 @@ Prefer this for local commercial/Steam builds that are too large for Git LFS quo
 
 Perform a read-only inspection of `original/files/`:
 1. Extract baseline metadata:
+   - `game.scriptingBackend`: `il2cpp` or `mono`.
    - `game.exeName`: executable stem (`<Name>.exe` without `.exe`).
    - `game.dataDir`: `<Name>_Data`.
    - `game.unityVersion`: exact Unity version string matching `20\d\d\.\d+\.\d+[abfp]\d+` inside `<DataDir>/globalgamemanagers` (also note the 12-hex changeset `<unityVersion>_([0-9a-f]{12})` embedded in `UnityPlayer.dll` for Step 5).
    - `game.langVersion`: C# language version supported by `game.unityVersion`.
+   - On `mono`, set `datasets.managedDir: original/files/<dataDir>/Managed` and `datasets.il2cppDatabase: null`.
 2. Inspect `<DataDir>/ScriptingAssemblies.json` early to see whether the game uses `Assembly-CSharp.dll` or modular `.asmdef` user assemblies (pure-`.asmdef` games have no `Assembly-CSharp.dll`).
 3. Update [`game.yaml`](../../game.yaml) and verify resolution:
    ```bash
@@ -77,10 +82,16 @@ Do **not** leave `game.local.yaml` as a passive TODO — complete it immediately
 
 ## 6. Install pinned vendor tools (sequentially)
 
-Run the five core Stage 1–2 `fetch.sh` scripts **sequentially** — four of them invoke `git submodule update`, which races on `.git/index.lock` if started in parallel:
+Run the core Stage 1–2 `fetch.sh` scripts **sequentially** — several invoke `git submodule update`, which races on `.git/index.lock` if started in parallel:
 
 ```bash
+# For game.scriptingBackend: il2cpp
 for tool in opencode il2cpp-dumper cpp2il ilspy asset-ripper; do
+    ./vendor/"$tool"/fetch.sh
+done
+
+# For game.scriptingBackend: mono (il2cpp-dumper and cpp2il are not required)
+for tool in opencode ilspy asset-ripper; do
     ./vendor/"$tool"/fetch.sh
 done
 ```
@@ -89,7 +100,7 @@ Optional Stage 3 helpers (`vendor/3dmigoto`, `vendor/unity-plugins`) can be fetc
 
 ## 7. Stage 0 exit check
 
-1. Run `./tools/doctor.sh` and confirm `0 failed`, baseline OK, NTFS `profiles.localDir` OK, and all five core `vendor/*` tools installed.
+1. Run `./tools/doctor.sh` and confirm `0 failed`, baseline OK, NTFS `profiles.localDir` OK, and all required `vendor/*` tools for `game.scriptingBackend` installed.
 2. Check off Stage 0 in [`STATUS.md`](../../STATUS.md).
 3. Commit `game.yaml`, `original/` metadata (`manifest.json`, and `fetch.sh`/`.gitignore` if Mode A), and `STATUS.md`.
 4. Proceed to [Stage 1: Static Extraction](stage1-extraction.md).

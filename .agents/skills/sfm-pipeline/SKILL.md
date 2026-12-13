@@ -3,7 +3,7 @@ name: sfm-pipeline
 description: >-
   Entry point and stage router for the SFM (Source-First Modding) pipeline.
   Use when the user asks to onboard, run, resume, or check the reverse-engineering,
-  Unity recovery, or BepInEx modding pipeline for a Windows x64 Unity IL2CPP game
+  Unity recovery, or BepInEx modding pipeline for a Windows x64 Unity game (IL2CPP or Mono)
   (e.g. "help me run game X through the pipeline and start writing mods").
 ---
 

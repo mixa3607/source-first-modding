@@ -19,15 +19,11 @@ Run from the repository root:
 ./extracted/reconstructed-cs/extract.sh
 ```
 
-Requires [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cpp2il/<assembly>/`)
-and [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/`).
+Requires [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cpp2il/<assembly>/` on `il2cpp` or `output/managed/<assembly>/` on `mono`) and reference DLLs from [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/` on `il2cpp`) or `datasets.managedDir` (`mono`).
 
 Outputs:
 
-- `output/<assembly>/` — independent copy of each assembly from `manifests/*.json`
-  with all files from `overrides/<assembly>/` applied on top, compiler-generated
-  helper stubs removed, and `<assembly>.csproj` targeting `net10.0` with non-BCL
-  references pointing to `il2cpp-metadata/output/DummyDll/`.
+- `output/<assembly>/` — independent copy of each target assembly (discovered from `manifests/*.json`, or from `reconstruct.userAssemblies` in `config/reconstruct.yaml` when running manifest-free on `mono`) with all committed files from `overrides/<assembly>/` applied on top, compiler-generated helper stubs removed, and `<assembly>.csproj` targeting `net10.0` with non-BCL references pointing to `DummyDll/` (`il2cpp`) or `datasets.managedDir` (`mono`).
 
 ## Committed provenance
 

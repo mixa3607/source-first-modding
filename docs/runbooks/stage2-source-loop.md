@@ -1,12 +1,19 @@
 # Stage 2 Runbook — Source Loop (`reconstruct` → `polish` → `lower`)
 
-Recover compiling, IL2CPP-verified, clean C# sources targeting `game.langVersion` from Stage 1 decompiled outputs before **Hard-Lock #2 (Unity Handoff)**.
+Recover compiling, verified, clean C# sources targeting `game.langVersion` from Stage 1 decompiled outputs before **Hard-Lock #2 (Unity Handoff)**.
 
 Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/Sfm.Tools/docs/reconstruct.md`](../../tools/Sfm.Tools/docs/reconstruct.md), [`tools/Sfm.Tools/docs/polish.md`](../../tools/Sfm.Tools/docs/polish.md), and [`tools/Sfm.Tools/docs/lower.md`](../../tools/Sfm.Tools/docs/lower.md).
 
-**Prerequisites:** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
+**Prerequisites (`il2cpp` only):** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
 
-## 1. Choose assembly scope with the operator
+> [!TIP]
+> **Mono fast path (`game.scriptingBackend: mono`):** Because `original/files/<dataDir>/Managed/*.dll` already contains original managed IL, `class-reconstruct` and IDA Pro are not needed:
+> 1. Declare first-party assemblies in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) under `reconstruct.userAssemblies`.
+> 2. Run `./extracted/reconstructed-cs/extract.sh` (copies target assemblies from `decompiled-cs/output/managed/`, applies any committed surgical fixes in `overrides/<asm>/`, and links against `datasets.managedDir`).
+> 3. Optionally run `class-polish` for naming/XML docs, or run `./extracted/polished-cs/extract.sh` in pass-through mode when `plans/` is absent.
+> 4. Run `./extracted/lowered-cs/extract.sh` to lower ILSpy C# syntax to `game.langVersion` and verify `0` syntax and semantic errors. Fix any decompiler edge cases (for example C# 10+ syntax not handled by `lower`) as minimal files under `extracted/reconstructed-cs/overrides/<asm>/`, then re-run the loop.
+
+## 1. Choose assembly scope with the operator (`il2cpp`)
 
 Inspect all non-Unity/non-BCL assemblies in `extracted/il2cpp-metadata/output/il2cpp.sqlite` alongside their `Properties/AssemblyInfo.cs` versions, then agree on one of two modes:
 

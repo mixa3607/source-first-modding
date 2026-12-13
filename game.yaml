@@ -5,6 +5,7 @@ game:
   dataDir: MyGame_Data
   unityVersion: "2022.3.0f1"
   langVersion: "9.0"
+  scriptingBackend: il2cpp
 
 mcp:
   idaPro:
