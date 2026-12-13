@@ -339,13 +339,24 @@ def index_resources(conn: sqlite3.Connection, up_root: Path, pc_assets: Path) ->
 
 
 def index_shaders(conn: sqlite3.Connection, data_dir: Path, pc_assets: Path) -> int:
+    candidates: list[Path] = []
     shader_dir = pc_assets / "Shader"
-    if not shader_dir.is_dir():
+    if shader_dir.is_dir():
+        candidates.extend(sorted(shader_dir.glob("*.json")))
+    resources_dir = pc_assets / "Resources"
+    if resources_dir.is_dir():
+        candidates.extend(sorted(resources_dir.rglob("*.json")))
+    if not candidates:
         return 0
     rows = []
-    for sp in sorted(shader_dir.glob("*.json")):
-        sd = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
-        pf = sd.get("m_ParsedForm", {})
+    for sp in candidates:
+        try:
+            sd = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(sd, dict) or not isinstance(sd.get("m_ParsedForm"), dict):
+            continue
+        pf = sd["m_ParsedForm"]
         rows.append((
             pf.get("m_Name") or sd.get("m_Name") or sp.stem,
             sp.relative_to(data_dir).as_posix(),

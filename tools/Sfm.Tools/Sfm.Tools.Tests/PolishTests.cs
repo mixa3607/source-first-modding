@@ -529,6 +529,52 @@ public sealed class PolishTests
     }
 
     [Fact]
+    public async Task LowerPrimaryConstructorRewritesBaseConstructorArguments()
+    {
+        using var proj = new TempProject();
+        proj.WriteFile("DerivedPrimary.cs", """
+            namespace Demo;
+
+            public class BaseItem
+            {
+                public readonly string Name;
+                public BaseItem(string name) => Name = name;
+            }
+
+            public class DerivedItem(string name, int count) : BaseItem(name)
+            {
+                public int Count = count;
+            }
+            """);
+
+        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-base-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var res = await Cli.Wrap("dotnet")
+                .WithArguments([
+                    typeof(Program).Assembly.Location,
+                    "lower",
+                    "--input", proj.Root,
+                    "--output", lowerOut,
+                    "--lang-version", "9.0",
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            Assert.True(res.ExitCode == 0, $"lower failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
+            var lowered = await File.ReadAllTextAsync(Path.Combine(lowerOut, "DerivedPrimary.cs"), TestContext.Current.CancellationToken);
+            Assert.Contains("public class DerivedItem : BaseItem", lowered);
+            Assert.Contains("public DerivedItem(string name, int count) : base(name)", lowered);
+            Assert.Contains("Count = count;", lowered);
+        }
+        finally
+        {
+            if (Directory.Exists(lowerOut))
+                Directory.Delete(lowerOut, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExportRejectsEscapingTaskDirectoryAndDanglingSymlinkOutput()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "sfm-polish-export-safety-" + Guid.NewGuid().ToString("N"));

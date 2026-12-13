@@ -29,6 +29,7 @@ const localAssemblySchema = z.strictObject({
   references: z.array(z.string().trim().min(1)).default([]),
   allowUnsafeCode: z.boolean().default(false),
   autoReferenced: z.boolean().default(true),
+  allowUnresolved: z.boolean().default(false),
 });
 
 const rebindPluginSchema = z.strictObject({

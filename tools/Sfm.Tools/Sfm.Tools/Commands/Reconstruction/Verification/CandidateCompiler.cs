@@ -59,7 +59,7 @@ internal static class CandidateCompiler
                 continue;
 
             var msg = diag.GetMessage();
-            if (diag.Id is "CS0266" or "CS0029" or "CS1503" or "CS0019" or "CS1593" or "CS1662" or "CS0411")
+            if (diag.Id is "CS0266" or "CS0029" or "CS0030" or "CS1503" or "CS0019" or "CS1593" or "CS1662" or "CS0411")
             {
                 if (msg.Contains(shadowedPrefix, StringComparison.Ordinal) ||
                     msg.Contains(shadowedSimpleName, StringComparison.Ordinal))

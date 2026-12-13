@@ -524,26 +524,31 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
     server: options.server,
     hostEnv: options.hostEnv,
   });
+  const promptBytes = new TextEncoder().encode(options.prompt);
+  // Linux limits individual argv elements to MAX_ARG_STRLEN (128 KiB). Stream large prompts
+  // over stdin instead of passing them as a positional argument so large polish tables never E2BIG.
+  const passViaStdin = promptBytes.byteLength > 32_768;
+  const args = [
+    "run",
+    "--server",
+    options.server.url,
+    "--format",
+    "json",
+    "--agent",
+    options.agentName,
+    "--model",
+    options.model,
+    "--title",
+    options.title,
+    "--archived",
+    ...(passViaStdin ? [] : [options.prompt]),
+  ];
   const command = new Deno.Command(options.opencode, {
-    args: [
-      "run",
-      "--server",
-      options.server.url,
-      "--format",
-      "json",
-      "--agent",
-      options.agentName,
-      "--model",
-      options.model,
-      "--title",
-      options.title,
-      "--archived",
-      options.prompt,
-    ],
+    args,
     cwd: options.workDir,
     env: environment,
     clearEnv: true,
-    stdin: "null",
+    stdin: passViaStdin ? "piped" : "null",
     stdout: "piped",
     stderr: "piped",
   });
@@ -562,6 +567,19 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
       error: redactSecrets(String(error), secrets),
       metrics: emptyMetrics(),
     };
+  }
+
+  if (passViaStdin) {
+    const writer = child.stdin.getWriter();
+    writer.write(promptBytes)
+      .then(() => writer.close())
+      .catch(() => {
+        try {
+          writer.releaseLock();
+        } catch {
+          // Ignore if child exited before draining stdin.
+        }
+      });
   }
 
   const stdout = toText(child.stdout);

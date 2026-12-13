@@ -189,10 +189,43 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
                 newMembers.Add(member);
             }
 
+            string? baseCallSuffix = null;
+            var updatedBaseList = typeDecl.BaseList;
+            if (typeDecl.BaseList is not null)
+            {
+                var rewrittenBases = new List<BaseTypeSyntax>(typeDecl.BaseList.Types.Count);
+                var baseListChanged = false;
+                foreach (var baseType in typeDecl.BaseList.Types)
+                {
+                    if (baseType is PrimaryConstructorBaseTypeSyntax primaryBase)
+                    {
+                        baseCallSuffix = $" : base{primaryBase.ArgumentList.ToFullString().Trim()}";
+                        rewrittenBases.Add(
+                            SyntaxFactory.SimpleBaseType(primaryBase.Type.WithoutTrivia())
+                                .WithLeadingTrivia(primaryBase.GetLeadingTrivia())
+                                .WithTrailingTrivia(primaryBase.GetTrailingTrivia()));
+                        baseListChanged = true;
+                    }
+                    else
+                    {
+                        rewrittenBases.Add(baseType);
+                    }
+                }
+
+                if (baseListChanged)
+                {
+                    updatedBaseList = typeDecl.BaseList.WithTypes(
+                        SyntaxFactory.SeparatedList(rewrittenBases, typeDecl.BaseList.Types.GetSeparators()));
+                }
+            }
+
             var ctorText = new StringBuilder();
             ctorText.Append(eol);
             ctorText.Append(memberIndent).Append("public ").Append(typeDecl.Identifier.ValueText)
-                .Append(paramList.ToFullString().Trim()).Append(eol);
+                .Append(paramList.ToFullString().Trim());
+            if (baseCallSuffix is not null)
+                ctorText.Append(baseCallSuffix);
+            ctorText.Append(eol);
             ctorText.Append(memberIndent).Append('{').Append(eol);
             foreach (var stmt in assignments)
                 ctorText.Append(stmt.ToFullString());
@@ -208,6 +241,7 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
                 return typeDecl
                     .WithTypeParameterList(typeParams.WithTrailingTrivia(trailingTrivia))
                     .WithParameterList(null)
+                    .WithBaseList(updatedBaseList)
                     .WithMembers(SyntaxFactory.List(newMembers));
             }
 
@@ -215,6 +249,7 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
             return typeDecl
                 .WithIdentifier(idWithTrivia)
                 .WithParameterList(null)
+                .WithBaseList(updatedBaseList)
                 .WithMembers(SyntaxFactory.List(newMembers));
         }
     }

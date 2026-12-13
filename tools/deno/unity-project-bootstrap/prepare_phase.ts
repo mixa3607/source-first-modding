@@ -2,6 +2,7 @@ import { ensureDir } from "@std/fs/ensure-dir";
 import { walk } from "@std/fs/walk";
 import type { Logger } from "@std/log";
 import { dirname, join, relative, resolve } from "@std/path";
+import { applyCaseCollisionRemaps, planCaseCollisionRemaps } from "./case_collisions.ts";
 import type { LocalAssemblySpec, UnityBootstrapConfig } from "./config.ts";
 import {
   buildAsmdefMeta,
@@ -33,6 +34,7 @@ export interface PrepareResult {
   urpProjectSettingsCreated: boolean;
   rgbmLightmapSettingsPatched: boolean;
   oggMetasQualityFixed: number;
+  caseCollisionsResolved: number;
   spritePackageAdded: boolean;
   localRebinds: RebindReport[];
 }
@@ -56,11 +58,15 @@ async function installLocalAssembly(
     await ensureFolderMetaTree(config.targetDir, destRoot, false);
   }
 
+  const localCasePlan = await planCaseCollisionRemaps(srcDir, excludeMatchers);
+  const localRemapMap = new Map(localCasePlan.remaps.map((r) => [r.srcRel, r.destRel]));
+
   let copied = 0;
   for await (const entry of walk(srcDir, { includeDirs: false })) {
     const rel = relative(srcDir, entry.path).replaceAll("\\", "/");
     if (isExcluded(rel, excludeMatchers)) continue;
-    const destFile = join(destRoot, rel);
+    const destRel = localRemapMap.get(rel) ?? rel;
+    const destFile = join(destRoot, destRel);
     if (!config.dryRun) {
       await ensureDir(dirname(destFile));
       await ensureFolderMetaTree(config.targetDir, dirname(destFile), false);
@@ -120,10 +126,12 @@ async function installLocalAssembly(
     return null;
   }
 
+  const rebindArgs = ["--dll-meta", stubMeta, "--source-dir", destRoot];
+  if (!spec.allowUnresolved) rebindArgs.push("--fail-on-unresolved");
   const report = await runSfmRebind(
     config,
     `local:${spec.name}`,
-    ["--dll-meta", stubMeta, "--source-dir", destRoot, "--fail-on-unresolved"],
+    rebindArgs,
     signal,
   );
   if (report.exitCode !== 0) {
@@ -158,6 +166,9 @@ export async function runPreparePhase(
   }
 
   const excludeMatchers = compileExcludeMatchers(config.excludeFiles);
+  const excludeAssetsMatchers = compileExcludeMatchers(config.excludeAssets);
+  const assetsSrcDir = join(config.exportedProjectDir, "Assets");
+  const assetsCasePlan = await planCaseCollisionRemaps(assetsSrcDir, excludeAssetsMatchers);
 
   for (const sub of ["Assets", "Packages", "ProjectSettings"]) {
     await syncDirectory(
@@ -166,8 +177,27 @@ export async function runPreparePhase(
       config.dryRun,
       logger,
       signal,
-      sub === "Assets" ? config.excludeAssets : [],
+      sub === "Assets" ? [...config.excludeAssets, ...assetsCasePlan.rsyncExcludes] : [],
     );
+  }
+
+  const caseCollisionsResolved = await applyCaseCollisionRemaps(
+    assetsSrcDir,
+    join(config.targetDir, "Assets"),
+    assetsCasePlan.remaps,
+    config.dryRun,
+  );
+  if (caseCollisionsResolved > 0) {
+    logger.info(
+      `Disambiguated ${caseCollisionsResolved} case-colliding Asset(s) with preserved .meta GUIDs`,
+    );
+    for (const remap of assetsCasePlan.remaps) {
+      if (remap.inResources) {
+        logger.warn(
+          `Case collision inside Resources/: ${remap.srcRel} -> ${remap.destRel} (verify Resources.Load path)`,
+        );
+      }
+    }
   }
 
   await syncDirectory(config.templateDir, config.targetDir, config.dryRun, logger, signal);
@@ -218,13 +248,16 @@ export async function runPreparePhase(
   let primaryScriptsSkipped = 0;
   if (primarySrc !== null && config.primaryAssembly !== null) {
     const primaryDest = resolve(config.targetDir, config.primaryAssemblyDest);
+    const primaryCasePlan = await planCaseCollisionRemaps(primarySrc, excludeMatchers);
+    const primaryRemapMap = new Map(primaryCasePlan.remaps.map((r) => [r.srcRel, r.destRel]));
     for await (const entry of walk(primarySrc, { includeDirs: false })) {
       const rel = relative(primarySrc, entry.path).replaceAll("\\", "/");
       if (isExcluded(rel, excludeMatchers)) {
         primaryScriptsSkipped++;
         continue;
       }
-      const destFile = join(primaryDest, rel);
+      const destRel = primaryRemapMap.get(rel) ?? rel;
+      const destFile = join(primaryDest, destRel);
       if (!config.dryRun) {
         await ensureDir(dirname(destFile));
         await Deno.copyFile(entry.path, destFile);
@@ -296,6 +329,7 @@ export async function runPreparePhase(
     urpProjectSettingsCreated,
     rgbmLightmapSettingsPatched: rgbmResult.patched,
     oggMetasQualityFixed,
+    caseCollisionsResolved,
     spritePackageAdded,
     localRebinds,
   };

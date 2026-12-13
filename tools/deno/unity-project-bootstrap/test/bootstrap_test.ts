@@ -2,6 +2,7 @@ import { assertEquals, assertMatch, assertRejects } from "@std/assert";
 import { ensureDir } from "@std/fs/ensure-dir";
 import { join, resolve } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
+import { applyCaseCollisionRemaps, escapeRsyncLiteralPattern, planCaseCollisionRemaps } from "../case_collisions.ts";
 import { bootstrapSectionSchema } from "../config.ts";
 import {
   compileExcludeMatchers,
@@ -510,6 +511,97 @@ Deno.test("detectUnityExe honors UNITY_EXE when unityExe is not configured", asy
   } finally {
     if (prevEnv === undefined) Deno.env.delete("UNITY_EXE");
     else Deno.env.set("UNITY_EXE", prevEnv);
+    await Deno.remove(temp, { recursive: true });
+  }
+});
+
+Deno.test("planCaseCollisionRemaps and applyCaseCollisionRemaps preserve colliding GUIDs and MonoBehaviour names", async () => {
+  const temp = await Deno.makeTempDir({ prefix: "sfm-case-collisions-" });
+  try {
+    const src = join(temp, "src");
+    const dest = join(temp, "dest");
+    await ensureDir(join(src, "Mesh"));
+    await ensureDir(join(src, "Scripts"));
+    await ensureDir(join(src, "Resources"));
+
+    // 1. Mesh pair: Water.asset / water.asset
+    await Deno.writeTextFile(join(src, "Mesh", "Water.asset"), "MESH-UPPER");
+    await Deno.writeTextFile(join(src, "Mesh", "Water.asset.meta"), "guid: 11111111111111111111111111111111\n");
+    await Deno.writeTextFile(join(src, "Mesh", "water.asset"), "MESH-LOWER");
+    await Deno.writeTextFile(join(src, "Mesh", "water.asset.meta"), "guid: 22222222222222222222222222222222\n");
+
+    // 2. Chained collision: A.asset / a.asset when a__case2.asset already exists
+    await Deno.writeTextFile(join(src, "Mesh", "A.asset"), "A-UPPER");
+    await Deno.writeTextFile(join(src, "Mesh", "a.asset"), "A-LOWER");
+    await Deno.writeTextFile(join(src, "Mesh", "a__case2.asset"), "A-EXISTING-CASE2");
+
+    // 3. Script pair where lowercase file is the MonoBehaviour (must keep its filename!)
+    await Deno.writeTextFile(join(src, "Scripts", "Widget.cs"), "public static class WidgetHelper {}");
+    await Deno.writeTextFile(join(src, "Scripts", "Widget.cs.meta"), "guid: 33333333333333333333333333333333\n");
+    await Deno.writeTextFile(
+      join(src, "Scripts", "widget.cs"),
+      "using UnityEngine;\npublic class widget : MonoBehaviour {}",
+    );
+    await Deno.writeTextFile(join(src, "Scripts", "widget.cs.meta"), "guid: 44444444444444444444444444444444\n");
+
+    // 4. Resources collision flagged
+    await Deno.writeTextFile(join(src, "Resources", "Tone.mat"), "MAT-UPPER");
+    await Deno.writeTextFile(join(src, "Resources", "tone.mat"), "MAT-LOWER");
+
+    const plan = await planCaseCollisionRemaps(src);
+    assertEquals(plan.remaps, [
+      {
+        srcRel: "Mesh/a.asset",
+        destRel: "Mesh/a__case3.asset",
+        hasMeta: false,
+        inResources: false,
+      },
+      {
+        srcRel: "Mesh/water.asset",
+        destRel: "Mesh/water__case2.asset",
+        hasMeta: true,
+        inResources: false,
+      },
+      {
+        srcRel: "Resources/tone.mat",
+        destRel: "Resources/tone__case2.mat",
+        hasMeta: false,
+        inResources: true,
+      },
+      {
+        srcRel: "Scripts/Widget.cs",
+        destRel: "Scripts/Widget__case2.cs",
+        hasMeta: true,
+        inResources: false,
+      },
+    ]);
+    assertEquals(plan.rsyncExcludes, [
+      "/Mesh/a.asset",
+      "/Mesh/water.asset",
+      "/Mesh/water.asset.meta",
+      "/Resources/tone.mat",
+      "/Scripts/Widget.cs",
+      "/Scripts/Widget.cs.meta",
+    ]);
+    assertEquals(escapeRsyncLiteralPattern("Mesh/a[1]*?.asset"), "/Mesh/a\\[1\\]\\*\\?.asset");
+
+    // Dry run writes nothing
+    assertEquals(await applyCaseCollisionRemaps(src, dest, plan.remaps, true), 4);
+    assertEquals(await exists(join(dest, "Mesh", "water__case2.asset")), false);
+
+    // Apply writes disambiguated files + metas and is idempotent on re-run
+    assertEquals(await applyCaseCollisionRemaps(src, dest, plan.remaps, false), 4);
+    assertEquals(await Deno.readTextFile(join(dest, "Mesh", "water__case2.asset")), "MESH-LOWER");
+    assertEquals(
+      await Deno.readTextFile(join(dest, "Mesh", "water__case2.asset.meta")),
+      "guid: 22222222222222222222222222222222\n",
+    );
+    assertEquals(
+      await Deno.readTextFile(join(dest, "Scripts", "Widget__case2.cs.meta")),
+      "guid: 33333333333333333333333333333333\n",
+    );
+    assertEquals(await applyCaseCollisionRemaps(src, dest, plan.remaps, false), 4);
+  } finally {
     await Deno.remove(temp, { recursive: true });
   }
 });
