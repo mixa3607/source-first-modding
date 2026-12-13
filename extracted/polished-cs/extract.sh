@@ -10,20 +10,30 @@ if [[ -e output ]]; then
 fi
 
 scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+rename_private_members="$("$root/tools/sfm-tools.sh" config get classPolish.renameObfuscatedPrivateMembers --tool class-polish --default false)"
 reconstructed_rel="$("$root/tools/sfm-tools.sh" config get datasets.reconstructedRoot)"
 reconstructed_root="$([[ "$reconstructed_rel" = /* ]] && printf '%s' "$reconstructed_rel" || printf '%s/%s' "$root" "$reconstructed_rel")"
 plans_root="$here/plans"
 
 shopt -s nullglob
 assemblies=()
+declare -A seen_assemblies=()
 for manifest in "$here"/manifests/*.json; do
     test -s "$manifest"
-    assemblies+=("$(basename "$manifest" .json)")
+    asm="$(basename "$manifest" .json)"
+    if [[ -z "${seen_assemblies[$asm]+x}" ]]; then
+        assemblies+=("$asm")
+        seen_assemblies["$asm"]=1
+    fi
 done
-if [[ "${#assemblies[@]}" -eq 0 && "$scripting_backend" == "mono" ]]; then
+if [[ "$scripting_backend" == "mono" ]]; then
     for csproj in "$reconstructed_root"/*/*.csproj; do
         test -s "$csproj"
-        assemblies+=("$(basename "$(dirname "$csproj")")")
+        asm="$(basename "$(dirname "$csproj")")"
+        if [[ -z "${seen_assemblies[$asm]+x}" ]]; then
+            assemblies+=("$asm")
+            seen_assemblies["$asm"]=1
+        fi
     done
 fi
 if [[ "${#assemblies[@]}" -eq 0 ]]; then
@@ -46,9 +56,15 @@ for asm in "${assemblies[@]}"; do
 
     # Keep <asm> directly under $work so relative HintPaths resolve identically to output/<asm>/.
     if [[ -d "$plans_root/$asm" ]] && [[ -n "$(ls -A "$plans_root/$asm")" ]]; then
-        "$root/tools/sfm-tools.sh" polish apply-batch \
-            --project "$dest/$asm.csproj" \
+        apply_args=(
+            polish apply-batch
+            --project "$dest/$asm.csproj"
             --plans "$plans_root/$asm"
+        )
+        if [[ "$rename_private_members" == "true" ]]; then
+            apply_args+=(--rename-obfuscated-private-members)
+        fi
+        "$root/tools/sfm-tools.sh" "${apply_args[@]}"
     fi
 
     test -s "$dest/$asm.csproj"

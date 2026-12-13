@@ -18,6 +18,14 @@ internal sealed record AuthorizedLiftedLocalRename(
     string OldName,
     string NewName);
 
+internal sealed record AuthorizedPrivateMemberRename(
+    string ContainingTypeFullName,
+    string Kind,
+    string OldName,
+    string NewName,
+    int? ParameterCount,
+    int? GenericArity);
+
 internal sealed class PlanApplicationOutput
 {
     public bool Success => ValidationErrors.Count == 0;
@@ -27,6 +35,7 @@ internal sealed class PlanApplicationOutput
     public string? ModifiedSource { get; set; }
     public List<AuthorizedParameterRename> AuthorizedParameterRenames { get; } = [];
     public List<AuthorizedLiftedLocalRename> AuthorizedLiftedLocalRenames { get; } = [];
+    public List<AuthorizedPrivateMemberRename> AuthorizedPrivateMemberRenames { get; } = [];
     public HashSet<string> TargetTypeFullNames { get; } = new(StringComparer.Ordinal);
 }
 
@@ -37,7 +46,9 @@ internal static class PlanApplier
         string targetPath,
         PolishPlan plan,
         bool forbidNonPrivateParameters = false,
-        HashSet<IParameterSymbol>? precomputedNamedArgIndex = null)
+        HashSet<IParameterSymbol>? precomputedNamedArgIndex = null,
+        bool renameObfuscatedPrivateMembers = false,
+        HashSet<string>? precomputedStringLiterals = null)
     {
         var output = new PlanApplicationOutput();
         var fullTarget = Path.GetFullPath(targetPath);
@@ -67,6 +78,19 @@ internal static class PlanApplier
                 d.IdentifierToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1))
             .ToList();
 
+        HashSet<string>? stringLiterals = null;
+        if (renameObfuscatedPrivateMembers)
+        {
+            stringLiterals = precomputedStringLiterals ?? CodeInspector.BuildStringLiteralIndex(project.Compilation);
+            declarations.AddRange(CodeInspector.EnumeratePrivateMemberDeclarations(root, model)
+                .Select(d => new SymbolDecl(
+                    d.Symbol,
+                    d.IdentifierToken,
+                    d.IdentifierToken.Parent!,
+                    CodeInspector.DescribeOwner(d.Symbol),
+                    d.IdentifierToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1)));
+        }
+
         var forbiddenMembers = PlanTargetResolver.CollectForbiddenMemberNames(root, model);
         var namedArgIndex = precomputedNamedArgIndex ?? CodeInspector.BuildNamedArgumentIndex(project.Compilation);
 
@@ -77,16 +101,21 @@ internal static class PlanApplier
             namedArgIndex,
             forbidNonPrivateParameters,
             assemblyName,
+            targetTree,
+            root,
+            model,
+            renameObfuscatedPrivateMembers,
+            stringLiterals,
             output.ValidationErrors);
 
-        var tokenReplacements = CollectValidatedTokenReplacements(
+        var (tokenReplacements, renamedSymbolNewName) = CollectValidatedTokenReplacements(
             root,
             model,
             declarations,
             resolvedRenames,
             output);
 
-        var resolvedComments = ResolveComments(root, model, plan.Comments, output.ValidationErrors);
+        var resolvedComments = ResolveComments(root, model, plan.Comments, renamedSymbolNewName, output.ValidationErrors);
 
         if (output.ValidationErrors.Count > 0)
             return output;
@@ -104,6 +133,11 @@ internal static class PlanApplier
         HashSet<IParameterSymbol> namedArgIndex,
         bool forbidNonPrivateParameters,
         string assemblyName,
+        SyntaxTree targetTree,
+        SyntaxNode root,
+        SemanticModel model,
+        bool renameObfuscatedPrivateMembers,
+        HashSet<string>? stringLiterals,
         List<string> validationErrors)
     {
         var resolvedRenames = new List<(RenameEntry Entry, SymbolDecl Decl)>();
@@ -147,8 +181,8 @@ internal static class PlanApplier
                 else
                 {
                     validationErrors.Add(
-                        $"Could not find local/parameter '{entry.Old}' " +
-                        $"(type='{entry.Type ?? "*"}', method='{entry.Method ?? "*"}', line={entry.Line?.ToString() ?? "*"}).");
+                        $"Could not find renameable symbol '{entry.Old}' " +
+                        $"(kind='{entry.Kind ?? "*"}', type='{entry.Type ?? "*"}', method='{entry.Method ?? "*"}', line={entry.Line?.ToString() ?? "*"}).");
                 }
 
                 continue;
@@ -156,10 +190,11 @@ internal static class PlanApplier
 
             if (matches.Count > 1)
             {
-                var locs = string.Join(", ", matches.Select(m => $"{m.Owner.TypeName}.{m.Owner.MethodName}:L{m.Line}"));
+                var locs = string.Join(", ", matches.Select(m =>
+                    $"{CodeInspector.GetSymbolKindName(m.Symbol)} {m.Owner.TypeName}.{m.Owner.MethodName}:L{m.Line}"));
                 validationErrors.Add(
                     $"Ambiguous rename for '{entry.Old}' -> '{entry.New}': matched {matches.Count} declarations ({locs}). " +
-                    "Specify 'type', 'method', 'parameterTypes', or 'line'.");
+                    "Specify 'kind', 'type', 'method', 'parameterTypes', or 'line'.");
                 continue;
             }
 
@@ -185,8 +220,31 @@ internal static class PlanApplier
                     continue;
                 }
             }
+            else if (decl.Symbol is IFieldSymbol or IMethodSymbol)
+            {
+                if (!renameObfuscatedPrivateMembers || stringLiterals is null)
+                {
+                    validationErrors.Add(
+                        $"Forbidden rename: '{entry.Old}' is a {CodeInspector.GetSymbolKindName(decl.Symbol)}, not a local variable or parameter.");
+                    continue;
+                }
 
-            if (string.Equals(entry.New, "value", StringComparison.Ordinal) &&
+                var disallowReason = RenameSafetyValidator.GetPrivateMemberRenameDisallowReason(
+                    decl.Symbol,
+                    targetTree,
+                    root,
+                    model,
+                    stringLiterals,
+                    decl.Line);
+                if (disallowReason is not null)
+                {
+                    validationErrors.Add(disallowReason);
+                    continue;
+                }
+            }
+
+            if (decl.Symbol is ILocalSymbol or IParameterSymbol &&
+                string.Equals(entry.New, "value", StringComparison.Ordinal) &&
                 CodeInspector.GetEnclosingCallableOrMember(decl.Symbol) is IMethodSymbol
                 {
                     MethodKind: MethodKind.PropertySet or MethodKind.EventAdd or MethodKind.EventRemove,
@@ -203,12 +261,13 @@ internal static class PlanApplier
         return resolvedRenames;
     }
 
-    private static Dictionary<SyntaxToken, string> CollectValidatedTokenReplacements(
-        SyntaxNode root,
-        SemanticModel model,
-        List<SymbolDecl> declarations,
-        List<(RenameEntry Entry, SymbolDecl Decl)> resolvedRenames,
-        PlanApplicationOutput output)
+    private static (Dictionary<SyntaxToken, string> TokenReplacements, Dictionary<ISymbol, string> RenamedSymbolNewName)
+        CollectValidatedTokenReplacements(
+            SyntaxNode root,
+            SemanticModel model,
+            List<SymbolDecl> declarations,
+            List<(RenameEntry Entry, SymbolDecl Decl)> resolvedRenames,
+            PlanApplicationOutput output)
     {
         var renamedSymbolNewName = new Dictionary<ISymbol, string>(SymbolEqualityComparer.Default);
         foreach (var (entry, decl) in resolvedRenames)
@@ -218,12 +277,13 @@ internal static class PlanApplier
         var referencesBySymbol = RenameSafetyValidator.CollectAllReferencesInFile(root, model, renamedSymbolNewName.Keys);
 
         RenameSafetyValidator.ValidateScopeCollisions(declarations, renamedSymbolNewName, output.ValidationErrors);
+        RenameSafetyValidator.ValidatePrivateMemberCollisions(resolvedRenames, renamedSymbolNewName, output.ValidationErrors);
 
         foreach (var (entry, decl) in resolvedRenames)
         {
             var refs = referencesBySymbol.TryGetValue(decl.Symbol, out var r) ? r : [];
             RenameSafetyValidator.ValidateReferencesAndShadowing(
-                decl, entry, refs, model, renamedSymbolNewName, output.ValidationErrors);
+                decl, entry, refs, declarations, model, renamedSymbolNewName, output.ValidationErrors);
 
             tokenReplacements[decl.DeclToken] = entry.New;
             foreach (var idNode in refs)
@@ -249,8 +309,28 @@ internal static class PlanApplier
                     OldName: entry.Old,
                     NewName: entry.New));
             }
+            else if (decl.Symbol is IFieldSymbol && !string.IsNullOrEmpty(containingTypeFull))
+            {
+                output.AuthorizedPrivateMemberRenames.Add(new AuthorizedPrivateMemberRename(
+                    ContainingTypeFullName: containingTypeFull,
+                    Kind: "field",
+                    OldName: entry.Old,
+                    NewName: entry.New,
+                    ParameterCount: null,
+                    GenericArity: null));
+            }
+            else if (decl.Symbol is IMethodSymbol rm && !string.IsNullOrEmpty(containingTypeFull))
+            {
+                output.AuthorizedPrivateMemberRenames.Add(new AuthorizedPrivateMemberRename(
+                    ContainingTypeFullName: containingTypeFull,
+                    Kind: "method",
+                    OldName: entry.Old,
+                    NewName: entry.New,
+                    ParameterCount: rm.Parameters.Length,
+                    GenericArity: rm.TypeParameters.Length));
+            }
 
-            if (!string.IsNullOrEmpty(containingTypeFull))
+            if (decl.Symbol is ILocalSymbol or IParameterSymbol && !string.IsNullOrEmpty(containingTypeFull))
             {
                 output.AuthorizedLiftedLocalRenames.Add(new AuthorizedLiftedLocalRename(
                     EnclosingTypeFullName: containingTypeFull,
@@ -262,7 +342,7 @@ internal static class PlanApplier
                 ContainingTypeFullName: containingTypeFull,
                 MethodName: decl.Owner.MethodName,
                 ParameterTypes: decl.Owner.ParameterTypes,
-                Kind: decl.Symbol is ILocalSymbol ? "local" : "parameter",
+                Kind: CodeInspector.GetSymbolKindName(decl.Symbol),
                 OldName: entry.Old,
                 NewName: entry.New,
                 DeclarationLine: decl.Line,
@@ -270,13 +350,14 @@ internal static class PlanApplier
                 ParameterOrdinal: paramOrdinal));
         }
 
-        return tokenReplacements;
+        return (tokenReplacements, renamedSymbolNewName);
     }
 
     private static List<(SyntaxNode TargetNode, string Summary)> ResolveComments(
         SyntaxNode root,
         SemanticModel model,
         List<CommentEntry> comments,
+        IReadOnlyDictionary<ISymbol, string> renamedSymbolNewName,
         List<string> validationErrors)
     {
         var resolvedComments = new List<(SyntaxNode TargetNode, string Summary)>();
@@ -290,7 +371,8 @@ internal static class PlanApplier
                 continue;
             }
 
-            var targetNode = PlanTargetResolver.ResolveCommentTarget(root, model, comment, out var commentError);
+            var targetNode = PlanTargetResolver.ResolveCommentTarget(
+                root, model, comment, out var commentError, renamedSymbolNewName);
             if (targetNode is null)
             {
                 validationErrors.Add(commentError!);

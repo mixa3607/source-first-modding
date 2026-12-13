@@ -21,16 +21,20 @@ internal sealed class PolishService(ILogger<PolishService> logger)
 
     private readonly ILogger<PolishService> _logger = logger;
 
-    public ScanResult Scan(string projectPath, string? overridesDir, int top)
+    public ScanResult Scan(string projectPath, string? overridesDir, int top, bool renameObfuscatedPrivateMembers = false)
     {
         var project = ProjectLoader.Load(projectPath, _logger);
-        return CodeInspector.ScanProject(project, overridesDir, top);
+        return CodeInspector.ScanProject(project, overridesDir, top, renameObfuscatedPrivateMembers);
     }
 
-    public InspectResult Inspect(string projectPath, string targetPath, int maxIncoming)
+    public InspectResult Inspect(
+        string projectPath,
+        string targetPath,
+        int maxIncoming,
+        bool renameObfuscatedPrivateMembers = false)
     {
         var project = ProjectLoader.Load(projectPath, _logger);
-        return CodeInspector.InspectFile(project, targetPath, maxIncoming);
+        return CodeInspector.InspectFile(project, targetPath, maxIncoming, renameObfuscatedPrivateMembers);
     }
 
     public ApplyResult Apply(
@@ -38,7 +42,8 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         string targetPath,
         string planPath,
         string? outputPath,
-        bool forbidNonPrivateParameters)
+        bool forbidNonPrivateParameters,
+        bool renameObfuscatedPrivateMembers = false)
     {
         var sw = Stopwatch.StartNew();
         var fullTarget = Path.GetFullPath(targetPath);
@@ -50,7 +55,12 @@ internal sealed class PolishService(ILogger<PolishService> logger)
 
         var plan = DeserializePlan(File.ReadAllText(planPath), planPath);
         var project = ProjectLoader.Load(projectPath, _logger);
-        var applied = PlanApplier.Apply(project, fullTarget, plan, forbidNonPrivateParameters);
+        var applied = PlanApplier.Apply(
+            project,
+            fullTarget,
+            plan,
+            forbidNonPrivateParameters,
+            renameObfuscatedPrivateMembers: renameObfuscatedPrivateMembers);
 
         result.AppliedRenames.AddRange(applied.AppliedRenames);
         result.AppliedComments = applied.AppliedComments;
@@ -89,7 +99,8 @@ internal sealed class PolishService(ILogger<PolishService> logger)
             project.ParseOptions,
             applied.AuthorizedParameterRenames,
             applied.AuthorizedLiftedLocalRenames,
-            applied.TargetTypeFullNames);
+            applied.TargetTypeFullNames,
+            applied.AuthorizedPrivateMemberRenames);
 
         result.CompileErrors.AddRange(verification.CompileErrors);
         result.IlDiffs.AddRange(verification.Diffs);
@@ -109,7 +120,8 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         string projectPath,
         string plansDir,
         string? outputDir,
-        bool forbidNonPrivateParameters)
+        bool forbidNonPrivateParameters,
+        bool renameObfuscatedPrivateMembers = false)
     {
         var sw = Stopwatch.StartNew();
         var result = new BatchApplyResult();
@@ -133,10 +145,14 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         var project = ProjectLoader.Load(projectPath, _logger);
         var fullOutputDir = Path.GetFullPath(outputDir ?? project.ProjectDir);
         var namedArgIndex = CodeInspector.BuildNamedArgumentIndex(project.Compilation);
+        var stringLiterals = renameObfuscatedPrivateMembers
+            ? CodeInspector.BuildStringLiteralIndex(project.Compilation)
+            : null;
 
         var modifiedFiles = new List<(string RelativePath, SyntaxTree OriginalTree, string ModifiedSource)>();
         var allAuthParams = new List<AuthorizedParameterRename>();
         var allAuthLifted = new List<AuthorizedLiftedLocalRename>();
+        var allAuthPrivateMembers = new List<AuthorizedPrivateMemberRename>();
         var allTargetTypes = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (relativePlanPath, fullPlanPath) in planFiles)
@@ -170,7 +186,9 @@ internal sealed class PolishService(ILogger<PolishService> logger)
                 targetPath,
                 plan,
                 forbidNonPrivateParameters,
-                namedArgIndex);
+                namedArgIndex,
+                renameObfuscatedPrivateMembers,
+                stringLiterals);
 
             if (!applied.Success)
             {
@@ -185,6 +203,7 @@ internal sealed class PolishService(ILogger<PolishService> logger)
             modifiedFiles.Add((relativeCsPath, originalTree, applied.ModifiedSource!));
             allAuthParams.AddRange(applied.AuthorizedParameterRenames);
             allAuthLifted.AddRange(applied.AuthorizedLiftedLocalRenames);
+            allAuthPrivateMembers.AddRange(applied.AuthorizedPrivateMemberRenames);
             allTargetTypes.UnionWith(applied.TargetTypeFullNames);
             result.TotalRenames += applied.AppliedRenames.Count;
             result.TotalComments += applied.AppliedComments;
@@ -229,7 +248,8 @@ internal sealed class PolishService(ILogger<PolishService> logger)
             afterCompilation,
             allAuthParams,
             allAuthLifted,
-            allTargetTypes);
+            allTargetTypes,
+            allAuthPrivateMembers);
 
         result.CompileErrors.AddRange(verification.CompileErrors);
         result.IlDiffs.AddRange(verification.Diffs);

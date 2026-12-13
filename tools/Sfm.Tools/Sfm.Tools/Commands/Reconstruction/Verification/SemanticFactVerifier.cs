@@ -492,7 +492,7 @@ internal static class SemanticFactVerifier
         return false;
     }
 
-    private static bool IsTrivialOrNoiseFloat(double val)
+    internal static bool IsTrivialOrNoiseFloat(double val)
     {
         if (!double.IsFinite(val)) return true;
         var abs = Math.Abs(val);
@@ -501,7 +501,7 @@ internal static class SemanticFactVerifier
         return false;
     }
 
-    private static bool MatchesFloat(
+    internal static bool MatchesFloat(
         double val,
         int nbytes,
         CSharpFactsBag cs,

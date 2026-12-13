@@ -48,10 +48,14 @@ internal sealed class ReconstructionExporter(
         string assembly = "Assembly-CSharp")
     {
         var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
+        var scriptingBackend = CandidateVerifier.ResolveScriptingBackend(config);
+        var defaultDecompiledRoot = scriptingBackend == "mono"
+            ? Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "managed")
+            : Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il");
         var decompiledRoot = CandidateVerifier.ResolveDatasetPath(
             config,
             "datasets.decompiledRoot",
-            Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il"));
+            defaultDecompiledRoot);
         var baselineDir = Path.GetFullPath(Path.Combine(decompiledRoot, assembly));
         if (!Directory.Exists(baselineDir))
         {
@@ -63,7 +67,7 @@ internal sealed class ReconstructionExporter(
         if (!Directory.Exists(fullRunsDir))
             throw new DirectoryNotFoundException($"Runs directory not found at '{fullRunsDir}'.");
 
-        var latestByType = CollectLatestPassed(repoRoot, fullRunsDir, verifiedOverrides, assembly);
+        var latestByType = CollectLatestPassed(repoRoot, fullRunsDir, verifiedOverrides, assembly, scriptingBackend);
         if (latestByType.Count == 0)
             throw new InvalidDataException($"No passed reconstruction tasks for '{assembly}' found in '{fullRunsDir}'.");
 
@@ -129,7 +133,8 @@ internal sealed class ReconstructionExporter(
         string repoRoot,
         string runsDir,
         IReadOnlyDictionary<string, string> verifiedOverrides,
-        string assembly)
+        string assembly,
+        string scriptingBackend)
     {
         var selected = new Dictionary<string, SelectedCandidate>(StringComparer.Ordinal);
         var matchedOverrides = new HashSet<string>(StringComparer.Ordinal);
@@ -158,12 +163,18 @@ internal sealed class ReconstructionExporter(
 
                 if (isOverride)
                 {
-                    var factsPath = Path.Combine(taskDir, "native-facts.json");
-                    var facts = JsonSerializer.Deserialize<NativeFacts?>(File.ReadAllText(factsPath), ReadJsonOptions);
-                    var extraFactsPath = Path.Combine(taskDir, "extra-native-facts.json");
-                    var extraFacts = File.Exists(extraFactsPath)
-                        ? JsonSerializer.Deserialize<ExtraNativeFacts?>(File.ReadAllText(extraFactsPath), ReadJsonOptions)
-                        : null;
+                    NativeFacts? facts = null;
+                    ExtraNativeFacts? extraFacts = null;
+                    if (scriptingBackend != "mono")
+                    {
+                        var factsPath = Path.Combine(taskDir, "native-facts.json");
+                        facts = JsonSerializer.Deserialize<NativeFacts?>(File.ReadAllText(factsPath), ReadJsonOptions);
+                        var extraFactsPath = Path.Combine(taskDir, "extra-native-facts.json");
+                        extraFacts = File.Exists(extraFactsPath)
+                            ? JsonSerializer.Deserialize<ExtraNativeFacts?>(File.ReadAllText(extraFactsPath), ReadJsonOptions)
+                            : null;
+                    }
+
                     var check = _verifier.Check(
                         repoRoot,
                         task.FullType,

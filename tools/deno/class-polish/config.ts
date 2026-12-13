@@ -37,6 +37,7 @@ const sectionSchema = z
     agentDir: z.string().trim().min(1),
     output: z.string().trim().min(1),
     forbidNonPrivateParams: z.boolean().default(false),
+    renameObfuscatedPrivateMembers: z.boolean().default(false),
     maxIncomingNeighbors: z.number().int().min(0).max(100).default(20),
     all: z.boolean().default(false),
     files: z.array(relativeCsPath).default([]),
@@ -89,6 +90,7 @@ export interface ClassPolishConfig {
   opencode: string;
   tempRoot: string;
   forbidNonPrivateParams: boolean;
+  renameObfuscatedPrivateMembers: boolean;
   maxIncomingNeighbors: number;
   all: boolean;
   files: string[];
@@ -136,6 +138,7 @@ export async function loadConfig(
     opencode: opencode.binary,
     tempRoot: opencode.tempRoot,
     forbidNonPrivateParams: classPolish.forbidNonPrivateParams,
+    renameObfuscatedPrivateMembers: classPolish.renameObfuscatedPrivateMembers,
     maxIncomingNeighbors: classPolish.maxIncomingNeighbors,
     all: classPolish.all,
     files: classPolish.files,

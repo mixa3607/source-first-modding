@@ -1,17 +1,25 @@
 # Reconstruction MCP
 
-Serves evidence and candidate checks for recovered IL2CPP assemblies. Each batch uses one private copy of the
-[IDA database](../../../extracted/ida-db/README.md) and one session on a running IDA MCP server. The server serializes
-IDA calls, caches resolved results without caching transient failures, and takes no ownership of extracted data or
-candidate files.
+Serves evidence and candidate checks for recovered IL2CPP or Mono assemblies through a unified `ReconstructionBackend`
+selected by `game.scriptingBackend` (`il2cpp` or `mono`):
+
+- **`il2cpp` backend**: uses one private copy of the [IDA database](../../../extracted/ida-db/README.md) and one session
+  on a running IDA MCP server, serializing IDA calls and caching resolved results.
+- **`mono` backend**: requires no IDA server; builds an ephemeral SQLite metadata/string index from
+  `datasets.managedDir` (`original/files/<dataDir>/Managed/*.dll`) via `Sfm.Tools reconstruct mono-index`, disassembles
+  CIL with obfuscator proxy resolution via `Sfm.Tools reconstruct mono-il`, and verifies candidates directly against the
+  original Mono assembly.
+
+The server takes no ownership of extracted data or candidate files.
 
 ## Run a batch
 
-Prepare the [recovered assemblies](../../../extracted/cpp2il/README.md),
-[decompiled C#](../../../extracted/decompiled-cs/README.md),
-[IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md), and
-[Unity asset index](../../../extracted/unity-assets/README.md). Build [Sfm.Tools](../../Sfm.Tools/README.md) in Release.
-Run from this directory with Deno and `rg` available:
+Prepare [decompiled C#](../../../extracted/decompiled-cs/README.md),
+[Unity asset index](../../../extracted/unity-assets/README.md) (optional when set to `null`), and a Release build of
+[Sfm.Tools](../../Sfm.Tools/README.md). On `il2cpp`, also prepare
+[recovered assemblies](../../../extracted/cpp2il/README.md) and
+[IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md); on `mono`, ensure `datasets.managedDir` (or
+`game.dataDir`) points at `Managed/`. Run from this directory with Deno and `rg` available:
 
 ```sh
 deno task serve --config /path/to/batch.yaml
@@ -39,8 +47,8 @@ Configuration is loaded via `Sfm.Tools config dump --tool mcp-reconstruct --form
 `game.local.yaml`, and `config/mcp-reconstruct.local.yaml`), followed by repeatable `--config <path>` and
 `--set <path=value>` overrides:
 
-- Shared sections live in [`game.yaml`](../../../game.yaml) (`mcp.idaPro.url`, `datasets.*`) and can be overridden
-  machine-locally in `game.local.yaml`.
+- Shared sections live in [`game.yaml`](../../../game.yaml) (`game.scriptingBackend`, `datasets.*`, and `mcp.idaPro.url`
+  on `il2cpp`) and can be overridden machine-locally in `game.local.yaml`.
 - Tool-specific settings live under `mcpReconstruct:` (`assembly`, optional `checkerDll` and `sourceRoot` overrides,
   `workRoot`, `workspaceRoot`, `tasks`, and optional binary-specific `hexraysHelpers` for `metadataInit`,
   `nullReference`, `indexOutOfRange`, and `gcWriteBarrierGlobals` in `config/mcp-reconstruct.yaml`). When

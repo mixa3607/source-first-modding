@@ -141,7 +141,13 @@ export async function runPolishBatch(
   let relativeFiles: string[];
   if (config.all) {
     logger.info(`Discovering all non-generated C# files in ${assembly}...`);
-    const scan = await scanProject(config.sfmToolsDll, config.project, 0, signal);
+    const scan = await scanProject(
+      config.sfmToolsDll,
+      config.project,
+      0,
+      signal,
+      config.renameObfuscatedPrivateMembers,
+    );
     relativeFiles = scan.entries.map((entry) => entry.relativePath).sort();
     logger.info(`Discovered ${relativeFiles.length} file(s) (${scan.filesWithUninformative} with uninformative names)`);
   } else {
@@ -180,6 +186,7 @@ export async function runPolishBatch(
     targetPath: targets[0].targetPath,
     planPath: preflightPlanPath,
     forbidNonPrivateParams: config.forbidNonPrivateParams,
+    renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
     signal,
   });
   if (!preflight.passed) {
@@ -199,6 +206,7 @@ export async function runPolishBatch(
     projectPath: config.project,
     assembly,
     forbidNonPrivateParams: config.forbidNonPrivateParams,
+    renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
     slotCount,
     verifySemaphore,
     signal,
@@ -338,6 +346,7 @@ async function runPolishTask(
           task.targetPath,
           config.maxIncomingNeighbors,
           signal,
+          config.renameObfuscatedPrivateMembers,
         ),
       signal,
     );
@@ -451,6 +460,7 @@ async function runPolishTask(
             planPath: savedPlanPath,
             outputPath: finalPolishedPath,
             forbidNonPrivateParams: config.forbidNonPrivateParams,
+            renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
             signal,
           }),
         signal,

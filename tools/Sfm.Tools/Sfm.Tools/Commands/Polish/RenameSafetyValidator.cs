@@ -11,6 +11,18 @@ internal static class RenameSafetyValidator
         "var", "dynamic", "nameof", "nint", "nuint", "_",
     ];
 
+    private static readonly HashSet<string> SerializedFieldAttributes = new(StringComparer.Ordinal)
+    {
+        "UnityEngine.SerializeField",
+        "UnityEngine.SerializeReference",
+        "UnityEngine.Serialization.FormerlySerializedAsAttribute",
+        "System.Runtime.Serialization.DataMemberAttribute",
+        "Newtonsoft.Json.JsonPropertyAttribute",
+        "System.Text.Json.Serialization.JsonPropertyNameAttribute",
+        "System.Xml.Serialization.XmlElementAttribute",
+        "System.Xml.Serialization.XmlAttributeAttribute",
+    };
+
     public static bool IsValidTargetIdentifier(string name, out string error)
     {
         if (!SyntaxFacts.IsValidIdentifier(name))
@@ -81,32 +93,148 @@ internal static class RenameSafetyValidator
         return null;
     }
 
-    public static Dictionary<ISymbol, List<IdentifierNameSyntax>> CollectAllReferencesInFile(
+    public static string? GetPrivateMemberRenameDisallowReason(
+        ISymbol symbol,
+        SyntaxTree targetTree,
+        SyntaxNode root,
+        SemanticModel model,
+        IReadOnlySet<string> stringLiterals,
+        int? line = null)
+    {
+        if (symbol is not (IFieldSymbol or IMethodSymbol))
+            return FormatMemberReason("not a field or method", symbol, line);
+
+        if (symbol.DeclaredAccessibility != Accessibility.Private || symbol.IsImplicitlyDeclared)
+            return FormatMemberReason("member is not explicitly private", symbol, line);
+
+        if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
+            return FormatMemberReason("member name is not an obfuscated identifier", symbol, line);
+
+        if (symbol.ContainingType is null)
+            return FormatMemberReason("missing containing type", symbol, line);
+
+        for (var cur = symbol.ContainingType; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.DeclaringSyntaxReferences.Length == 0 ||
+                cur.DeclaringSyntaxReferences.Any(r => r.SyntaxTree != targetTree) ||
+                cur.Locations.Any(l => !l.IsInSource || l.SourceTree != targetTree))
+            {
+                return FormatMemberReason("enclosing type spans multiple files (partial)", symbol, line);
+            }
+        }
+
+        if (symbol is IFieldSymbol field)
+        {
+            if (field.IsFixedSizeBuffer)
+                return FormatMemberReason("fixed-size buffer field", symbol, line);
+
+            foreach (var attr in field.GetAttributes())
+            {
+                var fullName = attr.AttributeClass?.ToDisplayString();
+                if (fullName is not null && SerializedFieldAttributes.Contains(fullName))
+                    return FormatMemberReason($"decorated with serialization attribute [{attr.AttributeClass!.Name}]", symbol, line);
+            }
+        }
+        else if (symbol is IMethodSymbol method)
+        {
+            if (method.MethodKind != MethodKind.Ordinary)
+                return FormatMemberReason("special or compiler method", symbol, line);
+
+            if (method.IsOverride || method.IsVirtual || method.IsAbstract || method.IsExtern ||
+                !method.ExplicitInterfaceImplementations.IsEmpty)
+            {
+                return FormatMemberReason("virtual, override, extern, or interface implementation method", symbol, line);
+            }
+
+            foreach (var attr in method.GetAttributes())
+            {
+                var fullName = attr.AttributeClass?.ToDisplayString();
+                if (string.Equals(fullName, "System.Runtime.InteropServices.DllImportAttribute", StringComparison.Ordinal))
+                    return FormatMemberReason("extern [DllImport] method", symbol, line);
+                if (string.Equals(fullName, "System.Runtime.CompilerServices.MethodImplAttribute", StringComparison.Ordinal) &&
+                    attr.ConstructorArguments.Length > 0 &&
+                    attr.ConstructorArguments[0].Value is int options &&
+                    (options & 4096) != 0)
+                {
+                    return FormatMemberReason("InternalCall method", symbol, line);
+                }
+            }
+        }
+
+        if (stringLiterals.Contains(symbol.Name))
+            return FormatMemberReason("name appears in a string literal in this assembly", symbol, line);
+
+        foreach (var nameNode in root.DescendantNodes().OfType<SimpleNameSyntax>())
+        {
+            if (!string.Equals(nameNode.Identifier.ValueText, symbol.Name, StringComparison.Ordinal))
+                continue;
+            if (!IsInsideNameof(nameNode, model))
+                continue;
+            var sym = model.GetSymbolInfo(nameNode).Symbol;
+            if (sym is not null &&
+                (SymbolEqualityComparer.Default.Equals(sym, symbol) ||
+                 SymbolEqualityComparer.Default.Equals(sym.OriginalDefinition, symbol)))
+            {
+                return FormatMemberReason("referenced inside nameof(...)", symbol, line);
+            }
+        }
+
+        return null;
+    }
+
+    private static string FormatMemberReason(string reason, ISymbol symbol, int? line) =>
+        line.HasValue
+            ? $"Forbidden rename: private {CodeInspector.GetSymbolKindName(symbol)} '{symbol.Name}' at line {line.Value}: {reason}."
+            : reason;
+
+    public static Dictionary<ISymbol, List<SimpleNameSyntax>> CollectAllReferencesInFile(
         SyntaxNode root,
         SemanticModel model,
         IEnumerable<ISymbol> targets)
     {
         var targetSet = new HashSet<ISymbol>(targets, SymbolEqualityComparer.Default);
-        var map = new Dictionary<ISymbol, List<IdentifierNameSyntax>>(SymbolEqualityComparer.Default);
+        var map = new Dictionary<ISymbol, List<SimpleNameSyntax>>(SymbolEqualityComparer.Default);
         if (targetSet.Count == 0)
             return map;
 
-        foreach (var id in root.DescendantNodes().OfType<IdentifierNameSyntax>())
+        var hasMemberTargets = targetSet.Any(s => s is IFieldSymbol or IMethodSymbol);
+
+        foreach (var nameNode in root.DescendantNodes().OfType<SimpleNameSyntax>())
         {
-            if (id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id)
+            if (!hasMemberTargets)
+            {
+                if (nameNode is not IdentifierNameSyntax)
+                    continue;
+                if (nameNode.Parent is MemberAccessExpressionSyntax ma && ma.Name == nameNode)
+                    continue;
+            }
+
+            var sym = model.GetSymbolInfo(nameNode).Symbol;
+            if (sym is null)
                 continue;
 
-            var sym = model.GetSymbolInfo(id).Symbol;
-            if (sym is not null && targetSet.Contains(sym))
-            {
-                if (!map.TryGetValue(sym, out var list))
-                {
-                    list = [];
-                    map[sym] = list;
-                }
+            ISymbol? matched = null;
+            if (targetSet.Contains(sym))
+                matched = sym;
+            else if (targetSet.Contains(sym.OriginalDefinition))
+                matched = sym.OriginalDefinition;
 
-                list.Add(id);
+            if (matched is null)
+                continue;
+
+            if (matched is ILocalSymbol or IParameterSymbol &&
+                nameNode.Parent is MemberAccessExpressionSyntax maLocal && maLocal.Name == nameNode)
+            {
+                continue;
             }
+
+            if (!map.TryGetValue(matched, out var list))
+            {
+                list = [];
+                map[matched] = list;
+            }
+
+            list.Add(nameNode);
         }
 
         return map;
@@ -117,9 +245,11 @@ internal static class RenameSafetyValidator
         Dictionary<ISymbol, string> renamedSymbolNewName,
         List<string> errors)
     {
-        var declsByCallable = allDecls.GroupBy(
-            d => CodeInspector.GetEnclosingCallableOrMember(d.Symbol),
-            SymbolEqualityComparer.Default);
+        var declsByCallable = allDecls
+            .Where(d => d.Symbol is ILocalSymbol or IParameterSymbol)
+            .GroupBy(
+                d => CodeInspector.GetEnclosingCallableOrMember(d.Symbol),
+                SymbolEqualityComparer.Default);
 
         foreach (var group in declsByCallable)
         {
@@ -152,10 +282,80 @@ internal static class RenameSafetyValidator
         }
     }
 
+    public static void ValidatePrivateMemberCollisions(
+        List<(RenameEntry Entry, SymbolDecl Decl)> resolvedRenames,
+        Dictionary<ISymbol, string> renamedSymbolNewName,
+        List<string> errors)
+    {
+        foreach (var (entry, decl) in resolvedRenames)
+        {
+            if (decl.Symbol is not (IFieldSymbol or IMethodSymbol))
+                continue;
+
+            var containingType = decl.Symbol.ContainingType;
+            if (containingType is null)
+                continue;
+
+            if (string.Equals(containingType.Name, entry.New, StringComparison.Ordinal))
+            {
+                errors.Add(
+                    $"Member collision: renaming '{decl.Symbol.Name}' (line {decl.Line}) to '{entry.New}' " +
+                    $"matches enclosing type name '{containingType.Name}'.");
+                continue;
+            }
+
+            if (containingType.TypeParameters.Any(tp => string.Equals(tp.Name, entry.New, StringComparison.Ordinal)))
+            {
+                errors.Add(
+                    $"Member collision: renaming '{decl.Symbol.Name}' (line {decl.Line}) to '{entry.New}' " +
+                    $"conflicts with type parameter '{entry.New}' on '{containingType.Name}'.");
+                continue;
+            }
+
+            var collided = false;
+            foreach (var member in containingType.GetMembers())
+            {
+                if (member.IsImplicitlyDeclared)
+                    continue;
+                if (SymbolEqualityComparer.Default.Equals(member, decl.Symbol))
+                    continue;
+
+                var effectiveName = renamedSymbolNewName.TryGetValue(member, out var mapped)
+                    ? mapped
+                    : member.Name;
+                if (string.Equals(effectiveName, entry.New, StringComparison.Ordinal))
+                {
+                    errors.Add(
+                        $"Member collision: renaming '{decl.Symbol.Name}' (line {decl.Line}) to '{entry.New}' " +
+                        $"conflicts with existing member '{member.Name}' on '{containingType.Name}'.");
+                    collided = true;
+                    break;
+                }
+            }
+
+            if (collided)
+                continue;
+
+            for (var baseType = containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
+            {
+                var baseConflict = baseType.GetMembers(entry.New)
+                    .FirstOrDefault(m => !m.IsImplicitlyDeclared && m.DeclaredAccessibility != Accessibility.Private);
+                if (baseConflict is not null)
+                {
+                    errors.Add(
+                        $"Member collision: renaming '{decl.Symbol.Name}' (line {decl.Line}) to '{entry.New}' " +
+                        $"would hide inherited member '{baseType.Name}.{baseConflict.Name}'.");
+                    break;
+                }
+            }
+        }
+    }
+
     public static void ValidateReferencesAndShadowing(
         SymbolDecl decl,
         RenameEntry entry,
-        List<IdentifierNameSyntax> refs,
+        List<SimpleNameSyntax> refs,
+        List<SymbolDecl> allDecls,
         SemanticModel model,
         Dictionary<ISymbol, string> renamedSymbolNewName,
         List<string> errors)
@@ -169,7 +369,7 @@ internal static class RenameSafetyValidator
                     $"Cannot rename '{entry.Old}' to '{entry.New}': used inside nameof(...) at line {line}.");
             }
 
-            if (idNode.Parent is AnonymousObjectMemberDeclaratorSyntax { NameEquals: null, })
+            if (IsUnnamedAnonymousObjectMember(idNode))
             {
                 var line = idNode.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 errors.Add(
@@ -177,8 +377,74 @@ internal static class RenameSafetyValidator
             }
         }
 
+        if (decl.Symbol is IFieldSymbol or IMethodSymbol)
+        {
+            ValidatePrivateMemberShadowing(decl, entry.New, refs, allDecls, renamedSymbolNewName, errors);
+            return;
+        }
+
         var scopeRoot = FindScopeNode(decl.DeclNode);
         ValidateNoShadowingInScope(scopeRoot, decl, entry.New, model, renamedSymbolNewName, errors);
+    }
+
+    private static bool IsUnnamedAnonymousObjectMember(SimpleNameSyntax idNode)
+    {
+        if (idNode.Parent is AnonymousObjectMemberDeclaratorSyntax { NameEquals: null, })
+            return true;
+        if (idNode.Parent is MemberAccessExpressionSyntax ma &&
+            ma.Name == idNode &&
+            ma.Parent is AnonymousObjectMemberDeclaratorSyntax { NameEquals: null, })
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void ValidatePrivateMemberShadowing(
+        SymbolDecl memberDecl,
+        string newName,
+        List<SimpleNameSyntax> refs,
+        List<SymbolDecl> allDecls,
+        Dictionary<ISymbol, string> renamedSymbolNewName,
+        List<string> errors)
+    {
+        var localOrParamDecls = allDecls
+            .Where(d => d.Symbol is ILocalSymbol or IParameterSymbol)
+            .Select(d => (Decl: d, EffectiveName: renamedSymbolNewName.TryGetValue(d.Symbol, out var mapped) ? mapped : d.Symbol.Name))
+            .Where(x => string.Equals(x.EffectiveName, newName, StringComparison.Ordinal))
+            .Select(x => (x.Decl, Scope: FindScopeNode(x.Decl.DeclNode)))
+            .ToList();
+
+        if (localOrParamDecls.Count == 0)
+            return;
+
+        foreach (var idNode in refs)
+        {
+            if (idNode.Parent is MemberAccessExpressionSyntax ma && ma.Name == idNode)
+                continue;
+            if (idNode.Parent is MemberBindingExpressionSyntax mb && mb.Name == idNode)
+                continue;
+            if (idNode.Parent is AssignmentExpressionSyntax
+                {
+                    Parent: InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression, },
+                } objInit && objInit.Left == idNode)
+            {
+                continue;
+            }
+
+            foreach (var (localDecl, scope) in localOrParamDecls)
+            {
+                if (!scope.Span.Contains(idNode.Span))
+                    continue;
+
+                var line = idNode.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                errors.Add(
+                    $"Shadowing conflict: renaming '{memberDecl.Symbol.Name}' (line {memberDecl.Line}) to '{newName}' " +
+                    $"would be shadowed by {CodeInspector.GetSymbolKindName(localDecl.Symbol)} '{localDecl.Symbol.Name}' (line {localDecl.Line}) at line {line}.");
+                return;
+            }
+        }
     }
 
     private static bool AreScopesOverlapping(SyntaxNode nodeA, SyntaxNode nodeB)
@@ -270,7 +536,7 @@ internal static class RenameSafetyValidator
         }
     }
 
-    private static bool IsInsideNameof(IdentifierNameSyntax id, SemanticModel model)
+    private static bool IsInsideNameof(SimpleNameSyntax id, SemanticModel model)
     {
         for (var cur = id.Parent; cur is not null; cur = cur.Parent)
         {

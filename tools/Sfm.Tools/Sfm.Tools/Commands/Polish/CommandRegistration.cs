@@ -40,12 +40,17 @@ internal static class CommandRegistration
             Description = "Maximum number of entries to return (0 returns all files)",
             DefaultValueFactory = _ => 50,
         });
+        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
+        {
+            Description = "Include obfuscated private fields and methods as renameable candidates",
+        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Scan(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetValue(overridesOpt),
-                opts.GetValue(topOpt)));
+                opts.GetValue(topOpt),
+                opts.GetValue(renamePrivateOpt)));
     }
 
     private static void RegisterInspect(Command parentCommand, IServiceCollection services)
@@ -68,12 +73,17 @@ internal static class CommandRegistration
             Description = "Maximum number of incoming referencing files to report",
             DefaultValueFactory = _ => 20,
         });
+        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
+        {
+            Description = "Include obfuscated private fields and methods as renameable candidates",
+        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Inspect(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetRequiredValue(targetOpt),
-                opts.GetValue(maxIncomingOpt)));
+                opts.GetValue(maxIncomingOpt),
+                opts.GetValue(renamePrivateOpt)));
     }
 
     private static void RegisterApply(Command parentCommand, IServiceCollection services)
@@ -104,6 +114,10 @@ internal static class CommandRegistration
         {
             Description = "Disallow renaming parameters on non-private methods and indexers",
         });
+        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
+        {
+            Description = "Allow renaming obfuscated private fields and methods in single-file types",
+        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Apply(
@@ -111,7 +125,8 @@ internal static class CommandRegistration
                 opts.GetRequiredValue(targetOpt),
                 opts.GetRequiredValue(planOpt),
                 opts.GetValue(outputOpt),
-                opts.GetValue(forbidNonPrivateOpt)));
+                opts.GetValue(forbidNonPrivateOpt),
+                opts.GetValue(renamePrivateOpt)));
     }
 
     private static void RegisterApplyBatch(Command parentCommand, IServiceCollection services)
@@ -137,13 +152,18 @@ internal static class CommandRegistration
         {
             Description = "Disallow renaming parameters on non-private methods and indexers",
         });
+        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
+        {
+            Description = "Allow renaming obfuscated private fields and methods in single-file types",
+        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.ApplyBatch(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetRequiredValue(plansOpt),
                 opts.GetValue(outputOpt),
-                opts.GetValue(forbidNonPrivateOpt)));
+                opts.GetValue(forbidNonPrivateOpt),
+                opts.GetValue(renamePrivateOpt)));
     }
 
     private static void RegisterExport(Command parentCommand, IServiceCollection services)

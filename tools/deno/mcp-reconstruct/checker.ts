@@ -5,7 +5,7 @@ import { runSfmToolsJson } from "../lib/sfm_tools.ts";
 import type { IdaSession, NativeFieldAccess, NativeFloatConst } from "./ida.ts";
 import { splitFullType } from "./il2cpp.ts";
 
-const reportSchema = z.object({
+export const checkReportSchema = z.object({
   passed: z.boolean(),
   artifacts: z.array(z.looseObject({ line: z.number(), rule: z.string(), message: z.string() })),
   compileErrors: z.array(z.string()),
@@ -18,7 +18,7 @@ const reportSchema = z.object({
 const sharedFunctionMaxSize = 32;
 const checkerTimeout = 120_000;
 
-export type CheckReport = z.infer<typeof reportSchema>;
+export type CheckReport = z.infer<typeof checkReportSchema>;
 
 type ExtraFactMethod = {
   address: number;
@@ -120,7 +120,7 @@ export function createChecker(
     const { data: report, success } = await runSfmToolsJson({
       dll: checkerDll,
       args,
-      schema: reportSchema,
+      schema: checkReportSchema,
       allowedExitCodes: [0, 1],
       cwd: repoRoot,
       timeoutMs: checkerTimeout,

@@ -1,11 +1,13 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertRejects, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
+import { DatabaseSync } from "node:sqlite";
 import { readBatchConfig } from "../config.ts";
 import { createCSharpReference } from "../csharp.ts";
 import { describeTypedValue, isAddress } from "../game_image.ts";
 import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../hexrays.ts";
 import type { CheckReport } from "../checker.ts";
 import { createStallTracker } from "../mcp_tools.ts";
+import { createMonoIndex } from "../mono_index.ts";
 
 Deno.test("C# lookup searches code queries with leading dots or regex punctuation without crashing", async () => {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-cs-" }));
@@ -228,14 +230,43 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
         workRoot: join(root, "work"),
         tasks: [{ fullType: "Example.Candidate", directory: "task" }],
       },
-      overrides: [["mcpReconstruct.tasks[0].fullType", "Example.Other"]],
+      overrides: [
+        ["game.scriptingBackend", "il2cpp"],
+        ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
+        ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
+        ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cpp2il"],
+        ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
+        ["mcpReconstruct.tasks[0].fullType", "Example.Other"],
+      ],
     });
-    assertEquals(config.idaUrl.href, "http://127.0.0.1:8737/mcp");
+    assertEquals(config.scriptingBackend, "il2cpp");
+    assertEquals(config.idaUrl?.href, "http://127.0.0.1:8737/mcp");
     assertEquals(config.workspaceRoot, workspace);
     assertEquals(config.workRoot, join(root, "work"));
     assertEquals(config.tasks[0].fullType, "Example.Other");
     assertEquals(config.tasks[0].sourcePath, join(taskDir, "Candidate.cs"));
     assert(config.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Assembly-CSharp"));
+
+    // Mono backend does not require IDA or IL2CPP datasets and derives managedDir + sourceRoot cleanly.
+    const monoConfig = await readBatchConfig({
+      inline: {
+        checkerDll,
+        assembly: "Example.Plugin",
+        workspaceRoot: workspace,
+        tasks: [{ fullType: "Example.Candidate", directory: "task" }],
+      },
+      overrides: [
+        ["game.scriptingBackend", "mono"],
+        ["mcp.idaPro.url", null],
+        ["datasets.il2cppDatabase", null],
+        ["datasets.decompiledRoot", "extracted/decompiled-cs/output/managed"],
+        ["datasets.managedDir", "original/files/Demo_Data/Managed"],
+      ],
+    });
+    assertEquals(monoConfig.scriptingBackend, "mono");
+    assertEquals(monoConfig.idaUrl, null);
+    assert(monoConfig.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/managed/Example.Plugin"));
+    assert(monoConfig.layout.managedDir?.endsWith("/original/files/Demo_Data/Managed"));
 
     // Defaults checkerDll to Sfm.Tools.dll and derives sourceRoot from datasets.decompiledRoot + assembly.
     const defaultDerived = await readBatchConfig({
@@ -245,6 +276,11 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
         tasks: [{ fullType: "Example.Candidate", directory: "task" }],
       },
       overrides: [
+        ["game.scriptingBackend", "il2cpp"],
+        ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
+        ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
+        ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cpp2il"],
+        ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
         ["mcpReconstruct.hexraysHelpers.metadataInit", "sub_180001110"],
         ["mcpReconstruct.hexraysHelpers.gcWriteBarrierGlobals", ["0x182000010"]],
       ],
@@ -319,6 +355,36 @@ function makeCheckReport(passed: boolean, compileCount: number, semanticCount = 
     nativeCoverage: { checkedMethods: 1, expectedMethods: 1 },
   };
 }
+
+Deno.test("createMonoIndex summarizes types and resolves enum, type, field, and string lookups", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE types (id INTEGER PRIMARY KEY, image TEXT, namespace TEXT, name TEXT, kind TEXT, declaration TEXT);
+      CREATE TABLE fields (type_id INTEGER, name TEXT, is_static INTEGER, is_const INTEGER, declaration TEXT);
+      CREATE TABLE methods (type_id INTEGER, token_hex TEXT, name TEXT, declaration TEXT);
+      CREATE TABLE strings (id INTEGER PRIMARY KEY, method_label TEXT, value TEXT);
+      CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
+      INSERT INTO types VALUES (1, 'Assembly-CSharp.dll', 'Demo', 'Worker', 'class', 'public class Worker');
+      INSERT INTO types VALUES (2, 'Assembly-CSharp.dll', 'Demo', 'Mode', 'enum', 'public enum Mode');
+      INSERT INTO fields VALUES (1, 'speed', 0, 0, 'public float speed;');
+      INSERT INTO fields VALUES (2, 'Fast', 1, 1, 'Fast = 1');
+      INSERT INTO methods VALUES (1, '0x06000001', 'Run', 'public void Run()');
+      INSERT INTO strings VALUES (1, 'Demo.Worker.Run', 'hello-mono');
+      INSERT INTO fts_strings(fts_strings) VALUES('rebuild');
+    `);
+    const index = createMonoIndex(db, createCSharpReference("/tmp"), "Assembly-CSharp.dll");
+    assert(index.hasType("Demo.Worker"));
+    assertFalse(index.hasType("Demo.Missing"));
+    assertStringIncludes(index.summarizeType("Demo.Worker").join("\n"), "[0x06000001] public void Run()");
+    assertStringIncludes(await index.lookupEnum("Mode"), "Fast = 1");
+    assertStringIncludes(await index.lookupType("Worker"), "public float speed;");
+    assertStringIncludes(index.lookupField("speed"), "Demo.Worker: public float speed;");
+    assertStringIncludes(index.lookupString("hello-mono"), "[Demo.Worker.Run]");
+  } finally {
+    db.close();
+  }
+});
 
 Deno.test("createStallTracker resets on progress, warns before threshold, and triggers stall at limit", () => {
   const tracker = createStallTracker(3);

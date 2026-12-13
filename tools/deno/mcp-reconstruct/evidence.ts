@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { splitLookupQuery } from "./backend.ts";
 import { createCSharpReference } from "./csharp.ts";
 import { createIl2CppIndex } from "./il2cpp.ts";
 import { createUnityIndex } from "./unity.ts";
@@ -8,14 +9,16 @@ export const lookupKind = z.enum(["enum", "type", "field", "cs", "string", "asse
 export type Evidence = ReturnType<typeof openEvidence>;
 
 export function openEvidence(
-  layout: { il2cppDatabase: string; unityDatabase: string; sourceRoot: string; assembly?: string },
+  layout: { il2cppDatabase: string; unityDatabase: string | null; sourceRoot: string; assembly?: string },
 ) {
   using startup = new DisposableStack();
   const metadataDb = startup.use(new DatabaseSync(layout.il2cppDatabase, { readOnly: true }));
-  const assetsDb = startup.use(new DatabaseSync(layout.unityDatabase, { readOnly: true }));
+  const assetsDb = layout.unityDatabase
+    ? startup.use(new DatabaseSync(layout.unityDatabase, { readOnly: true }))
+    : null;
   const source = createCSharpReference(layout.sourceRoot);
   const metadata = createIl2CppIndex(metadataDb, source, `${layout.assembly ?? "Assembly-CSharp"}.dll`);
-  const unity = createUnityIndex(assetsDb);
+  const unity = assetsDb ? createUnityIndex(assetsDb) : null;
 
   const lookups = {
     enum: metadata.lookupEnum,
@@ -23,15 +26,18 @@ export function openEvidence(
     field: metadata.lookupField,
     cs: source.lookup,
     string: metadata.lookupString,
-    asset: unity.lookup,
+    asset: (query: string) => unity ? unity.lookup(query) : "Unity asset index is not configured for this session.",
   };
 
   function summarize(fullType: string): string[] {
-    return [...metadata.summarizeType(fullType), ...unity.summarizeBindings(fullType)];
+    return [...metadata.summarizeType(fullType), ...(unity ? unity.summarizeBindings(fullType) : [])];
   }
 
   async function lookup(kind: z.infer<typeof lookupKind>, queries: string[]): Promise<string> {
-    const expanded = queries.flatMap((query) => splitQuery(kind, query)).map((query) => query.trim()).filter(Boolean);
+    const expanded = queries
+      .flatMap((query) => splitLookupQuery(kind, query))
+      .map((query) => query.trim())
+      .filter(Boolean);
     if (expanded.length === 0) return "ERROR: Provide a non-empty query or queries array.";
 
     const results: string[] = [];
@@ -48,16 +54,4 @@ export function openEvidence(
     resolveStringLiteral: metadata.resolveStringLiteral,
     [Symbol.dispose]: () => databases.dispose(),
   };
-}
-
-function splitQuery(kind: z.infer<typeof lookupKind>, query: string): string[] {
-  switch (kind) {
-    case "type":
-    case "field":
-      return query.includes("<") ? [query] : query.split(/[,;|]/);
-    case "cs":
-      return [query];
-    default:
-      return query.split(/[;|]/);
-  }
 }

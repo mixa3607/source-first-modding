@@ -1,7 +1,7 @@
 import { join, relative } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { runWithSlots } from "../lib/concurrency.ts";
-import type { GameIdentity, Override } from "../lib/config.ts";
+import type { GameIdentity, Override, ScriptingBackend } from "../lib/config.ts";
 import {
   type AgentFiles,
   emptyMetrics,
@@ -53,7 +53,8 @@ export interface BatchOptions {
   opencode: string;
   output: string;
   tempRoot: string;
-  idaUrl: string;
+  idaUrl?: string | null;
+  managedDir?: string | null;
   checkerDll: string;
   agentDir?: string;
   agent?: AgentFiles;
@@ -122,6 +123,7 @@ export interface TaskResult {
 
 export interface BatchSummary {
   schemaVersion: 1;
+  scriptingBackend: ScriptingBackend;
   batchId: string;
   assembly: string;
   batchDirectory: string;
@@ -134,7 +136,7 @@ export interface BatchSummary {
   steps: number | null;
   stepBudget: StepBudgetConfig;
   maxStalledChecks: number;
-  idaUrl: string;
+  idaUrl: string | null;
   aborted: boolean;
   counts: {
     passed: number;
@@ -204,7 +206,8 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
       hexraysHelpers: baseLayout.hexraysHelpers,
     },
     inline: {
-      idaUrl: options.idaUrl,
+      ...(options.idaUrl !== undefined ? { idaUrl: options.idaUrl } : {}),
+      ...(options.managedDir !== undefined ? { managedDir: options.managedDir } : {}),
       assembly,
       sourceRoot,
       checkerDll: options.checkerDll,
@@ -293,12 +296,55 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
 }
 
 async function resolveTypeSources(
-  layout: { repoRoot: string; sourceRoot: string; il2cppDatabase: string },
+  layout: {
+    repoRoot: string;
+    sourceRoot: string;
+    scriptingBackend: ScriptingBackend;
+    il2cppDatabase: string | null;
+  },
   types: string[],
   assembly: string,
 ): Promise<ResolvedSource[]> {
   const image = `${assembly}.dll`;
   const csharp = createCSharpReference(layout.sourceRoot);
+  if (layout.scriptingBackend === "mono") {
+    const resolved: ResolvedSource[] = [];
+    for (const fullType of types) {
+      parseFullType(fullType);
+      let matchedNs = "";
+      let matchedName = fullType;
+      let sourcePath: string | null = null;
+      for (let dot = fullType.lastIndexOf(".");; dot = dot > 0 ? fullType.lastIndexOf(".", dot - 1) : -1) {
+        const namespace = dot === -1 ? "" : fullType.slice(0, dot);
+        const name = dot === -1 ? fullType : fullType.slice(dot + 1);
+        const candidate = await csharp.findTypeSource(namespace, name);
+        if (candidate) {
+          matchedNs = namespace;
+          matchedName = name;
+          sourcePath = candidate;
+          break;
+        }
+        if (dot === -1) break;
+      }
+      if (!sourcePath) {
+        throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
+      }
+      const sourceBytes = (await Deno.stat(sourcePath)).size;
+      resolved.push({
+        fullType,
+        namespace: matchedNs,
+        name: matchedName,
+        sourcePath,
+        sourceRelative: relative(layout.repoRoot, sourcePath),
+        sourceBytes,
+      });
+    }
+    return resolved;
+  }
+
+  if (!layout.il2cppDatabase) {
+    throw new Error("IL2CPP reconstruction requires datasets.il2cppDatabase");
+  }
   const database = new DatabaseSync(layout.il2cppDatabase, { readOnly: true });
   try {
     const resolved: ResolvedSource[] = [];
@@ -629,6 +675,7 @@ async function writeSummary(
   const aborted = options.signal?.aborted ?? false;
   const summary: BatchSummary = {
     schemaVersion: 1,
+    scriptingBackend: options.game.scriptingBackend ?? "il2cpp",
     batchId,
     assembly: options.assembly?.trim() || "Assembly-CSharp",
     batchDirectory,
@@ -641,7 +688,7 @@ async function writeSummary(
     steps: options.steps,
     stepBudget: options.stepBudget ?? defaultStepBudget,
     maxStalledChecks: options.maxStalledChecks ?? 0,
-    idaUrl: options.idaUrl,
+    idaUrl: options.idaUrl ?? null,
     aborted,
     counts,
     tasks,

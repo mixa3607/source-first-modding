@@ -1,9 +1,16 @@
 import { join, resolve } from "@std/path";
 import { z } from "zod";
-import { defaultSfmToolsDll, httpUrl, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import {
+  defaultSfmToolsDll,
+  httpUrl,
+  loadRepoToolConfigWithRoot,
+  type Override,
+  type ScriptingBackend,
+  scriptingBackendSchema,
+} from "../lib/config.ts";
 import { assertFileExists, assertFileWithin, isWithin } from "../lib/paths.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 import { fullTypeName } from "../lib/reconstruction.ts";
+import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 
 const componentDirectory = import.meta.dirname!;
 
@@ -44,9 +51,10 @@ const slotSchema = z.strictObject({
 });
 
 const preloadedInlineSchema = z.strictObject({
-  idaUrl: httpUrl,
+  idaUrl: httpUrl.nullable().optional(),
   assembly: z.string().trim().min(1).default("Assembly-CSharp"),
   sourceRoot: z.string().trim().min(1).optional(),
+  managedDir: z.string().trim().min(1).nullable().optional(),
   checkerDll: z.string().trim().min(1).optional(),
   workspaceRoot: z.string().trim().min(1),
   workRoot: z.string().trim().min(1).optional(),
@@ -54,34 +62,81 @@ const preloadedInlineSchema = z.strictObject({
   slots: z.array(slotSchema).min(1).optional(),
 });
 
+const optionalNonEmptyString = z.string().trim().min(1).nullable().optional();
+
 const schema = z.object({
+  game: z.object({
+    scriptingBackend: scriptingBackendSchema.default("il2cpp"),
+    dataDir: optionalNonEmptyString,
+  }).default({ scriptingBackend: "il2cpp" }),
   mcp: z.object({
-    idaPro: z.strictObject({
-      url: httpUrl,
-    }),
-  }),
+    idaPro: z.object({
+      url: httpUrl.nullable().optional(),
+    }).optional(),
+  }).optional(),
   datasets: z.object({
-    gameAssembly: z.string().trim().min(1),
-    idaDatabase: z.string().trim().min(1),
-    il2cppDatabase: z.string().trim().min(1),
-    unityDatabase: z.string().trim().min(1),
+    gameAssembly: optionalNonEmptyString,
+    idaDatabase: optionalNonEmptyString,
+    il2cppDatabase: optionalNonEmptyString,
+    managedDir: optionalNonEmptyString,
+    unityDatabase: optionalNonEmptyString,
     decompiledRoot: z.string().trim().min(1),
   }),
   mcpReconstruct: z.strictObject({
     assembly: z.string().trim().min(1).default("Assembly-CSharp"),
-    checkerDll: z.string().trim().min(1).nullable().optional(),
-    sourceRoot: z.string().trim().min(1).nullable().optional(),
-    workspaceRoot: z.string().trim().min(1).nullable().optional(),
-    workRoot: z.string().trim().min(1).nullable().optional(),
+    checkerDll: optionalNonEmptyString,
+    sourceRoot: optionalNonEmptyString,
+    workspaceRoot: optionalNonEmptyString,
+    workRoot: optionalNonEmptyString,
     tasks: z.array(taskSchema).min(1).nullable().optional(),
     hexraysHelpers: hexraysHelpersSchema,
   }),
+}).superRefine((cfg, ctx) => {
+  if (cfg.game.scriptingBackend === "il2cpp") {
+    if (!cfg.mcp?.idaPro?.url) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["mcp", "idaPro", "url"],
+        message: "mcp.idaPro.url is required when game.scriptingBackend is 'il2cpp'",
+      });
+    }
+    if (!cfg.datasets.gameAssembly) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["datasets", "gameAssembly"],
+        message: "datasets.gameAssembly is required when game.scriptingBackend is 'il2cpp'",
+      });
+    }
+    if (!cfg.datasets.idaDatabase) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["datasets", "idaDatabase"],
+        message: "datasets.idaDatabase is required when game.scriptingBackend is 'il2cpp'",
+      });
+    }
+    if (!cfg.datasets.il2cppDatabase) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["datasets", "il2cppDatabase"],
+        message: "datasets.il2cppDatabase is required when game.scriptingBackend is 'il2cpp'",
+      });
+    }
+  } else {
+    if (!cfg.datasets.managedDir && !cfg.game.dataDir) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["datasets", "managedDir"],
+        message: "datasets.managedDir (or game.dataDir) is required when game.scriptingBackend is 'mono'",
+      });
+    }
+  }
 });
 
 export interface BatchConfigInput {
-  idaUrl?: string;
+  idaUrl?: string | null;
   assembly?: string;
   sourceRoot?: string;
+  managedDir?: string | null;
   checkerDll?: string;
   workspaceRoot: string;
   workRoot?: string;
@@ -92,10 +147,12 @@ export interface BatchConfigInput {
 export interface GameLayout {
   componentDirectory: string;
   repoRoot: string;
-  gameAssembly: string;
-  idaDatabase: string;
-  il2cppDatabase: string;
-  unityDatabase: string;
+  scriptingBackend: ScriptingBackend;
+  gameAssembly: string | null;
+  idaDatabase: string | null;
+  il2cppDatabase: string | null;
+  managedDir: string | null;
+  unityDatabase: string | null;
   decompiledRoot: string;
   sourceRoot: string;
 }
@@ -116,6 +173,7 @@ const inlineKeyMap: Partial<Record<keyof BatchConfigInput, string>> = {
   idaUrl: "mcp.idaPro.url",
   assembly: "mcpReconstruct.assembly",
   sourceRoot: "mcpReconstruct.sourceRoot",
+  managedDir: "datasets.managedDir",
   checkerDll: "mcpReconstruct.checkerDll",
   workspaceRoot: "mcpReconstruct.workspaceRoot",
   workRoot: "mcpReconstruct.workRoot",
@@ -129,10 +187,11 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
     }
     const parsed = preloadedInlineSchema.parse(options.inline);
     const sourceRoot = parsed.sourceRoot ?? options.preloaded.layout.sourceRoot;
+    const managedDir = parsed.managedDir ?? options.preloaded.layout.managedDir;
     const checkerDll = parsed.checkerDll ?? defaultSfmToolsDll(options.preloaded.layout.repoRoot);
     return {
       config: {
-        idaUrl: parsed.idaUrl,
+        idaUrl: parsed.idaUrl ?? null,
         assembly: parsed.assembly,
         checkerDll,
         workspaceRoot: parsed.workspaceRoot,
@@ -143,6 +202,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
       },
       layout: {
         ...options.preloaded.layout,
+        managedDir,
         sourceRoot,
       },
     };
@@ -168,6 +228,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
       "datasets.gameAssembly": root,
       "datasets.idaDatabase": root,
       "datasets.il2cppDatabase": root,
+      "datasets.managedDir": root,
       "datasets.unityDatabase": root,
       "datasets.decompiledRoot": root,
       "mcpReconstruct.checkerDll": root,
@@ -177,28 +238,32 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
     }),
   });
 
-  const { mcp, datasets, mcpReconstruct } = loaded;
+  const { game, mcp, datasets, mcpReconstruct } = loaded;
   const sourceRoot = mcpReconstruct.sourceRoot ?? join(datasets.decompiledRoot, mcpReconstruct.assembly);
   const checkerDll = mcpReconstruct.checkerDll ?? defaultSfmToolsDll(repoRoot);
+  const managedDir = datasets.managedDir ??
+    (game.dataDir ? join(repoRoot, "original", "files", game.dataDir, "Managed") : null);
 
   return {
     config: {
-      idaUrl: mcp.idaPro.url,
+      idaUrl: mcp?.idaPro?.url ?? null,
       assembly: mcpReconstruct.assembly,
       checkerDll,
-      workspaceRoot: mcpReconstruct.workspaceRoot,
-      workRoot: mcpReconstruct.workRoot,
-      tasks: mcpReconstruct.tasks,
+      workspaceRoot: mcpReconstruct.workspaceRoot ?? null,
+      workRoot: mcpReconstruct.workRoot ?? null,
+      tasks: mcpReconstruct.tasks ?? null,
       slots: undefined as { directory: string; mcpServerName?: string }[] | undefined,
       hexraysHelpers: mcpReconstruct.hexraysHelpers as HexRaysHelpers,
     },
     layout: {
       componentDirectory,
       repoRoot,
-      gameAssembly: datasets.gameAssembly,
-      idaDatabase: datasets.idaDatabase,
-      il2cppDatabase: datasets.il2cppDatabase,
-      unityDatabase: datasets.unityDatabase,
+      scriptingBackend: game.scriptingBackend,
+      gameAssembly: datasets.gameAssembly ?? null,
+      idaDatabase: datasets.idaDatabase ?? null,
+      il2cppDatabase: datasets.il2cppDatabase ?? null,
+      managedDir,
+      unityDatabase: datasets.unityDatabase ?? null,
       decompiledRoot: datasets.decompiledRoot,
       sourceRoot,
     },
@@ -254,7 +319,8 @@ export async function readBatchConfig(options: ReadBatchConfigOptions = {}) {
   }
 
   return {
-    idaUrl: new URL(config.idaUrl),
+    scriptingBackend: layout.scriptingBackend,
+    idaUrl: config.idaUrl ? new URL(config.idaUrl) : null,
     assembly: config.assembly,
     checkerDll: config.checkerDll,
     workspaceRoot,

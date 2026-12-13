@@ -25,6 +25,9 @@ internal sealed class RenameEntry
     [JsonPropertyName("parameterTypes")]
     public List<string>? ParameterTypes { get; set; }
 
+    [JsonPropertyName("kind")]
+    public string? Kind { get; set; }
+
     [JsonPropertyName("old")]
     public string Old { get; set; } = "";
 

@@ -36,6 +36,7 @@ export function startPolishMcpServer(options: {
   projectPath: string;
   assembly?: string;
   forbidNonPrivateParams: boolean;
+  renameObfuscatedPrivateMembers?: boolean;
   slotCount: number;
   verifySemaphore: Semaphore;
   signal?: AbortSignal;
@@ -76,6 +77,7 @@ export function startPolishMcpServer(options: {
             planPath: bound.planPath,
             outputPath: bound.polishedOutputPath,
             forbidNonPrivateParams: options.forbidNonPrivateParams,
+            renameObfuscatedPrivateMembers: options.renameObfuscatedPrivateMembers,
             signal: options.signal,
           }),
         options.signal,

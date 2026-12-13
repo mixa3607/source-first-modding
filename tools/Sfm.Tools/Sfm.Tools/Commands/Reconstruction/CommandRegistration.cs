@@ -15,9 +15,11 @@ internal static class CommandRegistration
             .AddSingleton<ReconstructionExporter>()
             ;
 
-        var command = parentCommand.AddCommand("reconstruct", "IL2CPP class reconstruction commands");
+        var command = parentCommand.AddCommand("reconstruct", "Class reconstruction commands (IL2CPP and Mono)");
         RegisterCheck(command, services);
         RegisterExport(command, services);
+        RegisterMonoIndex(command, services);
+        RegisterMonoIl(command, services);
     }
 
     private static void RegisterCheck(Command parentCommand, IServiceCollection services)
@@ -32,21 +34,28 @@ internal static class CommandRegistration
         var fullTypeOpt = command.AddOption(new Option<string>("--type")
         {
             Required = true,
-            Description = "Full IL2CPP type name",
+            Description = "Full type name",
         });
         var assemblyOpt = command.AddOption(new Option<string>("--assembly")
         {
             DefaultValueFactory = _ => "Assembly-CSharp",
             Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
         });
-        var nativeFactsOpt = command.AddOption(new Option<FileInfo>("--native-facts")
+        var nativeFactsOpt = command.AddOption(new Option<FileInfo?>("--native-facts")
         {
-            Required = true,
-            Description = "Native facts exported by mcp-reconstruct",
+            Description = "Native facts exported by mcp-reconstruct (required on il2cpp; unused on mono)",
         });
         var extraFactsOpt = command.AddOption(new Option<FileInfo?>("--extra-facts")
         {
-            Description = "Optional 1-level callee and generic method native facts for second-pass verification",
+            Description = "Optional 1-level callee and generic method native facts for second-pass verification (il2cpp)",
+        });
+        var backendOpt = command.AddOption(new Option<string?>("--backend")
+        {
+            Description = "Override scripting backend ('il2cpp' or 'mono'; defaults to game.scriptingBackend)",
+        });
+        var managedDirOpt = command.AddOption(new Option<DirectoryInfo?>("--managed-dir")
+        {
+            Description = "Override Mono Managed/ directory (defaults to datasets.managedDir)",
         });
         var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
         {
@@ -57,9 +66,91 @@ internal static class CommandRegistration
             (handler, opts) => handler.CheckCandidate(
                 opts.GetRequiredValue(candidateOpt),
                 opts.GetRequiredValue(fullTypeOpt),
-                opts.GetRequiredValue(nativeFactsOpt),
+                opts.GetValue(nativeFactsOpt),
                 opts.GetValue(extraFactsOpt),
                 opts.GetValue(repoRootOpt),
+                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp",
+                opts.GetValue(backendOpt),
+                opts.GetValue(managedDirOpt)
+            ));
+    }
+
+    private static void RegisterMonoIndex(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("mono-index", "Build a SQLite metadata and string index from Mono Managed DLLs");
+
+        var managedDirOpt = command.AddOption(new Option<DirectoryInfo>("--managed-dir")
+        {
+            Required = true,
+            Description = "Directory containing Mono Managed/*.dll files",
+        });
+        var outputOpt = command.AddOption(new Option<FileInfo>("--output")
+        {
+            Required = true,
+            Description = "Destination SQLite database file",
+        });
+        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
+        {
+            DefaultValueFactory = _ => "Assembly-CSharp",
+            Description = "Primary target assembly name without .dll (indexed for string literals)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.BuildMonoIndex(
+                opts.GetRequiredValue(managedDirOpt),
+                opts.GetRequiredValue(outputOpt),
+                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
+            ));
+    }
+
+    private static void RegisterMonoIl(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("mono-il", "Disassemble CIL methods from a Mono assembly with optional proxy resolution");
+
+        var managedDirOpt = command.AddOption(new Option<DirectoryInfo>("--managed-dir")
+        {
+            Required = true,
+            Description = "Directory containing Mono Managed/*.dll files",
+        });
+        var fullTypeOpt = command.AddOption(new Option<string>("--type")
+        {
+            Required = true,
+            Description = "Target type name",
+        });
+        var targetsOpt = command.AddOption(new Option<string[]>("--target")
+        {
+            Required = true,
+            Description = "Method name, Type.Method, or metadata token (0x06...) to disassemble",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
+        {
+            DefaultValueFactory = _ => "Assembly-CSharp",
+            Description = "Target assembly name without .dll",
+        });
+        var rawOpt = command.AddOption(new Option<bool>("--raw")
+        {
+            Description = "Disable obfuscator proxy-call resolution annotations",
+        });
+        var offsetOpt = command.AddOption(new Option<int>("--instruction-offset")
+        {
+            DefaultValueFactory = _ => 0,
+            Description = "Starting instruction index",
+        });
+        var limitOpt = command.AddOption(new Option<int>("--instruction-limit")
+        {
+            DefaultValueFactory = _ => 180,
+            Description = "Maximum instructions to emit per method",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.InspectMonoIl(
+                opts.GetRequiredValue(managedDirOpt),
+                opts.GetRequiredValue(fullTypeOpt),
+                opts.GetRequiredValue(targetsOpt),
+                opts.GetValue(rawOpt),
+                opts.GetValue(offsetOpt),
+                opts.GetValue(limitOpt),
                 opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
             ));
     }

@@ -10,7 +10,8 @@ All subcommands emit structured JSON to `stdout` and logs to `stderr`.
 ./tools/sfm-tools.sh polish scan \
   --project extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj \
   [--overrides extracted/reconstructed-cs/overrides/Assembly-CSharp] \
-  [--top 50]
+  [--top 50] \
+  [--rename-obfuscated-private-members]
 ```
 
 Enumerates non-generated C# files in the project and counts uninformative local and parameter names. Pass `--top 0` to return every non-generated file.
@@ -21,7 +22,8 @@ Enumerates non-generated C# files in the project and counts uninformative local 
 ./tools/sfm-tools.sh polish inspect \
   --project extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj \
   --target path/to/Target.cs \
-  [--max-incoming 20]
+  [--max-incoming 20] \
+  [--rename-obfuscated-private-members]
 ```
 
 Reports renameable local/parameter symbols (including named-argument call-site restrictions), commentable targets (types, methods, constructors, fields, enum members, properties), outgoing referenced types (`neighbors`), and incoming files referencing the file's top-level types (`incomingNeighbors`, ordered by reference count).
@@ -34,14 +36,16 @@ Reports renameable local/parameter symbols (including named-argument call-site r
   --target path/to/Target.cs \
   --plan path/to/plan.json \
   [--output path/to/Polished.cs] \
-  [--forbid-non-private-params]
+  [--forbid-non-private-params] \
+  [--rename-obfuscated-private-members]
 ```
 
 Applies a single declarative JSON plan (`{ "renames": [...], "comments": [...] }`) via Roslyn and verifies whole-assembly IL equivalence with AsmResolver:
 
-- Only local variables and method/indexer parameters may be renamed; types, fields, properties, methods, events, `nameof(...)` targets, anonymous-type members, and named-argument call-site parameters are rejected.
-- Shadowing and overlapping-scope collisions are rejected before emit.
-- Whole-assembly before/after emit verifies identical types, members, custom attributes, signatures, exception handlers, locals, and normalized CIL instruction streams (allowing only explicitly authorized parameter/lifted-field renames).
+- By default, only local variables and method/indexer parameters may be renamed; types, fields, properties, methods, events, `nameof(...)` targets, anonymous-type members, and named-argument call-site parameters are rejected.
+- With `--rename-obfuscated-private-members`, strictly `private` obfuscated fields and ordinary methods in single-file types are also eligible, excluding serialized fields (`[SerializeField]`, `[SerializeReference]`, etc.), virtual/override/extern/interface methods, `nameof(...)` targets, and names appearing in any string literal in the assembly.
+- Shadowing, member-name, and overlapping-scope collisions are rejected before emit.
+- Whole-assembly before/after emit verifies identical types, members, custom attributes, signatures, exception handlers, locals, and normalized CIL instruction streams (allowing only explicitly authorized renames and their compiler-generated closure/state-machine counterparts).
 - Empty plans (`{ "renames": [], "comments": [] }`) pass cleanly without modifying source.
 - `--output` is written only when verification passes.
 
@@ -54,7 +58,8 @@ Exit codes: `0` passed, `1` validation/compile/IL verification failed, `2` start
   --project extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj \
   --plans extracted/polished-cs/plans \
   [--output path/to/output-dir] \
-  [--forbid-non-private-params]
+  [--forbid-non-private-params] \
+  [--rename-obfuscated-private-members]
 ```
 
 Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, verifies whole-assembly IL equivalence in a single before/after emit, and writes modified files only if every plan validates and the whole-assembly IL check passes. Refuses symlinked plans and escaping paths. Missing or empty `--plans` succeeds as a no-op.

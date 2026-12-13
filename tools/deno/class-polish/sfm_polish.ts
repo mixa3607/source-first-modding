@@ -118,10 +118,13 @@ export async function scanProject(
   projectPath: string,
   top = 0,
   signal?: AbortSignal,
+  renameObfuscatedPrivateMembers = false,
 ): Promise<ScanResult> {
+  const args = ["polish", "scan", "--project", projectPath, "--top", String(top)];
+  if (renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
   const { data } = await runSfmToolsJson({
     dll: sfmToolsDll,
-    args: ["polish", "scan", "--project", projectPath, "--top", String(top)],
+    args,
     schema: scanResultSchema,
     allowedExitCodes: [0],
     signal,
@@ -136,19 +139,22 @@ export async function inspectTarget(
   targetPath: string,
   maxIncoming = 20,
   signal?: AbortSignal,
+  renameObfuscatedPrivateMembers = false,
 ): Promise<InspectResult> {
+  const args = [
+    "polish",
+    "inspect",
+    "--project",
+    projectPath,
+    "--target",
+    targetPath,
+    "--max-incoming",
+    String(maxIncoming),
+  ];
+  if (renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
   const { data } = await runSfmToolsJson({
     dll: sfmToolsDll,
-    args: [
-      "polish",
-      "inspect",
-      "--project",
-      projectPath,
-      "--target",
-      targetPath,
-      "--max-incoming",
-      String(maxIncoming),
-    ],
+    args,
     schema: inspectResultSchema,
     allowedExitCodes: [0],
     signal,
@@ -164,6 +170,7 @@ export async function applyAndVerifyPlan(options: {
   planPath: string;
   outputPath?: string;
   forbidNonPrivateParams?: boolean;
+  renameObfuscatedPrivateMembers?: boolean;
   signal?: AbortSignal;
 }): Promise<ApplyResult> {
   const args = [
@@ -178,6 +185,7 @@ export async function applyAndVerifyPlan(options: {
   ];
   if (options.outputPath) args.push("--output", options.outputPath);
   if (options.forbidNonPrivateParams) args.push("--forbid-non-private-params");
+  if (options.renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
 
   const { data } = await runSfmToolsJson({
     dll: options.sfmToolsDll,

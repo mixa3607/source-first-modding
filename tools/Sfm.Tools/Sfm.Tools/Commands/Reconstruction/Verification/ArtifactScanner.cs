@@ -30,6 +30,8 @@ internal static class ArtifactScanner
         ("PropertyAccessorArtifact", new Regex(@"\.(?:get|set)_Item\s*\(", RegexOptions.Compiled)),
         ("RawIdaPseudocode",
             new Regex(@"\b(?:__int64|_QWORD|_DWORD|sub_[0-9A-Fa-f]{6,})\b|->fields\.", RegexOptions.Compiled)),
+        ("HardcodedMetadataToken",
+            new Regex(@"\.Resolve(?:Method|Field|Member|Type|Signature)\s*\(\s*(?:0x[0-9A-Fa-f]+|\d+)", RegexOptions.Compiled)),
         ("UnresolvedMarker",
             new Regex(@"\b(?:TODO|FIXME)\b|//\s*Unresolved\s*:", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
     ];
@@ -46,6 +48,10 @@ internal static class ArtifactScanner
         @"\b(?:Cpp2IL\w*|NoteDecompilerIssue\w*|Decompil\w*|ILSpy|Unsafe\w*|Unmanaged\w*|IL_[0-9A-Fa-f]{4,})\b|DisabledLoad\s*:",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex HexEscapedFormatIdentifierRegex = new(
+        @"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}",
+        RegexOptions.Compiled);
+
     public static (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
         string sourceText,
         SyntaxTree syntaxTree,
@@ -54,9 +60,13 @@ internal static class ArtifactScanner
         HashSet<string> pureNoopMethods,
         IReadOnlyList<NativeMethodFacts>? nativeMethods = null,
         IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null,
-        string? targetFullType = null)
+        string? targetFullType = null,
+        bool allowUnsafe = false,
+        IReadOnlySet<string>? extraObservedExceptions = null)
     {
         var observedExceptions = new HashSet<string>(StringComparer.Ordinal);
+        if (extraObservedExceptions is not null)
+            observedExceptions.UnionWith(extraObservedExceptions);
         void CollectExceptions(IEnumerable<string> callees)
         {
             foreach (var callee in callees)
@@ -125,11 +135,20 @@ internal static class ArtifactScanner
 
         foreach (var token in root.DescendantTokens())
         {
-            if (token.IsKind(SyntaxKind.UnsafeKeyword))
+            if (!allowUnsafe && token.IsKind(SyntaxKind.UnsafeKeyword))
             {
                 var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 issues.Add(new ArtifactIssue(lineNum, "UnsafeCode",
                     "Game classes must not use 'unsafe' blocks or modifiers; reconstruct proper managed types/variables."));
+            }
+
+            if (token.IsKind(SyntaxKind.IdentifierToken) &&
+                (MonoCilFactExtractor.HasInvisibleFormatChars(token.ValueText) ||
+                 HexEscapedFormatIdentifierRegex.IsMatch(token.ValueText)))
+            {
+                var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                issues.Add(new ArtifactIssue(lineNum, "ObfuscatedIdentifier",
+                    $"Identifier '{token.ValueText}' is an obfuscator proxy or hex-escaped invisible-Unicode name; inline proxy calls and give obfuscated private helpers clean names."));
             }
         }
 

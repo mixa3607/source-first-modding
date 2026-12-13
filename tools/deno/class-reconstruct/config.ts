@@ -1,3 +1,4 @@
+import { join } from "@std/path";
 import { z } from "zod";
 import {
   defaultSfmToolsDll,
@@ -6,6 +7,7 @@ import {
   httpUrl,
   loadRepoToolConfigWithRoot,
   type Override,
+  type ScriptingBackend,
 } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
 import { fullTypeName } from "../lib/reconstruction.ts";
@@ -41,6 +43,11 @@ export function resolveTaskSteps(
   return Math.min(budget.max, Math.max(budget.min, computed));
 }
 
+export function defaultAgentDir(repoRoot: string, backend: ScriptingBackend): string {
+  const name = backend === "mono" ? "reconstruct-mono" : "reconstruct";
+  return join(repoRoot, "tools", "deno", "class-reconstruct", "agents", name);
+}
+
 const sectionSchema = z.strictObject({
   model: z.string().trim().min(1),
   assembly: z.string().trim().min(1).default("Assembly-CSharp"),
@@ -51,7 +58,7 @@ const sectionSchema = z.strictObject({
   timeoutMinutes: z.number().int().min(1).max(1440),
   checkerDll: z.string().trim().min(1).nullable().optional(),
   output: z.string().trim().min(1),
-  agentDir: z.string().trim().min(1),
+  agentDir: z.string().trim().min(1).nullable().optional(),
   types: z.array(fullTypeName).min(1),
 }).refine((config) => new Set(config.types).size === config.types.length, {
   message: "types must be unique",
@@ -61,15 +68,24 @@ const sectionSchema = z.strictObject({
 const schema = z.object({
   game: gameIdentitySchema,
   mcp: z.object({
-    idaPro: z.strictObject({
-      url: httpUrl,
-    }),
-  }),
+    idaPro: z.object({
+      url: httpUrl.nullable().optional(),
+    }).optional(),
+  }).optional(),
   datasets: z.object({
     decompiledRoot: z.string().trim().min(1),
+    managedDir: z.string().trim().min(1).nullable().optional(),
   }),
   opencode: openCodeSectionSchema,
   classReconstruct: sectionSchema,
+}).superRefine((cfg, ctx) => {
+  if (cfg.game.scriptingBackend === "il2cpp" && !cfg.mcp?.idaPro?.url) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["mcp", "idaPro", "url"],
+      message: "mcp.idaPro.url is required when game.scriptingBackend is 'il2cpp'",
+    });
+  }
 });
 
 export interface ClassReconstructConfig {
@@ -81,8 +97,9 @@ export interface ClassReconstructConfig {
   stepBudget: StepBudgetConfig;
   maxStalledChecks: number;
   timeoutMinutes: number;
-  idaUrl: string;
+  idaUrl: string | null;
   decompiledRoot: string;
+  managedDir: string | null;
   checkerDll: string;
   output: string;
   agentDir: string;
@@ -105,6 +122,7 @@ export async function loadConfig(
     schema,
     pathAnchors: (root) => ({
       "datasets.decompiledRoot": root,
+      "datasets.managedDir": root,
       "opencode.binary": root,
       "opencode.tempRoot": root,
       "classReconstruct.checkerDll": root,
@@ -123,11 +141,12 @@ export async function loadConfig(
     stepBudget: classReconstruct.stepBudget,
     maxStalledChecks: classReconstruct.maxStalledChecks,
     timeoutMinutes: classReconstruct.timeoutMinutes,
-    idaUrl: mcp.idaPro.url,
+    idaUrl: mcp?.idaPro?.url ?? null,
     decompiledRoot: datasets.decompiledRoot,
+    managedDir: datasets.managedDir ?? null,
     checkerDll: classReconstruct.checkerDll ?? defaultSfmToolsDll(repoRoot),
     output: classReconstruct.output,
-    agentDir: classReconstruct.agentDir,
+    agentDir: classReconstruct.agentDir ?? defaultAgentDir(repoRoot, game.scriptingBackend),
     opencode: opencode.binary,
     tempRoot: opencode.tempRoot,
     env: opencode.env,

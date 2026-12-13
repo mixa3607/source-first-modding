@@ -1,6 +1,6 @@
 # `reconstruct`
 
-Validate LLM-reconstructed C# classes against native IL2CPP facts and export verified overrides into `extracted/reconstructed-cs/`.
+Validate LLM-reconstructed C# classes against IL2CPP native facts or Mono CIL metadata and export verified overrides into `extracted/reconstructed-cs/`.
 
 ## `reconstruct check`
 
@@ -8,28 +8,46 @@ Validate LLM-reconstructed C# classes against native IL2CPP facts and export ver
 ./tools/sfm-tools.sh reconstruct check \
   --file /path/to/Candidate.cs \
   --type Namespace.Class \
-  --native-facts /path/to/native-facts.json \
+  [--assembly Assembly-CSharp] \
+  [--native-facts /path/to/native-facts.json] \
   [--extra-facts /path/to/extra-facts.json] \
+  [--backend il2cpp|mono] \
+  [--managed-dir /path/to/Managed] \
   [--repo-root .]
 ```
 
 Options:
 
 - `--file` (required) — candidate C# source file.
-- `--type` (required) — full IL2CPP type name.
-- `--native-facts` (required) — native facts JSON exported by [mcp-reconstruct](../../deno/mcp-reconstruct/README.md).
-- `--extra-facts` — optional 1-level callee and generic method native facts for second-pass verification.
+- `--type` (required) — full type name.
+- `--assembly` — target assembly name without `.dll` (defaults to `Assembly-CSharp`).
+- `--native-facts` — native facts JSON exported by [mcp-reconstruct](../../deno/mcp-reconstruct/README.md) (required on `il2cpp`; unused on `mono`).
+- `--extra-facts` — optional 1-level callee and generic method native facts for second-pass verification (`il2cpp`).
+- `--backend` — override `game.scriptingBackend` (`il2cpp` or `mono`).
+- `--managed-dir` — override `datasets.managedDir` on `mono`.
 - `--repo-root` — repository root (defaults to the repository enclosing `--file`).
 
-Requires recovered Cpp2IL assemblies, IL2CPP metadata, and the original game binary. Checks for decompiler artifacts, compiles against adapted copies of the recovered references, checks the type contract, and compares observed native calls, strings, own-field writes (including packed stores), and float constants, plus emits non-blocking warnings for missing per-method own-field reads. Native comparison does not establish behavioral equivalence.
+Backend behavior:
 
-Game-specific reconstruction settings live in [`config/reconstruct.yaml`](../../../config/reconstruct.yaml): `reconstruct.userAssemblies` lists game/plugin assemblies searched when resolving mangled IL2CPP types (defaults to `Assembly-CSharp` plus the target assembly), and `reconstruct.icfAliases` declares binary-specific MSVC `/OPT:ICF` / COMDAT callee aliases (`native`, `aliases`, optional `reason`).
+- **`il2cpp`**: requires recovered Cpp2IL assemblies, IL2CPP metadata, and `GameAssembly.dll`. Checks decompiler artifacts, compiles against adapted references, verifies the type/attribute contract, and compares native calls, strings, own-field writes (including packed stores), float constants, and catch handlers (plus non-blocking own-field read warnings).
+- **`mono`**: requires `datasets.managedDir` (`original/files/<dataDir>/Managed`). Extracts CIL facts directly from `<assembly>.dll` via `AsmResolver.DotNet` (unwrapping `privatescope`/invisible-Unicode obfuscator proxy thunks, permitting `unsafe` only when original IL uses unmanaged pointers/fixed buffers, and skipping non-C#-identifier private obfuscator members), compiles against `Managed/*.dll`, verifies the metadata/attribute contract, and checks CIL calls, strings, own-field writes/reads, float constants, and catch handlers.
 
-Outputs a JSON report with native coverage to `stdout`. Exit codes:
+Semantic comparison does not establish full behavioral equivalence.
+
+Game-specific reconstruction settings live in [`config/reconstruct.yaml`](../../../config/reconstruct.yaml): `reconstruct.userAssemblies` lists game/plugin assemblies searched when resolving types (defaults to `Assembly-CSharp` plus the target assembly), and `reconstruct.icfAliases` declares binary-specific MSVC `/OPT:ICF` / COMDAT callee aliases (`il2cpp`).
+
+Outputs a JSON report with method coverage to `stdout`. Exit codes:
 
 - `0` — candidate passed all checks.
 - `1` — candidate failed one or more checks.
-- `2` — check could not complete (for example, missing or invalid native facts).
+- `2` — check could not complete (for example, missing assembly or invalid native facts).
+
+## `reconstruct mono-index` & `reconstruct mono-il`
+
+Support commands used by the Mono backend of [mcp-reconstruct](../../deno/mcp-reconstruct/README.md):
+
+- `reconstruct mono-index --managed-dir <dir> --output <path.sqlite> [--assembly Assembly-CSharp]` — builds a temporary SQLite index of types, fields, methods, and target-assembly `ldstr` literals from `Managed/*.dll`.
+- `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
 
 ## `reconstruct export`
 
@@ -45,10 +63,10 @@ Options:
 
 - `--runs` — directory of `class-reconstruct` batch runs (defaults to `tools/deno/class-reconstruct/runs`).
 - `--output` — dataset directory receiving `overrides/<assembly>/` and `manifests/<assembly>.json` (defaults to `extracted/reconstructed-cs`).
-- `--verify-override` (repeatable) — include a non-`passed` run task (`<FullType>=<RunId>`) only if live `reconstruct check` passes against its `Candidate.cs` and `native-facts.json`.
+- `--verify-override` (repeatable) — include a non-`passed` run task (`<FullType>=<RunId>`) only if live `reconstruct check` passes against its `Candidate.cs` (and `native-facts.json` on `il2cpp`).
 - `--repo-root` — repository root (defaults to the repository enclosing the working directory).
 
-Requires `extracted/decompiled-cs/output/cpp2il/Assembly-CSharp/` to map each type name to its relative C# file path.
+Requires `datasets.decompiledRoot/<assembly>/` (`output/cpp2il/` on `il2cpp`, `output/managed/` on `mono`) to map each type name to its relative C# file path.
 
 Contracts:
 

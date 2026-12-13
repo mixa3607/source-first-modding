@@ -11,9 +11,92 @@ internal sealed class CandidateVerifier(
     private readonly ILogger<CandidateVerifier> _logger = logger;
 
     public CheckResult Check(string repoRoot, string fullType, string source, NativeFacts? facts,
-        ExtraNativeFacts? extraFacts = null, string assembly = "Assembly-CSharp")
+        ExtraNativeFacts? extraFacts = null, string assembly = "Assembly-CSharp",
+        string? backendOverride = null, string? managedDirOverride = null)
     {
         var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
+        var backend = ResolveScriptingBackend(config, backendOverride);
+        if (backend == "mono")
+        {
+            var managedDir = !string.IsNullOrWhiteSpace(managedDirOverride)
+                ? Path.GetFullPath(managedDirOverride)
+                : ResolveManagedDir(config, repoRoot);
+            return CheckMono(repoRoot, managedDir, fullType, source, assembly);
+        }
+
+        return CheckIl2Cpp(repoRoot, config, fullType, source, facts, extraFacts, assembly);
+    }
+
+    internal static string ResolveScriptingBackend(ResolvedConfig config, string? overrideValue = null)
+    {
+        var raw = !string.IsNullOrWhiteSpace(overrideValue)
+            ? overrideValue.Trim()
+            : config.TrySelect("game.scriptingBackend", out var node) && node is not null
+                ? (config.Bind<string>("game.scriptingBackend") ?? "il2cpp").Trim()
+                : "il2cpp";
+        return raw.ToLowerInvariant() switch
+        {
+            "il2cpp" => "il2cpp",
+            "mono" => "mono",
+            _ => throw new ConfigUsageException($"Unsupported game.scriptingBackend '{raw}' (expected 'il2cpp' or 'mono')."),
+        };
+    }
+
+    internal static string ResolveManagedDir(ResolvedConfig config, string repoRoot)
+    {
+        if (config.TrySelect("datasets.managedDir", out var node) && node is not null)
+        {
+            var configured = config.Bind<string>("datasets.managedDir");
+            if (!string.IsNullOrWhiteSpace(configured))
+                return config.ResolvePath(configured);
+        }
+
+        if (config.TrySelect("game.dataDir", out var dataNode) && dataNode is not null)
+        {
+            var dataDir = config.Bind<string>("game.dataDir");
+            if (!string.IsNullOrWhiteSpace(dataDir))
+                return Path.Combine(repoRoot, "original", "files", dataDir, "Managed");
+        }
+
+        throw new ConfigUsageException(
+            "Mono backend requires 'datasets.managedDir' or 'game.dataDir' in game.yaml (or --managed-dir).");
+    }
+
+    private CheckResult CheckMono(string repoRoot, string managedDir, string fullType, string source, string assembly)
+    {
+        var monoFacts = MonoCilFactExtractor.Extract(managedDir, assembly, fullType);
+        var (compilation, syntaxTree, compileErrors) = CandidateCompiler.Compile(
+            repoRoot, source, fullType, _logger, assembly, managedDir, allowUnsafe: monoFacts.TargetUsesUnsafe);
+
+        var (artifacts, _) = ArtifactScanner.Scan(
+            source,
+            syntaxTree,
+            compilation,
+            monoFacts.MethodSizes,
+            monoFacts.PureNoopMethods,
+            targetFullType: fullType,
+            allowUnsafe: monoFacts.TargetUsesUnsafe,
+            extraObservedExceptions: monoFacts.ObservedExceptions);
+
+        var contractMismatches = MonoContractVerifier.Verify(
+            repoRoot, managedDir, monoFacts.TargetType, fullType, compilation, syntaxTree, assembly);
+
+        var (semanticMismatches, semanticWarnings) = MonoFactsVerifier.Verify(
+            monoFacts, compilation, syntaxTree, assembly);
+
+        var coverage = new NativeCoverage(monoFacts.Methods.Count, monoFacts.Methods.Count, []);
+        return new CheckResult(
+            artifacts,
+            compileErrors,
+            contractMismatches,
+            semanticMismatches,
+            semanticWarnings,
+            coverage);
+    }
+
+    private CheckResult CheckIl2Cpp(string repoRoot, ResolvedConfig config, string fullType, string source,
+        NativeFacts? facts, ExtraNativeFacts? extraFacts, string assembly)
+    {
         var dbPath = ResolveDatasetPath(
             config, "datasets.il2cppDatabase", Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "il2cpp.sqlite"));
         var gameAssemblyPath = ResolveDatasetPath(

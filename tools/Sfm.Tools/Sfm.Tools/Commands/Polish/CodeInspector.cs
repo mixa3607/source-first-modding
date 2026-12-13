@@ -19,7 +19,11 @@ internal static class CodeInspector
     public static bool IsGeneratedSupportFile(string relativePath) =>
         SkippedGeneratedFiles.Contains(relativePath.Replace('\\', '/'));
 
-    public static InspectResult InspectFile(LoadedProject project, string targetPath, int maxIncoming = 20)
+    public static InspectResult InspectFile(
+        LoadedProject project,
+        string targetPath,
+        int maxIncoming = 20,
+        bool renameObfuscatedPrivateMembers = false)
     {
         var fullTarget = Path.GetFullPath(targetPath);
         if (!project.TreesByFullPath.TryGetValue(fullTarget, out var targetTree))
@@ -28,6 +32,9 @@ internal static class CodeInspector
         var model = project.Compilation.GetSemanticModel(targetTree);
         var root = targetTree.GetRoot();
         var namedArgIndex = BuildNamedArgumentIndex(project.Compilation);
+        var stringLiterals = renameObfuscatedPrivateMembers
+            ? BuildStringLiteralIndex(project.Compilation)
+            : null;
 
         var types = new List<string>();
         var topLevelSymbols = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -42,7 +49,14 @@ internal static class CodeInspector
         }
 
         var assemblyName = project.Compilation.AssemblyName ?? "the target assembly";
-        var symbols = CollectRenameCandidates(root, model, namedArgIndex, assemblyName);
+        var symbols = CollectRenameCandidates(
+            targetTree,
+            root,
+            model,
+            namedArgIndex,
+            assemblyName,
+            renameObfuscatedPrivateMembers,
+            stringLiterals);
         var commentTargets = CollectCommentTargets(root, model);
         var neighbors = CollectNeighbors(project, targetTree, model, root);
         var incomingNeighbors = CollectIncomingNeighbors(project, targetTree, topLevelSymbols, maxIncoming);
@@ -60,9 +74,16 @@ internal static class CodeInspector
         };
     }
 
-    public static ScanResult ScanProject(LoadedProject project, string? overridesDir, int top)
+    public static ScanResult ScanProject(
+        LoadedProject project,
+        string? overridesDir,
+        int top,
+        bool renameObfuscatedPrivateMembers = false)
     {
         var fullOverridesDir = overridesDir is not null ? Path.GetFullPath(overridesDir) : null;
+        var stringLiterals = renameObfuscatedPrivateMembers
+            ? BuildStringLiteralIndex(project.Compilation)
+            : null;
         var entries = new ConcurrentBag<ScanFileEntry>();
 
         Parallel.ForEach(project.TreesByFullPath, kvp =>
@@ -88,6 +109,7 @@ internal static class CodeInspector
 
             var uninfLocals = 0;
             var uninfParams = 0;
+            var uninfPrivateMembers = 0;
             var samples = new Dictionary<string, int>(StringComparer.Ordinal);
 
             foreach (var (symbol, _) in EnumerateLocalAndParameterDeclarations(root, model))
@@ -105,7 +127,24 @@ internal static class CodeInspector
                 samples[symbol.Name] = samples.GetValueOrDefault(symbol.Name) + 1;
             }
 
-            var total = uninfLocals + uninfParams;
+            if (renameObfuscatedPrivateMembers && stringLiterals is not null)
+            {
+                foreach (var (symbol, _) in EnumeratePrivateMemberDeclarations(root, model))
+                {
+                    if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
+                        continue;
+                    if (RenameSafetyValidator.GetPrivateMemberRenameDisallowReason(
+                            symbol, tree, root, model, stringLiterals) is not null)
+                    {
+                        continue;
+                    }
+
+                    uninfPrivateMembers++;
+                    samples[symbol.Name] = samples.GetValueOrDefault(symbol.Name) + 1;
+                }
+            }
+
+            var total = uninfLocals + uninfParams + uninfPrivateMembers;
             var lineCount = tree.GetText().Lines.Count;
 
             entries.Add(new ScanFileEntry(
@@ -173,6 +212,73 @@ internal static class CodeInspector
             }
         }
     }
+
+    public static IEnumerable<(ISymbol Symbol, SyntaxToken IdentifierToken)> EnumeratePrivateMemberDeclarations(
+        SyntaxNode root, SemanticModel model)
+    {
+        foreach (var node in root.DescendantNodes())
+        {
+            switch (node)
+            {
+                case FieldDeclarationSyntax fd:
+                    foreach (var v in fd.Declaration.Variables)
+                    {
+                        if (model.GetDeclaredSymbol(v) is IFieldSymbol
+                            {
+                                DeclaredAccessibility: Accessibility.Private,
+                                IsImplicitlyDeclared: false,
+                            } field)
+                        {
+                            yield return (field, v.Identifier);
+                        }
+                    }
+
+                    break;
+
+                case MethodDeclarationSyntax md:
+                    if (model.GetDeclaredSymbol(md) is IMethodSymbol
+                        {
+                            DeclaredAccessibility: Accessibility.Private,
+                            IsImplicitlyDeclared: false,
+                            MethodKind: MethodKind.Ordinary,
+                        } method)
+                    {
+                        yield return (method, md.Identifier);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    public static HashSet<string> BuildStringLiteralIndex(CSharpCompilation compilation)
+    {
+        var result = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+
+        Parallel.ForEach(compilation.SyntaxTrees, tree =>
+        {
+            var root = tree.GetRoot();
+            foreach (var token in root.DescendantTokens())
+            {
+                if (token.IsKind(SyntaxKind.StringLiteralToken) &&
+                    token.ValueText is { Length: > 0 } text)
+                {
+                    result.TryAdd(text, 0);
+                }
+            }
+        });
+
+        return new HashSet<string>(result.Keys, StringComparer.Ordinal);
+    }
+
+    public static string GetSymbolKindName(ISymbol symbol) => symbol switch
+    {
+        ILocalSymbol => "local",
+        IParameterSymbol => "parameter",
+        IFieldSymbol => "field",
+        IMethodSymbol => "method",
+        _ => "unknown",
+    };
 
     public static HashSet<IParameterSymbol> BuildNamedArgumentIndex(CSharpCompilation compilation)
     {
@@ -251,6 +357,17 @@ internal static class CodeInspector
 
     public static (string TypeName, string MethodName, string[] ParameterTypes) DescribeOwner(ISymbol symbol)
     {
+        if (symbol is IFieldSymbol field)
+            return (FormatNestedTypeName(field.ContainingType), "", []);
+
+        if (symbol is IMethodSymbol method)
+        {
+            var methodParamTypes = method.Parameters
+                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
+                .ToArray();
+            return (FormatNestedTypeName(method.ContainingType), method.Name, methodParamTypes);
+        }
+
         var owner = GetEnclosingCallableOrMember(symbol);
         var typeName = FormatNestedTypeName(owner?.ContainingType ?? symbol.ContainingType);
 
@@ -299,10 +416,13 @@ internal static class CodeInspector
     }
 
     private static List<SymbolCandidate> CollectRenameCandidates(
+        SyntaxTree targetTree,
         SyntaxNode root,
         SemanticModel model,
         HashSet<IParameterSymbol> namedArgIndex,
-        string assemblyName)
+        string assemblyName,
+        bool renameObfuscatedPrivateMembers,
+        HashSet<string>? stringLiterals)
     {
         var list = new List<SymbolCandidate>();
         foreach (var (symbol, token) in EnumerateLocalAndParameterDeclarations(root, model))
@@ -312,7 +432,7 @@ internal static class CodeInspector
 
             var (typeName, methodName, paramTypes) = DescribeOwner(symbol);
             var line = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            var kind = symbol is ILocalSymbol ? "local" : "parameter";
+            var kind = GetSymbolKindName(symbol);
             var symType = symbol switch
             {
                 ILocalSymbol l => l.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -343,6 +463,40 @@ internal static class CodeInspector
                 IsUninformative: UninformativeNames.IsUninformative(symbol.Name),
                 RenameAllowed: allowed,
                 DisallowReason: disallowReason));
+        }
+
+        if (renameObfuscatedPrivateMembers && stringLiterals is not null)
+        {
+            foreach (var (symbol, token) in EnumeratePrivateMemberDeclarations(root, model))
+            {
+                if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
+                    continue;
+
+                var (typeName, methodName, paramTypes) = DescribeOwner(symbol);
+                var line = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                var kind = GetSymbolKindName(symbol);
+                var symType = symbol switch
+                {
+                    IFieldSymbol f => f.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    IMethodSymbol m => m.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    _ => "?",
+                };
+
+                var disallowReason = RenameSafetyValidator.GetPrivateMemberRenameDisallowReason(
+                    symbol, targetTree, root, model, stringLiterals);
+
+                list.Add(new SymbolCandidate(
+                    Type: typeName,
+                    Method: methodName,
+                    ParameterTypes: paramTypes,
+                    Kind: kind,
+                    Name: symbol.Name,
+                    SymbolType: symType,
+                    Line: line,
+                    IsUninformative: true,
+                    RenameAllowed: disallowReason is null,
+                    DisallowReason: disallowReason));
+            }
         }
 
         return list;

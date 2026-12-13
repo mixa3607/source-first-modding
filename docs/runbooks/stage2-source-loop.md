@@ -7,11 +7,11 @@ Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../.
 **Prerequisites (`il2cpp` only):** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
 
 > [!TIP]
-> **Mono fast path (`game.scriptingBackend: mono`):** Because `original/files/<dataDir>/Managed/*.dll` already contains original managed IL, `class-reconstruct` and IDA Pro are not needed:
+> **Mono workflow (`game.scriptingBackend: mono`):** Because `original/files/<dataDir>/Managed/*.dll` already contains original managed IL, IDA Pro is never needed:
 > 1. Declare first-party assemblies in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) under `reconstruct.userAssemblies`.
-> 2. Run `./extracted/reconstructed-cs/extract.sh` (copies target assemblies from `decompiled-cs/output/managed/`, applies any committed surgical fixes in `overrides/<asm>/`, and links against `datasets.managedDir`).
-> 3. Optionally run `class-polish` for naming/XML docs, or run `./extracted/polished-cs/extract.sh` in pass-through mode when `plans/` is absent.
-> 4. Run `./extracted/lowered-cs/extract.sh` to lower ILSpy C# syntax to `game.langVersion` and verify `0` syntax and semantic errors. Fix any decompiler edge cases (for example C# 10+ syntax not handled by `lower`) as minimal files under `extracted/reconstructed-cs/overrides/<asm>/`, then re-run the loop.
+> 2. **Clean Mono assemblies** can skip `class-reconstruct` and go straight to `./extracted/reconstructed-cs/extract.sh` (plus minimal manual overrides in `overrides/<asm>/` for isolated C# syntax edge cases). **Obfuscated or ILSpy-broken Mono classes** (control-flow flattening, `goto IL_`, ConfuserEx `privatescope` proxies, decompiler failures) can be repaired with the same `class-reconstruct` CLI — it automatically selects the Mono backend (`Managed/*.dll` + CIL disassembly with proxy resolution) and exports overrides cleanly via `sfm-tools reconstruct export`.
+> 3. Optionally run `class-polish` for IL-verified local/parameter renames and XML `<summary>` comments (works on Mono projects out of the box), or run `./extracted/polished-cs/extract.sh` in pass-through mode when `plans/` is absent.
+> 4. Run `./extracted/lowered-cs/extract.sh` to lower ILSpy C# syntax to `game.langVersion` and verify `0` syntax and semantic errors.
 
 ## 1. Choose assembly scope with the operator (`il2cpp`)
 

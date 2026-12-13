@@ -53,6 +53,10 @@ validation error.
 - All `Sfm.Tools polish inspect` and `polish apply` invocations are throttled by `verifyConcurrency` to cap Roslyn peak
   memory independently of LLM worker concurrency.
 - Empty plans (`{ "renames": [], "comments": [] }`) are valid and pass cleanly when a file needs no changes.
+- Set `classPolish.renameObfuscatedPrivateMembers: true` (default `false`) on obfuscated assemblies to also allow
+  IL-verified renaming of strictly `private` obfuscated fields and methods in single-file types. Pair this mode with a
+  stronger model on large obfuscated classes because misnaming a private field or method has a wider blast radius than a
+  local variable.
 - Export passed plans into the dataset layer via `./tools/sfm-tools.sh polish export`.
 
 ## Verification

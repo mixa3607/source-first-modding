@@ -644,4 +644,225 @@ public sealed class PolishTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ObfuscatedPrivateMembers_OptInRenamesWithIlEquivalence_AndBlocksUnsafeTargets()
+    {
+        using var proj = new TempProject();
+        proj.WriteFile("UnityStubs.cs", """
+            namespace UnityEngine
+            {
+                [System.AttributeUsage(System.AttributeTargets.Field)]
+                public sealed class SerializeField : System.Attribute { }
+            }
+            """);
+        proj.WriteFile("StringHolder.cs", """
+            namespace Demo
+            {
+                public static class StringHolder
+                {
+                    public const string DynamicMethodName = "D7777";
+                }
+            }
+            """);
+        proj.WriteFile("PartialOther.cs", """
+            namespace Demo
+            {
+                public partial class SplitType
+                {
+                    public int ReadSplit() => _97779;
+                }
+            }
+            """);
+        var splitFile = proj.WriteFile("PartialMain.cs", """
+            namespace Demo
+            {
+                public partial class SplitType
+                {
+                    private int _97779 = 7;
+                }
+            }
+            """);
+        var target = proj.WriteFile("Obfuscated.cs", """
+            using System;
+            using System.Collections.Generic;
+            using UnityEngine;
+
+            namespace Demo
+            {
+                public sealed class ObfuscatedWorker
+                {
+                    private int _97779;
+                    [SerializeField] private int _88777;
+                    private int OOCDCDQQQC;
+                    private int normalPrivateField;
+
+                    public int Run(ObfuscatedWorker other, int input)
+                    {
+                        this._97779 += other._97779 + _88777 + normalPrivateField;
+                        _ = nameof(OOCDCDQQQC);
+                        var sum = ODDQQCQOCO(input);
+                        foreach (var v in B7777(input))
+                            sum += v;
+                        return C7779<int>(sum);
+                    }
+
+                    private int ODDQQCQOCO(int seed)
+                    {
+                        Func<int, int> fn = x => x + seed + _97779;
+                        return fn(1);
+                    }
+
+                    private IEnumerable<int> B7777(int B7777)
+                    {
+                        yield return B7777 + _97779;
+                        yield return B7777 + 1;
+                    }
+
+                    private T C7779<T>(T value) => value;
+
+                    private void D7777() { }
+                }
+            }
+            """);
+
+        // 1. Default mode (flag off): inspect hides private members and apply rejects them (zero regression).
+        var defaultInspect = await RunPolish("inspect", "--project", proj.ProjectPath, "--target", target);
+        Assert.Equal(0, defaultInspect.ExitCode);
+        using (var doc = JsonDocument.Parse(defaultInspect.StandardOutput))
+        {
+            var kinds = doc.RootElement.GetProperty("symbols").EnumerateArray()
+                .Select(s => s.GetProperty("kind").GetString())
+                .ToList();
+            Assert.DoesNotContain("field", kinds);
+            Assert.DoesNotContain("method", kinds);
+        }
+
+        var validPlan = proj.WriteFile("valid-plan.json", """
+            {
+              "renames": [
+                { "type": "ObfuscatedWorker", "kind": "field", "old": "_97779", "new": "_counter" },
+                { "type": "ObfuscatedWorker", "method": "ODDQQCQOCO", "parameterTypes": ["int"], "kind": "method", "old": "ODDQQCQOCO", "new": "ComputeWithLambda" },
+                { "type": "ObfuscatedWorker", "method": "B7777", "parameterTypes": ["int"], "kind": "method", "old": "B7777", "new": "EnumerateValues" },
+                { "type": "ObfuscatedWorker", "method": "B7777", "parameterTypes": ["int"], "kind": "parameter", "old": "B7777", "new": "startValue" },
+                { "type": "ObfuscatedWorker", "method": "C7779", "parameterTypes": ["T"], "kind": "method", "old": "C7779", "new": "Identity" }
+              ],
+              "comments": [
+                { "target": "method", "type": "ObfuscatedWorker", "method": "ComputeWithLambda", "parameterTypes": ["int"], "summary": "Computes shifted value via closure." }
+              ]
+            }
+            """);
+
+        var defaultApply = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", validPlan);
+        Assert.Equal(1, defaultApply.ExitCode);
+        using (var doc = JsonDocument.Parse(defaultApply.StandardOutput))
+        {
+            Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+            Assert.Contains(
+                doc.RootElement.GetProperty("validationErrors").EnumerateArray().Select(e => e.GetString()!),
+                e => e.Contains("Forbidden rename", StringComparison.Ordinal));
+        }
+
+        // 2. Opt-in inspect exposes eligible obfuscated private members and marks unsafe ones disallowed.
+        var optInspect = await RunPolish(
+            "inspect", "--project", proj.ProjectPath, "--target", target, "--rename-obfuscated-private-members");
+        Assert.Equal(0, optInspect.ExitCode);
+        using (var doc = JsonDocument.Parse(optInspect.StandardOutput))
+        {
+            var symbols = doc.RootElement.GetProperty("symbols").EnumerateArray().ToList();
+            bool Allowed(string kind, string name) => symbols.Any(s =>
+                s.GetProperty("kind").GetString() == kind &&
+                s.GetProperty("name").GetString() == name &&
+                s.GetProperty("renameAllowed").GetBoolean());
+            bool Blocked(string kind, string name) => symbols.Any(s =>
+                s.GetProperty("kind").GetString() == kind &&
+                s.GetProperty("name").GetString() == name &&
+                !s.GetProperty("renameAllowed").GetBoolean());
+
+            Assert.True(Allowed("field", "_97779"));
+            Assert.True(Allowed("method", "ODDQQCQOCO"));
+            Assert.True(Allowed("method", "B7777"));
+            Assert.True(Allowed("method", "C7779"));
+            Assert.True(Blocked("field", "_88777"));      // [SerializeField]
+            Assert.True(Blocked("field", "OOCDCDQQQC"));  // nameof(...)
+            Assert.True(Blocked("method", "D7777"));      // string literal in StringHolder.cs
+            Assert.DoesNotContain(symbols, s => s.GetProperty("name").GetString() == "normalPrivateField");
+        }
+
+        // 3. Opt-in apply renames field, lambda-bearing method, iterator method + same-line param, and generic method with 0 IL diffs.
+        var outDir = Path.Combine(Path.GetTempPath(), "sfm-polish-obf-out-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var outPath = Path.Combine(outDir, "Obfuscated.Polished.cs");
+            var optApply = await RunPolish(
+                "apply", "--project", proj.ProjectPath, "--target", target, "--plan", validPlan,
+                "--output", outPath, "--rename-obfuscated-private-members");
+            Assert.Equal(0, optApply.ExitCode);
+            using (var doc = JsonDocument.Parse(optApply.StandardOutput))
+            {
+                Assert.True(doc.RootElement.GetProperty("passed").GetBoolean(), optApply.StandardOutput);
+                Assert.Equal(5, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
+                Assert.Equal(1, doc.RootElement.GetProperty("appliedComments").GetInt32());
+                Assert.Empty(doc.RootElement.GetProperty("ilDiffs").EnumerateArray());
+            }
+
+            var polished = await File.ReadAllTextAsync(outPath, TestContext.Current.CancellationToken);
+            Assert.Contains("private int _counter;", polished);
+            Assert.Contains("this._counter += other._counter", polished);
+            Assert.Contains("ComputeWithLambda(input)", polished);
+            Assert.Contains("EnumerateValues(int startValue)", polished);
+            Assert.Contains("Identity<int>(sum)", polished);
+            Assert.Contains("/// <summary>Computes shifted value via closure.</summary>", polished);
+        }
+        finally
+        {
+            if (Directory.Exists(outDir))
+                Directory.Delete(outDir, recursive: true);
+        }
+
+        // 4. Opt-in apply still rejects [SerializeField], nameof, string-literal, non-obfuscated, and multi-file partial targets.
+        var unsafePlan = proj.WriteFile("unsafe-plan.json", """
+            {
+              "renames": [
+                { "type": "ObfuscatedWorker", "kind": "field", "old": "_88777", "new": "_serializedRenamed" },
+                { "type": "ObfuscatedWorker", "kind": "field", "old": "OOCDCDQQQC", "new": "_nameofRenamed" },
+                { "type": "ObfuscatedWorker", "kind": "field", "old": "normalPrivateField", "new": "_cleanRenamed" },
+                { "type": "ObfuscatedWorker", "kind": "method", "old": "D7777", "new": "DynamicRenamed" }
+              ],
+              "comments": []
+            }
+            """);
+        var unsafeApply = await RunPolish(
+            "apply", "--project", proj.ProjectPath, "--target", target, "--plan", unsafePlan,
+            "--rename-obfuscated-private-members");
+        Assert.Equal(1, unsafeApply.ExitCode);
+        using (var doc = JsonDocument.Parse(unsafeApply.StandardOutput))
+        {
+            var errors = doc.RootElement.GetProperty("validationErrors").EnumerateArray().Select(e => e.GetString()!).ToList();
+            Assert.Equal(4, errors.Count);
+            Assert.Contains(errors, e => e.Contains("SerializeField", StringComparison.Ordinal));
+            Assert.Contains(errors, e => e.Contains("nameof", StringComparison.Ordinal));
+            Assert.Contains(errors, e => e.Contains("not an obfuscated identifier", StringComparison.Ordinal));
+            Assert.Contains(errors, e => e.Contains("string literal", StringComparison.Ordinal));
+        }
+
+        var splitPlan = proj.WriteFile("split-plan.json", """
+            {
+              "renames": [
+                { "type": "SplitType", "kind": "field", "old": "_97779", "new": "_value" }
+              ],
+              "comments": []
+            }
+            """);
+        var splitApply = await RunPolish(
+            "apply", "--project", proj.ProjectPath, "--target", splitFile, "--plan", splitPlan,
+            "--rename-obfuscated-private-members");
+        Assert.Equal(1, splitApply.ExitCode);
+        using (var doc = JsonDocument.Parse(splitApply.StandardOutput))
+        {
+            Assert.Contains(
+                doc.RootElement.GetProperty("validationErrors").EnumerateArray().Select(e => e.GetString()!),
+                e => e.Contains("partial", StringComparison.OrdinalIgnoreCase));
+        }
+    }
 }

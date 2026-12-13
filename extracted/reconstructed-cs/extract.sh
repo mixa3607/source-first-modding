@@ -36,13 +36,21 @@ test -s "$ref_dir/UnityEngine.CoreModule.dll"
 
 shopt -s nullglob
 assemblies=()
+declare -A seen_assemblies=()
 for manifest in "$here"/manifests/*.json; do
     test -s "$manifest"
-    assemblies+=("$(basename "$manifest" .json)")
+    asm="$(basename "$manifest" .json)"
+    if [[ -z "${seen_assemblies[$asm]+x}" ]]; then
+        assemblies+=("$asm")
+        seen_assemblies["$asm"]=1
+    fi
 done
-if [[ "${#assemblies[@]}" -eq 0 && "$scripting_backend" == "mono" ]]; then
+if [[ "$scripting_backend" == "mono" ]]; then
     while IFS= read -r asm; do
-        [[ -n "$asm" ]] && assemblies+=("$asm")
+        if [[ -n "$asm" && -z "${seen_assemblies[$asm]+x}" ]]; then
+            assemblies+=("$asm")
+            seen_assemblies["$asm"]=1
+        fi
     done < <("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct --format json 2>/dev/null \
         | python3 -c 'import json,sys; [print(x) for x in json.load(sys.stdin)]' 2>/dev/null || true)
 fi

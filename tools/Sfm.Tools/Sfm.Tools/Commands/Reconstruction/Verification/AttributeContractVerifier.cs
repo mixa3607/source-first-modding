@@ -36,6 +36,9 @@ internal static class AttributeContractVerifier
         "System.Runtime.InteropServices.OutAttribute",
         "System.Runtime.InteropServices.StructLayoutAttribute",
         "System.Runtime.InteropServices.FieldOffsetAttribute",
+        "System.Reflection.ObfuscationAttribute",
+        "System.Reflection.ObfuscateAssemblyAttribute",
+        "ConfusedByAttribute",
         "Sfm.ReconstructionAttribute",
     };
 

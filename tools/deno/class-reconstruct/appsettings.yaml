@@ -12,5 +12,5 @@ classReconstruct:
   timeoutMinutes: 45
   checkerDll: null
   output: tools/deno/class-reconstruct/runs
-  agentDir: tools/deno/class-reconstruct/agents/reconstruct
+  agentDir: null
   types: []

@@ -9,7 +9,7 @@ import {
 } from "../../lib/opencode.ts";
 import { parseModelRef } from "../../lib/reconstruction.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
-import { defaultStepBudget, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
+import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
 const agentDirectory = join(toolDirectory, "agents/reconstruct");
@@ -224,4 +224,54 @@ Deno.test("resolveTaskSteps scales with source size, clamps to [min, max], and r
 
   // Invalid budget bounds are rejected
   assertThrows(() => stepBudgetSchema.parse({ base: 18, perKb: 0.8, min: 40, max: 20 }));
+});
+
+Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction agent prompt by default", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "class-reconstruct-mono-" });
+  try {
+    const profile = join(directory, "mono.yaml");
+    await Deno.writeTextFile(
+      profile,
+      [
+        "game:",
+        "  scriptingBackend: mono",
+        "mcp:",
+        "  idaPro:",
+        "    url: null",
+        "opencode:",
+        "  env:",
+        "    NOUS_API_KEY: test-key-123456",
+        "  providers:",
+        "    nous:",
+        "      env: [NOUS_API_KEY]",
+        '      package: "@opencode/ai/providers/openai-compatible"',
+        "      settings:",
+        "        baseURL: https://inference-api.nousresearch.com/v1",
+        '        apiKey: "{env:NOUS_API_KEY}"',
+        "      models:",
+        "        deepseek/deepseek-v4.1-flash-1017:",
+        "          capabilities:",
+        "            reasoning:",
+        "              supported: true",
+        "              effort: [low, medium, high]",
+        "classReconstruct:",
+        `  model: ${model}`,
+        "  types: [Example.MonoType]",
+        "",
+      ].join("\n"),
+    );
+
+    const cfg = await loadConfig([profile]);
+    assertEquals(cfg.game.scriptingBackend, "mono");
+    assertEquals(cfg.idaUrl, null);
+    assert(cfg.agentDir.endsWith("/agents/reconstruct-mono"));
+    assert(defaultAgentDir("/repo", "il2cpp").endsWith("/agents/reconstruct"));
+    assert(defaultAgentDir("/repo", "mono").endsWith("/agents/reconstruct-mono"));
+
+    const monoAgent = await loadAgentFiles(cfg.agentDir);
+    assertEquals(monoAgent.agent.name, "reconstruct-mono");
+    assert(monoAgent.agent.system.includes("Unity {{unityVersion}} Mono"));
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
 });

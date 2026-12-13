@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Sfm.Tools.Commands.Polish;
@@ -36,9 +37,41 @@ internal static partial class UninformativeNames
         if (ShortPrefixDigitRegex().IsMatch(name))
             return true;
 
+        return IsObfuscatedIdentifier(name);
+    }
+
+    public static bool IsObfuscatedIdentifier(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return false;
+
+        if (ConfusableObfuscatedRegex().IsMatch(name))
+            return true;
+
+        if (HexEscapedFormatIdentifierRegex().IsMatch(name))
+            return true;
+
+        if (ObfuscatedPrefixDigitsRegex().IsMatch(name))
+            return true;
+
+        foreach (var ch in name)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+                return true;
+        }
+
         return false;
     }
 
     [GeneratedRegex(@"^(?:[A-Za-z]_?\d+|P_\d+|A_\d+|_\d+)$", RegexOptions.CultureInvariant)]
     private static partial Regex ShortPrefixDigitRegex();
+
+    [GeneratedRegex(@"^(?:[OQDCS0]{6,}|[Il1]{6,})$", RegexOptions.CultureInvariant)]
+    private static partial Regex ConfusableObfuscatedRegex();
+
+    [GeneratedRegex(@"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}", RegexOptions.CultureInvariant)]
+    private static partial Regex HexEscapedFormatIdentifierRegex();
+
+    [GeneratedRegex(@"^[A-Za-z_]\d{4,}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ObfuscatedPrefixDigitsRegex();
 }

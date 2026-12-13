@@ -26,7 +26,7 @@ internal static class CandidateCompiler
 
     public static (CSharpCompilation Compilation, SyntaxTree Tree, List<string> CompileErrors) Compile(
         string repoRoot, string sourceText, string fullType, ILogger logger, string assembly = "Assembly-CSharp",
-        string? cpp2ilOutputDir = null)
+        string? cpp2ilOutputDir = null, bool allowUnsafe = false)
     {
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
         var refDir = cpp2ilOutputDir ?? Path.Combine(repoRoot, "extracted", "cpp2il", "output");
@@ -39,8 +39,9 @@ internal static class CandidateCompiler
             references,
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
-                allowUnsafe: false,
-                metadataImportOptions: MetadataImportOptions.Internal));
+                allowUnsafe: allowUnsafe,
+                metadataImportOptions: MetadataImportOptions.Internal,
+                assemblyIdentityComparer: DesktopAssemblyIdentityComparer.Default));
 
         var errors = new List<string>();
         var shortMetadataName = metadataName.Contains('.')
@@ -129,7 +130,7 @@ internal static class CandidateCompiler
     {
         var targetImage = $"{assembly}.dll";
         if (!File.Exists(Path.Combine(refDir, targetImage)))
-            throw new FileNotFoundException($"Missing recovered {targetImage}. See extracted/cpp2il/README.md.");
+            throw new FileNotFoundException($"Missing reference assembly '{targetImage}' under '{refDir}'.");
 
         cacheDir = Path.Combine(cacheDir, $"{DummyDllMetadataPatcher.PatcherVersion}-{typeof(ModuleDefinition).Assembly.GetName().Version}");
         Directory.CreateDirectory(cacheDir);

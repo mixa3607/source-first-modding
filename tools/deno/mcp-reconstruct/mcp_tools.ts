@@ -1,12 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { formatError } from "../lib/cli.ts";
 import { readFileWithin } from "../lib/paths.ts";
+import type { ReconstructionBackend } from "./backend.ts";
 import type { CheckReport } from "./checker.ts";
-import { type Evidence, lookupKind } from "./evidence.ts";
-import { formatAddress, type readGameImage } from "./game_image.ts";
-import { annotateDisassembly, cleanHexRays, emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
-import type { IdaSession } from "./ida.ts";
+import { lookupKind } from "./evidence.ts";
 import { formatLines } from "./text.ts";
 
 const pageInput = z.object({ page: z.number().int().min(1).default(1) });
@@ -97,23 +94,19 @@ export interface Candidate {
   onStall?: (reason: string) => void;
 }
 
-interface EvidenceSources {
-  evidence: Evidence;
-  ida: IdaSession;
-  image: Awaited<ReturnType<typeof readGameImage>>;
-  hexraysHelpers?: HexRaysHelpers;
-}
-
 export function createCandidateMcp(
   candidateOrGetter: Candidate | (() => Candidate),
-  sources: EvidenceSources,
+  backend: ReconstructionBackend,
 ): McpServer {
   const resolveCandidate = typeof candidateOrGetter === "function" ? candidateOrGetter : () => candidateOrGetter;
-  const { evidence } = sources;
+  const { evidence } = backend;
+  const isMono = backend.kind === "mono";
   const server = new McpServer({ name: "reconstruct", version: "1" });
 
   server.registerTool("get_task_context", {
-    description: "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
+    description: isMono
+      ? "Read the candidate overview, Mono metadata members and Unity prefab/scene bindings."
+      : "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
     inputSchema: pageInput.shape,
   }, async ({ page }: z.infer<typeof pageInput>) => {
     const { fullType, workspaceRoot, sourcePath } = resolveCandidate();
@@ -146,28 +139,32 @@ export function createCandidateMcp(
   server.registerTool(
     "get_native",
     {
-      description: "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
+      description: isMono
+        ? "Inspect target or cross-class Mono CIL disassembly by method name, Type.Method, or token (0x06...). Use raw to disable proxy-call resolution."
+        : "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
       inputSchema: nativeInput.shape,
     },
     async (query: z.infer<typeof nativeInput>) => {
       const { fullType } = resolveCandidate();
-      return textResult(await describeNative(fullType, query, sources), query.page);
+      return textResult(await backend.inspectMethod(fullType, query), query.page);
     },
   );
 
   server.registerTool("check_candidate", {
-    description: "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
+    description: isMono
+      ? "Run the artifact, compilation, Mono metadata/attribute contract, and CIL semantic facts checks on this candidate."
+      : "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
   }, async () => {
     const candidate = resolveCandidate();
     const { fullType, check } = candidate;
     const report = await check();
-    let text = describeCheck(fullType, report);
+    let text = describeCheck(fullType, report, backend.kind);
     if (candidate.stallTracker) {
       const status = candidate.stallTracker.record(report);
       if (status.warning) {
         const noteTool = `${candidate.toolPrefix ?? "reconstruct"}_report_note`;
         text += `\n[STALL WARNING] ${status.stalledCount} consecutive check(s) without reducing issue count ` +
-          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP/ICF issue, call ${noteTool} ` +
+          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP issue, call ${noteTool} ` +
           `and stop; the next non-improving check will abort this task.`;
       } else if (status.stalled) {
         const reason = `Aborted after ${status.stalledCount} consecutive non-improving check_candidate call(s) ` +
@@ -186,7 +183,7 @@ export function createCandidateMcp(
 
   server.registerTool("report_note", {
     description:
-      "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or native ambiguity. Does not replace passing check_candidate.",
+      "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or binary ambiguity. Does not replace passing check_candidate.",
     inputSchema: noteInput.shape,
   }, async ({ category, message }: z.infer<typeof noteInput>) => {
     const candidate = resolveCandidate();
@@ -197,85 +194,23 @@ export function createCandidateMcp(
   return server;
 }
 
-async function describeNative(
-  fullType: string,
-  query: z.infer<typeof nativeInput>,
-  { evidence, ida, image, hexraysHelpers = emptyHexRaysHelpers }: EvidenceSources,
-): Promise<string> {
-  const { targets, mode, raw, instructionOffset, instructionLimit } = query;
-  const limit = targets.length > 1 ? 2 : 4;
-  const seen = new Set<number>();
-  const sections: string[] = [];
-  for (const target of targets) {
-    const matches = image.isAddress(target)
-      ? [{ ea: target, label: target }]
-      : evidence.getMethodAddresses(fullType, target);
-    if (matches.length === 0) sections.push(`No method matched '${target}'.`);
-    for (const { ea, label } of matches.slice(0, limit)) {
-      let address: number;
-      try {
-        address = image.parseAddress(ea);
-      } catch (error) {
-        sections.push(`### ${label}: ${formatError(error)}`);
-        continue;
-      }
-      const hex = formatAddress(address);
-      if (seen.has(address)) {
-        sections.push(`### ${label}: shares address ${hex} with an earlier match`);
-        continue;
-      }
-      seen.add(address);
-      sections.push(`### ${label} @ ${hex}`);
-      if (mode !== "disasm") {
-        try {
-          const code = await ida.decompile(address);
-          const body = raw
-            ? code.text
-            : cleanHexRays(code.text, evidence.resolveStringLiteral, image.describeConstant, hexraysHelpers);
-          sections.push(`${code.name}\n\`\`\`c\n${body}\n\`\`\``);
-        } catch (error) {
-          sections.push(`Hex-Rays could not decompile ${hex}: ${formatError(error)}`);
-        }
-      }
-      if (mode !== "pseudocode") {
-        try {
-          const disassembly = await ida.disassemble(address, instructionOffset, instructionLimit);
-          if (disassembly.text === "") {
-            sections.push(
-              `${disassembly.name}\nNo instructions at offset ${instructionOffset} (function has ${disassembly.totalInstructions} instructions).`,
-            );
-          } else {
-            const text = annotateDisassembly(disassembly.text, evidence.resolveStringLiteral);
-            sections.push(`${disassembly.name}\n\`\`\`asm\n${text}\n\`\`\``);
-            if (disassembly.nextOffset !== null) {
-              sections.push(`More instructions: set instructionOffset to ${disassembly.nextOffset}.`);
-            }
-          }
-        } catch (error) {
-          sections.push(`Could not disassemble ${hex}: ${formatError(error)}`);
-        }
-      }
-    }
-    if (matches.length > limit) {
-      const extra = matches.slice(limit).map(({ ea, label }) => `${ea} ${label}`).join(", ");
-      sections.push(`More matches (select an address): ${extra}`);
-    }
-  }
-  return sections.join("\n\n");
-}
-
-function describeCheck(fullType: string, report: CheckReport): string {
+function describeCheck(fullType: string, report: CheckReport, backendKind: "il2cpp" | "mono"): string {
   const { artifacts, compileErrors, contractMismatches, semanticMismatches, semanticWarnings, nativeCoverage } = report;
   const warnSummary = semanticWarnings.length > 0 ? `, ${semanticWarnings.length} warning` : "";
+  const semanticTag = backendKind === "mono" ? "CIL" : "NATIVE";
+  const semanticWord = backendKind === "mono" ? "cil" : "native";
+  const coverageLine = backendKind === "mono"
+    ? `CIL methods checked: ${nativeCoverage.checkedMethods}/${nativeCoverage.expectedMethods}.`
+    : `Native method addresses checked: ${nativeCoverage.checkedMethods}/${nativeCoverage.expectedMethods}.`;
   return [
     `STATUS: ${report.passed ? "PASS" : "FAIL"} (${fullType})`,
     `Issues: ${artifacts.length} artifact, ${compileErrors.length} compile, ` +
-    `${contractMismatches.length} contract, ${semanticMismatches.length} native${warnSummary}.`,
-    `Native method addresses checked: ${nativeCoverage.checkedMethods}/${nativeCoverage.expectedMethods}.`,
+    `${contractMismatches.length} contract, ${semanticMismatches.length} ${semanticWord}${warnSummary}.`,
+    coverageLine,
     ...artifacts.slice(0, 30).map(({ line, rule, message }) => `[ARTIFACT] ${line} ${rule}: ${message}`),
     ...compileErrors.slice(0, 35).map((message) => `[COMPILE] ${message}`),
     ...contractMismatches.slice(0, 20).map((message) => `[CONTRACT] ${message}`),
-    ...semanticMismatches.slice(0, 20).map((message) => `[NATIVE] ${message}`),
+    ...semanticMismatches.slice(0, 20).map((message) => `[${semanticTag}] ${message}`),
     ...semanticWarnings.slice(0, 15).map((message) => `[WARN] ${message}`),
   ].join("\n");
 }

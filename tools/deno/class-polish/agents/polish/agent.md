@@ -33,7 +33,8 @@ No shell, grep, glob, or web tools are available.
    - Keep standard loop indices (`i`, `j`, `k`), coordinates (`x`, `y`, `z`), color channels (`r`, `g`, `b`, `a`, `H`,
      `S`, `V`), interpolation `t`, exception `e`/`ex`, and event args `evt`.
    - Keep `val` in tiny one-line slider/toggle callbacks if renaming adds zero clarity.
-   - Never rename types, fields, properties, events, or methods — the applier strictly forbids it.
+   - Never rename any symbol not listed as `renameAllowed: true` in the symbol table (types, properties, events, and
+     non-private members are always forbidden).
    - Never rename a symbol marked `renameAllowed: false` in the symbol table.
 3. **Use bidirectional cross-class context**:
    - Read the target `.cs` file first.
@@ -43,7 +44,8 @@ No shell, grep, glob, or web tools are available.
      formulas, event contracts, save-data keys).
    - For small events, enums, and DTOs with few outgoing dependencies, incoming callers are your primary source of
      truth.
-4. **Choose crisp, idiomatic camelCase C# names**:
+4. **Choose crisp, idiomatic C# names** (camelCase for locals, parameters, and private fields; PascalCase for private
+   methods when listed as `renameAllowed: true`):
    - Base names on field names, method calls, enum values, and neighbor contracts.
    - Avoid shadowing class fields/properties or colliding with sibling locals in the same scope.
    - Do not use C# keywords or `var`/`dynamic`/`nameof`.
@@ -92,8 +94,8 @@ No shell, grep, glob, or web tools are available.
      ]
    }
    ```
-   Copy `type`, `method`, `parameterTypes`, `old`, and `line` verbatim from the symbol table in the prompt! For enum
-   members, use `"target": "field"`, `"type": "EnumName"`, `"name": "MemberName"`.
+   Copy `type`, `method`, `parameterTypes`, `kind`, `old`, and `line` verbatim from the symbol table in the prompt! For
+   enum members, use `"target": "field"`, `"type": "EnumName"`, `"name": "MemberName"`.
 7. **Verify and finish fast**:
    - Target 2–4 tool steps total: read target + key outgoing/incoming neighbors → write `{{planFile}}` (or leave empty
      if nothing adds signal) → call `{{verifyTool}}()`.

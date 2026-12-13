@@ -27,7 +27,8 @@ internal static class IlEquivalenceVerifier
         CSharpParseOptions parseOptions,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames)
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null)
     {
         var modifiedTree = CSharpSyntaxTree.ParseText(
             modifiedSource,
@@ -42,7 +43,8 @@ internal static class IlEquivalenceVerifier
             afterCompilation,
             authorizedParamRenames,
             authorizedLiftedRenames,
-            targetTypeFullNames);
+            targetTypeFullNames,
+            authorizedPrivateMemberRenames);
     }
 
     public static List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation)
@@ -64,7 +66,8 @@ internal static class IlEquivalenceVerifier
         CSharpCompilation afterCompilation,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames)
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null)
     {
         var compileErrors = new List<string>();
 
@@ -94,7 +97,8 @@ internal static class IlEquivalenceVerifier
             afterModule,
             authorizedParamRenames,
             authorizedLiftedRenames,
-            targetTypeFullNames);
+            targetTypeFullNames,
+            authorizedPrivateMemberRenames ?? []);
     }
 
     private static IlVerificationResult CompareModules(
@@ -102,7 +106,8 @@ internal static class IlEquivalenceVerifier
         ModuleDefinition afterModule,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames)
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames)
     {
         var diffs = new List<IlDiffEntry>();
         var checkedTypes = 0;
@@ -112,10 +117,21 @@ internal static class IlEquivalenceVerifier
         var beforeTypes = beforeModule.GetAllTypes().ToDictionary(t => t.FullName, StringComparer.Ordinal);
         var afterTypes = afterModule.GetAllTypes().ToDictionary(t => t.FullName, StringComparer.Ordinal);
 
+        var (beforeToAfterType, typeBackMap) = MatchModuleTypes(
+            beforeTypes,
+            afterTypes,
+            authorizedPrivateMemberRenames,
+            targetTypeFullNames);
+        var typeBackMapOrdered = typeBackMap
+            .OrderByDescending(kv => kv.Key.Length)
+            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .ToList();
+
         if (beforeTypes.Count != afterTypes.Count)
         {
-            var onlyBefore = beforeTypes.Keys.Except(afterTypes.Keys, StringComparer.Ordinal).Take(5);
-            var onlyAfter = afterTypes.Keys.Except(beforeTypes.Keys, StringComparer.Ordinal).Take(5);
+            var matchedAfterNames = new HashSet<string>(beforeToAfterType.Values.Select(t => t.FullName), StringComparer.Ordinal);
+            var onlyBefore = beforeTypes.Keys.Where(k => !beforeToAfterType.ContainsKey(k)).Take(5);
+            var onlyAfter = afterTypes.Keys.Where(k => !matchedAfterNames.Contains(k)).Take(5);
             diffs.Add(new IlDiffEntry(
                 "<Module>",
                 null,
@@ -125,7 +141,8 @@ internal static class IlEquivalenceVerifier
                 $"count={afterTypes.Count}, extra=[{string.Join(", ", onlyAfter)}]"));
         }
 
-        var liftedFieldBackMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fieldBackMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var methodBackMap = new Dictionary<string, string>(StringComparer.Ordinal);
 
         var orderedTypeNames = beforeTypes.Keys
             .OrderByDescending(name => IsTargetOrNestedInTarget(name, targetTypeFullNames))
@@ -138,7 +155,7 @@ internal static class IlEquivalenceVerifier
                 break;
 
             var bt = beforeTypes[typeName];
-            if (!afterTypes.TryGetValue(typeName, out var at))
+            if (!beforeToAfterType.TryGetValue(typeName, out var at))
             {
                 diffs.Add(new IlDiffEntry(typeName, null, "MissingType", null, typeName, "<missing>"));
                 continue;
@@ -149,9 +166,22 @@ internal static class IlEquivalenceVerifier
                 bt,
                 at,
                 authorizedLiftedRenames,
+                authorizedPrivateMemberRenames,
                 targetTypeFullNames,
-                liftedFieldBackMap,
+                typeBackMapOrdered,
+                fieldBackMap,
                 diffs);
+
+            if (authorizedPrivateMemberRenames.Count > 0)
+            {
+                RegisterAuthorizedMethodRenames(
+                    bt,
+                    at,
+                    authorizedPrivateMemberRenames,
+                    targetTypeFullNames,
+                    typeBackMapOrdered,
+                    methodBackMap);
+            }
         }
 
         foreach (var typeName in orderedTypeNames)
@@ -160,7 +190,7 @@ internal static class IlEquivalenceVerifier
                 break;
 
             var bt = beforeTypes[typeName];
-            if (!afterTypes.TryGetValue(typeName, out var at))
+            if (!beforeToAfterType.TryGetValue(typeName, out var at))
                 continue;
 
             CompareTypeMethods(
@@ -168,7 +198,9 @@ internal static class IlEquivalenceVerifier
                 at,
                 authorizedParamRenames,
                 targetTypeFullNames,
-                liftedFieldBackMap,
+                typeBackMapOrdered,
+                fieldBackMap,
+                methodBackMap,
                 diffs,
                 ref checkedMethods,
                 ref checkedInstructions);
@@ -183,29 +215,131 @@ internal static class IlEquivalenceVerifier
             CheckedInstructions: checkedInstructions);
     }
 
+    private static (Dictionary<string, TypeDefinition> BeforeToAfter, Dictionary<string, string> TypeBackMap)
+        MatchModuleTypes(
+            Dictionary<string, TypeDefinition> beforeTypes,
+            Dictionary<string, TypeDefinition> afterTypes,
+            IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames,
+            IReadOnlySet<string> targetTypeFullNames)
+    {
+        var beforeToAfter = new Dictionary<string, TypeDefinition>(StringComparer.Ordinal);
+        var typeBackMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var methodRenames = authorizedPrivateMemberRenames
+            .Where(r => string.Equals(r.Kind, "method", StringComparison.Ordinal))
+            .ToList();
+
+        foreach (var (beforeName, bt) in beforeTypes)
+        {
+            if (afterTypes.TryGetValue(beforeName, out var exactAt))
+            {
+                beforeToAfter[beforeName] = exactAt;
+                continue;
+            }
+
+            if (methodRenames.Count == 0 ||
+                !IsCompilerGenerated(bt) ||
+                !IsTargetOrNestedInTarget(beforeName, targetTypeFullNames))
+            {
+                continue;
+            }
+
+            foreach (var r in methodRenames)
+            {
+                var prefix = $"{r.ContainingTypeFullName}+";
+                if (!beforeName.StartsWith(prefix, StringComparison.Ordinal))
+                    continue;
+
+                var suffix = beforeName[prefix.Length..];
+                var oldToken = $"<{r.OldName}>";
+                var idx = suffix.IndexOf(oldToken, StringComparison.Ordinal);
+                if (idx < 0)
+                    continue;
+
+                var afterSuffix = $"{suffix[..idx]}<{r.NewName}>{suffix[(idx + oldToken.Length)..]}";
+                var candidateAfterName = $"{prefix}{afterSuffix}";
+                if (afterTypes.TryGetValue(candidateAfterName, out var mappedAt) && IsCompilerGenerated(mappedAt))
+                {
+                    beforeToAfter[beforeName] = mappedAt;
+                    typeBackMap[candidateAfterName] = beforeName;
+                    break;
+                }
+            }
+        }
+
+        return (beforeToAfter, typeBackMap);
+    }
+
+    private static void RegisterAuthorizedMethodRenames(
+        TypeDefinition bt,
+        TypeDefinition at,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames,
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
+        Dictionary<string, string> methodBackMap)
+    {
+        if (bt.Methods.Count != at.Methods.Count)
+            return;
+
+        if (!IsTargetOrNestedInTarget(bt.FullName, targetTypeFullNames))
+            return;
+
+        var isCompilerGenType = IsCompilerGenerated(bt) && IsCompilerGenerated(at);
+        for (var m = 0; m < bt.Methods.Count; m++)
+        {
+            var bm = bt.Methods[m];
+            var am = at.Methods[m];
+            var bName = bm.Name?.Value ?? "";
+            var aName = am.Name?.Value ?? "";
+            if (string.Equals(bName, aName, StringComparison.Ordinal))
+                continue;
+
+            if (bm.GenericParameters.Count != am.GenericParameters.Count)
+                continue;
+
+            var bSig = bm.Signature?.ToString() ?? "";
+            var aSig = NormalizeTypeText(am.Signature?.ToString() ?? "", typeBackMapOrdered);
+            if (!string.Equals(bSig, aSig, StringComparison.Ordinal))
+                continue;
+
+            var allowed = bm.IsPrivate && am.IsPrivate &&
+                          IsAuthorizedPrivateMethodRename(bt.FullName, bm, aName, authorizedPrivateMemberRenames);
+
+            if (!allowed && (isCompilerGenType || (IsCompilerGenerated(bm) && IsCompilerGenerated(am))))
+            {
+                allowed = IsAuthorizedCompilerGeneratedMethodRename(
+                    bt.FullName, bName, aName, authorizedPrivateMemberRenames);
+            }
+
+            if (allowed)
+                methodBackMap[FormatMethodMapKey(bt.FullName, aName, am.GenericParameters.Count, aSig)] = bName;
+        }
+    }
+
     private static void CompareTypeMetadataAndFields(
         TypeDefinition bt,
         TypeDefinition at,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames,
         IReadOnlySet<string> targetTypeFullNames,
-        Dictionary<string, string> liftedFieldBackMap,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
+        Dictionary<string, string> fieldBackMap,
         List<IlDiffEntry> diffs)
     {
         if (bt.Attributes != at.Attributes)
             diffs.Add(new IlDiffEntry(bt.FullName, null, "TypeAttributes", null, bt.Attributes.ToString(), at.Attributes.ToString()));
 
         var bBase = bt.BaseType?.FullName ?? "";
-        var aBase = at.BaseType?.FullName ?? "";
+        var aBase = NormalizeTypeText(at.BaseType?.FullName ?? "", typeBackMapOrdered);
         if (!string.Equals(bBase, aBase, StringComparison.Ordinal))
             diffs.Add(new IlDiffEntry(bt.FullName, null, "BaseType", null, bBase, aBase));
 
         var bIfaces = string.Join(", ", bt.Interfaces.Select(i => i.Interface?.FullName ?? "").OrderBy(x => x, StringComparer.Ordinal));
-        var aIfaces = string.Join(", ", at.Interfaces.Select(i => i.Interface?.FullName ?? "").OrderBy(x => x, StringComparer.Ordinal));
+        var aIfaces = string.Join(", ", at.Interfaces.Select(i => NormalizeTypeText(i.Interface?.FullName ?? "", typeBackMapOrdered)).OrderBy(x => x, StringComparer.Ordinal));
         if (!string.Equals(bIfaces, aIfaces, StringComparison.Ordinal))
             diffs.Add(new IlDiffEntry(bt.FullName, null, "Interfaces", null, bIfaces, aIfaces));
 
         var bAttrs = FormatCustomAttributes(bt.CustomAttributes);
-        var aAttrs = FormatCustomAttributes(at.CustomAttributes);
+        var aAttrs = NormalizeTypeText(FormatCustomAttributes(at.CustomAttributes), typeBackMapOrdered);
         if (!string.Equals(bAttrs, aAttrs, StringComparison.Ordinal))
             diffs.Add(new IlDiffEntry(bt.FullName, null, "TypeCustomAttributes", null, bAttrs, aAttrs));
 
@@ -215,9 +349,8 @@ internal static class IlEquivalenceVerifier
         }
         else
         {
-            var isCompilerGenInTarget = IsCompilerGenerated(bt) &&
-                                        IsCompilerGenerated(at) &&
-                                        IsTargetOrNestedInTarget(bt.FullName, targetTypeFullNames);
+            var inTarget = IsTargetOrNestedInTarget(bt.FullName, targetTypeFullNames);
+            var isCompilerGenInTarget = IsCompilerGenerated(bt) && IsCompilerGenerated(at) && inTarget;
 
             for (var i = 0; i < bt.Fields.Count; i++)
             {
@@ -231,7 +364,13 @@ internal static class IlEquivalenceVerifier
                     if (isCompilerGenInTarget &&
                         IsAuthorizedLiftedFieldRename(bt.FullName, bName, aName, authorizedLiftedRenames))
                     {
-                        liftedFieldBackMap[$"{bt.FullName}::{aName}"] = $"{bt.FullName}::{bName}";
+                        fieldBackMap[$"{bt.FullName}::{aName}"] = $"{bt.FullName}::{bName}";
+                    }
+                    else if (inTarget &&
+                             bf.IsPrivate && af.IsPrivate &&
+                             IsAuthorizedPrivateFieldRename(bt.FullName, bName, aName, authorizedPrivateMemberRenames))
+                    {
+                        fieldBackMap[$"{bt.FullName}::{aName}"] = $"{bt.FullName}::{bName}";
                     }
                     else
                     {
@@ -243,19 +382,19 @@ internal static class IlEquivalenceVerifier
                     diffs.Add(new IlDiffEntry(bt.FullName, bName, "FieldAttributes", null, bf.Attributes.ToString(), af.Attributes.ToString()));
 
                 var bSig = bf.Signature?.ToString() ?? "";
-                var aSig = af.Signature?.ToString() ?? "";
+                var aSig = NormalizeTypeText(af.Signature?.ToString() ?? "", typeBackMapOrdered);
                 if (!string.Equals(bSig, aSig, StringComparison.Ordinal))
                     diffs.Add(new IlDiffEntry(bt.FullName, bName, "FieldSignature", null, bSig, aSig));
 
                 var bFAttrs = FormatCustomAttributes(bf.CustomAttributes);
-                var aFAttrs = FormatCustomAttributes(af.CustomAttributes);
+                var aFAttrs = NormalizeTypeText(FormatCustomAttributes(af.CustomAttributes), typeBackMapOrdered);
                 if (!string.Equals(bFAttrs, aFAttrs, StringComparison.Ordinal))
                     diffs.Add(new IlDiffEntry(bt.FullName, bName, "FieldCustomAttributes", null, bFAttrs, aFAttrs));
             }
         }
 
         var bProps = bt.Properties.Select(FormatProperty).ToList();
-        var aProps = at.Properties.Select(FormatProperty).ToList();
+        var aProps = at.Properties.Select(p => NormalizeTypeText(FormatProperty(p), typeBackMapOrdered)).ToList();
         if (!bProps.SequenceEqual(aProps, StringComparer.Ordinal))
         {
             diffs.Add(new IlDiffEntry(
@@ -264,7 +403,7 @@ internal static class IlEquivalenceVerifier
         }
 
         var bEvents = bt.Events.Select(FormatEvent).ToList();
-        var aEvents = at.Events.Select(FormatEvent).ToList();
+        var aEvents = at.Events.Select(e => NormalizeTypeText(FormatEvent(e), typeBackMapOrdered)).ToList();
         if (!bEvents.SequenceEqual(aEvents, StringComparer.Ordinal))
         {
             diffs.Add(new IlDiffEntry(
@@ -278,7 +417,9 @@ internal static class IlEquivalenceVerifier
         TypeDefinition at,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlySet<string> targetTypeFullNames,
-        Dictionary<string, string> liftedFieldBackMap,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
+        Dictionary<string, string> fieldBackMap,
+        Dictionary<string, string> methodBackMap,
         List<IlDiffEntry> diffs,
         ref int checkedMethods,
         ref int checkedInstructions)
@@ -303,7 +444,7 @@ internal static class IlEquivalenceVerifier
             checkedMethods++;
 
             var bKey = FormatMethodKey(bm);
-            var aKey = FormatMethodKey(am);
+            var aKey = FormatNormalizedMethodKey(bt.FullName, am, typeBackMapOrdered, methodBackMap);
             if (!string.Equals(bKey, aKey, StringComparison.Ordinal))
             {
                 diffs.Add(new IlDiffEntry(bt.FullName, methodLabel, "MethodSignature", null, bKey, aKey));
@@ -317,12 +458,21 @@ internal static class IlEquivalenceVerifier
                 diffs.Add(new IlDiffEntry(bt.FullName, methodLabel, "MethodImplAttributes", null, bm.ImplAttributes.ToString(), am.ImplAttributes.ToString()));
 
             var bMAttrs = FormatCustomAttributes(bm.CustomAttributes);
-            var aMAttrs = FormatCustomAttributes(am.CustomAttributes);
+            var aMAttrs = NormalizeTypeText(FormatCustomAttributes(am.CustomAttributes), typeBackMapOrdered);
             if (!string.Equals(bMAttrs, aMAttrs, StringComparison.Ordinal))
                 diffs.Add(new IlDiffEntry(bt.FullName, methodLabel, "MethodCustomAttributes", null, bMAttrs, aMAttrs));
 
-            CompareMethodParameters(bt, bm, am, authorizedParamRenames, targetTypeFullNames, diffs);
-            CompareMethodBody(bt.FullName, methodLabel, bm.CilMethodBody, am.CilMethodBody, liftedFieldBackMap, diffs, ref checkedInstructions);
+            CompareMethodParameters(bt, bm, am, authorizedParamRenames, targetTypeFullNames, typeBackMapOrdered, diffs);
+            CompareMethodBody(
+                bt.FullName,
+                methodLabel,
+                bm.CilMethodBody,
+                am.CilMethodBody,
+                typeBackMapOrdered,
+                fieldBackMap,
+                methodBackMap,
+                diffs,
+                ref checkedInstructions);
         }
     }
 
@@ -332,6 +482,7 @@ internal static class IlEquivalenceVerifier
         MethodDefinition am,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
         List<IlDiffEntry> diffs)
     {
         var methodLabel = FormatMethodKey(bm);
@@ -388,7 +539,7 @@ internal static class IlEquivalenceVerifier
             }
 
             var bPAttrs = FormatCustomAttributes(bp.CustomAttributes);
-            var aPAttrs = FormatCustomAttributes(ap.CustomAttributes);
+            var aPAttrs = NormalizeTypeText(FormatCustomAttributes(ap.CustomAttributes), typeBackMapOrdered);
             if (!string.Equals(bPAttrs, aPAttrs, StringComparison.Ordinal))
                 diffs.Add(new IlDiffEntry(bt.FullName, methodLabel, "ParameterCustomAttributes", null, bPAttrs, aPAttrs));
         }
@@ -399,7 +550,9 @@ internal static class IlEquivalenceVerifier
         string methodLabel,
         CilMethodBody? beforeBody,
         CilMethodBody? afterBody,
-        Dictionary<string, string> liftedFieldBackMap,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
+        Dictionary<string, string> fieldBackMap,
+        Dictionary<string, string> methodBackMap,
         List<IlDiffEntry> diffs,
         ref int checkedInstructions)
     {
@@ -440,7 +593,7 @@ internal static class IlEquivalenceVerifier
             for (var i = 0; i < beforeBody.LocalVariables.Count; i++)
             {
                 var bType = beforeBody.LocalVariables[i].VariableType.ToString();
-                var aType = afterBody.LocalVariables[i].VariableType.ToString();
+                var aType = NormalizeTypeText(afterBody.LocalVariables[i].VariableType.ToString(), typeBackMapOrdered);
                 if (!string.Equals(bType, aType, StringComparison.Ordinal))
                     diffs.Add(new IlDiffEntry(typeName, methodLabel, $"LocalVariable[{i}]", null, bType, aType));
             }
@@ -460,7 +613,7 @@ internal static class IlEquivalenceVerifier
             for (var i = 0; i < beforeBody.ExceptionHandlers.Count; i++)
             {
                 var bh = FormatExceptionHandler(beforeBody.ExceptionHandlers[i], beforeOffsets);
-                var ah = FormatExceptionHandler(afterBody.ExceptionHandlers[i], afterOffsets);
+                var ah = NormalizeTypeText(FormatExceptionHandler(afterBody.ExceptionHandlers[i], afterOffsets), typeBackMapOrdered);
                 if (!string.Equals(bh, ah, StringComparison.Ordinal))
                     diffs.Add(new IlDiffEntry(typeName, methodLabel, $"ExceptionHandler[{i}]", null, bh, ah));
             }
@@ -476,8 +629,8 @@ internal static class IlEquivalenceVerifier
             var bi = beforeBody.Instructions[i];
             var ai = afterBody.Instructions[i];
 
-            var bOp = FormatInstruction(bi, beforeOffsets, null);
-            var aOp = FormatInstruction(ai, afterOffsets, liftedFieldBackMap);
+            var bOp = FormatInstruction(bi, beforeOffsets, null, null, null);
+            var aOp = FormatInstruction(ai, afterOffsets, typeBackMapOrdered, fieldBackMap, methodBackMap);
             if (!string.Equals(bOp, aOp, StringComparison.Ordinal))
             {
                 diffs.Add(new IlDiffEntry(typeName, methodLabel, "Instruction", i, bOp, aOp));
@@ -528,17 +681,21 @@ internal static class IlEquivalenceVerifier
     private static string FormatInstruction(
         CilInstruction instr,
         Dictionary<int, int> offsets,
-        Dictionary<string, string>? liftedFieldBackMap)
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? fieldBackMap,
+        Dictionary<string, string>? methodBackMap)
     {
         var opCode = instr.OpCode.Code.ToString();
-        var operand = FormatOperand(instr.Operand, offsets, liftedFieldBackMap);
+        var operand = FormatOperand(instr.Operand, offsets, typeBackMapOrdered, fieldBackMap, methodBackMap);
         return string.IsNullOrEmpty(operand) ? opCode : $"{opCode} {operand}";
     }
 
     private static string FormatOperand(
         object? operand,
         Dictionary<int, int> offsets,
-        Dictionary<string, string>? liftedFieldBackMap) =>
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? fieldBackMap,
+        Dictionary<string, string>? methodBackMap) =>
         operand switch
         {
             null => "",
@@ -557,47 +714,210 @@ internal static class IlEquivalenceVerifier
             Parameter p => $"arg:{p.MethodSignatureIndex}",
             ICilLabel label => $"br:{ResolveLabel(label, offsets)}",
             IList<ICilLabel> labels => $"switch:[{string.Join(",", labels.Select(l => ResolveLabel(l, offsets)))}]",
-            IFieldDescriptor field => FormatFieldOperand(field, liftedFieldBackMap),
-            MethodSpecification mspec => FormatMethodSpecOperand(mspec),
-            IMethodDescriptor method => $"method:{method.DeclaringType?.FullName}::{method.Name}{method.Signature}",
-            ITypeDescriptor type => $"type:{type.FullName}",
-            StandAloneSignature sas => $"sig:{sas.Signature}",
+            IFieldDescriptor field => FormatFieldOperand(field, typeBackMapOrdered, fieldBackMap),
+            MethodSpecification mspec => FormatMethodSpecOperand(mspec, typeBackMapOrdered, methodBackMap),
+            IMethodDescriptor method => FormatMethodOperand(method, typeBackMapOrdered, methodBackMap),
+            ITypeDescriptor type => $"type:{NormalizeTypeText(type.FullName, typeBackMapOrdered)}",
+            StandAloneSignature sas => $"sig:{NormalizeTypeText(sas.Signature?.ToString() ?? "", typeBackMapOrdered)}",
             _ => operand.ToString() ?? "",
         };
 
     private static string FormatFieldOperand(
         IFieldDescriptor field,
-        Dictionary<string, string>? liftedFieldBackMap)
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? fieldBackMap)
     {
-        var declType = field.DeclaringType?.FullName ?? "";
+        var declType = NormalizeTypeText(field.DeclaringType?.FullName ?? "", typeBackMapOrdered);
         var name = field.Name?.Value ?? "";
+        var sig = NormalizeTypeText(field.Signature?.ToString() ?? "", typeBackMapOrdered);
         var key = $"{declType}::{name}";
-        if (liftedFieldBackMap is not null)
+        if (fieldBackMap is not null)
         {
-            if (liftedFieldBackMap.TryGetValue(key, out var mapped))
+            if (fieldBackMap.TryGetValue(key, out var mapped))
             {
                 key = mapped;
             }
             else if (field.DeclaringType is TypeSpecification { Signature: GenericInstanceTypeSignature genInst, } &&
-                     genInst.GenericType.FullName is { Length: > 0 } genericDefFullName &&
-                     liftedFieldBackMap.TryGetValue($"{genericDefFullName}::{name}", out var genericMapped))
+                     genInst.GenericType.FullName is { Length: > 0 } rawGenericDef)
             {
-                var sep = genericMapped.LastIndexOf("::", StringComparison.Ordinal);
-                var mappedName = sep >= 0 ? genericMapped[(sep + 2)..] : genericMapped;
-                key = $"{declType}::{mappedName}";
+                var genericDefFullName = NormalizeTypeText(rawGenericDef, typeBackMapOrdered);
+                if (fieldBackMap.TryGetValue($"{genericDefFullName}::{name}", out var genericMapped))
+                {
+                    var sep = genericMapped.LastIndexOf("::", StringComparison.Ordinal);
+                    var mappedName = sep >= 0 ? genericMapped[(sep + 2)..] : genericMapped;
+                    key = $"{declType}::{mappedName}";
+                }
             }
         }
 
-        return $"field:{key}:{field.Signature}";
+        return $"field:{key}:{sig}";
     }
 
-    private static string FormatMethodSpecOperand(MethodSpecification mspec)
+    private static string FormatMethodOperand(
+        IMethodDescriptor method,
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? methodBackMap)
+    {
+        var declType = NormalizeTypeText(method.DeclaringType?.FullName ?? "", typeBackMapOrdered);
+        var name = method.Name?.Value ?? "";
+        var sig = NormalizeTypeText(method.Signature?.ToString() ?? "", typeBackMapOrdered);
+        var genericArity = method is MethodDefinition md ? md.GenericParameters.Count : method.Signature?.GenericParameterCount ?? 0;
+        name = ResolveMappedMethodName(method.DeclaringType, declType, name, genericArity, sig, typeBackMapOrdered, methodBackMap);
+        return $"method:{declType}::{name}{sig}";
+    }
+
+    private static string FormatMethodSpecOperand(
+        MethodSpecification mspec,
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? methodBackMap)
     {
         var m = mspec.Method;
+        var declType = NormalizeTypeText(m?.DeclaringType?.FullName ?? "", typeBackMapOrdered);
+        var name = m?.Name?.Value ?? "";
+        var sig = NormalizeTypeText(m?.Signature?.ToString() ?? "", typeBackMapOrdered);
+        var genericArity = mspec.Signature?.TypeArguments.Count ?? 0;
+        if (m is not null)
+            name = ResolveMappedMethodName(m.DeclaringType, declType, name, genericArity, sig, typeBackMapOrdered, methodBackMap);
+
         var args = mspec.Signature is not null
-            ? $"<{string.Join(",", mspec.Signature.TypeArguments.Select(t => t.FullName))}>"
+            ? $"<{string.Join(",", mspec.Signature.TypeArguments.Select(t => NormalizeTypeText(t.FullName, typeBackMapOrdered)))}>"
             : "";
-        return $"mspec:{m?.DeclaringType?.FullName}::{m?.Name}{args}{m?.Signature}";
+        return $"mspec:{declType}::{name}{args}{sig}";
+    }
+
+    private static string ResolveMappedMethodName(
+        ITypeDescriptor? declaringType,
+        string normalizedDeclType,
+        string name,
+        int genericArity,
+        string normalizedSig,
+        IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered,
+        Dictionary<string, string>? methodBackMap)
+    {
+        if (methodBackMap is null || methodBackMap.Count == 0)
+            return name;
+
+        var key = FormatMethodMapKey(normalizedDeclType, name, genericArity, normalizedSig);
+        if (methodBackMap.TryGetValue(key, out var mapped))
+            return mapped;
+
+        if (declaringType is TypeSpecification { Signature: GenericInstanceTypeSignature genInst, } &&
+            genInst.GenericType.FullName is { Length: > 0 } rawGenericDef)
+        {
+            var genericDefFullName = NormalizeTypeText(rawGenericDef, typeBackMapOrdered);
+            var genericKey = FormatMethodMapKey(genericDefFullName, name, genericArity, normalizedSig);
+            if (methodBackMap.TryGetValue(genericKey, out var genericMapped))
+                return genericMapped;
+        }
+
+        return name;
+    }
+
+    private static string NormalizeTypeText(string text, IReadOnlyList<KeyValuePair<string, string>>? typeBackMapOrdered)
+    {
+        if (string.IsNullOrEmpty(text) || typeBackMapOrdered is null || typeBackMapOrdered.Count == 0)
+            return text;
+
+        var result = text;
+        foreach (var (afterName, beforeName) in typeBackMapOrdered)
+        {
+            if (result.Contains(afterName, StringComparison.Ordinal))
+                result = result.Replace(afterName, beforeName, StringComparison.Ordinal);
+        }
+
+        return result;
+    }
+
+    private static bool IsAuthorizedPrivateFieldRename(
+        string typeFullName,
+        string beforeName,
+        string afterName,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorized)
+    {
+        foreach (var r in authorized)
+        {
+            if (string.Equals(r.Kind, "field", StringComparison.Ordinal) &&
+                string.Equals(r.ContainingTypeFullName, typeFullName, StringComparison.Ordinal) &&
+                string.Equals(r.OldName, beforeName, StringComparison.Ordinal) &&
+                string.Equals(r.NewName, afterName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAuthorizedPrivateMethodRename(
+        string typeFullName,
+        MethodDefinition beforeMethod,
+        string afterName,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorized)
+    {
+        var beforeName = beforeMethod.Name?.Value ?? "";
+        var paramCount = beforeMethod.Parameters.Count;
+        var genericArity = beforeMethod.GenericParameters.Count;
+
+        foreach (var r in authorized)
+        {
+            if (string.Equals(r.Kind, "method", StringComparison.Ordinal) &&
+                string.Equals(r.ContainingTypeFullName, typeFullName, StringComparison.Ordinal) &&
+                string.Equals(r.OldName, beforeName, StringComparison.Ordinal) &&
+                string.Equals(r.NewName, afterName, StringComparison.Ordinal) &&
+                r.ParameterCount == paramCount &&
+                r.GenericArity == genericArity)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAuthorizedCompilerGeneratedMethodRename(
+        string typeFullName,
+        string beforeName,
+        string afterName,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorized)
+    {
+        foreach (var r in authorized)
+        {
+            if (!string.Equals(r.Kind, "method", StringComparison.Ordinal))
+                continue;
+            if (!IsSameOrEnclosingType(r.ContainingTypeFullName, typeFullName))
+                continue;
+
+            var oldPrefix = $"<{r.OldName}>";
+            if (!beforeName.StartsWith(oldPrefix, StringComparison.Ordinal))
+                continue;
+
+            var suffix = beforeName[oldPrefix.Length..];
+            if ((suffix.StartsWith("b__", StringComparison.Ordinal) ||
+                 suffix.StartsWith("g__", StringComparison.Ordinal)) &&
+                string.Equals(afterName, $"<{r.NewName}>{suffix}", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string FormatMethodMapKey(string typeFullName, string methodName, int genericArity, string normalizedSig) =>
+        $"{typeFullName}::{methodName}`{genericArity}{normalizedSig}";
+
+    private static string FormatNormalizedMethodKey(
+        string beforeTypeFullName,
+        MethodDefinition afterMethod,
+        IReadOnlyList<KeyValuePair<string, string>> typeBackMapOrdered,
+        Dictionary<string, string> methodBackMap)
+    {
+        var aName = afterMethod.Name?.Value ?? "";
+        var aSig = NormalizeTypeText(afterMethod.Signature?.ToString() ?? "", typeBackMapOrdered);
+        var arity = afterMethod.GenericParameters.Count;
+        if (methodBackMap.TryGetValue(FormatMethodMapKey(beforeTypeFullName, aName, arity, aSig), out var mappedName))
+            aName = mappedName;
+        return $"{aName}`{arity}{aSig}";
     }
 
     private static bool IsAuthorizedLiftedFieldRename(

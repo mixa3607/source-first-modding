@@ -19,11 +19,11 @@ internal sealed class CommandHandlers(
     private readonly PolishRunExporter _exporter = exporter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top)
+    public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top, bool renameObfuscatedPrivateMembers)
     {
         try
         {
-            var result = _service.Scan(project.FullName, overridesDir?.FullName, top);
+            var result = _service.Scan(project.FullName, overridesDir?.FullName, top, renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return 0;
         }
@@ -34,11 +34,11 @@ internal sealed class CommandHandlers(
         }
     }
 
-    public int Inspect(FileInfo project, FileInfo target, int maxIncoming)
+    public int Inspect(FileInfo project, FileInfo target, int maxIncoming, bool renameObfuscatedPrivateMembers)
     {
         try
         {
-            var result = _service.Inspect(project.FullName, target.FullName, maxIncoming);
+            var result = _service.Inspect(project.FullName, target.FullName, maxIncoming, renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return 0;
         }
@@ -49,7 +49,13 @@ internal sealed class CommandHandlers(
         }
     }
 
-    public int Apply(FileInfo project, FileInfo target, FileInfo plan, FileInfo? output, bool forbidNonPrivateParams)
+    public int Apply(
+        FileInfo project,
+        FileInfo target,
+        FileInfo plan,
+        FileInfo? output,
+        bool forbidNonPrivateParams,
+        bool renameObfuscatedPrivateMembers)
     {
         try
         {
@@ -58,7 +64,8 @@ internal sealed class CommandHandlers(
                 target.FullName,
                 plan.FullName,
                 output?.FullName,
-                forbidNonPrivateParams);
+                forbidNonPrivateParams,
+                renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return result.Passed ? 0 : 1;
         }
@@ -69,7 +76,12 @@ internal sealed class CommandHandlers(
         }
     }
 
-    public int ApplyBatch(FileInfo project, DirectoryInfo plansDir, DirectoryInfo? outputDir, bool forbidNonPrivateParams)
+    public int ApplyBatch(
+        FileInfo project,
+        DirectoryInfo plansDir,
+        DirectoryInfo? outputDir,
+        bool forbidNonPrivateParams,
+        bool renameObfuscatedPrivateMembers)
     {
         try
         {
@@ -77,7 +89,8 @@ internal sealed class CommandHandlers(
                 project.FullName,
                 plansDir.FullName,
                 outputDir?.FullName,
-                forbidNonPrivateParams);
+                forbidNonPrivateParams,
+                renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return result.Passed ? 0 : 1;
         }

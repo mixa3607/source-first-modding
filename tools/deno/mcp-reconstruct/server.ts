@@ -1,12 +1,11 @@
 import { join } from "@std/path";
 import { startAuthenticatedMcpHttpServer } from "../lib/mcp_http.ts";
 import type { McpConnection } from "../lib/opencode.ts";
-import { createChecker } from "./checker.ts";
+import type { ReconstructionBackend } from "./backend.ts";
 import { readBatchConfig, type ReadBatchConfigOptions } from "./config.ts";
-import { openEvidence } from "./evidence.ts";
-import { readGameImage } from "./game_image.ts";
-import { openIdaSession } from "./ida.ts";
+import { openIl2CppBackend } from "./il2cpp_backend.ts";
 import { type Candidate, createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
+import { openMonoBackend } from "./mono_backend.ts";
 
 export type StartServerOptions = ReadBatchConfigOptions & {
   signal?: AbortSignal;
@@ -28,17 +27,6 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   const layout = config.layout;
 
   await using startup = new AsyncDisposableStack();
-  const evidence = startup.use(
-    openEvidence({ ...layout, sourceRoot: await Deno.realPath(layout.sourceRoot), assembly: config.assembly }),
-  );
-  const image = await readGameImage(layout.gameAssembly);
-  const candidates = config.tasks.map((task) => {
-    const addresses = [...new Set(evidence.getMethodAddresses(task.fullType).map(({ ea }) => image.parseAddress(ea)))];
-    if (addresses.length === 0) {
-      throw new Error(`No native method addresses for ${config.assembly} type '${task.fullType}'`);
-    }
-    return { ...task, addresses };
-  });
 
   await Deno.mkdir(config.workRoot, { recursive: true });
   const workDir = await Deno.makeTempDir({ dir: config.workRoot, prefix: ".work-" });
@@ -49,21 +37,12 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       if (!(error instanceof Deno.errors.NotFound)) throw error;
     }
   });
-  const ida = startup.use(
-    await openIdaSession(config.idaUrl, layout.idaDatabase, workDir, image, {
-      configuredHelpers: config.hexraysHelpers,
-      log: options.log,
-    }),
-  );
-  const prepareCheck = createChecker(
-    config.checkerDll,
-    layout.repoRoot,
-    config.workspaceRoot,
-    workDir,
-    ida,
-    evidence.resolveStringLiteral,
-    config.assembly,
-  );
+
+  const backend = startup.use(await createBackend(config, workDir, options.log));
+  for (const task of config.tasks) {
+    backend.validateTask(task.fullType);
+  }
+
   const activeChecks = new Set<Promise<unknown>>();
   let shutdown: Promise<void> | undefined;
   startup.defer(async () => {
@@ -71,13 +50,13 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   });
 
   const maxStalledChecks = options.maxStalledChecks ?? 0;
-  const entries = candidates.map(({ fullType, directory, sourcePath: initialSourcePath, addresses }) => {
+  const entries = config.tasks.map(({ fullType, directory, sourcePath: initialSourcePath }) => {
     const token = crypto.randomUUID();
     const authorization = `Bearer ${token}`;
     const nativeFactsPath = join(workDir, `${token}.native-facts.json`);
     const notesPath = join(workDir, `${token}.notes.jsonl`);
     let currentSourcePath = initialSourcePath;
-    let runCheck = initialSourcePath ? prepareCheck(fullType, addresses, initialSourcePath, nativeFactsPath) : null;
+    let runCheck = initialSourcePath ? backend.prepareCheck(fullType, initialSourcePath, nativeFactsPath) : null;
     const stallTracker = maxStalledChecks > 0 ? createStallTracker(maxStalledChecks) : undefined;
     let stallListener: ((reason: string) => void) | undefined;
     let pendingStallReason: string | undefined;
@@ -86,7 +65,7 @@ export async function startReconstructionServer(options: StartServerOptions = {}
     function bindSource(sourcePath: string, mcpServerName?: string): void {
       currentSourcePath = sourcePath;
       toolPrefix = mcpServerName;
-      runCheck = prepareCheck(fullType, addresses, sourcePath, nativeFactsPath);
+      runCheck = backend.prepareCheck(fullType, sourcePath, nativeFactsPath);
     }
 
     async function check(signal?: AbortSignal) {
@@ -179,8 +158,7 @@ export async function startReconstructionServer(options: StartServerOptions = {}
 
   const http = startAuthenticatedMcpHttpServer({
     entries: byAuthorization,
-    createServer: (resolveCandidate) =>
-      createCandidateMcp(resolveCandidate, { evidence, ida, image, hexraysHelpers: ida.hexraysHelpers }),
+    createServer: (resolveCandidate) => createCandidateMcp(resolveCandidate, backend),
   });
   startup.defer(() => http.close());
 
@@ -211,5 +189,50 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   function close(): Promise<void> {
     return shutdown ??= resources.disposeAsync();
   }
-  return { tasks, slots, close, [Symbol.asyncDispose]: close };
+  return { scriptingBackend: layout.scriptingBackend, tasks, slots, close, [Symbol.asyncDispose]: close };
+}
+
+async function createBackend(
+  config: Awaited<ReturnType<typeof readBatchConfig>>,
+  workDir: string,
+  log?: (level: "info" | "warn", message: string) => void,
+): Promise<ReconstructionBackend> {
+  const { layout } = config;
+  if (config.scriptingBackend === "mono") {
+    if (!layout.managedDir) {
+      throw new Error("Mono reconstruction backend requires datasets.managedDir (or game.dataDir)");
+    }
+    return await openMonoBackend({
+      repoRoot: layout.repoRoot,
+      assembly: config.assembly,
+      checkerDll: config.checkerDll,
+      workspaceRoot: config.workspaceRoot,
+      workDir,
+      sourceRoot: layout.sourceRoot,
+      managedDir: layout.managedDir,
+      unityDatabase: layout.unityDatabase,
+      log,
+    });
+  }
+
+  if (!config.idaUrl || !layout.gameAssembly || !layout.idaDatabase || !layout.il2cppDatabase) {
+    throw new Error(
+      "IL2CPP reconstruction backend requires mcp.idaPro.url, datasets.gameAssembly, datasets.idaDatabase, and datasets.il2cppDatabase",
+    );
+  }
+  return await openIl2CppBackend({
+    repoRoot: layout.repoRoot,
+    assembly: config.assembly,
+    checkerDll: config.checkerDll,
+    workspaceRoot: config.workspaceRoot,
+    workDir,
+    sourceRoot: layout.sourceRoot,
+    gameAssembly: layout.gameAssembly,
+    idaDatabase: layout.idaDatabase,
+    il2cppDatabase: layout.il2cppDatabase,
+    unityDatabase: layout.unityDatabase,
+    idaUrl: config.idaUrl,
+    hexraysHelpers: config.hexraysHelpers,
+    log,
+  });
 }

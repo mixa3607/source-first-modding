@@ -1,17 +1,19 @@
 # Class Reconstruct CLI
 
-Runs OpenCode reconstruction workers in parallel against recovered IL2CPP types and keeps the final artifacts. The batch
-owns one [reconstruction MCP server](../mcp-reconstruct/README.md), so every worker shares one IDA database lease and
-the batch owner runs the authoritative `check()` after each worker finishes.
+Runs OpenCode reconstruction workers in parallel against recovered IL2CPP or Mono types and keeps the final artifacts.
+The batch owns one [reconstruction MCP server](../mcp-reconstruct/README.md) (switched automatically by
+`game.scriptingBackend`), so on `il2cpp` every worker shares one IDA database lease, on `mono` every worker shares one
+indexed `Managed/` view with zero IDA dependency, and the batch owner runs the authoritative `check()` after each worker
+finishes.
 
 ## Prerequisites
 
 - Deno 2.9 or newer on `PATH`.
 - Pinned [OpenCode](../../../vendor/opencode/README.md) binary installed via `./vendor/opencode/fetch.sh`.
-- A running IDA MCP server (endpoint in [`game.yaml`](../../../game.yaml) under `mcp.idaPro.url`, overridable in
-  `game.local.yaml`).
-- Extracted [decompiled C#](../../../extracted/decompiled-cs/README.md) and
-  [IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md) datasets.
+- Extracted [decompiled C#](../../../extracted/decompiled-cs/README.md) dataset.
+- On `il2cpp`: a running IDA MCP server (`mcp.idaPro.url` in [`game.yaml`](../../../game.yaml), overridable in
+  `game.local.yaml`) and extracted [IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md).
+- On `mono`: `datasets.managedDir` (or `game.dataDir`) pointing at `original/files/<dataDir>/Managed`.
 - A Release build of [Sfm.Tools](../../Sfm.Tools/README.md).
 - Provider definitions and credentials under `opencode.providers` and `opencode.env` in gitignored `game.local.yaml`
   (see [`game.local.example.yaml`](../../../game.local.example.yaml)).
@@ -37,6 +39,8 @@ Configuration is loaded via `Sfm.Tools config dump --tool class-reconstruct --fo
   `maxStalledChecks` (default `6`, `0` disables) aborts a task after consecutive non-improving `check_candidate` calls
   while preserving `Candidate.cs`, `check.json`, and `notes.jsonl`.
 - Keep provider definitions and API keys in root `game.local.yaml` under `opencode.providers` and `opencode.env`.
+- Leave `classReconstruct.agentDir: null` to auto-select `agents/reconstruct` on `il2cpp` and `agents/reconstruct-mono`
+  on `mono`, or set an explicit directory path to override.
 
 Exit codes: `0` when every task passes, `1` when the batch completed with check/infrastructure failures or was aborted,
 and `2` on invalid arguments or startup validation failure (before creating output).

@@ -84,7 +84,8 @@ internal static class PlanTargetResolver
         SyntaxNode root,
         SemanticModel model,
         CommentEntry comment,
-        out string? error)
+        out string? error,
+        IReadOnlyDictionary<ISymbol, string>? renamedSymbolNewName = null)
     {
         error = null;
         var kind = comment.Target.Trim().ToLowerInvariant();
@@ -93,6 +94,12 @@ internal static class PlanTargetResolver
 
         bool TypeMatches(INamedTypeSymbol? ts) =>
             string.IsNullOrEmpty(typeFilter) || MatchesTypeName(ts, typeFilter);
+
+        bool SymbolNameMatches(ISymbol sym, string req) =>
+            string.Equals(sym.Name, req, StringComparison.Ordinal) ||
+            (renamedSymbolNewName is not null &&
+             renamedSymbolNewName.TryGetValue(sym, out var newName) &&
+             string.Equals(newName, req, StringComparison.Ordinal));
 
         var matches = kind switch
         {
@@ -118,7 +125,7 @@ internal static class PlanTargetResolver
                         return false;
 
                     var req = (comment.Method ?? comment.Name ?? "").Trim();
-                    var nameOk = string.Equals(ms.Name, req, StringComparison.Ordinal) ||
+                    var nameOk = SymbolNameMatches(ms, req) ||
                                  (ms.MethodKind == MethodKind.Constructor &&
                                   string.Equals(ms.ContainingType?.Name, req, StringComparison.Ordinal));
                     if (!nameOk)
@@ -137,7 +144,7 @@ internal static class PlanTargetResolver
                     {
                         return model.GetDeclaredSymbol(emd) is { } ems &&
                                TypeMatches(ems.ContainingType) &&
-                               string.Equals(ems.Name, req, StringComparison.Ordinal);
+                               SymbolNameMatches(ems, req);
                     }
 
                     var fd = (FieldDeclarationSyntax)n;
@@ -145,7 +152,7 @@ internal static class PlanTargetResolver
                     {
                         if (model.GetDeclaredSymbol(v) is IFieldSymbol fs &&
                             TypeMatches(fs.ContainingType) &&
-                            string.Equals(fs.Name, req, StringComparison.Ordinal))
+                            SymbolNameMatches(fs, req))
                         {
                             return true;
                         }
@@ -247,13 +254,26 @@ internal static class PlanTargetResolver
         if (!string.Equals(decl.Symbol.Name, entry.Old, StringComparison.Ordinal))
             return false;
 
+        if (!string.IsNullOrWhiteSpace(entry.Kind) &&
+            !string.Equals(CodeInspector.GetSymbolKindName(decl.Symbol), entry.Kind.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(entry.Type) &&
             !MatchesTypeName(decl.Symbol.ContainingType, entry.Type.Trim(), decl.Owner.TypeName))
         {
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(entry.Method))
+        if (decl.Symbol is IFieldSymbol)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Method))
+                return false;
+            if (entry.ParameterTypes is { Count: > 0 })
+                return false;
+        }
+        else if (!string.IsNullOrWhiteSpace(entry.Method))
         {
             var reqMethod = entry.Method.Trim();
             var ownerMethod = decl.Owner.MethodName;
@@ -275,10 +295,10 @@ internal static class PlanTargetResolver
                 return false;
         }
 
-        if (entry.ParameterTypes is not null)
+        if (entry.ParameterTypes is not null && decl.Symbol is not IFieldSymbol)
         {
-            var enclosingCallable = CodeInspector.GetEnclosingCallableOrMember(decl.Symbol);
-            var paramSymbols = enclosingCallable switch
+            var callable = decl.Symbol as IMethodSymbol ?? CodeInspector.GetEnclosingCallableOrMember(decl.Symbol);
+            var paramSymbols = callable switch
             {
                 IMethodSymbol m => m.Parameters,
                 IPropertySymbol p => p.Parameters,
@@ -304,10 +324,11 @@ internal static class PlanTargetResolver
         if (!entry.Line.HasValue)
             return null;
 
-        // 1. Uniform shift across a group of entries matching the exact same (Old, Type, Method, ParameterTypes)
+        // 1. Uniform shift across a group of entries matching the exact same (Old, Kind, Type, Method, ParameterTypes)
         var group = allRenames
             .Where(r => r.Line.HasValue &&
                         string.Equals(r.Old, entry.Old, StringComparison.Ordinal) &&
+                        string.Equals(r.Kind ?? "", entry.Kind ?? "", StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(r.Type ?? "", entry.Type ?? "", StringComparison.Ordinal) &&
                         string.Equals(r.Method ?? "", entry.Method ?? "", StringComparison.Ordinal) &&
                         ParameterTypesEqual(r.ParameterTypes, entry.ParameterTypes))

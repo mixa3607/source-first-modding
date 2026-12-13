@@ -10,6 +10,7 @@ classPolish:
   agentDir: tools/deno/class-polish/agents/polish
   output: tools/deno/class-polish/runs
   forbidNonPrivateParams: false
+  renameObfuscatedPrivateMembers: false
   maxIncomingNeighbors: 20
   all: false
   files: []

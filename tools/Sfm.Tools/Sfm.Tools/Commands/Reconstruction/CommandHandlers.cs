@@ -20,26 +20,69 @@ internal sealed class CommandHandlers(
     private readonly ReconstructionExporter _exporter = exporter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int CheckCandidate(FileInfo candidate, string fullType, FileInfo nativeFacts, FileInfo? extraFacts,
-        DirectoryInfo? root, string assembly = "Assembly-CSharp")
+    public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
+        DirectoryInfo? root, string assembly = "Assembly-CSharp", string? backend = null, DirectoryInfo? managedDir = null)
     {
         try
         {
             var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.DirectoryName!);
-            var facts = _serializer.Deserialize<NativeFacts?>(
-                _files.ReadString(nativeFacts.FullName), SerializationFormat.Json);
+            var facts = nativeFacts is not null
+                ? _serializer.Deserialize<NativeFacts?>(
+                    _files.ReadString(nativeFacts.FullName), SerializationFormat.Json)
+                : null;
             var extra = extraFacts is not null
                 ? _serializer.Deserialize<ExtraNativeFacts?>(
                     _files.ReadString(extraFacts.FullName), SerializationFormat.Json)
                 : null;
             var source = _files.ReadString(candidate.FullName);
-            var report = _verifier.Check(repoRoot, fullType, source, facts, extra, assembly);
+            var report = _verifier.Check(
+                repoRoot, fullType, source, facts, extra, assembly,
+                backendOverride: backend,
+                managedDirOverride: managedDir?.FullName);
             _files.Write(_serializer.Serialize(report, SerializationFormat.Json), "-");
             return report.Passed ? 0 : 1;
         }
         catch (Exception error)
         {
             _logger.LogError("Reconstruction check could not complete: {Error}", error.Message);
+            return 2;
+        }
+    }
+
+    public int BuildMonoIndex(DirectoryInfo managedDir, FileInfo output, string assembly = "Assembly-CSharp")
+    {
+        try
+        {
+            var summary = MonoMetadataIndexBuilder.Build(managedDir.FullName, assembly, output.FullName, _logger);
+            _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("Mono metadata index build failed: {Error}", error.Message);
+            return 2;
+        }
+    }
+
+    public int InspectMonoIl(
+        DirectoryInfo managedDir,
+        string fullType,
+        string[] targets,
+        bool raw,
+        int instructionOffset,
+        int instructionLimit,
+        string assembly = "Assembly-CSharp")
+    {
+        try
+        {
+            var report = MonoIlDisassembler.Inspect(
+                managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit);
+            _files.Write(_serializer.Serialize(report, SerializationFormat.Json), "-");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("Mono CIL inspection failed: {Error}", error.Message);
             return 2;
         }
     }

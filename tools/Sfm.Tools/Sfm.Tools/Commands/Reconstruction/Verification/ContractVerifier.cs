@@ -169,7 +169,7 @@ internal static class ContractVerifier
         return mismatches;
     }
 
-    private static void VerifyPrivateSetterAssignments(
+    internal static void VerifyPrivateSetterAssignments(
         INamedTypeSymbol targetSymbol,
         CSharpCompilation compilation,
         SyntaxTree syntaxTree,
