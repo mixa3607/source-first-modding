@@ -2,9 +2,9 @@
 
 Turn the bootstrapped Unity project (`0` C# compile errors from Hard-Lock #2) into a visually faithful, shader-complete, launchable `StandaloneWindows64` rebuild.
 
-All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
+All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
 
-For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`).
+For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`). **Never invoke `Unity.exe` inside parallel subagents** — Unity locks the project folder; run verification once in the coordinator.
 
 ## 1. Clean up ComputeShaders & third-party dummy shaders
 
@@ -58,13 +58,9 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
      --out-dir "<scratch-dir>/extracted-shaders" \
      --name-prefix "<Prefix1/>"
    ```
-3. **Operator delegation gate**: Before bulk shader reconstruction, ask the operator whether to spawn parallel subagents across disjoint shader families (recommended) or handle them sequentially.
-   When using parallel subagents:
-   - Partition shaders into disjoint families with zero file overlap.
-   - Follow clean-room rules in `AGENTS.md`.
+3. **Subagent delegation & quota gate**: For more than a handful of shaders, outsource disjoint shader families to parallel subagents instead of pulling all DXBC dumps into the coordinator's context — report the shader count and confirm with the operator first so a large fan-out does not unexpectedly burn quota:
    - Overwrite **only** `Assets/Shader/<name>.shader` in-place — **never** modify or delete `.shader.meta` files.
    - Match exact `Shader "..."` name, `Properties`, `Tags`, `GrabPass`, render state (`Cull`, `ZWrite`, `ZTest`, `Blend`, `BlendOp`, `ColorMask`, `Stencil`), `#pragma multi_compile*` keywords, GPU instancing buffers, and constant-buffer uniform bindings.
-   - **Never run `Unity.exe` inside subagents** (Unity locks the project folder; run verification once in the coordinator).
 4. Verify in `unityProject.localDir`:
    ```bash
    grep -l 'DummyShader' Assets/Shader/*.shader | wc -l   # expect 0
@@ -83,17 +79,17 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
    - Confirm shader warmup completes with `0` shader/material errors.
    - Fix any startup exceptions directly in the Unity repo, commit, rebuild, and confirm `0` startup exceptions.
 
-## 6. Two-phase bug hunting pass (mandatory operator gates)
+## 6. Two-phase bug hunting pass
 
-Before declaring Stage 3a complete, ask the operator for approval to run a **two-phase bug hunting pass**. Obtain **separate confirmation** for Phase A and Phase B because Phase B launches live game executables.
+Before declaring Stage 3a complete, run a two-phase bug hunting pass. Confirm with the operator before fanning out Phase A if the project is large enough to burn substantial subagent quota, and **always obtain separate confirmation before Phase B** because it launches live game executables on the desktop.
 
 ### Phase A — Static & Unity Editor audit (parallel read-only subagents)
 
-Spawn disjoint read-only audit subagents (no edits and no `Unity.exe` calls inside subagents) covering three domains:
+Delegate three disjoint read-only audit domains to subagents so the coordinator's context stays clean:
 
 1. **C#, OSS plugins & scene wiring**:
-   - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and known Stage 2 blind spots: dropped `try`/`catch`/`finally` around I/O or async paths, swapped same-typed struct fields, boxed JSON `(int)` vs `(int)(long)` unboxing, and duplicated inlined constructors.
-   - Compare every UPM and vendored third-party plugin against `extracted/decompiled-cs/output/cpp2il/` and `dump.cs` for game-specific forks, schema drift, and `PackageCache` resource shadowing (see recurring Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md)).
+   - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls documented in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
+   - Compare every UPM and vendored third-party plugin against `extracted/decompiled-cs/output/cpp2il/` and `dump.cs` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
    - Audit `Awake`/`Start`/`OnEnable`/`OnDisable`/`OnDestroy` lifecycles for fresh-install `PlayerPrefs` nulls, destroyed Unity object checks through interfaces, and event subscription leaks (`+=` in `OnDestroy`).
 2. **Shaders, materials, fonts & rendering**:
    - Check every `.mat` shader/texture GUID (including secondary TMP presets).

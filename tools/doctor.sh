@@ -80,6 +80,23 @@ else
     fail "git not found"
 fi
 
+if command -v git.exe >/dev/null 2>&1; then
+    win_git_ver="$("$tools_dir/win-exe.sh" git.exe --version 2>/dev/null | awk '{print $3}' || true)"
+    if [[ -n "$win_git_ver" ]]; then
+        ok "Windows git.exe ($win_git_ver)"
+        win_lfs_ver="$("$tools_dir/win-exe.sh" git.exe lfs version 2>/dev/null | awk '{print $1}' || true)"
+        if [[ -n "$win_lfs_ver" ]]; then
+            ok "Windows git-lfs ($win_lfs_ver)"
+        else
+            warn "Windows git-lfs not installed (needed at Hard-Lock #2 / Stage 3a if the NTFS Unity repo uses Git LFS)"
+        fi
+    else
+        warn "Windows git.exe found on PATH, but failed to execute (needed at Hard-Lock #2 / Stage 3a for fast NTFS Unity repo operations)"
+    fi
+else
+    warn "Windows git.exe not found on PATH (needed at Hard-Lock #2 / Stage 3a for fast NTFS Unity repo operations)"
+fi
+
 if command -v python3 >/dev/null 2>&1; then
     py_ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')"
     if version_ge "$py_ver" "3.11.0"; then

@@ -32,13 +32,13 @@ Whenever invoking Windows executables (`Unity.exe`, `git.exe`, game `.exe`), Pow
 
 ## 3. Stage-specific operator decisions
 
-In addition to repository-wide rules in [`AGENTS.md`](../../AGENTS.md) (baseline immutability, >50 MB commits, >30 min runs, paid external APIs, host software installs), confirm these stage decisions before proceeding:
+In addition to repository-wide rules in [`AGENTS.md`](../../AGENTS.md) (baseline immutability, >50 MB commits, >30 min runs, paid external APIs, host software installs), propose a concrete default and confirm these stage decisions before proceeding:
 
-- **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh` vs Git LFS).
+- **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh`, Git LFS, or local-only untracked for large commercial/Steam builds).
 - **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `ida-db`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
-- **Stage 2 scope & strategy**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and errors-first vs full reconstruction.
+- **Stage 2 scope & strategy**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and errors-first vs full reconstruction with estimated wall time and quota/cost.
 - **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), and Git LFS toggle.
-- **Stage 3a delegation & live launches**: Confirm before spawning parallel subagents for bulk shader recovery, before Phase A static bug hunting, and **separately** before Phase B live visual parity (which launches game executables).
+- **Stage 3a heavy fan-out & live launches**: Confirm before fanning out large subagent swarms (bulk shader recovery or heavy Phase A audits) so quota burn is expected, and **always separately** before Phase B live visual parity (which launches game executables on the desktop).
 
 ## 4. Stage completion hygiene
 

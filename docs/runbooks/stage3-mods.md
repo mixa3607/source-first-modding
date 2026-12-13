@@ -24,6 +24,7 @@ Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.Temp
 2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).
 3. Use `Config.Bind(...)` and subscribe to `SettingChanged` so `Sfm.Mods.ConfigReloader` hot-reloads settings live.
 4. Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick non-inlined IL2CPP methods as Harmony targets.
+5. If the mod needs custom Unity assets (AssetBundles), build the bundle in the matching-version Unity project (`unityProject.localDir` from Stage 3a) and include it under the mod's published `BepInEx/plugins/<AssemblyName>/` payload.
 
 ## 3. Build, test, and publish
 
@@ -60,3 +61,4 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
 
 1. Check off **Stage 3b** in [`STATUS.md`](../../STATUS.md).
 2. Commit mod sources, `layer.yaml`, `Sfm.Mods.slnx`, `profiles/<name>/profile.yaml`, and `STATUS.md` (keep disposable `bin/`, `obj/`, and `mods/mixa3607--UnityExplorer/output/` out of Git).
+3. In the final handoff message, give the operator both the copy-paste launch command (`./tools/sfm-tools.sh profile run profiles/<profile-name>`) and the exact Windows NTFS path (`<WIN_RUN_DIR>\<exeName>.exe`) so they can play the modded game directly without hunting for the folder.

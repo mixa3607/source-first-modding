@@ -9,7 +9,7 @@ Component contracts live in [`tools/deno/unity-project-bootstrap/README.md`](../
 
 ## 1. Confirm handoff decisions with the operator
 
-Before tagging or bootstrapping, confirm three decisions:
+Before tagging or bootstrapping, propose a concrete default based on repo layout and project size, and confirm three decisions:
 
 1. **Freeze tag**: Confirm Stage 2 outputs (`reconstructed-cs`, `polished-cs`, `lowered-cs`) are committed and agree on the annotated tag name (e.g. `unity-baseline-v<game.version>`).
 2. **Unity repository topology**:
@@ -17,7 +17,7 @@ Before tagging or bootstrapping, confirm three decisions:
    - **Option B — Orphan branch in the current repository** (e.g. branch `unity-project` initialized in `unityProject.localDir` with the same `origin`, pushed only on explicit operator request).
 3. **Git LFS toggle**: Enable Git LFS (`.gitattributes` from `unity-project/template/`) or plain Git if LFS quota is constrained.
 
-Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS path (`/mnt/<drive>/...`, never WSL ext4) and `./tools/doctor.sh` detects the matching Unity Editor version.
+Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS path (`/mnt/<drive>/...`, never WSL ext4) and `./tools/doctor.sh` detects the matching Unity Editor version plus Windows `git.exe` (and Windows `git-lfs` if LFS is enabled).
 
 ## 2. Create the freeze tag & initialize the NTFS Unity repo
 
@@ -82,7 +82,7 @@ Triage findings before committing the handoff baseline:
 
 ## 6. Commit the handoff baseline
 
-1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the initial baseline in the NTFS Unity repository via `./tools/win-exe.sh git.exe`.
+1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the initial baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation).
 2. Update `unityProject.repo` / `unityProject.branch` (or pin `unity-project/sources` submodule commit) and check off **Hard-Lock #2** in [`STATUS.md`](../../STATUS.md).
 3. Commit `config/unity-project-bootstrap.yaml`, `vendor/unity-plugins/plugins.yaml`, and `STATUS.md` in the main repository.
 4. Proceed to [Stage 3a: Unity Recovery](stage3-unity-recovery.md) (and independently [Stage 3b: Runtime Mods](stage3-mods.md)).

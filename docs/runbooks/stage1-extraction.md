@@ -9,11 +9,7 @@ Dataset dependency graph and per-recipe contracts live in [`extracted/README.md`
 
 ## 1. Pre-flight check
 
-Run `./tools/doctor.sh` and confirm `0 failed`:
-- `original/files/` and `original/manifest.json` present.
-- `IDA Pro 9.5 MCP` reachable at `mcp.idaPro.url` with the repository mounted at the same POSIX path (if `[WARN]`, ask the operator to start IDA Pro MCP before Wave 2).
-- `profiles.localDir` configured on Windows NTFS (`/mnt/<drive>/...`).
-- Core vendor tools installed (`il2cpp-dumper`, `cpp2il`, `ilspy`, `asset-ripper`).
+Run `./tools/doctor.sh` and confirm `0 failed`, baseline present, core vendor tools installed, and `IDA Pro 9.5 MCP` reachable at `mcp.idaPro.url` (if `[WARN]`, ask the operator to start IDA Pro MCP with the repo mounted at the same POSIX path before Wave 2).
 
 ## 2. Execute extraction in 4 waves
 
@@ -62,7 +58,9 @@ flowchart LR
 ./extracted/bepinex-libs/extract.sh
 ```
 - `ida-db` typically takes 10–25 minutes on a ~40 MB `GameAssembly.dll`. Monitor per-phase progress in `extracted/ida-db/.extract.*/extract.log`.
-- `bepinex-libs` launches the game briefly on Windows NTFS to generate `output/core/` and `output/interop/`. If it hangs without creating `BepInEx/LogOutput.log`, verify the run directory resolves to `/mnt/<drive>/...` (never `\\wsl.localhost\...`).
+- `bepinex-libs` **launches the game briefly on Windows NTFS** (and downloads Unity base libs on first run) to generate `output/core/` and `output/interop/`. Give the operator a heads-up so they do not manually close the game window.
+  - If it hangs without creating `BepInEx/LogOutput.log`, verify the run directory resolves to `/mnt/<drive>/...` (never `\\wsl.localhost\...`).
+  - If the game exits immediately before `interop/` finishes, check for Steam DRM/relaunch behavior (ensure the Steam client is running and `steam_appid.txt` is present if required).
 
 ### Wave 3 (after `ida-db` finishes)
 ```bash

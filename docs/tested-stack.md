@@ -33,6 +33,14 @@ Batch reconstruction and polishing run through the vendored `OpenCode` CLI (`ven
 
 Any OpenCode-compatible model with reliable tool calling and reasoning support can be declared in `game.local.yaml`; `reconstruct check` and `polish apply` act as deterministic gates regardless of the model used.
 
+## Recurring Stage 2 reconstruction blind spots
+
+Deterministic Stage 2 gates verify compilation, type/attribute contracts, native facts, IL-equivalent polishing, and syntax lowering — not full semantic equivalence of method bodies. Across real games, surviving defects concentrate in three patterns (targeted during Stage 3a Phase A audit):
+
+- **Dropped exception handlers**: Cpp2IL can drop `try`/`catch`/`finally` blocks around I/O, networking, or parsing.
+- **Subtle LLM body errors**: swapped same-typed struct fields, unboxing boxed JSON integers as `(int)` instead of `(int)(long)`, or dropped property setters.
+- **Duplicated inlined constructors**: IL2CPP constructor inlining duplicated alongside a `new` call.
+
 ## Recurring Unity & AssetRipper pitfalls
 
 Field notes observed across recovered Unity projects (useful during Stage 3a bug hunting):

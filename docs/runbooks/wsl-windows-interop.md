@@ -30,6 +30,9 @@ See `./tools/win-exe.sh --help` for options. Avoids PowerShell overhead/quoting,
 # Windows git on an NTFS Unity repository
 ./tools/win-exe.sh git.exe -C 'D:\Projects\MyGame-unity-project' status --short
 
+# Heavy git operations (add/commit/lfs) on large Unity repos — override the 30s default timeout
+./tools/win-exe.sh -t 300 git.exe -C 'D:\Projects\MyGame-unity-project' commit -m "Initial baseline"
+
 # Direct Unity batchmode invocation (prefer ./Tools/unity.sh inside the Unity repo)
 ./tools/win-exe.sh -t 600 -C 'D:\Temp' \
   'D:\Program Files\Unity\Hub\Editor\<ver>\Editor\Unity.exe' \
@@ -37,6 +40,8 @@ See `./tools/win-exe.sh --help` for options. Avoids PowerShell overhead/quoting,
   -projectPath 'D:\Projects\MyGame-unity-project' \
   -logFile 'D:\Temp\unity.log'
 ```
+
+Gotcha: both `win-ps.sh` and `win-exe.sh` default to a **30-second timeout** (`-t 30`). Always pass `-t 300` (or `-t 0`) for heavy `git.exe` operations (`add`, `commit`, `lfs`, `checkout`) on Unity repositories so the wrapper does not kill `git.exe` mid-operation and leave `.git/index.lock` behind.
 
 ## 2. Hard rules
 
