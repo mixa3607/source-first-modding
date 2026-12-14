@@ -12,6 +12,8 @@ Components:
 - [Class Polish CLI](class-polish/README.md) — parallel OpenCode IL-verified cross-class polish batch runner.
 - [Unity Project Bootstrap CLI](unity-project-bootstrap/README.md) — deterministic Unity project bootstrapper (asset
   sync, lowered script overlay, UPM package resolution, plugin/shader GUID rebinding, and compile verification).
+- [Docs Check CLI](docs-check/README.md) — validates repository Markdown files (Mermaid syntax, relative links, heading
+  anchors, reference links, code fences, and YAML frontmatter).
 
 ## Verification
 
@@ -20,6 +22,7 @@ From this directory:
 ```sh
 deno task check
 deno task test
+deno task docs-check
 deno task lint
 deno task fmt:check
 ```

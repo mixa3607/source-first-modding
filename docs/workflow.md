@@ -37,7 +37,7 @@ flowchart LR
     end
 
     orig --> meta
-    orig -. Mono Managed/*.dll .-> decompiled
+    orig -. "Mono Managed/*.dll" .-> decompiled
     orig --> assets
     orig --> bepinex
     decompiled --> recon
@@ -63,29 +63,6 @@ For the detailed per-dataset dependency graph, see [`extracted/README.md`](../ex
 | **Stage 3a — Unity Project** (`unity-project/sources`) | **Ongoing** | All script, scene, prefab, shader, and asset edits live inside the standalone Unity Git LFS repository. | Main repo only advances the pinned submodule commit pointer in `unity-project/sources`. |
 | **Stage 3b — Runtime Mods & Profiles** (`mods/`, `profiles/`) | **Independent / Ongoing** | Evolves independently on top of `original/files`, `bepinex-libs`, and reference sources; unaffected by Unity Handoff. | Breaks only if Stage 0 (`original/files`) is violated. |
 
-## Stage exit criteria (when a stage is locked)
+## Execution and exit gates
 
-Track live progress for the active game in [`STATUS.md`](../STATUS.md).
-
-### Stage 0 — Baseline
-- `original/files/` contains the untouched game distribution and `./original/check.sh` passes.
-- [`game.yaml`](../game.yaml) defines `game.*` (including `game.scriptingBackend: il2cpp | mono`), `datasets.*`, and (for IL2CPP) `mcp.idaPro.url` and `opencode.*`.
-- Local secrets and providers are configured in gitignored `game.local.yaml`.
-
-### Stage 1 — Static Extraction
-- **Stage 1a**: on `il2cpp`, [`il2cpp-metadata`](../extracted/il2cpp-metadata/README.md), [`ida-db`](../extracted/ida-db/README.md), [`cpp2il`](../extracted/cpp2il/README.md), and [`decompiled-cs`](../extracted/decompiled-cs/README.md) materialize cleanly into `output/`; on `mono`, only `decompiled-cs` runs (`output/managed/`) and the IL2CPP datasets are marked N/A.
-- **Stage 1b**: [`unity-assets`](../extracted/unity-assets/README.md) builds `unity-assets.sqlite` and `ExportedProject`; [`bepinex-libs`](../extracted/bepinex-libs/README.md) extracts backend-matching BepInEx `core/` (and `interop/` on `il2cpp`) assemblies (requires [`mods/BepInEx--BepInEx`](../mods/BepInEx--BepInEx/README.md)).
-
-### Stage 2 — Source Loop
-- **Reconstruct**: on `il2cpp`, target assemblies pass [`reconstruct check`](../tools/Sfm.Tools/docs/reconstruct.md) via [`class-reconstruct`](../tools/deno/class-reconstruct/README.md) (with any binary-specific `/OPT:ICF` exceptions declared in `config/reconstruct.yaml`), are exported into `extracted/reconstructed-cs/overrides/` + `manifests/`, and materialize cleanly via [`extracted/reconstructed-cs/extract.sh`](../extracted/reconstructed-cs/README.md). On `mono`, clean `reconstruct.userAssemblies` copy straight from `decompiled-cs/output/managed/`, while obfuscated or ILSpy-broken classes can be repaired through the same [`class-reconstruct`](../tools/deno/class-reconstruct/README.md) + `reconstruct export` flow (against `datasets.managedDir` without IDA Pro) before materializing via [`extracted/reconstructed-cs/extract.sh`](../extracted/reconstructed-cs/README.md).
-- **Polish**: target files pass IL-equivalence verification via [`class-polish`](../tools/deno/class-polish/README.md) and [`polish`](../tools/Sfm.Tools/docs/polish.md), are exported into `extracted/polished-cs/plans/` + `manifests/`, and materialize cleanly via [`extracted/polished-cs/extract.sh`](../extracted/polished-cs/README.md) (on `mono`, optional pass-through when `plans/` is absent).
-- **Lower**: [`extracted/lowered-cs/extract.sh`](../extracted/lowered-cs/README.md) lowers every target assembly to `game.langVersion` with zero syntax or compile errors via [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md).
-
-### Hard-Lock #2 — Unity Handoff
-- A freeze Git tag (for example `unity-baseline-v<version>`) marks the final `extracted/` baseline.
-- The standalone Unity Editor project is bootstrapped on Windows NTFS from `extracted/unity-assets` + `extracted/lowered-cs` via [`tools/deno/unity-project-bootstrap`](../tools/deno/unity-project-bootstrap/README.md) and pinned via `unity-project/sources` (see [`unity-project/README.md`](../unity-project/README.md)).
-- Stages 0–2 are marked locked in [`STATUS.md`](../STATUS.md).
-
-### Stage 3 — Ongoing Work
-- **Unity project**: ongoing fixes, shader/asset work, audits, smoke tests, and standalone builds happen inside the standalone Unity repository.
-- **Mods & profiles**: runtime mods live in [`mods/`](../mods/README.md) and launch via layered profiles in [`profiles/`](../profiles/README.md) (`./tools/sfm-tools.sh profile run`).
+Live stage checklists live in [`STATUS.md`](../STATUS.md), and concrete execution steps, verification gates, and operator decision points live in [`docs/runbooks/README.md`](runbooks/README.md).

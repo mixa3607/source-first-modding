@@ -2,7 +2,7 @@
 
 Assembles complete C# source trees for all reconstructed game and third-party
 assemblies by overlaying committed LLM-reconstructed classes onto the decompiled
-Cpp2IL baseline.
+baseline (`Cpp2IL` on `il2cpp`, `Managed/*.dll` on `mono`).
 
 > [!NOTE]
 > The reconstructed files under `overrides/` are produced by an LLM workflow

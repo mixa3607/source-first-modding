@@ -34,7 +34,7 @@ Backend behavior:
 
 Semantic comparison does not establish full behavioral equivalence.
 
-Game-specific reconstruction settings live in [`config/reconstruct.yaml`](../../../config/reconstruct.yaml): `reconstruct.userAssemblies` lists game/plugin assemblies searched when resolving types (defaults to `Assembly-CSharp` plus the target assembly), and `reconstruct.icfAliases` declares binary-specific MSVC `/OPT:ICF` / COMDAT callee aliases (`il2cpp`).
+Game-specific reconstruction settings live in [`config/reconstruct.yaml`](../../../config/reconstruct.yaml): `reconstruct.userAssemblies` lists game/plugin assemblies searched when resolving types (defaults to `Assembly-CSharp` plus the target assembly), and `reconstruct.icfAliases` declares binary-specific MSVC `/OPT:ICF` / COMDAT callee aliases (`il2cpp`, entries `{ native, aliases, reason? }`).
 
 Outputs a JSON report with method coverage to `stdout`. Exit codes:
 
@@ -55,6 +55,7 @@ Support commands used by the Mono backend of [mcp-reconstruct](../../deno/mcp-re
 ./tools/sfm-tools.sh reconstruct export \
   [--runs tools/deno/class-reconstruct/runs] \
   [--output extracted/reconstructed-cs] \
+  [--assembly Assembly-CSharp] \
   [--repo-root .]
 ```
 
@@ -62,6 +63,7 @@ Options:
 
 - `--runs` — directory of `class-reconstruct` batch runs (defaults to `tools/deno/class-reconstruct/runs`).
 - `--output` — dataset directory receiving `overrides/<assembly>/` and `manifests/<assembly>.json` (defaults to `extracted/reconstructed-cs`).
+- `--assembly` — target assembly name without `.dll` (defaults to `Assembly-CSharp`).
 - `--repo-root` — repository root (defaults to the repository enclosing the working directory).
 
 Requires `datasets.decompiledRoot/<assembly>/` (`output/cpp2il/` on `il2cpp`, `output/managed/` on `mono`) to map each type name to its relative C# file path.
@@ -70,6 +72,6 @@ Contracts:
 
 - Picks the latest passed candidate per type across all run directories (by `verifiedAt`).
 - Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp) and writes `SfmReconstructionAttribute.cs`.
-- Removes stale `.cs` files under `overrides/Assembly-CSharp/` that are no longer in the exported set and prunes empty directories.
+- Removes stale `.cs` files under `overrides/<assembly>/` that are no longer in the exported set and prunes empty directories.
 - Writes `manifests/<assembly>.json` with per-class provenance and recorded `reconstruct_report_note` entries, and prints a JSON summary to `stdout`.
 - Exits `0` on success, `2` on invalid input, missing baseline/candidate files, escaping paths, or syntax errors.

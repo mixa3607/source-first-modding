@@ -2,7 +2,7 @@
 
 Turn the bootstrapped Unity project (`0` C# compile errors from Hard-Lock #2) into a visually faithful, shader-complete, launchable `StandaloneWindows64` rebuild.
 
-All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
+All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (requiring `Tools/.env` with `UNITY_EXE`, see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md).
 
 For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`). **Never invoke `Unity.exe` inside parallel subagents** — Unity locks the project folder; run verification once in the coordinator.
 
@@ -88,18 +88,18 @@ Before declaring Stage 3a complete, run a two-phase bug hunting pass. Confirm wi
 Delegate three disjoint read-only audit domains to subagents so the coordinator's context stays clean:
 
 1. **C#, OSS plugins & scene wiring**:
-   - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls documented in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
-   - Compare every UPM and vendored third-party plugin against `extracted/decompiled-cs/output/cpp2il/` and `dump.cs` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
+   - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
+   - Compare UPM and vendored third-party plugins against `extracted/decompiled-cs/output/{cpp2il,managed}/` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
    - Audit `Awake`/`Start`/`OnEnable`/`OnDisable`/`OnDestroy` lifecycles for fresh-install `PlayerPrefs` nulls, destroyed Unity object checks through interfaces, and event subscription leaks (`+=` in `OnDestroy`).
 2. **Shaders, materials, fonts & rendering**:
    - Check every `.mat` shader/texture GUID (including secondary TMP presets).
-   - Cross-check all `Shader.Find` / `Shader.PropertyToID` calls against `GraphicsSettings.asset` and reconstructed `.shader` files (including instancing stripping for `DrawMeshInstanced`).
+   - Cross-check all `Shader.Find` / `Shader.PropertyToID` calls against `GraphicsSettings.asset` and reconstructed `.shader` files (including instancing stripping per `tested-stack.md`).
    - Verify TMP settings, fallback font chains, sprite assets, and PostProcessing/URP profiles.
 3. **`ProjectSettings`, `StreamingAssets`, `Resources` & asset importers**:
    - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/` (excluding `aa/` when Addressables are enabled).
-   - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets, and dangling GUIDs in active scenes/prefabs.
-   - Check AssetRipper `.png.meta` `platformSettings` for lossy BC7/DXT5 over-compression on cursors (`Cursor.SetCursor` requires uncompressed RGBA + Cursor type), LUTs, blue noise, and static `Alpha8` TMP SDF atlases.
-   - Verify no ext4-to-NTFS case-only asset collisions dropped `.meta` GUIDs (`ExportedProject/Assets/` vs `unityProject.localDir/Assets/`), and copy native x64 plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
+   - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets (including any `inResources: true` case-collision remaps from bootstrap), and dangling GUIDs in active scenes/prefabs.
+   - Check AssetRipper `.png.meta` `platformSettings` for lossy compression on cursors, LUTs, blue noise, and static `Alpha8` TMP SDF atlases (see [`docs/tested-stack.md`](../tested-stack.md#recurring-unity--assetripper-pitfalls)).
+   - Copy native x64 plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
 
 Triage findings, apply confirmed fixes in the NTFS Unity repo, re-run `compile`, `verify-shaders`, and `build`, and commit.
 

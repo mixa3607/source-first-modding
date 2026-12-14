@@ -63,16 +63,22 @@ Verify in the JSON summary:
 - `prepare.localRebinds`: `0` unresolved script references across local assemblies (set `allowUnresolved: true` on a `localAssemblies` entry only when stripped/deleted script refs in experimental scenes are confirmed).
 - `rebind.rebindPlugins`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
 - `verifyCompile.errors`: **`0`**.
-- **NTFS case-collision check**: verify `ExportedProject/Assets/` on WSL ext4 contains no case-only filename collisions (for example `Water.asset`/`water.asset`, `Rig.cs`/`rig.cs`) that were silently overwritten on NTFS; restore any colliding non-script `.asset` + `.asset.meta` pairs under unambiguous names while preserving their original `.meta` GUIDs.
+- **NTFS case-collision check**: `unity-project-bootstrap` automatically disambiguates ext4-to-NTFS case-only collisions as `*__case<N>.<ext>` while preserving `.meta` GUIDs; inspect `prepare.caseCollisions` in the JSON summary and review any entry flagged `inResources: true` (since `Resources.Load` resolves by asset path).
 
 Common first-compile issues to resolve before re-running `--set unityProjectBootstrap.phase=verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).
 - Cross-assembly namespace collisions (`CS0104`) exposed by unstripped third-party DLLs — qualify ambiguous type names cleanly.
 - Empty AssetRipper stubs left in `Assets/Plugins/Assembly-CSharp-firstpass/` — restore missing logic if referenced.
 
-## 5. Run baseline audit & shader verification
+## 5. Configure `Tools/.env`, run baseline audit & shader verification
 
-From `unityProject.localDir`:
+`unity-project-bootstrap` passes `unityProject.unityExe` to `Tools/unity.sh` only for its own phases; for standalone `./Tools/unity.sh` invocations, create gitignored `Tools/.env` inside `unityProject.localDir` from `Tools/.env.example`:
+
+```bash
+printf 'UNITY_EXE="%s"\n' "$(./tools/sfm-tools.sh config get unityProject.unityExe)" > "<unityProject.localDir>/Tools/.env"
+```
+
+Then from `unityProject.localDir`:
 
 ```bash
 ./Tools/unity.sh audit

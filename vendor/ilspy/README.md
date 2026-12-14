@@ -1,11 +1,8 @@
 # ILSpy (`ilspycmd`)
 
 [icsharpcode/ILSpy](https://github.com/icsharpcode/ILSpy), Linux x64 NativeAOT
-build of `ICSharpCode.ILSpyCmd` from the `sources/` submodule.
-
-- Ref: `master`.
-- Commit: `05c2e753189d770b16059c278acbb794f79bb328`.
-- SDK: .NET **11.0.100**, Azure Linux 3.0 NativeAOT image.
+build of `ICSharpCode.ILSpyCmd` from the pinned `sources/` submodule (`fetch.sh`
+and `Dockerfile` own the exact revision and SDK image pins).
 
 Requires Bash, Git, Docker Buildx, and a running Docker daemon. The build needs
 network access to GitHub, Microsoft Container Registry, and NuGet feeds

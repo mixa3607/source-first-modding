@@ -1,3 +1,11 @@
+# Game-specific reconstruction configuration (--tool reconstruct).
+#
+# reconstruct.userAssemblies: game/plugin assemblies searched when resolving types.
+# reconstruct.icfAliases: binary-specific MSVC /OPT:ICF COMDAT callee aliases (il2cpp):
+#   - native: "Namespace.FoldedType::FoldedMethod"
+#     aliases:
+#       - "Namespace.TargetType::TargetMethod"
+#     reason: "Optional note explaining why the symbols share an RVA"
 reconstruct:
   userAssemblies:
     - Assembly-CSharp

@@ -1,0 +1,17 @@
+docsCheck:
+  root: null
+  files: []
+  excludeGlobs:
+    - "original/files/**"
+    - "extracted/**/output/**"
+    - "vendor/**/sources/**"
+    - "vendor/**/install/**"
+    - "mods/**/sources/**"
+    - "mods/**/output/**"
+    - "unity-project/sources/**"
+    - "profiles/**/.run/**"
+  checkLinks: true
+  checkAnchors: true
+  checkMermaid: true
+  checkFrontmatter: true
+  checkFences: true

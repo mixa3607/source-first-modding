@@ -1,7 +1,7 @@
 # Pipeline Status
 
 Stage tracking for the active game baseline declared in [`game.yaml`](game.yaml).
-Stage definitions, propagation rules, and exit criteria live in [`docs/workflow.md`](docs/workflow.md).
+Stage lock rules live in [`docs/workflow.md`](docs/workflow.md); execution gates live in [`docs/runbooks/README.md`](docs/runbooks/README.md).
 
 ## Stage 0 — Baseline (Hard-Lock #1)
 

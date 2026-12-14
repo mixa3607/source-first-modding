@@ -40,7 +40,18 @@ Because `tools/deno/class-*/runs/` is gitignored, **commit every batch configura
 - `config/runs/class-reconstruct/<NN>-<assembly>-<batch>.yaml`
 - `config/runs/class-polish/<NN>-<assembly>[-<batch>].yaml`
 
-Launch batches with `--config <path>` instead of ephemeral `--set` overrides so the reconstruction history stays reproducible in Git.
+Launch batches with `--config <path>` instead of ephemeral `--set` overrides so the reconstruction history stays reproducible in Git:
+
+```yaml
+# Example: config/runs/class-reconstruct/01-Assembly-CSharp-errors.yaml
+classReconstruct:
+  assembly: Assembly-CSharp
+  types:
+    - Game.Scripts.ExampleType
+```
+
+> [!IMPORTANT]
+> If you enable `classPolish.renameObfuscatedPrivateMembers: true` for obfuscated assemblies, set it in `config/class-polish.yaml` (not only inside `config/runs/class-polish/*.yaml`), because `./extracted/polished-cs/extract.sh` reads that setting via `--tool class-polish` during whole-assembly materialization.
 
 ## 4. Run a single-assembly pilot first
 

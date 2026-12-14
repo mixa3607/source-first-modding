@@ -34,10 +34,9 @@ deno task run \
   --set classPolish.verifyConcurrency=4
 ```
 
-Configuration is loaded via `Sfm.Tools config dump --tool class-polish --format json` (merging
-[`appsettings.yaml`](appsettings.yaml), [`game.yaml`](../../../game.yaml), `config/class-polish.yaml`,
-`game.local.yaml`, and `config/class-polish.local.yaml`), followed by repeatable `--config <path>` and
-`--set <path=value>` overrides. When `classPolish.project` is `null`, it defaults to
+Uses the standard `--tool class-polish` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+[`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
+When `classPolish.project` is `null`, it defaults to
 `<datasets.reconstructedRoot>/<classPolish.assembly>/<classPolish.assembly>.csproj`.
 
 Exit codes: `0` when every task passes, `1` when any task fails or is aborted, `2` on invalid arguments or startup
@@ -54,9 +53,10 @@ validation error.
   memory independently of LLM worker concurrency.
 - Empty plans (`{ "renames": [], "comments": [] }`) are valid and pass cleanly when a file needs no changes.
 - Set `classPolish.renameObfuscatedPrivateMembers: true` (default `false`) on obfuscated assemblies to also allow
-  IL-verified renaming of strictly `private` obfuscated fields and methods in single-file types. Pair this mode with a
-  stronger model on large obfuscated classes because misnaming a private field or method has a wider blast radius than a
-  local variable.
+  IL-verified renaming of strictly `private` obfuscated fields and methods in single-file types. Put this setting in
+  `config/class-polish.yaml` (not only in a per-run `--config` file) so `./extracted/polished-cs/extract.sh` passes
+  `--rename-obfuscated-private-members` during whole-assembly materialization. Pair this mode with a stronger model on
+  large obfuscated classes because misnaming a private field or method has a wider blast radius than a local variable.
 - Export passed plans into the dataset layer via `./tools/sfm-tools.sh polish export`.
 
 ## Verification

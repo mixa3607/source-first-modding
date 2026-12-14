@@ -32,7 +32,7 @@ The payload includes the merged plugin and its matching UniverseLib.
 Loader and interop runtime assemblies remain owned by BepInEx, not this layer.
 Do not combine it with another UnityExplorer or UniverseLib installation.
 Profile-specific settings are not supplied; upstream defaults are unchanged.
-See upstream's [MCP documentation](sources/docs/MCP.md) before enabling its server.
+See upstream's MCP documentation at `sources/docs/MCP.md` (inside the `sources/` submodule) before enabling its server.
 
-The payload build and merge have been verified. The game is not launched by the
-build; plugin loading, UI, and MCP behavior remain unverified in the game.
+The build verifies compilation and packaging only without launching the game;
+verify plugin loading, UI, and MCP behavior live via `./tools/sfm-tools.sh profile run`.

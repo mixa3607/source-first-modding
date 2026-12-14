@@ -17,8 +17,8 @@ shader GUIDs via [`Sfm.Tools unity rebind`](../../Sfm.Tools/docs/unity.md), and 
 - External binary Unity plugins fetched via [`vendor/unity-plugins/fetch.sh`](../../../vendor/unity-plugins/README.md)
   when `unityProjectBootstrap.externalPlugins` is configured.
 - A Release build of [`Sfm.Tools`](../../Sfm.Tools/README.md).
-- Matching Unity Editor (`game.unityVersion`) installed on Windows, and target NTFS directory set under
-  `unityProject.localDir` in gitignored `game.local.yaml`.
+- Matching Unity Editor (`game.unityVersion`) installed on Windows, with target NTFS directory (`unityProject.localDir`)
+  and Unity executable (`unityProject.unityExe`, or `UNITY_EXE` env) configured in gitignored `game.local.yaml`.
 
 ## Run
 
@@ -36,10 +36,10 @@ cd tools/deno/unity-project-bootstrap
 deno task run --set unityProjectBootstrap.phase=prepare --set unityProjectBootstrap.dryRun=true
 ```
 
-Configuration is loaded via `Sfm.Tools config dump --tool unity-project-bootstrap --format json` (merging
-[`appsettings.yaml`](appsettings.yaml), [`game.yaml`](../../../game.yaml), `config/unity-project-bootstrap.yaml`,
-`game.local.yaml`, and `config/unity-project-bootstrap.local.yaml`), followed by repeatable `--config <path>` and
-`--set <path=value>` overrides.
+Uses the standard `--tool unity-project-bootstrap` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+[`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml) and
+annotated per-game item schemas (`packages`, `localAssemblies`, `externalPlugins`, `rebindPlugins`, `removePlugins`,
+`unpackPackageResources`) in [`config/unity-project-bootstrap.yaml`](../../../config/unity-project-bootstrap.yaml).
 
 Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2` on invalid configuration or failed
 bootstrap phase.
@@ -47,25 +47,23 @@ bootstrap phase.
 ## Phases and invariants
 
 - **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template`
-  into `targetDir` (never modifying `.git`), disambiguates case-only ext4-to-NTFS filename collisions as
-  `*__case<N>.<ext>` while preserving original `.meta` GUIDs (ranking `MonoBehaviour`/`ScriptableObject` scripts first
-  so Unity component filenames stay intact across both `Assets/` sync and script overlays), optionally seeds `ProjectSettings/URPProjectSettings.asset` when
-  `urpMaterialVersion` is set and the file is absent, patches `ProjectSettings/ProjectSettings.asset` for RGBM lightmap
-  encoding when RGBM lightmaps are detected and `m_BuildTargetGroupLightmapEncodingQuality` is empty, fixes AssetRipper
-  `.ogg.meta` `quality: 0` defaults to `0.75`, overlays `primaryAssembly` scripts preserving existing `.cs.meta` GUIDs
-  (skipped when `primaryAssembly: null` for pure-`.asmdef` games), installs `localAssemblies` (from `loweredRoot` or an
-  optional `sourceDir`, preserving a provided `.asmdef` or generating one) with deterministic `.meta` GUIDs and
-  rebinds/removes their stub DLLs (respecting optional `allowUnresolved: true`), replaces `externalPlugins` in-place preserving `.meta` GUIDs, merges `packages` into
-  `Packages/manifest.json` (auto-adding `com.unity.2d.sprite` when Sprite assets are present), and deletes
-  `removePlugins`.
-- **`resolve-packages`**: runs `Tools/unity.sh compile` once to populate `Library/PackageCache` and fails fast if Unity
-  Package Manager logs package resolution errors.
-- **`rebind`**: unpacks configured `unpackPackageResources` (preserving `asset` and `asset.meta` while rejecting path
-  traversal), runs `Sfm.Tools unity rebind` across `rebindPlugins` (plus `BuiltInPackages` from Unity `Editor/Data`,
-  optional dummy shader/compute remapping, and optional `--dedup-dummy-shaders`), deletes rebound stub DLLs and their
-  `.meta` files, and optionally runs `Sfm.Tools unity fix-serialize-refs` when `fixSerializeRefV1` is enabled.
+  into `targetDir` (never touching `.git`), automatically disambiguates ext4-to-NTFS case-only filename collisions as
+  `*__case<N>.<ext>` preserving `.meta` GUIDs (reporting `inResources: true` collisions in the JSON summary), applies
+  AssetRipper project/meta compatibility fixes, overlays `primaryAssembly` (skipped when `null`) and `localAssemblies`
+  (preserving `.meta` GUIDs and rebinding/removing stub DLLs), replaces `externalPlugins`, merges `packages` into
+  `Packages/manifest.json`, and deletes `removePlugins`.
+- **`resolve-packages`**: runs `Tools/unity.sh compile` once (passing `UNITY_EXE` from `unityProject.unityExe`) to
+  populate `Library/PackageCache` and fails fast on Unity Package Manager resolution errors.
+- **`rebind`**: unpacks `unpackPackageResources` (rejecting path traversal), runs `Sfm.Tools unity rebind` across
+  `rebindPlugins` (plus `BuiltInPackages`, optional dummy shader/compute remapping, and optional
+  `--dedup-dummy-shaders`), deletes rebound stub DLLs + `.meta`, and optionally runs
+  `Sfm.Tools unity fix-serialize-refs` (`fixSerializeRefV1`).
 - **`verify-compile`**: runs `Tools/unity.sh compile` and summarizes `Logs/batch-compile.log` via
   `Sfm.Tools unity parse-log`.
+
+> [!NOTE]
+> Bootstrap passes `UNITY_EXE` only to its own `Tools/unity.sh` invocations and does not write `Tools/.env` in
+> `targetDir`. Create `<targetDir>/Tools/.env` from `Tools/.env.example` before running `./Tools/unity.sh` directly.
 
 ## Verification
 

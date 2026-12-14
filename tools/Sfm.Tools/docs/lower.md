@@ -19,4 +19,10 @@ Used by [`extracted/lowered-cs/`](../../../extracted/lowered-cs/README.md).
 - `--output` (required) — destination directory for lowered `.cs` files.
 - `--lang-version` (required) — explicit target C# language version (for example `8.0` or `9.0`).
 - `--assembly-name` (optional) — target assembly name without `.dll` (skipped when loading `--dummy-dll-dir` references; defaults to `Assembly-CSharp`).
-- `--dummy-dll-dir` (optional) — IL2CPP `DummyDll` directory for whole-assembly semantic compilation check under `--lang-version`.
+- `--dummy-dll-dir` (optional) — IL2CPP `DummyDll` or Mono `Managed` directory for whole-assembly semantic compilation check under `--lang-version`.
+
+## Exit codes
+
+- `0` — lowering succeeded with zero syntax and semantic compile errors.
+- `1` — lowering completed with target-version syntax or semantic compile errors.
+- `2` — invalid arguments or IO/startup error.

@@ -34,5 +34,7 @@ contains the loader, Doorstop configuration, and native/runtime dependencies
 generated game interop assemblies or profile-specific settings. Those are
 created in the profile when the game runs.
 
-The payload build has been verified. Injection and plugin loading in the game
-remain unverified; the build does not launch the game.
+The build verifies compilation and packaging only without launching the game;
+verify runtime injection and plugin loading via
+[`extracted/bepinex-libs/extract.sh`](../../extracted/bepinex-libs/README.md) or
+`./tools/sfm-tools.sh profile run`.

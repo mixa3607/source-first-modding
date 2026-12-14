@@ -8,6 +8,6 @@ Pinned D3D11 DXBC-to-HLSL decompiler from [bo3b/3Dmigoto](https://github.com/bo3
 ./vendor/3dmigoto/fetch.sh
 ```
 
-Entry point: `vendor/3dmigoto/install/cmd_Decompiler.exe` (Windows PE executable; run directly or via `powershell.exe` from WSL).
+Entry point: `vendor/3dmigoto/install/cmd_Decompiler.exe` (Windows PE executable; invoked via `./tools/sfm-tools.sh unity extract-shaders` or `./tools/win-exe.sh` from WSL).
 
 Version and archive SHA-256 are pinned in [`fetch.sh`](fetch.sh). Existing `install/` directories are skipped; remove `install/` before re-fetching.

@@ -1,6 +1,6 @@
 # `polish`
 
-Roslyn + AsmResolver tooling for IL-verified cross-class renaming of locals/parameters and XML `<summary>` documentation in `Assembly-CSharp`.
+Roslyn + AsmResolver tooling for IL-verified cross-class renaming of locals/parameters and XML `<summary>` documentation in target C# assemblies.
 
 All subcommands emit structured JSON to `stdout` and logs to `stderr`.
 
@@ -68,6 +68,7 @@ Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, 
 ./tools/sfm-tools.sh polish export \
   [--runs tools/deno/class-polish/runs] \
   [--output extracted/polished-cs] \
+  [--assembly Assembly-CSharp] \
   [--repo-root .]
 ```
 

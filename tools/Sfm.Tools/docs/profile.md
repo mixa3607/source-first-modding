@@ -39,3 +39,9 @@ Supported operation modes are `copy` and `bepinexConfigSet`. An operation's `pat
 - Symbolic links in source/output directories or target files are refused.
 - Preparation checks for a game running from the selected profile using Windows PowerShell. Games running from other profiles do not block preparation. Run only one preparation per profile at a time and do not launch its game manually during preparation.
 - There is no rollback after a failed preparation.
+
+## Exit codes
+
+- `0` — command succeeded (`Synced`, `Started`, `Stopped`, `Running`, or `NotRunning`).
+- `1` — refused because the game is already running from this profile (`AlreadyRunning` on `sync`/`run`).
+- `2` — invalid arguments, missing manifest/config, symlink/path violation, or preparation/process error.

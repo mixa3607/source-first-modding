@@ -22,7 +22,9 @@ Run from the repository root:
 
 Requires [`extracted/reconstructed-cs/`](../reconstructed-cs/README.md) (`output/<assembly>/`),
 reference DLLs (`extracted/il2cpp-metadata/output/DummyDll/` on `il2cpp` or `datasets.managedDir` on `mono`), and a Release build of
-[`Sfm.Tools`](../../tools/Sfm.Tools/README.md).
+[`Sfm.Tools`](../../tools/Sfm.Tools/README.md). If plans rename obfuscated private members, set
+`classPolish.renameObfuscatedPrivateMembers: true` in `config/class-polish.yaml` so `extract.sh` passes
+`--rename-obfuscated-private-members` to `polish apply-batch`.
 
 Outputs:
 

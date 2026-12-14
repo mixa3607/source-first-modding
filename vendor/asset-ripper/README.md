@@ -1,11 +1,8 @@
 # AssetRipper
 
 [AssetRipper/AssetRipper](https://github.com/AssetRipper/AssetRipper), Linux x64
-NativeAOT build from the `sources/` submodule.
-
-- Ref: `master`.
-- Commit: `a93dccc46f02ad3c2aa86d211879fc744408798b`.
-- SDK: .NET **11.0.100**, Azure Linux 3.0 NativeAOT image.
+NativeAOT build from the pinned `sources/` submodule (`fetch.sh` and `Dockerfile`
+own the exact revision and SDK image pins).
 
 Requires Bash, Git, Docker Buildx, and a running Docker daemon. The build needs
 network access to GitHub, Microsoft Container Registry, and NuGet feeds,

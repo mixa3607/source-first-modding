@@ -42,37 +42,23 @@ snapshots of the candidate and never edits it.
 
 ## Configuration
 
-Configuration is loaded via `Sfm.Tools config dump --tool mcp-reconstruct --format json` (merging
-[`appsettings.yaml`](appsettings.yaml), [`game.yaml`](../../../game.yaml), `config/mcp-reconstruct.yaml`,
-`game.local.yaml`, and `config/mcp-reconstruct.local.yaml`), followed by repeatable `--config <path>` and
-`--set <path=value>` overrides:
+Uses the standard `--tool mcp-reconstruct` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+[`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml):
 
 - Shared sections live in [`game.yaml`](../../../game.yaml) (`game.scriptingBackend`, `datasets.*`, and `mcp.idaPro.url`
   on `il2cpp`) and can be overridden machine-locally in `game.local.yaml`.
 - Tool-specific settings live under `mcpReconstruct:` (`assembly`, optional `checkerDll` and `sourceRoot` overrides,
-  `workRoot`, `workspaceRoot`, `tasks`, and optional binary-specific `hexraysHelpers` for `metadataInit`,
-  `nullReference`, `indexOutOfRange`, and `gcWriteBarrierGlobals` in `config/mcp-reconstruct.yaml`). When
-  `mcpReconstruct.sourceRoot` is `null`, it defaults to `<datasets.decompiledRoot>/<mcpReconstruct.assembly>`.
-- Relative paths in repository layers resolve from the repository root; relative paths in `--config` files resolve from
-  that file's directory; relative paths in `--set` resolve from `Deno.cwd()`.
+  `workRoot`, `workspaceRoot`, `tasks`, and optional binary-specific `hexraysHelpers` in `config/mcp-reconstruct.yaml`).
+  When `mcpReconstruct.sourceRoot` is `null`, it defaults to `<datasets.decompiledRoot>/<mcpReconstruct.assembly>`.
 - To change one task field in place, use `--set 'mcpReconstruct.tasks[0].fullType=Example.Type'`.
 
 ## Hex-Rays helpers (`mcpReconstruct.hexraysHelpers`)
 
-On startup, after opening the IDA database, the server samples IL2CPP methods in Hex-Rays to auto-detect binary-specific
-runtime helpers used for pseudocode noise stripping and GC write-barrier filtering. All fields default to `null` / `[]`
-and usually need no manual configuration:
-
-- `metadataInit` — IL2CPP `il2cpp_codegen_initialize_runtime_metadata` (`sub_*` called inside one-time
-  `if (byte_... == 0) { sub_...(&...); byte_... = 1; }` guards).
-- `nullReference` — `__noreturn` helper throwing `NullReferenceException` (`if (ptr == nullptr) sub_...();`).
-- `indexOutOfRange` — `__noreturn` helper throwing `IndexOutOfRangeException` (`if (i >= arr->max_length) sub_...();`).
-- `gcWriteBarrierGlobals` — addresses of Boehm GC write-barrier globals (`dword_*` incremental flag and `qword_*`
-  dirty-page table pointers paired with `_m_prefetchw` and `_InterlockedCompareExchange64`).
-
-Any value declared in `config/mcp-reconstruct.yaml` (or `--set`) overrides auto-detection. Startup logs to `stderr`
-explicitly report for each field whether it was auto-detected (`INFO`), taken from config and matched/unverified
-(`INFO`), missing (`WARN`), or disagreed with auto-detection (`WARN`, keeping the configured value).
+On `il2cpp` startup, the server auto-detects binary-specific runtime helpers in Hex-Rays for pseudocode noise stripping
+and GC write-barrier filtering (`metadataInit`, `nullReference`, `indexOutOfRange`, `gcWriteBarrierGlobals`). All fields
+default to `null` / `[]` and usually need no manual configuration; explicit values in `config/mcp-reconstruct.yaml` (or
+`--set`) override auto-detection, and startup logs to `stderr` report whether each field was auto-detected, matched,
+missing, or disagreed.
 
 ## Protocol
 

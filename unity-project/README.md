@@ -12,9 +12,10 @@ standalone Unity Git LFS repository:
 - `.gitignore` and `.gitattributes` — Unity text normalization + Git LFS for
   heavy binaries and `.asset` files while keeping `ProjectSettings` and
   `ScriptableObject` assets diffable in plain Git.
-- `Tools/unity.sh` — WSL-to-Windows batchmode wrapper (`compile`,
+- `Tools/unity.sh` and `Tools/.env.example` — WSL-to-Windows batchmode wrapper (`compile`,
   `verify-shaders`, `audit`, `fix-dynamic-fonts`, `smoke-test`, `build`,
-  `build-il2cpp`, `open`, `status`, `stop`).
+  `build-il2cpp`, `open`, `status`, `stop`). Copy `Tools/.env.example` to gitignored
+  `Tools/.env` and set `UNITY_EXE` (or export `UNITY_EXE`) before running `./Tools/unity.sh` directly.
 - `Assets/Editor/Sfm/` — conditional editor assemblies (`Sfm.Editor`, plus
   optional `Addressables/` and `TMP/` sub-assemblies) for shader verification,
   full-scene/material/clip audit, dynamic TMP font atlas repair, missing-script
@@ -55,7 +56,8 @@ git clone <unity-repo-url> D:\Projects\MyGame-unity-project
 
 All Editor commands (`compile`, `verify-shaders`, `audit`, `smoke-test`,
 `build`, `build-il2cpp`, `open`) live inside that repository under
-`Tools/unity.sh` and Unity's `SFM/` menu.
+`Tools/unity.sh` (configure `UNITY_EXE` in gitignored `Tools/.env` from
+`Tools/.env.example`) and Unity's `SFM/` menu.
 
 ## Advancing the pinned commit
 

@@ -27,11 +27,16 @@ deno task run \
   --set classReconstruct.concurrency=2
 ```
 
-Configuration is loaded via `Sfm.Tools config dump --tool class-reconstruct --format json` (merging
-[`appsettings.yaml`](appsettings.yaml), [`game.yaml`](../../../game.yaml), `config/class-reconstruct.yaml`,
-`game.local.yaml`, and `config/class-reconstruct.local.yaml`), followed by repeatable `--config <path>` and
-`--set <path=value>` overrides:
+Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+[`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml):
 
+- Commit repeatable batch configs under `config/runs/class-reconstruct/` and run with `--config <path>`:
+  ```yaml
+  classReconstruct:
+    assembly: Assembly-CSharp
+    types:
+      - Game.Scripts.Util.ExampleHelper
+  ```
 - Replace the configured type list with `--set 'classReconstruct.types=[Namespace.Type]'` or edit individual entries
   with `--set 'classReconstruct.types[0]=Namespace.Type'`.
 - By default (`steps: null`), each task's step budget scales with its decompiled file size via `stepBudget`

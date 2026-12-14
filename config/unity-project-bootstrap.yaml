@@ -1,3 +1,30 @@
+# Game-specific Unity project bootstrap configuration (--tool unity-project-bootstrap).
+# Full defaults live in tools/deno/unity-project-bootstrap/appsettings.yaml.
+#
+# Item schemas:
+#   packages: { "<upm-package-name>": "<version-or-git-url>" }
+#   localAssemblies:
+#     - name: MyAssembly
+#       sourceDir: null            # optional; defaults to <datasets.loweredRoot>/<name>
+#       destDir: Assets/Scripts/MyAssembly
+#       stubDll: Assets/Plugins/MyAssembly.dll  # optional stub DLL to rebind & remove
+#       references: []             # .asmdef assembly references (never list .dll filenames)
+#       allowUnsafeCode: false
+#       autoReferenced: true
+#       allowUnresolved: false
+#   externalPlugins:
+#     - source: vendor/unity-plugins/install/<plugin>/Some.dll
+#       dest: Assets/Plugins/Some.dll
+#       preserveMeta: true
+#   rebindPlugins:
+#     - dll: Assets/Plugins/SomePackage.dll
+#       allowUnresolved: false
+#   removePlugins:
+#     - Assets/Plugins/__Generated.dll
+#   unpackPackageResources:
+#     - packagePrefix: com.unity.textmeshpro@
+#       unitypackageGlob: "Package Resources/TMP Essential Resources.unitypackage"
+#       includePrefix: Assets/TextMesh Pro
 unityProjectBootstrap:
   packages: {}
   localAssemblies: []

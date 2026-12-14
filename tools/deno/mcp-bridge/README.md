@@ -22,13 +22,21 @@ deno task index --set mcpBridge.instance=unity-editor
 ```
 
 - `serve` (default): run the stdio MCP bridge until stdin closes or `SIGINT`/`SIGTERM` arrives.
-- `index`: refresh the cached catalog and fail rather than falling back to the old file.
+- `index`: refresh the cached catalog and fail rather than falling back to the old file (run after upgrading an upstream
+  MCP server so offline `tools.json` stays current).
 
-Configuration is loaded via `Sfm.Tools config dump --tool mcp-bridge --format json` (merging
-[`appsettings.yaml`](appsettings.yaml), [`game.yaml`](../../../game.yaml),
-[`config/mcp-bridge.yaml`](../../../config/mcp-bridge.yaml), `game.local.yaml`, and `config/mcp-bridge.local.yaml`),
-followed by repeatable `--config <path>` and `--set <path=value>` overrides. Relative `cachePath` entries in repository
-layers resolve from the repository root.
+## Configured instances
+
+Instances are declared in [`config/mcp-bridge.yaml`](../../../config/mcp-bridge.yaml) and wired into
+[`.opencode/opencode.jsonc`](../../../.opencode/opencode.jsonc) and `.agents/plugins/`:
+
+- `unity-editor` (`http://127.0.0.1:18080/mcp`) — started by `./Tools/unity.sh open` inside `unityProject.localDir`.
+- `unity-explorer` (`http://127.0.0.1:17891/mcp`) — enabled by
+  [`profiles/baseline/profile.yaml`](../../../profiles/baseline/profile.yaml) when the modded game is running.
+
+Uses the standard `--tool mcp-bridge` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+[`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
+Relative `cachePath` entries in repository layers resolve from the repository root.
 
 For example, to override timeouts on a single run:
 

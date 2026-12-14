@@ -1,11 +1,8 @@
 # Il2CppDumper
 
 The [c01ns/Il2CppDumper](https://github.com/c01ns/Il2CppDumper) fork, Linux x64
-self-contained build from the `sources/` submodule.
-
-- Ref: `master`.
-- Commit: `a5a1d1ef0c53d60d70b0c9acec8179f3f7472c94`.
-- SDK: .NET **8.0.428**, Ubuntu 24.04 image.
+self-contained build from the pinned `sources/` submodule (`fetch.sh` and `Dockerfile`
+own the exact revision and SDK image pins).
 
 Requires Bash, Git, Docker Buildx, and a running Docker daemon. The build needs
 network access to GitHub, Microsoft Container Registry, and NuGet.
