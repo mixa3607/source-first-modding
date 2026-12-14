@@ -190,6 +190,7 @@ Deno.test("resolveHexRaysHelpers reports auto-detected, config-matched, missing,
 
 Deno.test("isAddress rejects alphabetic identifiers and accepts 64-bit hex addresses", () => {
   assertFalse(isAddress("FadeA"));
+  assertFalse(isAddress("Fade1"));
   assertFalse(isAddress("Added"));
   assert(isAddress("0x00000001804b1680"));
   assert(isAddress("1804b1680"));

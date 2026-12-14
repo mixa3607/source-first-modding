@@ -211,7 +211,7 @@ internal sealed partial class UnityAddressablesDecodeService(
             var outDir = Path.GetDirectoryName(outManifestPath);
             if (!string.IsNullOrEmpty(outDir))
                 Directory.CreateDirectory(outDir);
-            File.WriteAllText(outManifestPath, _serializer.Serialize(manifest, SerializationFormat.Json),
+            File.WriteAllText(outManifestPath, _serializer.Serialize(manifest),
                 UnityYamlFileTools.Utf8NoBom);
         }
 

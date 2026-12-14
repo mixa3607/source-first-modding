@@ -1,7 +1,7 @@
+using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
 using Xunit;
-using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Tests;
 
@@ -430,10 +430,10 @@ public sealed class ProfileSafetyTests : IDisposable
 
     private static string? ReadYamlScalar(string path, string key)
     {
-        var yaml = new YamlStream();
-        yaml.Load(new StringReader(File.ReadAllText(path)));
-        var root = (YamlMappingNode)yaml.Documents[0].RootNode;
-        return ((YamlScalarNode)root[new YamlScalarNode(key)]).Value;
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.TryGetProperty(key, out var prop) && prop.ValueKind != JsonValueKind.Null
+            ? prop.GetString()
+            : null;
     }
 
     private static async Task TouchExact(string path, string timestamp) =>

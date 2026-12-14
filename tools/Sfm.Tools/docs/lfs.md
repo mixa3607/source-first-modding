@@ -10,7 +10,7 @@ Pack, unpack, and diff uncompressed deterministic `.tar` archives declared under
 ./tools/sfm-tools.sh lfs unpack [name] [--clean] [-o <path>]
 ```
 
-Omit `name` to process every archive in `lfs.archives` (loaded through the standard layered config for `--tool lfs`). Each subcommand writes a YAML report to `stdout` (or `--output` / `-o`) and diagnostic logs to `stderr`.
+Omit `name` to process every archive in `lfs.archives` (loaded through the standard layered config for `--tool lfs`). Each subcommand writes a JSON report to `stdout` (or `--output` / `-o`) and diagnostic logs to `stderr`.
 
 ## Subcommands and invariants
 

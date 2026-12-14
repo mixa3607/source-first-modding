@@ -274,10 +274,23 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     if (local.length > 0 || !filter) return local;
 
     const query = unmangleIlspyName(filter).trim();
-    const dot = query.lastIndexOf(".");
-    if (dot > 0 && !query.endsWith(".ctor") && !query.endsWith(".cctor")) {
-      const typeQuery = query.slice(0, dot);
-      const methodQuery = query.slice(dot + 1);
+    const splitCrossClass = (text: string): { typeQuery: string; methodQuery: string } | null => {
+      if (text.endsWith("..ctor") && text.length > "..ctor".length) {
+        return { typeQuery: text.slice(0, -"..ctor".length), methodQuery: ".ctor" };
+      }
+      if (text.endsWith("..cctor") && text.length > "..cctor".length) {
+        return { typeQuery: text.slice(0, -"..cctor".length), methodQuery: ".cctor" };
+      }
+      const dot = text.lastIndexOf(".");
+      if (dot > 0 && !text.endsWith(".ctor") && !text.endsWith(".cctor")) {
+        return { typeQuery: text.slice(0, dot), methodQuery: text.slice(dot + 1) };
+      }
+      return null;
+    };
+
+    const crossTarget = splitCrossClass(query);
+    if (crossTarget) {
+      const { typeQuery, methodQuery } = crossTarget;
       const external = selectExternalTypes.all(
         typeQuery,
         typeQuery,
@@ -302,8 +315,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
       `%${escapedQuery}%`,
     ) as { va_hex: string; name: string }[];
     if (symbols.length === 0) {
-      const lastDot = query.lastIndexOf(".");
-      const needle = lastDot > 0 ? `${query.slice(0, lastDot)}$$${query.slice(lastDot + 1)}` : query;
+      const needle = crossTarget ? `${crossTarget.typeQuery}$$${crossTarget.methodQuery}` : query;
       symbols = selectScriptMethodsFallback.all(
         `%${escapeLike(needle)}%`,
         `%${escapedQuery}%`,

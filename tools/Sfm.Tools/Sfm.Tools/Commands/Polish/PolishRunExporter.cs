@@ -42,7 +42,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                 File.WriteAllText(
                     destPath,
-                    _serializer.Serialize(plan, SerializationFormat.Json) + "\n",
+                    _serializer.Serialize(plan) + "\n",
                     RunExportHelper.Utf8NoBom);
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
@@ -78,7 +78,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
         PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            _serializer.Serialize(manifest, SerializationFormat.Json) + "\n",
+            _serializer.Serialize(manifest) + "\n",
             RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(

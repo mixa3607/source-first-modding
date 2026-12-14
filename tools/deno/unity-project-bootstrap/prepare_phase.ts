@@ -2,7 +2,7 @@ import { ensureDir } from "@std/fs/ensure-dir";
 import { walk } from "@std/fs/walk";
 import type { Logger } from "@std/log";
 import { dirname, join, relative, resolve } from "@std/path";
-import { applyCaseCollisionRemaps, planCaseCollisionRemaps } from "./case_collisions.ts";
+import { applyCaseCollisionRemaps, copyFileIfChanged, planCaseCollisionRemaps } from "./case_collisions.ts";
 import type { LocalAssemblySpec, UnityBootstrapConfig } from "./config.ts";
 import {
   buildAsmdefMeta,
@@ -70,7 +70,7 @@ async function installLocalAssembly(
     if (!config.dryRun) {
       await ensureDir(dirname(destFile));
       await ensureFolderMetaTree(config.targetDir, dirname(destFile), false);
-      await Deno.copyFile(entry.path, destFile);
+      await copyFileIfChanged(entry.path, destFile);
       if (rel.endsWith(".cs")) {
         const metaPath = `${destFile}.meta`;
         if (!(await exists(metaPath))) {
@@ -261,8 +261,7 @@ export async function runPreparePhase(
       const destRel = primaryRemapMap.get(rel) ?? rel;
       const destFile = join(primaryDest, destRel);
       if (!config.dryRun) {
-        await ensureDir(dirname(destFile));
-        await Deno.copyFile(entry.path, destFile);
+        await copyFileIfChanged(entry.path, destFile);
       }
       primaryScriptsCopied++;
     }

@@ -25,51 +25,75 @@ public sealed class CommandHandlers
 
     public int Diff(string? name, string outputPath)
     {
-        var entries = _archiveService.LoadManifest(name);
-        var results = entries.Select(_archiveService.Diff).ToList();
-
-        WriteResult(new LfsCommandResult
+        try
         {
-            Command = "diff",
-            Archives = results,
-        }, outputPath);
+            var entries = _archiveService.LoadManifest(name);
+            var results = entries.Select(_archiveService.Diff).ToList();
 
-        var allInSync = results.All(r => r.Status == "in-sync");
-        return allInSync ? 0 : 1;
+            WriteResult(new LfsCommandResult
+            {
+                Command = "diff",
+                Archives = results,
+            }, outputPath);
+
+            var allInSync = results.All(r => r.Status == "in-sync");
+            return allInSync ? 0 : 1;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("LFS diff failed: {Error}", error.Message);
+            return 2;
+        }
     }
 
     public int Pack(string? name, bool force, string outputPath)
     {
-        var entries = _archiveService.LoadManifest(name);
-        var results = entries.Select(e => _archiveService.Pack(e, force)).ToList();
-
-        WriteResult(new LfsCommandResult
+        try
         {
-            Command = "pack",
-            Archives = results,
-        }, outputPath);
+            var entries = _archiveService.LoadManifest(name);
+            var results = entries.Select(e => _archiveService.Pack(e, force)).ToList();
 
-        return 0;
+            WriteResult(new LfsCommandResult
+            {
+                Command = "pack",
+                Archives = results,
+            }, outputPath);
+
+            return 0;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("LFS pack failed: {Error}", error.Message);
+            return 2;
+        }
     }
 
     public int Unpack(string? name, bool clean, string outputPath)
     {
-        var entries = _archiveService.LoadManifest(name);
-        var results = entries.Select(e => _archiveService.Unpack(e, clean)).ToList();
-
-        WriteResult(new LfsCommandResult
+        try
         {
-            Command = "unpack",
-            Archives = results,
-        }, outputPath);
+            var entries = _archiveService.LoadManifest(name);
+            var results = entries.Select(e => _archiveService.Unpack(e, clean)).ToList();
 
-        return 0;
+            WriteResult(new LfsCommandResult
+            {
+                Command = "unpack",
+                Archives = results,
+            }, outputPath);
+
+            return 0;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("LFS unpack failed: {Error}", error.Message);
+            return 2;
+        }
     }
 
     private void WriteResult(LfsCommandResult result, string outputPath)
     {
         _logger.LogDebug("Writing LFS command result for {Command}", result.Command);
-        var yaml = _serialization.Serialize(result, SerializationFormat.Yaml);
-        _fileManager.Write(yaml, outputPath, overrideOutput: true);
+        var json = _serialization.Serialize(result);
+        _fileManager.Write(json, outputPath, overrideOutput: true);
     }
 }

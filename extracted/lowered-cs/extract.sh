@@ -21,6 +21,7 @@ esac
 
 polished_root="$root/extracted/polished-cs/output"
 if [[ "$scripting_backend" == "mono" ]]; then
+    "$root/original/check.sh"
     managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
     if [[ -z "$managed_rel" ]]; then
         data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"

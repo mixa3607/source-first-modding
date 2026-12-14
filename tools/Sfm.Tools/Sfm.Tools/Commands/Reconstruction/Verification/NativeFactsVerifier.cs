@@ -355,7 +355,8 @@ internal static class NativeFactsVerifier
         // it only appeared in native code via C++ inlining.
         var resolvedSymbols = ResolveTypeSymbols(compilation, typePart);
         var externalSymbols = resolvedSymbols
-            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase))
+            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(s.ContainingAssembly?.Name, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal))
             .ToList();
         if (externalSymbols.Count > 0 && externalSymbols.Count == resolvedSymbols.Count)
         {

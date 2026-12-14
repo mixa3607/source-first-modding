@@ -138,12 +138,31 @@ internal static class MonoIlDisassembler
         if (exact.Count > 0 || partial.Count > 0)
             return [.. exact, .. partial];
 
-        // 3. Cross-class lookup in the same assembly (e.g. OtherType.MethodName)
-        var dot = query.LastIndexOf('.');
-        if (dot > 0 && dot < query.Length - 1)
+        // 3. Cross-class lookup in the same assembly (e.g. OtherType.MethodName or OtherType..ctor)
+        string? typeQuery = null;
+        string? methodQuery = null;
+        if (query.EndsWith("..ctor", StringComparison.OrdinalIgnoreCase))
         {
-            var typeQuery = query[..dot];
-            var methodQuery = query[(dot + 1)..];
+            typeQuery = query[..^"..ctor".Length];
+            methodQuery = ".ctor";
+        }
+        else if (query.EndsWith("..cctor", StringComparison.OrdinalIgnoreCase))
+        {
+            typeQuery = query[..^"..cctor".Length];
+            methodQuery = ".cctor";
+        }
+        else
+        {
+            var dot = query.LastIndexOf('.');
+            if (dot > 0 && dot < query.Length - 1)
+            {
+                typeQuery = query[..dot];
+                methodQuery = query[(dot + 1)..];
+            }
+        }
+
+        if (!string.IsNullOrEmpty(typeQuery) && !string.IsNullOrEmpty(methodQuery))
+        {
             var crossMatches = new List<MethodDefinition>();
             foreach (var t in module.GetAllTypes())
             {

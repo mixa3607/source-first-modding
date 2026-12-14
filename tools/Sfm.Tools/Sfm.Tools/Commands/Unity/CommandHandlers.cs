@@ -26,7 +26,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _rebindService.Rebind(options);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             if (options.FailOnUnresolved && result.ScriptsUnresolved > 0)
                 return 1;
             return 0;
@@ -43,7 +43,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = UnityPackageTools.ParseUnityCompileLog(logFile.FullName);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return result.TotalErrors == 0 ? 0 : 1;
         }
         catch (Exception error)
@@ -60,7 +60,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = await _shaderExtractService.ExtractAsync(options, cancellationToken);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return result.ParseErrors == 0 && result.DecompiledFailed == 0 ? 0 : 1;
         }
         catch (Exception error)
@@ -75,7 +75,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _serializeRefFixService.Fix(options);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return 0;
         }
         catch (Exception error)
@@ -90,7 +90,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _addressablesDecodeService.Decode(options);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return 0;
         }
         catch (Exception error)

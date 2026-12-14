@@ -23,6 +23,7 @@ decompiled_rel="$("$root/tools/sfm-tools.sh" config get datasets.decompiledRoot)
 decompiled_root="$([[ "$decompiled_rel" = /* ]] && printf '%s' "$decompiled_rel" || printf '%s/%s' "$root" "$decompiled_rel")"
 
 if [[ "$scripting_backend" == "mono" ]]; then
+    "$root/original/check.sh"
     managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
     if [[ -z "$managed_rel" ]]; then
         data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"

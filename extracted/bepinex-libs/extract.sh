@@ -61,21 +61,9 @@ layers:
   - from: /mods/BepInEx--BepInEx/layer.yaml
 YAML
 
-sync_result="$work/sync.yaml"
+sync_result="$work/sync.json"
 "$root/tools/sfm-tools.sh" profile sync "$profile" -o "$sync_result" >/dev/null
-run_dir="$(python3 - "$sync_result" <<'PY'
-import pathlib, sys
-for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
-    if line.startswith("runDir:"):
-        value = line.split(":", 1)[1].strip()
-        if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
-            value = value[1:-1].replace("''", "'")
-        elif len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-            value = value[1:-1].replace('\\"', '"').replace('\\\\', '\\')
-        print(value)
-        break
-PY
-)"
+run_dir="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("runDir") or "")' "$sync_result")"
 if [[ -z "$run_dir" || ! -d "$run_dir" ]]; then
     echo "Failed to resolve profile runDir from $sync_result" >&2
     exit 1
@@ -105,7 +93,7 @@ while true; do
         fi
     fi
 
-    if ! "$root/tools/sfm-tools.sh" profile status "$profile" 2>/dev/null | grep -q '^status: Running$'; then
+    if ! "$root/tools/sfm-tools.sh" profile status "$profile" 2>/dev/null | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("status") == "Running" else 1)'; then
         echo "Game exited before BepInEx completed initialization." >&2
         exit 1
     fi

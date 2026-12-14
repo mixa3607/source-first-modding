@@ -24,7 +24,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _service.Scan(project.FullName, overridesDir?.FullName, top, renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return 0;
         }
         catch (Exception error)
@@ -39,7 +39,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _service.Inspect(project.FullName, target.FullName, maxIncoming, renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return 0;
         }
         catch (Exception error)
@@ -64,7 +64,7 @@ internal sealed class CommandHandlers(
                 plan.FullName,
                 output?.FullName,
                 renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return result.Passed ? 0 : 1;
         }
         catch (Exception error)
@@ -87,7 +87,7 @@ internal sealed class CommandHandlers(
                 plansDir.FullName,
                 outputDir?.FullName,
                 renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return result.Passed ? 0 : 1;
         }
         catch (Exception error)
@@ -112,7 +112,7 @@ internal sealed class CommandHandlers(
             }
 
             var summary = _exporter.Export(resolvedRuns, resolvedOutput, assembly);
-            _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(summary), "-");
             return 0;
         }
         catch (Exception error)

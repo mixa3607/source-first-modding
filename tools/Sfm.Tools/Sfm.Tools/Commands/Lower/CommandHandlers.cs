@@ -25,7 +25,7 @@ internal sealed class CommandHandlers(
         try
         {
             var result = _lowerService.Lower(inputDir.FullName, outputDir.FullName, langVersion, dummyDllDir?.FullName, assemblyName);
-            _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(result), "-");
             return result.Passed ? 0 : 1;
         }
         catch (Exception error)

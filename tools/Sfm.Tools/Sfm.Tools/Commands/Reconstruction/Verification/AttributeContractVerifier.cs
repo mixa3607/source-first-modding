@@ -463,6 +463,12 @@ internal static class AttributeContractVerifier
 
         switch (ts)
         {
+            case ByReferenceTypeSignature byRef:
+                return FormatAsmResolverType(byRef.BaseType) + "&";
+            case PointerTypeSignature ptr:
+                return FormatAsmResolverType(ptr.BaseType) + "*";
+            case GenericParameterSignature gp:
+                return gp.ParameterType == GenericParameterType.Method ? $"!!{gp.Index}" : $"!{gp.Index}";
             case SzArrayTypeSignature sz:
                 return FormatAsmResolverType(sz.BaseType) + "[]";
             case ArrayTypeSignature arr:
@@ -491,6 +497,12 @@ internal static class AttributeContractVerifier
     {
         if (symbol is null)
             return "";
+
+        if (symbol is IPointerTypeSymbol ptr)
+            return FormatRoslynType(ptr.PointedAtType) + "*";
+
+        if (symbol is ITypeParameterSymbol tp)
+            return tp.TypeParameterKind == TypeParameterKind.Method ? $"!!{tp.Ordinal}" : $"!{tp.Ordinal}";
 
         if (symbol is IArrayTypeSymbol arr)
             return FormatRoslynType(arr.ElementType) + (arr.Rank == 1 ? "[]" : "[" + new string(',', arr.Rank - 1) + "]");
@@ -542,11 +554,12 @@ internal static class AttributeContractVerifier
     private static IMethodSymbol? MatchMethod(List<IMethodSymbol> candMethods, MethodDefinition refMethod)
     {
         var mname = refMethod.Name?.Value ?? "";
+        var simpleRefName = mname.Contains('.') ? mname[(mname.LastIndexOf('.') + 1)..] : mname;
         var paramCount = refMethod.Parameters.Count;
         var candidates = candMethods.Where(m =>
             (string.Equals(m.Name, mname, StringComparison.Ordinal) ||
              (m.MethodKind == MethodKind.ExplicitInterfaceImplementation &&
-              m.Name.EndsWith("." + mname, StringComparison.Ordinal))) &&
+              m.Name.EndsWith("." + simpleRefName, StringComparison.Ordinal))) &&
             m.Parameters.Length == paramCount).ToList();
 
         if (candidates.Count == 1)

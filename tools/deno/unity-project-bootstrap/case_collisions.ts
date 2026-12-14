@@ -153,7 +153,7 @@ export async function planCaseCollisionRemaps(
   return { remaps, rsyncExcludes };
 }
 
-async function copyFileIfChanged(srcPath: string, destPath: string): Promise<void> {
+export async function copyFileIfChanged(srcPath: string, destPath: string): Promise<void> {
   if (await exists(destPath)) {
     const [srcStat, destStat] = await Promise.all([Deno.stat(srcPath), Deno.stat(destPath)]);
     if (srcStat.size === destStat.size) {

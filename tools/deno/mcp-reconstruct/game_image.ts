@@ -1,7 +1,7 @@
 import { NtExecutable } from "pe-library";
 
 const IMAGE_SCN_MEM_WRITE = 0x8000_0000;
-const hexAddressPattern = /^(?:0x[\da-f]{1,16}|(?=.*\d)[\da-f]{5,16})$/i;
+const hexAddressPattern = /^(?:0x[\da-f]{1,16}|(?=.*\d)[\da-f]{8,16})$/i;
 
 export function formatAddress(address: number): string {
   return `0x${address.toString(16)}`;

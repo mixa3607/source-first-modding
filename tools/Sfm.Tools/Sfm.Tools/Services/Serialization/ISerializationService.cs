@@ -2,11 +2,10 @@ namespace Sfm.Tools.Services.Serialization;
 
 public interface ISerializationService
 {
-    T Deserialize<T>(string jsonString, SerializationFormat format);
+    T Deserialize<T>(string input, SerializationFormat format = SerializationFormat.Auto);
 
     /// <summary>
-    ///     Serializes <paramref name="data" /> into the requested format without leading or trailing whitespace or a trailing
-    ///     newline.
+    ///     Serializes <paramref name="data" /> as JSON without leading or trailing whitespace or a trailing newline.
     /// </summary>
-    string Serialize(object data, SerializationFormat format);
+    string Serialize(object data);
 }

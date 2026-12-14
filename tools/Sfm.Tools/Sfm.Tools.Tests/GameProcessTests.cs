@@ -1,8 +1,8 @@
 using System.Globalization;
+using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
 using Xunit;
-using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Tests;
 
@@ -103,19 +103,17 @@ public sealed class GameProcessTests
 
     private static void AssertYamlResult(string path, string expectedStatus, int? expectedPid)
     {
-        var yaml = new YamlStream();
-        yaml.Load(new StringReader(File.ReadAllText(path)));
-        var root = (YamlMappingNode)yaml.Documents[0].RootNode;
-        var status = ((YamlScalarNode)root[new YamlScalarNode("status")]).Value;
-        var pidValue = ((YamlScalarNode)root[new YamlScalarNode("pid")]).Value;
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var root = doc.RootElement;
+        var status = root.GetProperty("status").GetString();
         Assert.Equal(expectedStatus, status);
         if (expectedPid is { } pid)
         {
-            Assert.Equal(pid.ToString(CultureInfo.InvariantCulture), pidValue);
+            Assert.Equal(pid, root.GetProperty("pid").GetInt32());
         }
         else
         {
-            Assert.True(string.IsNullOrEmpty(pidValue) || pidValue is "null" or "~");
+            Assert.True(!root.TryGetProperty("pid", out var pidProp) || pidProp.ValueKind == JsonValueKind.Null);
         }
     }
 

@@ -91,7 +91,7 @@ public static class SfmProjectAudit
     }
 
     private static bool IsBrokenShader(Shader shader) =>
-        shader == null || shader.name == "Hidden/InternalErrorShader";
+        shader == null || !shader.isSupported || shader.name == "Hidden/InternalErrorShader";
 
     private static string[] CollectProjectScenes()
     {

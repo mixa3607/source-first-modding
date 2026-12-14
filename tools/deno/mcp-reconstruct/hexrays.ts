@@ -147,7 +147,7 @@ const gcBarrierAllowedCalls = new Set(["while", "_m_prefetchw", "_InterlockedCom
 
 function buildGcWriteBarrierGlobalGuard(globals: readonly number[]): RegExp | null {
   if (globals.length === 0) return null;
-  const names = globals.map((addr) => `dword_${addr.toString(16)}`);
+  const names = globals.map((addr) => `(?:dword|qword|byte)_${addr.toString(16)}`);
   return new RegExp(`^if\\s*\\(\\s*(?:${names.join("|")})\\s*!=\\s*0\\s*\\)$`, "i");
 }
 

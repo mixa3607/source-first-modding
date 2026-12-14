@@ -9,10 +9,10 @@ internal static partial class UnityPackageTools
     [GeneratedRegex(@"^guid:\s*([0-9a-f]{32})", RegexOptions.Multiline)]
     private static partial Regex GuidRegex();
 
-    [GeneratedRegex(@"error\s+(CS\d{4}):\s*(.*)$")]
+    [GeneratedRegex(@"error\s+(CS\d+):\s*(.*)$")]
     private static partial Regex CompilerErrorRegex();
 
-    [GeneratedRegex(@"warning\s+CS\d{4}:")]
+    [GeneratedRegex(@"warning\s+CS\d+:")]
     private static partial Regex CompilerWarningRegex();
 
     public static string? TryReadMetaGuid(string metaPath)

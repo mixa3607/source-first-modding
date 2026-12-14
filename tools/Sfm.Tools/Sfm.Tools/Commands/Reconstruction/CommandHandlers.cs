@@ -39,7 +39,7 @@ internal sealed class CommandHandlers(
                 repoRoot, fullType, source, facts, extra, assembly,
                 backendOverride: backend,
                 managedDirOverride: managedDir?.FullName);
-            _files.Write(_serializer.Serialize(report, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(report), "-");
             return report.Passed ? 0 : 1;
         }
         catch (Exception error)
@@ -54,7 +54,7 @@ internal sealed class CommandHandlers(
         try
         {
             var summary = MonoMetadataIndexBuilder.Build(managedDir.FullName, assembly, output.FullName, _logger);
-            _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(summary), "-");
             return 0;
         }
         catch (Exception error)
@@ -77,7 +77,7 @@ internal sealed class CommandHandlers(
         {
             var report = MonoIlDisassembler.Inspect(
                 managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit);
-            _files.Write(_serializer.Serialize(report, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(report), "-");
             return 0;
         }
         catch (Exception error)
@@ -97,7 +97,7 @@ internal sealed class CommandHandlers(
             var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
 
             var summary = _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, assembly);
-            _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
+            _files.Write(_serializer.Serialize(summary), "-");
             return 0;
         }
         catch (Exception error)

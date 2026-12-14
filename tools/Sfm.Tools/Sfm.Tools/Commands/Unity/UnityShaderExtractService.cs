@@ -166,7 +166,7 @@ internal sealed class UnityShaderExtractService(
                 Props: props,
                 Passes: passesMeta);
 
-            var metaJson = _serializer.Serialize(meta, SerializationFormat.Json);
+            var metaJson = _serializer.Serialize(meta);
             await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, UnityYamlFileTools.Utf8NoBom,
                 cancellationToken);
 

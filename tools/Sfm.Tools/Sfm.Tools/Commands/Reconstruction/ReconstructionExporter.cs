@@ -110,7 +110,7 @@ internal sealed class ReconstructionExporter(
         PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            _serializer.Serialize(manifest, SerializationFormat.Json) + "\n",
+            _serializer.Serialize(manifest) + "\n",
             RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(

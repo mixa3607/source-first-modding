@@ -104,15 +104,14 @@ internal static class PlanTargetResolver
         var matches = kind switch
         {
             "type" => root.DescendantNodes()
-                .OfType<BaseTypeDeclarationSyntax>()
+                .Where(d => d is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
                 .Where(d =>
                 {
-                    if (model.GetDeclaredSymbol(d) is not { } ts)
+                    if (model.GetDeclaredSymbol(d) is not INamedTypeSymbol ts)
                         return false;
                     var req = string.IsNullOrEmpty(comment.Name) ? (comment.Type ?? "") : comment.Name;
                     return MatchesTypeName(ts, req);
                 })
-                .Cast<SyntaxNode>()
                 .ToList(),
 
             "method" => root.DescendantNodes()
