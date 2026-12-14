@@ -58,7 +58,8 @@ internal static class MonoFactsVerifier
         // Class-wide C# facts via CSharpFactExtractor
         var classWideCs = new CSharpFactsBag();
         CSharpFactExtractor.CollectFromNode(
-            root, model, compilation, shadowedFullName, strippedFullType, classWideCs, null);
+            root, model, compilation, shadowedFullName, strippedFullType, classWideCs, null,
+            includeUnityKnownConstants: false);
 
         // Per-method C# facts cache for own methods
         var perMethodCache = BuildPerMethodCsFacts(
@@ -143,8 +144,8 @@ internal static class MonoFactsVerifier
                     var writtenInMethod = !canCheckPerMethod || isCtor
                         ? classWideCs.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName))
                         : perMethodCs!.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName)) ||
-                          HasFieldWriteInCalledOwnMethods(perMethodCs, perMethodCache, shadowedFullName, strippedFullType,
-                              fa.DeclaringTypeFull, fa.LogicalName);
+                          HasFieldAccessInCalledOwnMethods(perMethodCs, perMethodCache, shadowedFullName, strippedFullType,
+                              fa.DeclaringTypeFull, fa.LogicalName, isWrite: true);
 
                     if (!satisfiedByAutoAccessor && !writtenInMethod)
                     {
@@ -175,9 +176,11 @@ internal static class MonoFactsVerifier
                         ((method.MethodName == $"add_{fa.LogicalName}" || method.MethodName == $"remove_{fa.LogicalName}") &&
                          events.Contains((fa.DeclaringTypeFull, fa.LogicalName)));
 
-                    if (!satisfiedByAutoAccessor &&
-                        !perMethodCs!.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName)) &&
-                        !classWideCs.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName)))
+                    var readInMethod = perMethodCs!.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName)) ||
+                        HasFieldAccessInCalledOwnMethods(perMethodCs, perMethodCache, shadowedFullName, strippedFullType,
+                            fa.DeclaringTypeFull, fa.LogicalName, isWrite: false);
+
+                    if (!satisfiedByAutoAccessor && !readInMethod)
                     {
                         var warnKey = $"read:{method.DeclaringFullType}.{method.MethodName}:{fa.DeclaringTypeFull}.{fa.LogicalName}";
                         if (reportedWarnings.Add(warnKey))
@@ -425,53 +428,10 @@ internal static class MonoFactsVerifier
                 case IdentifierNameSyntax ident:
                     AddSymbolInfo(model.GetSymbolInfo(ident));
                     break;
-                case LiteralExpressionSyntax lit when lit.IsKind(SyntaxKind.StringLiteralExpression):
-                    if (lit.Token.Value is string { Length: > 0, } s)
-                        stringLiterals.Add(s);
-                    break;
-                case InterpolatedStringExpressionSyntax interpExpr:
-                {
-                    var fmt = BuildCompositeFormatString(interpExpr);
-                    if (!string.IsNullOrEmpty(fmt))
-                        stringLiterals.Add(fmt);
-                    break;
-                }
-                case InterpolatedStringTextSyntax interpText:
-                    if (!string.IsNullOrEmpty(interpText.TextToken.ValueText))
-                        stringLiterals.Add(interpText.TextToken.ValueText);
-                    break;
-                case ExpressionSyntax expr:
-                    var constVal = model.GetConstantValue(expr);
-                    if (constVal.HasValue && constVal.Value is string { Length: > 0, } cs)
-                        stringLiterals.Add(cs);
-                    break;
-            }
-        }
-    }
-
-    private static string BuildCompositeFormatString(InterpolatedStringExpressionSyntax interp)
-    {
-        var sb = new System.Text.StringBuilder();
-        var argIndex = 0;
-        foreach (var content in interp.Contents)
-        {
-            switch (content)
-            {
-                case InterpolatedStringTextSyntax text:
-                    sb.Append(text.TextToken.ValueText);
-                    break;
-                case InterpolationSyntax hole:
-                    sb.Append('{').Append(argIndex++);
-                    if (hole.AlignmentClause is { Value: { } alignExpr, })
-                        sb.Append(',').Append(alignExpr.ToString().Trim());
-                    if (hole.FormatClause is { FormatStringToken: { ValueText: { Length: > 0, } fmt, }, })
-                        sb.Append(':').Append(fmt);
-                    sb.Append('}');
-                    break;
             }
         }
 
-        return sb.ToString();
+        CSharpFactExtractor.CollectStringLiterals(root, model, stringLiterals);
     }
 
     private static Dictionary<(string DeclaringFullType, string MethodName, int ParamCount), CSharpFactsBag>
@@ -499,7 +459,8 @@ internal static class MonoFactsVerifier
                 map[key] = bag;
             }
 
-            CSharpFactExtractor.CollectFromNode(bodyNode, model, compilation, shadowedFullName, strippedFullType, bag, null);
+            CSharpFactExtractor.CollectFromNode(bodyNode, model, compilation, shadowedFullName, strippedFullType, bag, null,
+                includeUnityKnownConstants: false);
         }
 
         foreach (var node in root.DescendantNodes())
@@ -676,21 +637,23 @@ internal static class MonoFactsVerifier
         return full;
     }
 
-    private static bool HasFieldWriteInCalledOwnMethods(
+    private static bool HasFieldAccessInCalledOwnMethods(
         CSharpFactsBag methodBag,
         Dictionary<(string DeclaringFullType, string MethodName, int ParamCount), CSharpFactsBag> perMethodCache,
         string shadowedFullName,
         string strippedFullType,
         string declaringTypeFull,
-        string logicalName)
+        string logicalName,
+        bool isWrite)
     {
         foreach (var called in methodBag.CalledOwnMethods)
         {
             var decl = NormalizeCandidateType(called.ContainingType, shadowedFullName, strippedFullType);
-            if (perMethodCache.TryGetValue((decl, called.Name, called.Parameters.Length), out var calleeBag) &&
-                calleeBag.FieldWrites.Contains((declaringTypeFull, logicalName)))
+            if (perMethodCache.TryGetValue((decl, called.Name, called.Parameters.Length), out var calleeBag))
             {
-                return true;
+                var set = isWrite ? calleeBag.FieldWrites : calleeBag.FieldReads;
+                if (set.Contains((declaringTypeFull, logicalName)))
+                    return true;
             }
         }
 

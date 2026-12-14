@@ -6,32 +6,35 @@ namespace Sfm.Tools.Commands.Reconstruction.Verification;
 
 internal static class SemanticPitfallScanner
 {
-    public static void Scan(SyntaxNode root, SemanticModel model, List<ArtifactIssue> issues)
+    public static void Scan(SyntaxNode root, SemanticModel model, List<ArtifactIssue> issues, bool isMono = false)
     {
         // 1. Classic Cpp2IL 12-byte Vector3 copy artifact: `<vec> = <Vector3 expr>; <vec>.z = 0f;`
         //    (without writing .x/.y, where RHS is a non-default/non-constructor Vector3 expression).
         foreach (var block in root.DescendantNodes().OfType<BlockSyntax>())
         {
-            var stmts = block.Statements;
-            for (var i = 0; i + 1 < stmts.Count; i++)
+            if (!isMono)
             {
-                if (!TryGetSimpleZeroZWrite(stmts[i + 1], model, out var zeroZTarget))
-                    continue;
+                var stmts = block.Statements;
+                for (var i = 0; i + 1 < stmts.Count; i++)
+                {
+                    if (!TryGetSimpleZeroZWrite(stmts[i + 1], model, out var zeroZTarget))
+                        continue;
 
-                if (!TryGetPreviousVector3AssignTarget(stmts[i], model, out var prevTarget, out var prevRhs))
-                    continue;
+                    if (!TryGetPreviousVector3AssignTarget(stmts[i], model, out var prevTarget, out var prevRhs))
+                        continue;
 
-                if (!string.Equals(NormalizeExpr(zeroZTarget), NormalizeExpr(prevTarget), StringComparison.Ordinal))
-                    continue;
+                    if (!string.Equals(NormalizeExpr(zeroZTarget), NormalizeExpr(prevTarget), StringComparison.Ordinal))
+                        continue;
 
-                if (prevRhs is DefaultExpressionSyntax or LiteralExpressionSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax)
-                    continue;
+                    if (prevRhs is DefaultExpressionSyntax or LiteralExpressionSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax)
+                        continue;
 
-                var lineNum = stmts[i + 1].GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                issues.Add(new ArtifactIssue(
-                    lineNum,
-                    "SpuriousVector3ZeroZ",
-                    $"'{stmts[i + 1].ToString().Trim()}' immediately zeroes '.z' after Vector3 assignment '{stmts[i].ToString().Trim()}' (classic Cpp2IL 12-byte Vector3 artifact; verify native actually writes 0f to .z)."));
+                    var lineNum = stmts[i + 1].GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                    issues.Add(new ArtifactIssue(
+                        lineNum,
+                        "SpuriousVector3ZeroZ",
+                        $"'{stmts[i + 1].ToString().Trim()}' immediately zeroes '.z' after Vector3 assignment '{stmts[i].ToString().Trim()}' (classic Cpp2IL 12-byte Vector3 artifact; verify native actually writes 0f to .z)."));
+                }
             }
 
             // 2. Unity Rect.xMin/yMin mutation before width/height read/write in same block corrupts width/height.

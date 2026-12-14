@@ -33,9 +33,13 @@ internal sealed partial class UnityAssetIndexer
         if (guid is null)
             return;
 
-        var shaderName = TryReadShaderName(filePath);
-        if (shaderName is not null)
-            shaderByName.TryAdd(shaderName, guid);
+        var text = File.ReadAllText(filePath);
+        if (text.Contains("DummyShader", StringComparison.Ordinal))
+            return;
+
+        var m = ShaderNameRegex().Match(text);
+        if (m.Success)
+            shaderByName.TryAdd(m.Groups[1].Value, guid);
     }
 
     public static void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)

@@ -7,7 +7,7 @@ namespace Sfm.Tools.Services.Roslyn;
 internal static class DummyDllMetadataPatcher
 {
     // Bump whenever any DummyDll metadata repair or stripped-type shim changes behavior.
-    public const string PatcherVersion = "v6";
+    public const string PatcherVersion = "v7";
 
     public static bool PatchProjectReference(ModuleDefinition module)
     {

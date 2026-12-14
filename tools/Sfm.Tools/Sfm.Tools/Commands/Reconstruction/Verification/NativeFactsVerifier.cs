@@ -77,12 +77,10 @@ internal static class NativeFactsVerifier
                 case IdentifierNameSyntax ident:
                     AddSymbolInfo(model.GetSymbolInfo(ident));
                     break;
-                case LiteralExpressionSyntax lit when lit.IsKind(SyntaxKind.StringLiteralExpression):
-                    if (lit.Token.Value is string { Length: > 0, } s)
-                        stringLiterals.Add(s);
-                    break;
             }
         }
+
+        CSharpFactExtractor.CollectStringLiterals(root, model, stringLiterals);
 
         void AddSymbolInfo(SymbolInfo info, bool isBaseCall = false)
         {

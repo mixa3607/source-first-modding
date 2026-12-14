@@ -2,6 +2,7 @@ import type { Logger } from "@std/log";
 import { basename, dirname, join, resolve } from "@std/path";
 import { runWithSlots, Semaphore } from "../lib/concurrency.ts";
 import {
+  emptyMetrics,
   loadAgentFiles,
   makeBatchId,
   type OpenCodeServerHandle,
@@ -11,6 +12,7 @@ import {
   runWorker,
   startOpenCodeServer,
   type WorkerMetrics,
+  type WorkerOutcome,
 } from "../lib/opencode.ts";
 import {
   createOpenCodeBatchWorkspace,
@@ -394,23 +396,36 @@ async function runPolishTask(
     verifyTool: slot.verifyToolName,
   });
 
-  let outcome;
+  let outcome: WorkerOutcome;
   let attempts: VerificationAttempt[];
   try {
-    outcome = await runWorker({
-      opencode: config.opencode,
-      agentName: slot.agentName,
-      model: config.model,
-      workDir: ctx.serverWorkDir,
-      runtimeDir: slot.clientRuntimeDir,
-      server: ctx.openCodeServer,
-      prompt,
-      title: `polish ${primaryType}`,
-      timeoutMs: config.timeoutMinutes * 60_000,
-      hostEnv: ctx.hostEnv,
-      secrets: ctx.allSecrets,
-      signal,
-    });
+    try {
+      outcome = await runWorker({
+        opencode: config.opencode,
+        agentName: slot.agentName,
+        model: config.model,
+        workDir: ctx.serverWorkDir,
+        runtimeDir: slot.clientRuntimeDir,
+        server: ctx.openCodeServer,
+        prompt,
+        title: `polish ${primaryType}`,
+        timeoutMs: config.timeoutMinutes * 60_000,
+        hostEnv: ctx.hostEnv,
+        secrets: ctx.allSecrets,
+        signal,
+      });
+    } catch (error) {
+      outcome = {
+        started: false,
+        exitCode: null,
+        timedOut: false,
+        aborted: Boolean(signal?.aborted),
+        stdout: "",
+        stderr: "",
+        error: redactSecrets(String(error), redactionSecrets),
+        metrics: emptyMetrics(),
+      };
+    }
   } finally {
     attempts = mcpSlot.unbindTask();
   }
@@ -430,12 +445,7 @@ async function runPolishTask(
   try {
     await writeNewText(join(outputDir, "prompt.md"), prompt);
 
-    let planText = emptyPlanJson;
-    try {
-      planText = await Deno.readTextFile(slot.planPath);
-    } catch {
-      // Keep empty plan
-    }
+    const planText = await Deno.readTextFile(slot.planPath);
     await writeNewText(savedPlanPath, planText);
     planSaved = true;
   } catch (error) {

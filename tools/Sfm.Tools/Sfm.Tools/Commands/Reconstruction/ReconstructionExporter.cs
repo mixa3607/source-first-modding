@@ -12,7 +12,6 @@ namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class ReconstructionExporter(
     IRepoConfigService configService,
-    CandidateVerifier verifier,
     ILogger<ReconstructionExporter> logger)
 {
     private const string AttributeFileName = "SfmReconstructionAttribute.cs";
@@ -37,14 +36,12 @@ internal sealed class ReconstructionExporter(
     };
 
     private readonly IRepoConfigService _configService = configService;
-    private readonly CandidateVerifier _verifier = verifier;
     private readonly ILogger<ReconstructionExporter> _logger = logger;
 
     public ExportSummary Export(
         string repoRoot,
         string runsDir,
         string outputDir,
-        IReadOnlyDictionary<string, string> verifiedOverrides,
         string assembly = "Assembly-CSharp")
     {
         var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
@@ -67,7 +64,7 @@ internal sealed class ReconstructionExporter(
         if (!Directory.Exists(fullRunsDir))
             throw new DirectoryNotFoundException($"Runs directory not found at '{fullRunsDir}'.");
 
-        var latestByType = CollectLatestPassed(repoRoot, fullRunsDir, verifiedOverrides, assembly, scriptingBackend);
+        var latestByType = CollectLatestPassed(fullRunsDir, assembly);
         if (latestByType.Count == 0)
             throw new InvalidDataException($"No passed reconstruction tasks for '{assembly}' found in '{fullRunsDir}'.");
 
@@ -129,15 +126,11 @@ internal sealed class ReconstructionExporter(
             overridesDir, manifestPath);
     }
 
-    private Dictionary<string, SelectedCandidate> CollectLatestPassed(
-        string repoRoot,
+    private static Dictionary<string, SelectedCandidate> CollectLatestPassed(
         string runsDir,
-        IReadOnlyDictionary<string, string> verifiedOverrides,
-        string assembly,
-        string scriptingBackend)
+        string assembly)
     {
         var selected = new Dictionary<string, SelectedCandidate>(StringComparer.Ordinal);
-        var matchedOverrides = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<RunSummaryJson>(
                      runsDir, assembly, ReadJsonOptions, s => s.Assembly, s => s.Tasks is not null))
@@ -151,41 +144,13 @@ internal sealed class ReconstructionExporter(
                 if (string.IsNullOrEmpty(task.FullType))
                     continue;
 
-                var isOverride = verifiedOverrides.TryGetValue(task.FullType, out var allowedRun) &&
-                                 string.Equals(allowedRun, runId, StringComparison.Ordinal);
-                if (!string.Equals(task.Status, "passed", StringComparison.Ordinal) && !isOverride)
+                if (!string.Equals(task.Status, "passed", StringComparison.Ordinal))
                     continue;
 
                 var taskDir = ResolveTaskDirectory(runPath, task);
                 var candidatePath = Path.Combine(taskDir, "Candidate.cs");
                 if (!File.Exists(candidatePath))
                     throw new FileNotFoundException($"Missing Candidate.cs for '{task.FullType}' in run '{runId}'.", candidatePath);
-
-                if (isOverride)
-                {
-                    NativeFacts? facts = null;
-                    ExtraNativeFacts? extraFacts = null;
-                    if (scriptingBackend != "mono")
-                    {
-                        var factsPath = Path.Combine(taskDir, "native-facts.json");
-                        facts = JsonSerializer.Deserialize<NativeFacts?>(File.ReadAllText(factsPath), ReadJsonOptions);
-                        var extraFactsPath = Path.Combine(taskDir, "extra-native-facts.json");
-                        extraFacts = File.Exists(extraFactsPath)
-                            ? JsonSerializer.Deserialize<ExtraNativeFacts?>(File.ReadAllText(extraFactsPath), ReadJsonOptions)
-                            : null;
-                    }
-
-                    var check = _verifier.Check(
-                        repoRoot,
-                        task.FullType,
-                        File.ReadAllText(candidatePath),
-                        facts,
-                        extraFacts,
-                        assembly: assembly);
-                    if (!check.Passed)
-                        throw new InvalidDataException($"Verified override '{task.FullType}={runId}' failed live verification.");
-                    matchedOverrides.Add(task.FullType);
-                }
 
                 var notes = (task.Notes ?? [])
                     .Where(n => !string.IsNullOrWhiteSpace(n.Message))
@@ -199,12 +164,6 @@ internal sealed class ReconstructionExporter(
                         task.FullType, runId, verifiedAt, model, candidatePath, notes);
                 }
             }
-        }
-
-        foreach (var (typeName, runId) in verifiedOverrides)
-        {
-            if (!matchedOverrides.Contains(typeName))
-                throw new InvalidDataException($"Verified override '{typeName}={runId}' was not found in '{runsDir}'.");
         }
 
         return selected;

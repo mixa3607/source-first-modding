@@ -71,11 +71,13 @@ async function installLocalAssembly(
       await ensureDir(dirname(destFile));
       await ensureFolderMetaTree(config.targetDir, dirname(destFile), false);
       await Deno.copyFile(entry.path, destFile);
-      const metaPath = `${destFile}.meta`;
-      if (!(await exists(metaPath))) {
-        const relFromProject = relative(config.targetDir, destFile).replaceAll("\\", "/");
-        const guid = await deterministicGuid(`sfm-cs:${relFromProject}`);
-        await Deno.writeTextFile(metaPath, buildCsMeta(guid));
+      if (rel.endsWith(".cs")) {
+        const metaPath = `${destFile}.meta`;
+        if (!(await exists(metaPath))) {
+          const relFromProject = relative(config.targetDir, destFile).replaceAll("\\", "/");
+          const guid = await deterministicGuid(`sfm-cs:${relFromProject}`);
+          await Deno.writeTextFile(metaPath, buildCsMeta(guid));
+        }
       }
     }
     copied++;

@@ -18,15 +18,18 @@ export interface SfmToolsJsonResult<T> {
   stderr: string;
 }
 
+const DEFAULT_TIMEOUT_MS = 120_000;
+
 export async function runSfmToolsJson<T>(
   options: RunSfmToolsJsonOptions<T>,
 ): Promise<SfmToolsJsonResult<T>> {
   const allowedExitCodes = options.allowedExitCodes ?? [0];
   const label = options.label ?? `Sfm.Tools ${options.args[0] ?? ""}`.trim();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   let commandSignal = options.signal;
-  if (options.timeoutMs !== undefined) {
-    const timeout = AbortSignal.timeout(options.timeoutMs);
+  if (timeoutMs > 0) {
+    const timeout = AbortSignal.timeout(timeoutMs);
     commandSignal = commandSignal ? AbortSignal.any([commandSignal, timeout]) : timeout;
   }
 

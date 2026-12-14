@@ -87,7 +87,7 @@ internal sealed class CommandHandlers(
         }
     }
 
-    public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir, string[] verifyOverrides,
+    public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
         DirectoryInfo? root, string assembly = "Assembly-CSharp")
     {
         try
@@ -96,16 +96,7 @@ internal sealed class CommandHandlers(
             var resolvedRuns = runsDir?.FullName ?? Path.Combine(repoRoot, "tools", "deno", "class-reconstruct", "runs");
             var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
 
-            var overrides = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var raw in verifyOverrides)
-            {
-                var eq = raw.IndexOf('=');
-                if (eq <= 0 || eq == raw.Length - 1)
-                    throw new InvalidDataException($"Invalid --verify-override value '{raw}'; expected '<FullType>=<RunId>'.");
-                overrides[raw[..eq]] = raw[(eq + 1)..];
-            }
-
-            var summary = _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, overrides, assembly);
+            var summary = _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, assembly);
             _files.Write(_serializer.Serialize(summary, SerializationFormat.Json), "-");
             return 0;
         }

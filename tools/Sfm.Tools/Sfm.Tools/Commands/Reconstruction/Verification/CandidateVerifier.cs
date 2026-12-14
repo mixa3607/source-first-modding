@@ -76,7 +76,8 @@ internal sealed class CandidateVerifier(
             monoFacts.PureNoopMethods,
             targetFullType: fullType,
             allowUnsafe: monoFacts.TargetUsesUnsafe,
-            extraObservedExceptions: monoFacts.ObservedExceptions);
+            extraObservedExceptions: monoFacts.ObservedExceptions,
+            isMono: true);
 
         var contractMismatches = MonoContractVerifier.Verify(
             repoRoot, managedDir, monoFacts.TargetType, fullType, compilation, syntaxTree, assembly);
@@ -112,8 +113,10 @@ internal sealed class CandidateVerifier(
         var (methods, coverage) = NativeFacts.Validate(facts, fullType, expectedAddresses);
         var validatedExtra = extraFacts is not null ? ExtraNativeFacts.Validate(extraFacts) : null;
 
+        var allowUnsafe = TargetTypeUsesUnsafe(cpp2ilOutputDir, assembly, fullType);
         var (compilation, syntaxTree, compileErrors) =
-            CandidateCompiler.Compile(repoRoot, source, fullType, _logger, assembly, cpp2ilOutputDir);
+            CandidateCompiler.Compile(repoRoot, source, fullType, _logger, assembly, cpp2ilOutputDir,
+                allowUnsafe: allowUnsafe);
 
         List<ExtraMethodFacts>? extraTargetMethods = null;
         if (validatedExtra is not null)
@@ -123,7 +126,8 @@ internal sealed class CandidateVerifier(
         }
 
         var (artifacts, unresolvedGenericExceptionMethods) = ArtifactScanner.Scan(
-            source, syntaxTree, compilation, methodSizes, pureNoops, methods, extraTargetMethods, fullType);
+            source, syntaxTree, compilation, methodSizes, pureNoops, methods, extraTargetMethods, fullType,
+            allowUnsafe: allowUnsafe);
         var contractMismatches = ContractVerifier.Verify(
             repoRoot, index, fullType, compilation, syntaxTree, assembly, cpp2ilOutputDir);
         var (semanticMismatches, semanticWarnings, requestedCalleeVas) = NativeFactsVerifier.Verify(
@@ -146,6 +150,17 @@ internal sealed class CandidateVerifier(
 
         return new CheckResult(artifacts, compileErrors, contractMismatches, semanticMismatches, semanticWarnings,
             coverage, requestedExtraFacts);
+    }
+
+    private static bool TargetTypeUsesUnsafe(string refDir, string assembly, string fullType)
+    {
+        var dllPath = Path.Combine(refDir, $"{assembly}.dll");
+        if (!File.Exists(dllPath))
+            return false;
+
+        var module = AttributeContractVerifier.LoadReferenceModule(dllPath);
+        var refType = AttributeContractVerifier.FindType(module, TypeNameHelper.ToMetadataName(fullType));
+        return refType is not null && MonoCilFactExtractor.TypeTreeUsesUnsafe(refType);
     }
 
     internal static string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)

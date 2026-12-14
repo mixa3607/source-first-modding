@@ -157,7 +157,7 @@ internal static class CandidateCompiler
                 {
                     module = ModuleDefinition.FromFile(dllPath);
                     GrantInternalsVisibility(module, CandidateAssemblyName);
-                    DummyDllMetadataPatcher.RestoreMissingDefaultMembers(module);
+                    DummyDllMetadataPatcher.PatchCandidateReference(module);
                     WriteReference(module, basePath);
                 }
 

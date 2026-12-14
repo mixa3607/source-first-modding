@@ -168,11 +168,6 @@ internal static class CommandRegistration
         {
             Description = "Dataset directory receiving overrides/ and manifest.json (defaults to extracted/reconstructed-cs)",
         });
-        var verifyOverrideOpt = command.AddOption(new Option<string[]>("--verify-override")
-        {
-            Description = "Include a non-passed run task (<FullType>=<RunId>) after live verification passes",
-            AllowMultipleArgumentsPerToken = false,
-        });
         var assemblyOpt = command.AddOption(new Option<string>("--assembly")
         {
             DefaultValueFactory = _ => "Assembly-CSharp",
@@ -187,7 +182,6 @@ internal static class CommandRegistration
             (handler, opts) => handler.ExportDataset(
                 opts.GetValue(runsOpt),
                 opts.GetValue(outputOpt),
-                opts.GetValue(verifyOverrideOpt) ?? [],
                 opts.GetValue(repoRootOpt),
                 opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
             ));

@@ -73,10 +73,12 @@ async function createSyntheticEvidence() {
         (1, 100, 'Assembly-CSharp.dll', '', 'enum', 'DoorController.SoundState', 'public enum DoorController.SoundState', 10),
         (2, 101, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController', 'public class DoorController : MonoBehaviour', 20),
         (3, 102, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'SerializableMap<TKey, TVal>', 'public abstract class SerializableMap<TKey, TVal>', 40),
-        (4, 200, 'Example.Plugin.dll', 'Example.Plugin', 'class', 'Shims', 'public static class Shims', 60);
+        (4, 200, 'Example.Plugin.dll', 'Example.Plugin', 'class', 'Shims', 'public static class Shims', 60),
+        (5, 103, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'PairBox<TKey, TVal>', 'public class PairBox<TKey, TVal>', 70);
 
       INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
-        (2, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Open()', 25);
+        (2, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Open()', 25),
+        (5, 8320, '0x2080', 2080, 6442459264, '0x180002080', NULL, 'public void Clear()', 75);
 
       INSERT INTO script_methods (rva, rva_hex, va, va_hex, name, signature, type_signature) VALUES
         (8192, '0x2000', 6442459136, '0x180002000', 'Game.Save.SerializableMap<long, object>$$OnBeforeSerialize', '', ''),
@@ -155,6 +157,23 @@ Deno.test("getMethodAddresses resolves closed script_methods for open generic ty
     const filtered = evidence.getMethodAddresses(fullType, "OnBeforeSerialize");
     assertEquals(filtered.length, 1);
     assertMatch(filtered[0].label, /SerializableMap<.*>\$\$OnBeforeSerialize/);
+
+    const clear = evidence.getMethodAddresses("Game.Save.PairBox<TKey, TVal>", "Clear");
+    assertEquals(clear.length, 1);
+    assertMatch(clear[0].label, /^PairBox<TKey, TVal> :: public void Clear\(\)$/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("IL2CPP string lookup falls back to LIKE for mid-token substrings and punctuation", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    using evidence = openEvidence(fixture.layout);
+    const substringResult = await evidence.lookup("string", ["opened"]);
+    assertMatch(substringResult, /StringLiteral_1 .*door_opened/);
+    const punctResult = await evidence.lookup("string", ["_opened"]);
+    assertMatch(punctResult, /StringLiteral_1 .*door_opened/);
   } finally {
     await fixture.cleanup();
   }

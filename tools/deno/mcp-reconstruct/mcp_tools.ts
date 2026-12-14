@@ -108,21 +108,22 @@ export function createCandidateMcp(
       ? "Read the candidate overview, Mono metadata members and Unity prefab/scene bindings."
       : "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
     inputSchema: pageInput.shape,
-  }, async ({ page }: z.infer<typeof pageInput>) => {
-    const { fullType, workspaceRoot, sourcePath } = resolveCandidate();
-    const source = await readFileWithin(workspaceRoot, sourcePath);
-    return textResult(
-      [
-        `# ${fullType}`,
-        `Editable file: ${sourcePath}`,
-        `Read-only recovered C# reference: ${evidence.sourceRoot}`,
-        ...evidence.summarize(fullType),
-        "\n## Candidate excerpt",
-        formatLines(source, 1, 100),
-      ].join("\n"),
-      page,
-    );
-  });
+  }, ({ page }: z.infer<typeof pageInput>) =>
+    runTool("get_task_context", async () => {
+      const { fullType, workspaceRoot, sourcePath } = resolveCandidate();
+      const source = await readFileWithin(workspaceRoot, sourcePath);
+      return textResult(
+        [
+          `# ${fullType}`,
+          `Editable file: ${sourcePath}`,
+          `Read-only recovered C# reference: ${evidence.sourceRoot}`,
+          ...evidence.summarize(fullType),
+          "\n## Candidate excerpt",
+          formatLines(source, 1, 100),
+        ].join("\n"),
+        page,
+      );
+    }));
 
   server.registerTool(
     "lookup",
@@ -130,10 +131,11 @@ export function createCandidateMcp(
       description: "Search the read-only metadata, recovered C#, strings or Unity asset indexes.",
       inputSchema: lookupInput.shape,
     },
-    async ({ kind, queries, page }: z.infer<typeof lookupInput>) => {
-      resolveCandidate();
-      return textResult(await evidence.lookup(kind, queries), page);
-    },
+    ({ kind, queries, page }: z.infer<typeof lookupInput>) =>
+      runTool("lookup", async () => {
+        resolveCandidate();
+        return textResult(await evidence.lookup(kind, queries), page);
+      }),
   );
 
   server.registerTool(
@@ -144,52 +146,55 @@ export function createCandidateMcp(
         : "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
       inputSchema: nativeInput.shape,
     },
-    async (query: z.infer<typeof nativeInput>) => {
-      const { fullType } = resolveCandidate();
-      return textResult(await backend.inspectMethod(fullType, query), query.page);
-    },
+    (query: z.infer<typeof nativeInput>) =>
+      runTool("get_native", async () => {
+        const { fullType } = resolveCandidate();
+        return textResult(await backend.inspectMethod(fullType, query), query.page);
+      }),
   );
 
   server.registerTool("check_candidate", {
     description: isMono
       ? "Run the artifact, compilation, Mono metadata/attribute contract, and CIL semantic facts checks on this candidate."
       : "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
-  }, async () => {
-    const candidate = resolveCandidate();
-    const { fullType, check } = candidate;
-    const report = await check();
-    let text = describeCheck(fullType, report, backend.kind);
-    if (candidate.stallTracker) {
-      const status = candidate.stallTracker.record(report);
-      if (status.warning) {
-        const noteTool = `${candidate.toolPrefix ?? "reconstruct"}_report_note`;
-        text += `\n[STALL WARNING] ${status.stalledCount} consecutive check(s) without reducing issue count ` +
-          `(best: ${status.bestIssueCount}). If blocked by a checker/MCP issue, call ${noteTool} ` +
-          `and stop; the next non-improving check will abort this task.`;
-      } else if (status.stalled) {
-        const reason = `Aborted after ${status.stalledCount} consecutive non-improving check_candidate call(s) ` +
-          `(best issue count: ${status.bestIssueCount})`;
-        text += `\n[STALLED] ${reason}.`;
-        if (candidate.onStall) {
-          queueMicrotask(() => candidate.onStall?.(reason));
+  }, () =>
+    runTool("check_candidate", async () => {
+      const candidate = resolveCandidate();
+      const { fullType, check } = candidate;
+      const report = await check();
+      let text = describeCheck(fullType, report, backend.kind);
+      if (candidate.stallTracker) {
+        const status = candidate.stallTracker.record(report);
+        if (status.warning) {
+          const noteTool = `${candidate.toolPrefix ?? "reconstruct"}_report_note`;
+          text += `\n[STALL WARNING] ${status.stalledCount} consecutive check(s) without reducing issue count ` +
+            `(best: ${status.bestIssueCount}). If blocked by a checker/MCP issue, call ${noteTool} ` +
+            `and stop; the next non-improving check will abort this task.`;
+        } else if (status.stalled) {
+          const reason = `Aborted after ${status.stalledCount} consecutive non-improving check_candidate call(s) ` +
+            `(best issue count: ${status.bestIssueCount})`;
+          text += `\n[STALLED] ${reason}.`;
+          if (candidate.onStall) {
+            queueMicrotask(() => candidate.onStall?.(reason));
+          }
         }
       }
-    }
-    return {
-      content: [{ type: "text" as const, text }],
-      structuredContent: report,
-    };
-  });
+      return {
+        content: [{ type: "text" as const, text }],
+        structuredContent: report,
+      };
+    }));
 
   server.registerTool("report_note", {
     description:
       "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or binary ambiguity. Does not replace passing check_candidate.",
     inputSchema: noteInput.shape,
-  }, async ({ category, message }: z.infer<typeof noteInput>) => {
-    const candidate = resolveCandidate();
-    await candidate.recordNote({ timestamp: new Date().toISOString(), category, message });
-    return { content: [{ type: "text" as const, text: `Recorded ${category} note.` }] };
-  });
+  }, ({ category, message }: z.infer<typeof noteInput>) =>
+    runTool("report_note", async () => {
+      const candidate = resolveCandidate();
+      await candidate.recordNote({ timestamp: new Date().toISOString(), category, message });
+      return { content: [{ type: "text" as const, text: `Recorded ${category} note.` }] };
+    }));
 
   return server;
 }
@@ -213,6 +218,21 @@ function describeCheck(fullType: string, report: CheckReport, backendKind: "il2c
     ...semanticMismatches.slice(0, 20).map((message) => `[${semanticTag}] ${message}`),
     ...semanticWarnings.slice(0, 15).map((message) => `[WARN] ${message}`),
   ].join("\n");
+}
+
+async function runTool<T>(
+  name: string,
+  fn: () => Promise<T>,
+): Promise<T | { isError: true; content: [{ type: "text"; text: string }] }> {
+  try {
+    return await fn();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${name} failed: ${message}` }],
+    };
+  }
 }
 
 function textResult(text: string, page = 1): { content: [{ type: "text"; text: string }] } {

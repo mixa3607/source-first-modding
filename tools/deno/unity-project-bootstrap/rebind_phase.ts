@@ -59,17 +59,24 @@ export async function runRebindPhase(
   }
 
   const runRelaxedOnly = strictMetas.length === 0 && relaxedMetas.length > 0;
-  const primaryArgs = [
-    ...commonArgs,
-    ...(runRelaxedOnly ? relaxedMetas : strictMetas).flatMap((m) => ["--dll-meta", m]),
-    ...assetRemapArgs,
-    ...(runRelaxedOnly ? [] : ["--fail-on-unresolved"]),
-  ];
+  const hasPrimaryTargets = strictMetas.length > 0 || runRelaxedOnly || assetRemapArgs.length > 0;
+  let report: RebindReport;
+  if (!hasPrimaryTargets) {
+    logger.info("No UPM plugin metas or asset remaps to apply; skipping primary rebind.");
+    report = { label: "upm-plugins", exitCode: 0, summary: { skipped: true } };
+  } else {
+    const primaryArgs = [
+      ...commonArgs,
+      ...(runRelaxedOnly ? relaxedMetas : strictMetas).flatMap((m) => ["--dll-meta", m]),
+      ...assetRemapArgs,
+      ...(runRelaxedOnly ? [] : ["--fail-on-unresolved"]),
+    ];
 
-  const report = await runSfmRebind(config, "upm-plugins", primaryArgs, signal);
-  logger.info(`UPM rebind finished (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
-  if (report.exitCode !== 0) {
-    throw new Error(`UPM plugin rebind failed (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
+    report = await runSfmRebind(config, "upm-plugins", primaryArgs, signal);
+    logger.info(`UPM rebind finished (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
+    if (report.exitCode !== 0) {
+      throw new Error(`UPM plugin rebind failed (exit ${report.exitCode}): ${JSON.stringify(report.summary)}`);
+    }
   }
 
   let relaxedReport: RebindReport | undefined;

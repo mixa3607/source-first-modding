@@ -45,7 +45,8 @@ internal static class CSharpFactExtractor
         string shadowedFullName,
         string strippedTarget,
         CSharpFactsBag target,
-        HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods)
+        HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods,
+        bool includeUnityKnownConstants = true)
     {
         var opRoots = new List<IOperation>();
         foreach (var desc in rootNode.DescendantNodesAndSelf())
@@ -88,7 +89,7 @@ internal static class CSharpFactExtractor
         foreach (var opRoot in opRoots)
         {
             foreach (var op in opRoot.DescendantsAndSelf())
-                ProcessOperation(op, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                ProcessOperation(op, compilation, shadowedFullName, strippedTarget, target, classExternalMethods, includeUnityKnownConstants);
         }
 
         foreach (var fieldDecl in rootNode.DescendantNodesAndSelf().OfType<FieldDeclarationSyntax>())
@@ -105,6 +106,61 @@ internal static class CSharpFactExtractor
         target.CatchCount += rootNode.DescendantNodesAndSelf().OfType<CatchClauseSyntax>().Count();
     }
 
+    public static void CollectStringLiterals(SyntaxNode root, SemanticModel model, HashSet<string> stringLiterals)
+    {
+        foreach (var node in root.DescendantNodes())
+        {
+            switch (node)
+            {
+                case LiteralExpressionSyntax lit when lit.IsKind(SyntaxKind.StringLiteralExpression):
+                    if (lit.Token.Value is string { Length: > 0, } s)
+                        stringLiterals.Add(s);
+                    break;
+                case InterpolatedStringExpressionSyntax interpExpr:
+                {
+                    var fmt = BuildCompositeFormatString(interpExpr);
+                    if (!string.IsNullOrEmpty(fmt))
+                        stringLiterals.Add(fmt);
+                    break;
+                }
+                case InterpolatedStringTextSyntax interpText:
+                    if (!string.IsNullOrEmpty(interpText.TextToken.ValueText))
+                        stringLiterals.Add(interpText.TextToken.ValueText);
+                    break;
+                case ExpressionSyntax expr:
+                    var constVal = model.GetConstantValue(expr);
+                    if (constVal.HasValue && constVal.Value is string { Length: > 0, } cs)
+                        stringLiterals.Add(cs);
+                    break;
+            }
+        }
+    }
+
+    private static string BuildCompositeFormatString(InterpolatedStringExpressionSyntax interp)
+    {
+        var sb = new System.Text.StringBuilder();
+        var argIndex = 0;
+        foreach (var content in interp.Contents)
+        {
+            switch (content)
+            {
+                case InterpolatedStringTextSyntax text:
+                    sb.Append(text.TextToken.ValueText);
+                    break;
+                case InterpolationSyntax hole:
+                    sb.Append('{').Append(argIndex++);
+                    if (hole.AlignmentClause is { Value: { } alignExpr, })
+                        sb.Append(',').Append(alignExpr.ToString().Trim());
+                    if (hole.FormatClause is { FormatStringToken: { ValueText: { Length: > 0, } fmt, }, })
+                        sb.Append(':').Append(fmt);
+                    sb.Append('}');
+                    break;
+            }
+        }
+
+        return sb.ToString();
+    }
+
     private static bool IsTopLevelInitializer(EqualsValueClauseSyntax eq) => eq.Parent switch
     {
         PropertyDeclarationSyntax or ParameterSyntax => true,
@@ -118,7 +174,8 @@ internal static class CSharpFactExtractor
         string shadowedFullName,
         string strippedTarget,
         CSharpFactsBag target,
-        HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods)
+        HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods,
+        bool includeUnityKnownConstants)
     {
         if (op.ConstantValue.HasValue && op.ConstantValue.Value is not null)
             RecordConstantValue(op.ConstantValue.Value, op.Type, target);
@@ -179,7 +236,8 @@ internal static class CSharpFactExtractor
                 if (isWrite && prop.SetMethod is { } sm)
                     RecordMethodCall(sm, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
 
-                UnityKnownConstants.RecordPropertyConstants(tFull, prop.Name, target);
+                if (includeUnityKnownConstants)
+                    UnityKnownConstants.RecordPropertyConstants(tFull, prop.Name, target);
                 break;
             }
 
@@ -210,24 +268,28 @@ internal static class CSharpFactExtractor
 
             case IInvocationOperation inv:
                 RecordMethodCall(inv.TargetMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
-                UnityKnownConstants.RecordCallConstants(inv, target);
+                if (includeUnityKnownConstants)
+                    UnityKnownConstants.RecordCallConstants(inv, target);
                 break;
 
             case IBinaryOperation bin when bin.OperatorMethod is { } binOpMethod:
                 RecordMethodCall(binOpMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
-                UnityKnownConstants.RecordMethodConstants(binOpMethod, target);
+                if (includeUnityKnownConstants)
+                    UnityKnownConstants.RecordMethodConstants(binOpMethod, target);
                 break;
 
             case IUnaryOperation un when un.OperatorMethod is { } unOpMethod:
                 RecordMethodCall(unOpMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
-                UnityKnownConstants.RecordMethodConstants(unOpMethod, target);
+                if (includeUnityKnownConstants)
+                    UnityKnownConstants.RecordMethodConstants(unOpMethod, target);
                 break;
 
             case IObjectCreationOperation objCreate:
                 if (objCreate.Constructor is { } ctor)
                 {
                     RecordMethodCall(ctor, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
-                    UnityKnownConstants.RecordCtorConstants(ctor, target);
+                    if (includeUnityKnownConstants)
+                        UnityKnownConstants.RecordCtorConstants(ctor, target);
                 }
 
                 break;

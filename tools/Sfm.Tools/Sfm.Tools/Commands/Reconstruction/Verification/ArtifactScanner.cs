@@ -62,7 +62,8 @@ internal static class ArtifactScanner
         IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null,
         string? targetFullType = null,
         bool allowUnsafe = false,
-        IReadOnlySet<string>? extraObservedExceptions = null)
+        IReadOnlySet<string>? extraObservedExceptions = null,
+        bool isMono = false)
     {
         var observedExceptions = new HashSet<string>(StringComparer.Ordinal);
         if (extraObservedExceptions is not null)
@@ -192,26 +193,29 @@ internal static class ArtifactScanner
             if (pureNoopMethods.Contains(key) && !IsPureEmptyVoidBody(method))
             {
                 var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                var location = isMono ? "in assembly" : "in GameAssembly.dll";
                 issues.Add(new ArtifactIssue(
                     lineNum,
                     "NonEmptyNativeNoop",
-                    $"Method '{mName}' is an empty 'ret' no-op in GameAssembly.dll; keep its body empty instead of inventing calls."));
+                    $"Method '{mName}' is an empty 'ret' no-op {location}; keep its body empty instead of inventing calls."));
                 continue;
             }
 
-            if (!methodSizes.TryGetValue(key, out var nativeSize) || nativeSize <= 48)
+            var minSizeForStubCheck = isMono ? 16 : 48;
+            if (!methodSizes.TryGetValue(key, out var nativeSize) || nativeSize <= minSizeForStubCheck)
                 continue;
 
             if (IsTrivialStubBody(method, model, observedExceptions))
             {
                 var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                var sizeKind = isMono ? "CIL" : "native";
                 issues.Add(new ArtifactIssue(lineNum, "TrivialStubBody",
-                    $"Method '{mName}' has native size {nativeSize} bytes but an empty or trivial constant-return body."));
+                    $"Method '{mName}' has {sizeKind} size {nativeSize} bytes but an empty or trivial constant-return body."));
             }
         }
 
         ScanPreprocessorAndTriviaEvasion(root, issues);
-        SemanticPitfallScanner.Scan(root, model, issues);
+        SemanticPitfallScanner.Scan(root, model, issues, isMono);
 
         return (issues, unresolvedGenericExceptionMethods);
     }

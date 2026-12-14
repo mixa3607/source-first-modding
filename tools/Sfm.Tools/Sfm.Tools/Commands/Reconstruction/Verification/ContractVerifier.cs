@@ -106,7 +106,8 @@ internal static class ContractVerifier
             }
             else if (!fname.StartsWith("<", StringComparison.Ordinal) &&
                      !fname.StartsWith("$", StringComparison.Ordinal) &&
-                     !fname.StartsWith("CS$<>", StringComparison.Ordinal))
+                     !fname.StartsWith("CS$<>", StringComparison.Ordinal) &&
+                     !(symbol.TypeKind == TypeKind.Enum && string.Equals(fname, "value__", StringComparison.Ordinal)))
             {
                 if (!candidateFieldsByName.ContainsKey(fname) && !candidateEventsByName.ContainsKey(fname))
                     mismatches.Add($"Missing field '{fname}' ({field.Declaration}).");

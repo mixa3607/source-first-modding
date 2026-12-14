@@ -55,7 +55,6 @@ Support commands used by the Mono backend of [mcp-reconstruct](../../deno/mcp-re
 ./tools/sfm-tools.sh reconstruct export \
   [--runs tools/deno/class-reconstruct/runs] \
   [--output extracted/reconstructed-cs] \
-  [--verify-override Full.Type=RunId ...] \
   [--repo-root .]
 ```
 
@@ -63,7 +62,6 @@ Options:
 
 - `--runs` — directory of `class-reconstruct` batch runs (defaults to `tools/deno/class-reconstruct/runs`).
 - `--output` — dataset directory receiving `overrides/<assembly>/` and `manifests/<assembly>.json` (defaults to `extracted/reconstructed-cs`).
-- `--verify-override` (repeatable) — include a non-`passed` run task (`<FullType>=<RunId>`) only if live `reconstruct check` passes against its `Candidate.cs` (and `native-facts.json` on `il2cpp`).
 - `--repo-root` — repository root (defaults to the repository enclosing the working directory).
 
 Requires `datasets.decompiledRoot/<assembly>/` (`output/cpp2il/` on `il2cpp`, `output/managed/` on `mono`) to map each type name to its relative C# file path.
@@ -74,4 +72,4 @@ Contracts:
 - Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp) and writes `SfmReconstructionAttribute.cs`.
 - Removes stale `.cs` files under `overrides/Assembly-CSharp/` that are no longer in the exported set and prunes empty directories.
 - Writes `manifests/<assembly>.json` with per-class provenance and recorded `reconstruct_report_note` entries, and prints a JSON summary to `stdout`.
-- Exits `0` on success, `2` on invalid input, missing baseline/candidate files, escaping paths, syntax errors, or failed `--verify-override` checks.
+- Exits `0` on success, `2` on invalid input, missing baseline/candidate files, escaping paths, or syntax errors.

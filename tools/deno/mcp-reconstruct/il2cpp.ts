@@ -161,6 +161,9 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     `SELECT s.id, s.va_hex, s.value FROM fts_strings f
      JOIN strings s ON s.id = f.rowid WHERE fts_strings MATCH ? LIMIT 30`,
   );
+  const selectStringsLike = database.prepare(
+    "SELECT id, va_hex, value FROM strings WHERE value LIKE ? ESCAPE '\\' LIMIT 30",
+  );
   const selectGenericScriptMethods = database.prepare(
     `SELECT va_hex, name FROM script_methods
      WHERE va_hex IS NOT NULL AND (instr(name, ?) = 1 OR instr(name, ?) = 1 OR instr(name, ?) = 1)
@@ -178,8 +181,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     const types = new Map<number, TypeRow>();
     function addType(row: TypeRow): void {
       if (types.has(row.id)) return;
-      const declarationName = row.declaration.match(/\b(?:class|struct|enum|interface)\s+([^\s:]+)/)?.[1];
-      types.set(row.id, { ...row, name: declarationName ?? row.name });
+      types.set(row.id, row);
     }
 
     addType(main);
@@ -339,11 +341,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
   }
 
   function lookupEnum(query: string): string {
-    const equal = query.indexOf("=");
-    const name = (equal === -1 ? query : query.slice(0, equal)).trim();
-    const values = equal === -1
-      ? null
-      : new Set(query.slice(equal + 1).split(",").map((value) => value.trim()).filter(Boolean));
+    const name = query.trim();
     const escapedName = escapeLike(name);
     let types = selectEnumsExact.all(
       name,
@@ -359,13 +357,10 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     const lines: string[] = [];
     for (const type of types.slice(0, 4)) {
       const members = selectEnumMembers.all(type.id) as { declaration: string }[];
-      const selected = values
-        ? members.filter(({ declaration }) => values.has(declaration.match(/=\s*(-?\d+)\s*$/)?.[1] ?? ""))
-        : members.slice(0, 120);
       lines.push(`Enum ${qualify(type)} (${members.length} members):`);
-      lines.push(...selected.map(({ declaration }) => `  ${declaration}`));
-      if (!values && members.length > 120) {
-        lines.push(`  ... (${members.length - 120} more; pass EnumName=1,2,3 to filter)`);
+      lines.push(...members.slice(0, 120).map(({ declaration }) => `  ${declaration}`));
+      if (members.length > 120) {
+        lines.push(`  ... (${members.length - 120} more members)`);
       }
     }
     return lines.join("\n");
@@ -416,7 +411,15 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
       return row ? formatString(row) : `StringLiteral_${literal} not found.`;
     }
     const phrase = `"${query.replaceAll('"', '""')}"`;
-    const rows = selectStringsFts.all(phrase) as StringRow[];
+    let rows: StringRow[] = [];
+    try {
+      rows = selectStringsFts.all(phrase) as StringRow[];
+    } catch {
+      // Fall back to LIKE for queries with punctuation FTS5 rejects.
+    }
+    if (rows.length === 0) {
+      rows = selectStringsLike.all(`%${escapeLike(query)}%`) as StringRow[];
+    }
     return rows.length ? rows.map(formatString).join("\n") : `No strings matching '${query}'.`;
   }
 
@@ -439,7 +442,7 @@ function formatString(row: StringRow): string {
   return `StringLiteral_${row.id} (${row.va_hex}): ${JSON.stringify(row.value)}`;
 }
 
-function shortMethodName(declaration: string): string {
+export function shortMethodName(declaration: string): string {
   const open = declaration.indexOf("(");
   if (open <= 0) return declaration;
   const prefix = declaration.slice(0, open).trim();
@@ -448,7 +451,7 @@ function shortMethodName(declaration: string): string {
   return generic > 0 ? name.slice(0, generic) : name;
 }
 
-function unmangleIlspyName(name: string): string {
+export function unmangleIlspyName(name: string): string {
   return name
     .replaceAll("_003C", "<")
     .replaceAll("_003E", ">")

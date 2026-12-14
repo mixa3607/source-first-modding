@@ -568,6 +568,20 @@ internal static class MonoCilFactExtractor
         return seenRet;
     }
 
+    public static bool TypeTreeUsesUnsafe(TypeDefinition type)
+    {
+        if (TypeUsesUnsafe(type))
+            return true;
+
+        foreach (var nested in type.NestedTypes)
+        {
+            if (TypeTreeUsesUnsafe(nested))
+                return true;
+        }
+
+        return false;
+    }
+
     private static bool TypeUsesUnsafe(TypeDefinition type)
     {
         foreach (var f in type.Fields)

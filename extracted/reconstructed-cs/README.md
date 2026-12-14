@@ -57,5 +57,3 @@ Roslyn and updating `manifests/<assembly>.json`):
 ```
 
 Requires a Release build of [`Sfm.Tools`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-export).
-Pass `--verify-override <FullType>=<RunId>` if an older run task needs live
-re-verification against the current checker before inclusion.

@@ -1,5 +1,6 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { CSharpReference } from "./csharp.ts";
+import { shortMethodName, splitFullType, unmangleIlspyName } from "./il2cpp.ts";
 
 const assemblyCSharp = "Assembly-CSharp.dll";
 
@@ -128,30 +129,36 @@ export function createMonoIndex(database: DatabaseSync, source: CSharpReference,
   }
 
   function summarizeType(fullType: string): string[] {
-    const types = getTypeRows(fullType);
-    if (types.length === 0) return [`Type '${fullType}' was not found in Mono metadata for ${assemblyImage}.`];
+    const [main, ...nested] = getTypeRows(fullType);
+    if (!main) return [`Type '${fullType}' was not found in Mono metadata for ${assemblyImage}.`];
 
-    const lines = ["\n## Mono metadata"];
-    for (const type of types) {
-      lines.push(`\n### ${qualify(type)} (${type.image})`);
-      lines.push(type.declaration);
-      const fields = selectAllFields.all(type.id) as MonoFieldRow[];
-      if (fields.length > 0) {
-        lines.push("Fields:");
-        for (const field of fields) lines.push(`  ${field.declaration}`);
+    const lines = [`\n## Mono Type: ${main.declaration} (${main.image})`];
+    const fields = selectAllFields.all(main.id) as MonoFieldRow[];
+    if (fields.length > 0) {
+      lines.push("Fields:", ...fields.slice(0, 80).map((field) => `  ${field.declaration}`));
+      if (fields.length > 80) lines.push(`  ... (${fields.length - 80} more fields)`);
+    }
+    const methods = selectAllMethods.all(main.id) as MonoMethodRow[];
+    if (methods.length > 0) {
+      lines.push("Methods:", ...methods.slice(0, 100).map((method) => `  [${method.token_hex}] ${method.declaration}`));
+      if (methods.length > 100) lines.push(`  ... (${methods.length - 100} more methods)`);
+    }
+    if (nested.length > 0) {
+      lines.push("Nested Mono Types:");
+      for (const type of nested.slice(0, 14)) {
+        const nestedMethods = selectAllMethods.all(type.id) as MonoMethodRow[];
+        const summary = nestedMethods.map((method) => `[${method.token_hex}] ${shortMethodName(method.declaration)}`);
+        lines.push(`  ${type.name}: ${type.declaration}${summary.length ? ` -> ${summary.join(", ")}` : ""}`);
       }
-      const methods = selectAllMethods.all(type.id) as MonoMethodRow[];
-      if (methods.length > 0) {
-        lines.push("Methods:");
-        for (const method of methods) lines.push(`  [${method.token_hex}] ${method.declaration}`);
-      }
+      if (nested.length > 14) lines.push(`  ... (${nested.length - 14} more nested types)`);
     }
     return lines;
   }
 
   async function lookupEnum(query: string): Promise<string> {
-    const escaped = escapeLike(query);
-    let rows = selectEnumsExact.all(query, query, `%.${escaped}`, query, query) as Pick<
+    const name = query.trim();
+    const escaped = escapeLike(name);
+    let rows = selectEnumsExact.all(name, name, `%.${escaped}`, name, name) as Pick<
       MonoTypeRow,
       "id" | "namespace" | "name"
     >[];
@@ -161,37 +168,46 @@ export function createMonoIndex(database: DatabaseSync, source: CSharpReference,
         "id" | "namespace" | "name"
       >[];
     }
-    if (rows.length === 0) return await source.lookup(query);
+    if (rows.length === 0) return await source.lookup(name);
 
     const blocks: string[] = [];
-    for (const row of rows) {
+    for (const row of rows.slice(0, 4)) {
       const members = selectEnumMembers.all(row.id) as { declaration: string }[];
-      blocks.push([`enum ${qualify(row)}`, ...members.map((member) => `  ${member.declaration}`)].join("\n"));
+      const lines = [
+        `Enum ${qualify(row)} (${members.length} members):`,
+        ...members.slice(0, 120).map((member) => `  ${member.declaration}`),
+      ];
+      if (members.length > 120) lines.push(`  ... (${members.length - 120} more members)`);
+      blocks.push(lines.join("\n"));
     }
     return blocks.join("\n\n");
   }
 
   async function lookupType(query: string): Promise<string> {
-    const escaped = escapeLike(query);
+    const name = unmangleIlspyName(query);
+    const shortName = splitFullType(name).name;
+    const escapedName = escapeLike(name);
+    const escapedShort = escapeLike(shortName);
     const rows = selectTypes.all(
-      query,
-      query,
-      `%${escaped}%`,
-      `%${escaped}%`,
-      query,
-      query,
-      `%.${escaped}`,
-      `%${escaped}%`,
+      name,
+      name,
+      `%${escapedShort}%`,
+      `%${escapedName}%`,
+      name,
+      name,
+      `%.${escapedShort}`,
+      `${escapedName}%`,
     ) as Pick<MonoTypeRow, "id" | "image" | "namespace" | "name" | "declaration">[];
     if (rows.length === 0) return await source.lookup(query);
 
     const blocks: string[] = [];
-    for (const row of rows) {
+    for (const row of rows.slice(0, 3)) {
+      const file = await source.findTypeSource(row.namespace, row.name);
       const fields = selectTypeFields.all(row.id) as MonoFieldRow[];
       const methods = selectTypeMethods.all(row.id) as MonoMethodRow[];
       blocks.push(
         [
-          `${qualify(row)} (${row.image}) — ${row.declaration}`,
+          `${qualify(row)} (${row.image}) — ${row.declaration}${file ? `  [cs: ${file}]` : ""}`,
           ...fields.map((field) => `  ${field.declaration}`),
           ...methods.map((method) => `  [${method.token_hex}] ${method.declaration}`),
         ].join("\n"),

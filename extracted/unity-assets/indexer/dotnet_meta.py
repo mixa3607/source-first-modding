@@ -184,11 +184,13 @@ def collect_scripts(
 
     scripts_dir = up_root / "Assets" / "Scripts"
     if scripts_dir.is_dir():
-        for cs in scripts_dir.rglob("*.cs"):
+        seen_cs_guids: set[str] = set()
+        for cs in sorted(scripts_dir.rglob("*.cs")):
             rel = cs.relative_to(up_root).as_posix()
             guid = meta_guids.get(rel)
-            if not guid:
+            if not guid or guid in seen_cs_guids:
                 continue
+            seen_cs_guids.add(guid)
             asm = cs.relative_to(scripts_dir).parts[0]
             txt = cs.read_text(encoding="utf-8", errors="replace")
             m_ns = RE_NS.search(txt)

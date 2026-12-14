@@ -187,7 +187,7 @@ export async function applyAndVerifyPlan(options: {
   if (options.forbidNonPrivateParams) args.push("--forbid-non-private-params");
   if (options.renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
 
-  const { data } = await runSfmToolsJson({
+  const { data, success } = await runSfmToolsJson({
     dll: options.sfmToolsDll,
     args,
     schema: applyResultSchema,
@@ -195,6 +195,9 @@ export async function applyAndVerifyPlan(options: {
     signal: options.signal,
     label: "Sfm.Tools polish apply",
   });
+  if (data.passed !== success) {
+    throw new Error("Sfm.Tools polish apply report and exit status disagree");
+  }
   return data;
 }
 
