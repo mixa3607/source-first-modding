@@ -138,7 +138,14 @@ internal sealed partial class UnityRebindService(
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
-        foreach (var fullPath in UnityYamlFileTools.EnumerateYamlFiles(assetsDir, UnityYamlFileTools.AllYamlExtensions))
+        var yamlFiles = UnityYamlFileTools.EnumerateYamlFiles(assetsDir, UnityYamlFileTools.AllYamlExtensions);
+        var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
+        if (Directory.Exists(projectSettingsDir))
+        {
+            yamlFiles.AddRange(UnityYamlFileTools.EnumerateYamlFiles(projectSettingsDir, UnityYamlFileTools.AllYamlExtensions));
+        }
+
+        foreach (var fullPath in yamlFiles)
         {
             if (UnityYamlFileTools.IsSkippableNonScriptAsset(fullPath))
                 continue;

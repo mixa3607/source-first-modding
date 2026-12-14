@@ -12,7 +12,8 @@ import { assertFileExists, assertFileWithin, isWithin } from "../lib/paths.ts";
 import { fullTypeName } from "../lib/reconstruction.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 
-const componentDirectory = import.meta.dirname!;
+export const mcpReconstructDirectory = import.meta.dirname!;
+const componentDirectory = mcpReconstructDirectory;
 
 const identifierSchema = z.string().trim().regex(
   /^[A-Za-z_][A-Za-z0-9_]*$/,
@@ -28,7 +29,7 @@ const hexAddressValueSchema = z.union([
   }
   return parsed;
 });
-const hexraysHelpersSchema = z.strictObject({
+export const hexraysHelpersSchema = z.strictObject({
   metadataInit: identifierSchema.nullable().default(null),
   nullReference: identifierSchema.nullable().default(null),
   indexOutOfRange: identifierSchema.nullable().default(null),
@@ -329,16 +330,5 @@ export async function readBatchConfig(options: ReadBatchConfigOptions = {}) {
     slots,
     hexraysHelpers: config.hexraysHelpers,
     layout,
-  };
-}
-
-export async function readGameLayout(
-  options: { profiles?: string[]; overrides?: Override[] } = {},
-): Promise<GameLayout & { hexraysHelpers: HexRaysHelpers }> {
-  const { config, layout } = await loadConfig(options);
-  return {
-    ...layout,
-    sourceRoot: await Deno.realPath(layout.sourceRoot),
-    hexraysHelpers: config.hexraysHelpers,
   };
 }

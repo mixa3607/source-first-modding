@@ -26,8 +26,6 @@ if (import.meta.main) {
       const summary = await withSignalAbort(logger, (signal) =>
         runBatch({
           ...config,
-          profiles: cli.configs,
-          overrides: cli.overrides,
           hostEnv: Deno.env.toObject(),
           signal,
           progress: (message) => logger.info(message),

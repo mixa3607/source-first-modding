@@ -10,6 +10,13 @@ if [[ -e output ]]; then
 fi
 
 scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+case "$scripting_backend" in
+    il2cpp|mono) ;;
+    *)
+        echo "Unsupported game.scriptingBackend '$scripting_backend'; expected 'il2cpp' or 'mono'." >&2
+        exit 1
+        ;;
+esac
 rename_private_members="$("$root/tools/sfm-tools.sh" config get classPolish.renameObfuscatedPrivateMembers --tool class-polish --default false)"
 reconstructed_rel="$("$root/tools/sfm-tools.sh" config get datasets.reconstructedRoot)"
 reconstructed_root="$([[ "$reconstructed_rel" = /* ]] && printf '%s' "$reconstructed_rel" || printf '%s/%s' "$root" "$reconstructed_rel")"

@@ -1,6 +1,5 @@
 using System.Globalization;
-using System.Text;
-using CliWrap;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.GameProfiles.Profile;
 
@@ -34,7 +33,7 @@ internal sealed class GameProcess
             return null;
         }
 
-        var executable = WindowsPath(exePath).Replace("'", "''");
+        var executable = WslInterop.ToWindowsPath(exePath).Replace("'", "''");
         var psProcessName = processName.Replace("'", "''");
         var script = $$"""
                        $exe = '{{executable}}'
@@ -43,7 +42,7 @@ internal sealed class GameProcess
                            ForEach-Object { $_.Id }
                        exit 0
                        """;
-        var output = RunPowershellCommand(script);
+        var output = WslInterop.RunPowerShell(script);
         if (string.IsNullOrEmpty(output))
         {
             return null;
@@ -72,7 +71,7 @@ internal sealed class GameProcess
             return null;
         }
 
-        var executable = WindowsPath(exePath).Replace("'", "''");
+        var executable = WslInterop.ToWindowsPath(exePath).Replace("'", "''");
         var psProcessName = processName.Replace("'", "''");
         var script = $$"""
                        $exe = '{{executable}}'
@@ -91,7 +90,7 @@ internal sealed class GameProcess
                        $process.Id
                        exit 0
                        """;
-        var output = RunPowershellCommand(script);
+        var output = WslInterop.RunPowerShell(script);
         return string.IsNullOrEmpty(output) ? null : int.Parse(output, CultureInfo.InvariantCulture);
     }
 
@@ -101,39 +100,11 @@ internal sealed class GameProcess
         var psExecutableName = executableName.Replace("'", "''");
         var script = $"""
                       $env:SEE_MASK_NOZONECHECKS = '1'
-                      $directory = '{WindowsPath(workDir).Replace("'", "''")}'
+                      $directory = '{WslInterop.ToWindowsPath(workDir).Replace("'", "''")}'
                       $exe = Join-Path $directory '{psExecutableName}'
                       $game = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
                       $game.Id
                       """;
-        return int.Parse(RunPowershellCommand(script), CultureInfo.InvariantCulture);
-    }
-
-    private string RunPowershellCommand(string command)
-    {
-        var stdOutBuffer = new StringBuilder();
-        Cli.Wrap("powershell.exe")
-            .WithArguments([
-                "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command",
-                "$ErrorActionPreference = 'Stop'\n" + command,
-            ])
-            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(stdOutBuffer))
-            .WithStandardErrorPipe(PipeTarget.ToStream(Console.OpenStandardError()))
-            .ExecuteAsync()
-            .Task.GetAwaiter().GetResult();
-        return stdOutBuffer.ToString().Trim();
-    }
-
-    private string WindowsPath(string path)
-    {
-        var stdOutBuffer = new StringBuilder();
-        Cli.Wrap("wslpath")
-            .WithArguments(["-w", path,])
-            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(stdOutBuffer))
-            .WithStandardErrorPipe(PipeTarget.ToStream(Console.OpenStandardError()))
-            .ExecuteAsync()
-            .Task.GetAwaiter().GetResult();
-
-        return stdOutBuffer.ToString().Trim();
+        return int.Parse(WslInterop.RunPowerShell(script), CultureInfo.InvariantCulture);
     }
 }

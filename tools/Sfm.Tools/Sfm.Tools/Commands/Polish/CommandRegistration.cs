@@ -110,10 +110,6 @@ internal static class CommandRegistration
         {
             Description = "Optional destination path for the verified polished C# file",
         });
-        var forbidNonPrivateOpt = command.AddOption(new Option<bool>("--forbid-non-private-params")
-        {
-            Description = "Disallow renaming parameters on non-private methods and indexers",
-        });
         var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
         {
             Description = "Allow renaming obfuscated private fields and methods in single-file types",
@@ -125,7 +121,6 @@ internal static class CommandRegistration
                 opts.GetRequiredValue(targetOpt),
                 opts.GetRequiredValue(planOpt),
                 opts.GetValue(outputOpt),
-                opts.GetValue(forbidNonPrivateOpt),
                 opts.GetValue(renamePrivateOpt)));
     }
 
@@ -148,10 +143,6 @@ internal static class CommandRegistration
         {
             Description = "Optional output root for modified files (defaults to the project directory)",
         });
-        var forbidNonPrivateOpt = command.AddOption(new Option<bool>("--forbid-non-private-params")
-        {
-            Description = "Disallow renaming parameters on non-private methods and indexers",
-        });
         var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
         {
             Description = "Allow renaming obfuscated private fields and methods in single-file types",
@@ -162,7 +153,6 @@ internal static class CommandRegistration
                 opts.GetRequiredValue(projectOpt),
                 opts.GetRequiredValue(plansOpt),
                 opts.GetValue(outputOpt),
-                opts.GetValue(forbidNonPrivateOpt),
                 opts.GetValue(renamePrivateOpt)));
     }
 

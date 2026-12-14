@@ -162,15 +162,16 @@ echo
 echo "=== Repository & native tools ==="
 ida_url=""
 unity_version=""
+unity_exe_cfg=""
 scripting_backend="il2cpp"
 data_dir=""
 if [[ -f "$repo_root/game.yaml" ]]; then
     ok "game.yaml present"
     if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" ]]; then
-        ida_url="$("$tools_dir/sfm-tools.sh" config get mcp.idaPro.url 2>/dev/null || true)"
-        unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion 2>/dev/null || true)"
-        scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --default il2cpp 2>/dev/null || echo il2cpp)"
-        data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir 2>/dev/null || true)"
+        ida_url="$("$tools_dir/sfm-tools.sh" config get mcp.idaPro.url --repo-root "$repo_root" 2>/dev/null || true)"
+        unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion --repo-root "$repo_root" 2>/dev/null || true)"
+        scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" --default il2cpp 2>/dev/null || echo il2cpp)"
+        data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir --repo-root "$repo_root" 2>/dev/null || true)"
         case "$scripting_backend" in
             il2cpp|mono)
                 ok "game.scriptingBackend = $scripting_backend"
@@ -191,7 +192,7 @@ else
 fi
 
 if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" && -f "$repo_root/game.yaml" ]]; then
-    profiles_local_dir="$("$tools_dir/sfm-tools.sh" config get profiles.localDir 2>/dev/null || true)"
+    profiles_local_dir="$("$tools_dir/sfm-tools.sh" config get profiles.localDir --repo-root "$repo_root" 2>/dev/null || true)"
     if [[ -z "$profiles_local_dir" || "$profiles_local_dir" == "null" ]]; then
         fail "profiles.localDir is not configured in game.local.yaml (required on Windows NTFS /mnt/<drive>/...; BepInEx/Doorstop breaks on WSL UNC paths)"
     elif [[ "$profiles_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
@@ -200,7 +201,7 @@ if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" && -f "$repo_root
         fail "profiles.localDir must be on Windows NTFS (/mnt/<drive>/...), got: $profiles_local_dir"
     fi
 
-    unity_local_dir="$("$tools_dir/sfm-tools.sh" config get unityProject.localDir 2>/dev/null || true)"
+    unity_local_dir="$("$tools_dir/sfm-tools.sh" config get unityProject.localDir --repo-root "$repo_root" 2>/dev/null || true)"
     if [[ -z "$unity_local_dir" || "$unity_local_dir" == "null" ]]; then
         warn "unityProject.localDir is not configured in game.local.yaml (required on Windows NTFS /mnt/<drive>/... at Stage 3)"
     elif [[ "$unity_local_dir" =~ ^/mnt/[a-zA-Z]/ ]]; then
@@ -208,6 +209,8 @@ if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" && -f "$repo_root
     else
         fail "unityProject.localDir must be on Windows NTFS (/mnt/<drive>/...), got: $unity_local_dir"
     fi
+
+    unity_exe_cfg="$("$tools_dir/sfm-tools.sh" config get unityProject.unityExe --repo-root "$repo_root" 2>/dev/null || true)"
 fi
 
 if [[ -d "$repo_root/original/files" && -f "$repo_root/original/manifest.json" ]]; then
@@ -243,20 +246,18 @@ else
 fi
 
 if [[ -n "$unity_version" ]]; then
-    unity_found=""
-    for candidate in \
-        "${UNITY_EXE:-}" \
-        "/mnt/c/Program Files/Unity/Hub/Editor/${unity_version}/Editor/Unity.exe" \
-        "/mnt/d/Program Files/Unity/Hub/Editor/${unity_version}/Editor/Unity.exe"; do
-        if [[ -n "$candidate" && -f "$candidate" ]]; then
-            unity_found="$candidate"
-            break
-        fi
-    done
-    if [[ -n "$unity_found" ]]; then
-        ok "Unity Editor $unity_version ($unity_found)"
+    unity_candidate="${unity_exe_cfg:-}"
+    [[ "$unity_candidate" == "null" ]] && unity_candidate=""
+    [[ -z "$unity_candidate" ]] && unity_candidate="${UNITY_EXE:-}"
+    if [[ "$unity_candidate" == [A-Za-z]:* ]]; then
+        unity_candidate="$(wslpath -u "$unity_candidate")"
+    fi
+    if [[ -n "$unity_candidate" && -f "$unity_candidate" ]]; then
+        ok "Unity Editor $unity_version ($unity_candidate)"
+    elif [[ -n "$unity_candidate" ]]; then
+        fail "Configured Unity Editor executable not found: $unity_candidate"
     else
-        warn "Unity Editor $unity_version not found in default Unity Hub paths (needed at Stage 3; set UNITY_EXE if installed elsewhere)"
+        warn "unityProject.unityExe is not configured in game.local.yaml (needed at Stage 3; set unityProject.unityExe or UNITY_EXE)"
     fi
 fi
 

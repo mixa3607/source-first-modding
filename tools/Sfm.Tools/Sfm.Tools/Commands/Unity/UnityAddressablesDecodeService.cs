@@ -1,7 +1,7 @@
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -44,18 +44,16 @@ internal sealed record UnityAddressablesDecodeResult(
     int YamlGuidsRemapped,
     List<string> UnmatchedSamples);
 
-internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddressablesDecodeService> logger)
+internal sealed partial class UnityAddressablesDecodeService(
+    ISerializationService serializer,
+    ILogger<UnityAddressablesDecodeService> logger)
 {
     private const string BundledAssetProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
     private const string SceneProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
 
-    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
+    private readonly ISerializationService _serializer = serializer;
 
     [GeneratedRegex(@"^[0-9a-f]{32}$")]
     private static partial Regex GuidOnlyRegex();
@@ -213,7 +211,7 @@ internal sealed partial class UnityAddressablesDecodeService(ILogger<UnityAddres
             var outDir = Path.GetDirectoryName(outManifestPath);
             if (!string.IsNullOrEmpty(outDir))
                 Directory.CreateDirectory(outDir);
-            File.WriteAllText(outManifestPath, JsonSerializer.Serialize(manifest, ManifestJsonOptions),
+            File.WriteAllText(outManifestPath, _serializer.Serialize(manifest, SerializationFormat.Json),
                 UnityYamlFileTools.Utf8NoBom);
         }
 

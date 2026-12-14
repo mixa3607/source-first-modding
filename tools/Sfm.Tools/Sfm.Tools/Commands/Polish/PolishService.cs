@@ -1,24 +1,18 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
-internal sealed class PolishService(ILogger<PolishService> logger)
+internal sealed class PolishService(ISerializationService serializer, ILogger<PolishService> logger)
 {
-    internal static readonly JsonSerializerOptions ReadJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<PolishService> _logger = logger;
 
     public ScanResult Scan(string projectPath, string? overridesDir, int top, bool renameObfuscatedPrivateMembers = false)
@@ -42,7 +36,6 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         string targetPath,
         string planPath,
         string? outputPath,
-        bool forbidNonPrivateParameters,
         bool renameObfuscatedPrivateMembers = false)
     {
         var sw = Stopwatch.StartNew();
@@ -53,13 +46,12 @@ internal sealed class PolishService(ILogger<PolishService> logger)
             OutputFile = outputPath is not null ? Path.GetFullPath(outputPath) : null,
         };
 
-        var plan = DeserializePlan(File.ReadAllText(planPath), planPath);
+        var plan = DeserializePlan(_serializer, File.ReadAllText(planPath), planPath);
         var project = ProjectLoader.Load(projectPath, _logger);
         var applied = PlanApplier.Apply(
             project,
             fullTarget,
             plan,
-            forbidNonPrivateParameters,
             renameObfuscatedPrivateMembers: renameObfuscatedPrivateMembers);
 
         result.AppliedRenames.AddRange(applied.AppliedRenames);
@@ -120,7 +112,6 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         string projectPath,
         string plansDir,
         string? outputDir,
-        bool forbidNonPrivateParameters,
         bool renameObfuscatedPrivateMembers = false)
     {
         var sw = Stopwatch.StartNew();
@@ -173,7 +164,7 @@ internal sealed class PolishService(ILogger<PolishService> logger)
             PolishPlan plan;
             try
             {
-                plan = DeserializePlan(File.ReadAllText(fullPlanPath), fullPlanPath);
+                plan = DeserializePlan(_serializer, File.ReadAllText(fullPlanPath), fullPlanPath);
             }
             catch (Exception error)
             {
@@ -185,7 +176,6 @@ internal sealed class PolishService(ILogger<PolishService> logger)
                 project,
                 targetPath,
                 plan,
-                forbidNonPrivateParameters,
                 namedArgIndex,
                 renameObfuscatedPrivateMembers,
                 stringLiterals);
@@ -285,9 +275,9 @@ internal sealed class PolishService(ILogger<PolishService> logger)
         return result;
     }
 
-    internal static PolishPlan DeserializePlan(string json, string sourcePath)
+    internal static PolishPlan DeserializePlan(ISerializationService serializer, string json, string sourcePath)
     {
-        return JsonSerializer.Deserialize<PolishPlan>(json, ReadJsonOptions)
+        return serializer.Deserialize<PolishPlan?>(json, SerializationFormat.Json)
                ?? throw new InvalidDataException($"Polish plan '{sourcePath}' deserialized to null.");
     }
 

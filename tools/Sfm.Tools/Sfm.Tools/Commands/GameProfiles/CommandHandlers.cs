@@ -116,7 +116,7 @@ internal sealed class CommandHandlers(
 
     private (string ExeName, string? LocalProfilesDir) LoadProfileConfig(string repoRootPath)
     {
-        var config = _configService.Load(repoRootPath, new ConfigLoadOptions(Tool: "profile"));
+        var config = _configService.Load(repoRootPath);
         var exeName = config.Bind<string>("game.exeName");
         if (string.IsNullOrWhiteSpace(exeName))
         {

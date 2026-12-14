@@ -10,6 +10,7 @@ internal static class UnityYamlFileTools
     public static readonly HashSet<string> AllYamlExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".unity", ".prefab", ".asset", ".controller", ".mat", ".anim", ".overrideController", ".playable", ".signal",
+        ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture",
     };
 
     public static readonly HashSet<string> SerializeRefExtensions = new(StringComparer.OrdinalIgnoreCase)

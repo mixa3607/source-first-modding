@@ -1,5 +1,5 @@
 using System.Text;
-using System.Text.Json;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Services;
 
@@ -7,16 +7,10 @@ internal static class RunExportHelper
 {
     public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
     public static IEnumerable<(string RunPath, TSummary Summary)> EnumerateMatchingRuns<TSummary>(
         string runsDir,
         string assembly,
-        JsonSerializerOptions readOptions,
+        ISerializationService serializer,
         Func<TSummary, string?> getAssembly,
         Func<TSummary, bool> hasTasks)
         where TSummary : class
@@ -28,7 +22,7 @@ internal static class RunExportHelper
             if (!File.Exists(summaryPath))
                 continue;
 
-            var summary = JsonSerializer.Deserialize<TSummary>(File.ReadAllText(summaryPath), readOptions);
+            var summary = serializer.Deserialize<TSummary?>(File.ReadAllText(summaryPath), SerializationFormat.Json);
             if (summary is null || !hasTasks(summary))
                 continue;
 

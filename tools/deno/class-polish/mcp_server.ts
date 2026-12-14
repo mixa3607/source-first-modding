@@ -35,7 +35,6 @@ export function startPolishMcpServer(options: {
   sfmToolsDll: string;
   projectPath: string;
   assembly?: string;
-  forbidNonPrivateParams: boolean;
   renameObfuscatedPrivateMembers?: boolean;
   slotCount: number;
   verifySemaphore: Semaphore;
@@ -76,7 +75,6 @@ export function startPolishMcpServer(options: {
             targetPath: bound.targetPath,
             planPath: bound.planPath,
             outputPath: bound.polishedOutputPath,
-            forbidNonPrivateParams: options.forbidNonPrivateParams,
             renameObfuscatedPrivateMembers: options.renameObfuscatedPrivateMembers,
             signal: options.signal,
           }),

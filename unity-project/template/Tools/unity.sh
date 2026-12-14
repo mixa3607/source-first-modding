@@ -20,8 +20,8 @@ Commands:
   status          Show running Unity Editor processes for this project and lockfile state
   stop            Stop running Unity Editor processes for this project
 
-Environment overrides:
-  UNITY_EXE       Path to Unity.exe (auto-detected from ProjectSettings/ProjectVersion.txt)
+Environment overrides (also loaded from Tools/.env if present; caller env wins):
+  UNITY_EXE       Path to Unity.exe (required; WSL or Windows path)
   BUILD_DIR       Output directory for 'build' (default: <repo>/Builds/StandaloneWindows64)
   LOGS_DIR        Output directory for batch/editor logs (default: <repo>/Logs)
   UNITY_MCP_PORT  Unity MCP HTTP port for 'open' (default: 18080)
@@ -37,20 +37,28 @@ case "$cmd" in
 esac
 shift || true
 
+if [[ -f "$SCRIPT_DIR/.env" ]]; then
+  _caller_unity_exe="${UNITY_EXE:-}"
+  _caller_build_dir="${BUILD_DIR:-}"
+  _caller_logs_dir="${LOGS_DIR:-}"
+  _caller_mcp_port="${UNITY_MCP_PORT:-}"
+  set -a
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/.env"
+  set +a
+  [[ -n "$_caller_unity_exe" ]] && UNITY_EXE="$_caller_unity_exe"
+  [[ -n "$_caller_build_dir" ]] && BUILD_DIR="$_caller_build_dir"
+  [[ -n "$_caller_logs_dir" ]] && LOGS_DIR="$_caller_logs_dir"
+  [[ -n "$_caller_mcp_port" ]] && UNITY_MCP_PORT="$_caller_mcp_port"
+fi
+
 UNITY_VERSION="$(awk -F': ' '/^m_EditorVersion:/ { gsub(/\r/, "", $2); print $2; exit }' "$REPO_ROOT/ProjectSettings/ProjectVersion.txt")"
-if [[ -z "${UNITY_EXE:-}" ]]; then
-  for candidate in \
-    "/mnt/c/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe" \
-    "/mnt/d/Program Files/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity.exe"; do
-    if [[ -f "$candidate" ]]; then
-      UNITY_EXE="$candidate"
-      break
-    fi
-  done
+if [[ "${UNITY_EXE:-}" == [A-Za-z]:* ]]; then
+  UNITY_EXE="$(wslpath -u "$UNITY_EXE")"
 fi
 
 if [[ -z "${UNITY_EXE:-}" || ! -f "$UNITY_EXE" ]]; then
-  echo "Unity ${UNITY_VERSION} executable not found. Set UNITY_EXE=/path/to/Unity.exe." >&2
+  echo "Unity ${UNITY_VERSION} executable not found. Set UNITY_EXE in environment or $SCRIPT_DIR/.env." >&2
   exit 1
 fi
 
@@ -65,16 +73,36 @@ prepare_log_dir() {
   WIN_LOG_DIR="$(wslpath -w "$WSL_LOG_DIR")"
 }
 
+run_ps() {
+  local script="$1"
+  local full_script
+  full_script=$(cat <<PS_EOF
+\$ErrorActionPreference = 'Stop'
+\$ProgressPreference = 'SilentlyContinue'
+\$__sfmUtf8 = [System.Text.UTF8Encoding]::new(\$false)
+[Console]::InputEncoding = \$__sfmUtf8
+[Console]::OutputEncoding = \$__sfmUtf8
+\$OutputEncoding = \$__sfmUtf8
+${script}
+PS_EOF
+  )
+  local encoded
+  encoded="$(printf '%s' "$full_script" | iconv -f UTF-8 -t UTF-16LE | base64 -w 0)"
+  (
+    [[ "$PWD" != /mnt/* && -d /mnt/c ]] && cd /mnt/c
+    powershell.exe -NoProfile -NonInteractive -InputFormat None -EncodedCommand "$encoded" </dev/null
+  ) | tr -d '\r'
+}
+
 find_unity_pids() {
   local escaped="${WIN_PROJECT//\'/\'\'}"
-  powershell.exe -NoProfile -NonInteractive -InputFormat None -Command "
-    \$ErrorActionPreference = 'Stop'
+  run_ps "
     \$target = '${escaped}'.TrimEnd('\')
     \$pattern = '(?i)-projectPath\s+\"?(' + [Regex]::Escape(\$target) + ')\\\\?\"?(?:\s|\$)'
     Get-CimInstance Win32_Process -Filter \"Name = 'Unity.exe'\" |
       Where-Object { \$_.CommandLine -match \$pattern } |
       ForEach-Object { \$_.ProcessId }
-  " </dev/null | tr -d '\r' | sed '/^$/d'
+  " | sed '/^$/d'
 }
 
 ensure_editor_stopped() {
@@ -96,7 +124,7 @@ run_unity_batch() {
 
   local cmd_prefix=()
   if ((timeout_sec > 0)); then
-    cmd_prefix=(timeout "$timeout_sec")
+    cmd_prefix=(timeout -k 5 "$timeout_sec")
   fi
 
   local wslenv_val="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE"
@@ -114,7 +142,7 @@ run_unity_batch() {
       -batchmode \
       -projectPath "$WIN_PROJECT" \
       "$@" \
-      -logFile "$WIN_LOG_DIR\\${log_name}"
+      -logFile "$WIN_LOG_DIR\\${log_name}" </dev/null
   )
   unity_rc=$?
   set -e
@@ -179,8 +207,7 @@ case "$cmd" in
     ps_win_project="${WIN_PROJECT//\'/\'\'}"
     ps_win_log_dir="${WIN_LOG_DIR//\'/\'\'}"
     ps_win_unity_exe="${WIN_UNITY_EXE//\'/\'\'}"
-    powershell.exe -NoProfile -NonInteractive -InputFormat None -Command "
-      \$ErrorActionPreference = 'Stop'
+    run_ps "
       \$env:SEE_MASK_NOZONECHECKS = '1'
       \$args = @(
         '-projectPath', '${ps_win_project}',
@@ -194,7 +221,7 @@ case "$cmd" in
       )
       \$p = Start-Process -FilePath '${ps_win_unity_exe}' -WorkingDirectory '${ps_win_project}' -ArgumentList \$args -PassThru
       \$p.Id
-    " </dev/null | tr -d '\r'
+    "
     ;;
   status)
     pids="$(find_unity_pids || true)"
@@ -211,7 +238,7 @@ case "$cmd" in
       echo "No Unity Editor process running for $WIN_PROJECT."
     else
       for pid in $pids; do
-        powershell.exe -NoProfile -NonInteractive -Command "Stop-Process -Id $pid -Force" </dev/null
+        run_ps "Stop-Process -Id $pid -Force"
         echo "Stopped Unity PID $pid"
       done
     fi

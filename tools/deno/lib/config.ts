@@ -52,7 +52,7 @@ export async function readSettingsFile(path: string): Promise<Settings> {
   const text = await Deno.readTextFile(path);
   let value: unknown;
   try {
-    value = extension === ".json" ? JSON.parse(text) : parseYaml(text);
+    value = extension === ".json" ? JSON.parse(text) : parseYaml(text, { schema: "json" });
   } catch (error) {
     throw new Error(`Invalid configuration in ${path}: ${String(error)}`, { cause: error });
   }
@@ -64,7 +64,7 @@ export async function readSettingsFile(path: string): Promise<Settings> {
 export function parseOverrideValue(text: string): unknown {
   if (text.trim() === "") return text;
   try {
-    return parseYaml(text);
+    return parseYaml(text, { schema: "json" });
   } catch {
     return text;
   }

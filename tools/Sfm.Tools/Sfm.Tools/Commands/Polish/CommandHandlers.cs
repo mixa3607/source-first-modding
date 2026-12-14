@@ -54,7 +54,6 @@ internal sealed class CommandHandlers(
         FileInfo target,
         FileInfo plan,
         FileInfo? output,
-        bool forbidNonPrivateParams,
         bool renameObfuscatedPrivateMembers)
     {
         try
@@ -64,7 +63,6 @@ internal sealed class CommandHandlers(
                 target.FullName,
                 plan.FullName,
                 output?.FullName,
-                forbidNonPrivateParams,
                 renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return result.Passed ? 0 : 1;
@@ -80,7 +78,6 @@ internal sealed class CommandHandlers(
         FileInfo project,
         DirectoryInfo plansDir,
         DirectoryInfo? outputDir,
-        bool forbidNonPrivateParams,
         bool renameObfuscatedPrivateMembers)
     {
         try
@@ -89,7 +86,6 @@ internal sealed class CommandHandlers(
                 project.FullName,
                 plansDir.FullName,
                 outputDir?.FullName,
-                forbidNonPrivateParams,
                 renameObfuscatedPrivateMembers);
             _files.Write(_serializer.Serialize(result, SerializationFormat.Json), "-");
             return result.Passed ? 0 : 1;

@@ -36,7 +36,6 @@ Reports renameable local/parameter symbols (including named-argument call-site r
   --target path/to/Target.cs \
   --plan path/to/plan.json \
   [--output path/to/Polished.cs] \
-  [--forbid-non-private-params] \
   [--rename-obfuscated-private-members]
 ```
 
@@ -58,7 +57,6 @@ Exit codes: `0` passed, `1` validation/compile/IL verification failed, `2` start
   --project extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj \
   --plans extracted/polished-cs/plans \
   [--output path/to/output-dir] \
-  [--forbid-non-private-params] \
   [--rename-obfuscated-private-members]
 ```
 

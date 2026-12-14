@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -7,11 +6,13 @@ using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.Reconstruction.Verification;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class ReconstructionExporter(
     IRepoConfigService configService,
+    ISerializationService serializer,
     ILogger<ReconstructionExporter> logger)
 {
     private const string AttributeFileName = "SfmReconstructionAttribute.cs";
@@ -30,12 +31,8 @@ internal sealed class ReconstructionExporter(
         }
         """;
 
-    private static readonly JsonSerializerOptions ReadJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-    };
-
     private readonly IRepoConfigService _configService = configService;
+    private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<ReconstructionExporter> _logger = logger;
 
     public ExportSummary Export(
@@ -113,7 +110,7 @@ internal sealed class ReconstructionExporter(
         PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            JsonSerializer.Serialize(manifest, RunExportHelper.WriteJsonOptions) + "\n",
+            _serializer.Serialize(manifest, SerializationFormat.Json) + "\n",
             RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(
@@ -126,17 +123,18 @@ internal sealed class ReconstructionExporter(
             overridesDir, manifestPath);
     }
 
-    private static Dictionary<string, SelectedCandidate> CollectLatestPassed(
+    private Dictionary<string, SelectedCandidate> CollectLatestPassed(
         string runsDir,
         string assembly)
     {
         var selected = new Dictionary<string, SelectedCandidate>(StringComparer.Ordinal);
 
         foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<RunSummaryJson>(
-                     runsDir, assembly, ReadJsonOptions, s => s.Assembly, s => s.Tasks is not null))
+                     runsDir, assembly, _serializer, s => s.Assembly, s => s.Tasks is not null))
         {
             var runId = summary.BatchId ?? Path.GetFileName(runPath);
-            var verifiedAt = summary.FinishedAt ?? summary.StartedAt ?? runId;
+            var verifiedAt = summary.FinishedAt ?? summary.StartedAt
+                ?? throw new InvalidDataException($"Reconstruction run '{runId}' is missing finishedAt/startedAt timestamp.");
             var model = summary.Model ?? "unknown";
 
             foreach (var task in summary.Tasks!)

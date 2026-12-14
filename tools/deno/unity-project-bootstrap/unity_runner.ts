@@ -35,6 +35,7 @@ export async function runChecked(
     args,
     cwd: options.cwd,
     env: options.env,
+    stdin: "null",
     stdout: "piped",
     stderr: "piped",
     signal: options.signal,
@@ -70,32 +71,32 @@ export async function syncDirectory(
   await runChecked("rsync", args, { signal });
 }
 
+async function toWslPathIfWindows(path: string): Promise<string> {
+  if (!/^[A-Za-z]:[\\/]/.test(path)) return path;
+  const res = await runChecked("wslpath", ["-u", path]);
+  return res.stdout.trim();
+}
+
 export async function detectUnityExe(config: UnityBootstrapConfig): Promise<string> {
   if (config.unityExe) {
-    if (!(await exists(config.unityExe))) {
-      throw new Error(`Configured unityExe not found: ${config.unityExe}`);
+    const resolved = await toWslPathIfWindows(config.unityExe);
+    if (!(await exists(resolved))) {
+      throw new Error(`Configured unityProject.unityExe not found: ${resolved}`);
     }
-    return config.unityExe;
+    return resolved;
   }
 
   const envUnityExe = Deno.env.get("UNITY_EXE")?.trim();
   if (envUnityExe) {
-    if (!(await exists(envUnityExe))) {
-      throw new Error(`UNITY_EXE environment variable points to a missing file: ${envUnityExe}`);
+    const resolved = await toWslPathIfWindows(envUnityExe);
+    if (!(await exists(resolved))) {
+      throw new Error(`UNITY_EXE environment variable points to a missing file: ${resolved}`);
     }
-    return envUnityExe;
+    return resolved;
   }
 
-  const version = config.game.unityVersion;
-  const candidates = [
-    `/mnt/c/Program Files/Unity/Hub/Editor/${version}/Editor/Unity.exe`,
-    `/mnt/d/Program Files/Unity/Hub/Editor/${version}/Editor/Unity.exe`,
-  ];
-  for (const candidate of candidates) {
-    if (await exists(candidate)) return candidate;
-  }
   throw new Error(
-    `Unity ${version} executable not found in standard Unity Hub directories. Set unityProjectBootstrap.unityExe or UNITY_EXE.`,
+    `Unity ${config.game.unityVersion} executable is not configured. Set unityProject.unityExe in game.local.yaml or UNITY_EXE.`,
   );
 }
 

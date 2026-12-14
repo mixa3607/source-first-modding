@@ -126,11 +126,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
             };
             var dummyDlls = Directory.EnumerateFiles(fullDummyDir, "*.dll")
                 .OrderBy(p => p, StringComparer.Ordinal)
-                .Where(dll =>
-                {
-                    var name = Path.GetFileName(dll);
-                    return !dummySkip.Contains(name) && !name.StartsWith("System.", StringComparison.OrdinalIgnoreCase);
-                });
+                .Where(dll => !dummySkip.Contains(Path.GetFileName(dll)));
             var refs = RoslynReferenceLoader.LoadBclAndPatchedReferences(dummyDlls);
 
             var compilation = CSharpCompilation.Create(

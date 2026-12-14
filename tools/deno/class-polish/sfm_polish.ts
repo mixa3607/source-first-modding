@@ -169,7 +169,6 @@ export async function applyAndVerifyPlan(options: {
   targetPath: string;
   planPath: string;
   outputPath?: string;
-  forbidNonPrivateParams?: boolean;
   renameObfuscatedPrivateMembers?: boolean;
   signal?: AbortSignal;
 }): Promise<ApplyResult> {
@@ -184,7 +183,6 @@ export async function applyAndVerifyPlan(options: {
     options.planPath,
   ];
   if (options.outputPath) args.push("--output", options.outputPath);
-  if (options.forbidNonPrivateParams) args.push("--forbid-non-private-params");
   if (options.renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
 
   const { data, success } = await runSfmToolsJson({

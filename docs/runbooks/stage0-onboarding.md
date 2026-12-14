@@ -76,9 +76,10 @@ Do **not** leave `game.local.yaml` as a passive TODO — complete it immediately
 2. Ask the operator to confirm or adjust:
    - **`profiles.localDir`**: Windows NTFS path (`/mnt/<drive>/...`, outside the repo). Mandatory before Stage 1b (`bepinex-libs`) because BepInEx/Doorstop silently fails when launched from WSL UNC paths (`\\wsl.localhost\...`).
    - **`unityProject.localDir`**: Windows NTFS path (`/mnt/<drive>/...`, required at Hard-Lock #2).
+   - **`unityProject.unityExe`**: explicit path to `Unity.exe` matching `game.unityVersion` (WSL `/mnt/<drive>/...` or Windows path; required at Stage 3; for standalone `./Tools/unity.sh` runs also mirrored in `Tools/.env`).
    - **LLM provider(s) for `opencode`** (Stage 2): copy templates from [`game.local.example.yaml`](../../game.local.example.yaml) or defer until Stage 2.
    - **Secret handling**: write gitignored `game.local.yaml` with `sk-replace-me` placeholders so the operator pastes API keys directly into the file rather than into chat.
-3. Confirm Unity Editor matching `game.unityVersion` is detected by `./tools/doctor.sh`. If missing, provide the exact Unity Hub install link `unityhub://<unityVersion>/<changeset>` (using the 12-hex changeset from `UnityPlayer.dll`, plus Windows Build Support if needed) or note `UNITY_EXE` if installed outside standard Unity Hub paths.
+3. Confirm Unity Editor matching `game.unityVersion` is verified by `./tools/doctor.sh`. If not yet installed, provide the exact Unity Hub install link `unityhub://<unityVersion>/<changeset>` (using the 12-hex changeset from `UnityPlayer.dll`, plus Windows Build Support if needed) and configure `unityProject.unityExe` in `game.local.yaml`.
 
 ## 6. Install pinned vendor tools (sequentially)
 

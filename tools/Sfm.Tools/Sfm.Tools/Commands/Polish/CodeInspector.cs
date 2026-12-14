@@ -446,7 +446,6 @@ internal static class CodeInspector
                 disallowReason = RenameSafetyValidator.GetParameterRenameDisallowReason(
                     param,
                     namedArgIndex,
-                    forbidNonPrivateParameters: false,
                     assemblyName);
             }
 

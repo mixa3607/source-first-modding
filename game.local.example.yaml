@@ -2,6 +2,7 @@
 
 unityProject:
   localDir: /mnt/d/Projects/MyGame-unity-project
+  unityExe: /mnt/c/Program Files/Unity/Hub/Editor/2022.3.26f1/Editor/Unity.exe
 
 profiles:
   localDir: /mnt/d/SFM/MyGame-profiles

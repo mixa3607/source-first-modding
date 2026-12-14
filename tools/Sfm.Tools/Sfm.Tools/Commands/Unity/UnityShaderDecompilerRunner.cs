@@ -1,6 +1,7 @@
 using System.Text;
 using CliWrap;
 using CliWrap.Buffered;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -68,10 +69,10 @@ internal static class UnityShaderDecompilerRunner
         List<string> dxbcFiles,
         CancellationToken cancellationToken)
     {
-        var winTempResult = await Cli.Wrap("powershell.exe")
-            .WithArguments(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", "[System.IO.Path]::GetTempPath()"])
-            .ExecuteBufferedAsync(cancellationToken);
-        var wslTempRoot = await WslPathAsync("-u", winTempResult.StandardOutput.Trim(), cancellationToken);
+        var winTempResult = await WslInterop.RunPowerShellAsync(
+            "[System.IO.Path]::GetTempPath()",
+            cancellationToken: cancellationToken);
+        var wslTempRoot = await WslInterop.ToWslPathAsync(winTempResult.StandardOutput.Trim(), cancellationToken);
 
         var stagingDir = Path.Combine(wslTempRoot, $"sfm-dxbc-{Guid.NewGuid():N}");
         var binDir = Path.Combine(stagingDir, "_bin");
@@ -84,9 +85,9 @@ internal static class UnityShaderDecompilerRunner
             foreach (var file in Directory.EnumerateFiles(exeParent))
                 File.Copy(file, Path.Combine(binDir, Path.GetFileName(file)), overwrite: true);
 
-            var winExe = await WslPathAsync("-w", Path.Combine(binDir, Path.GetFileName(decompilerExe)),
+            var winExe = await WslInterop.ToWindowsPathAsync(Path.Combine(binDir, Path.GetFileName(decompilerExe)),
                 cancellationToken);
-            var winStaging = await WslPathAsync("-w", stagingDir, cancellationToken);
+            var winStaging = await WslInterop.ToWindowsPathAsync(stagingDir, cancellationToken);
 
             var psLines = new List<string> { $"$exe = '{EscapePsSingleQuoted(winExe)}'" };
             var mapping = new List<(string OrigPath, string TmpBin)>(dxbcFiles.Count);
@@ -101,13 +102,15 @@ internal static class UnityShaderDecompilerRunner
             }
 
             var psFile = Path.Combine(stagingDir, "run.ps1");
-            await File.WriteAllTextAsync(psFile, string.Join("\r\n", psLines) + "\r\n", UnityYamlFileTools.Utf8NoBom,
+            await File.WriteAllTextAsync(psFile, string.Join("\r\n", psLines) + "\r\n", WslInterop.Utf8Bom,
                 cancellationToken);
-            var winPs = await WslPathAsync("-w", psFile, cancellationToken);
+            var winPs = await WslInterop.ToWindowsPathAsync(psFile, cancellationToken);
 
-            await Cli.Wrap("powershell.exe")
-                .WithArguments(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", winPs])
-                .ExecuteBufferedAsync(cancellationToken);
+            await WslInterop.RunPowerShellFileAsync(
+                winPs,
+                timeout: TimeSpan.FromMinutes(10),
+                validation: CommandResultValidation.None,
+                cancellationToken: cancellationToken);
 
             var ok = 0;
             var fail = 0;
@@ -137,14 +140,6 @@ internal static class UnityShaderDecompilerRunner
 
     private static string EscapePsSingleQuoted(string value) =>
         value.Replace("'", "''", StringComparison.Ordinal);
-
-    private static async Task<string> WslPathAsync(string flag, string path, CancellationToken cancellationToken)
-    {
-        var result = await Cli.Wrap("wslpath")
-            .WithArguments([flag, path])
-            .ExecuteBufferedAsync(cancellationToken);
-        return result.StandardOutput.Trim();
-    }
 
     private static void TryDeleteDirectory(string path)
     {

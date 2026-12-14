@@ -3,20 +3,17 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Unity;
 
 internal sealed class UnityShaderExtractService(
     IRepoManager repoManager,
+    ISerializationService serializer,
     ILogger<UnityShaderExtractService> logger)
 {
-    private static readonly JsonSerializerOptions MetaJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
     private readonly IRepoManager _repoManager = repoManager;
+    private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<UnityShaderExtractService> _logger = logger;
 
     public async Task<UnityShaderExtractResult> ExtractAsync(
@@ -169,7 +166,7 @@ internal sealed class UnityShaderExtractService(
                 Props: props,
                 Passes: passesMeta);
 
-            var metaJson = JsonSerializer.Serialize(meta, MetaJsonOptions);
+            var metaJson = _serializer.Serialize(meta, SerializationFormat.Json);
             await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, UnityYamlFileTools.Utf8NoBom,
                 cancellationToken);
 

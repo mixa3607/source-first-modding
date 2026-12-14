@@ -50,7 +50,6 @@ internal static class RenameSafetyValidator
     public static string? GetParameterRenameDisallowReason(
         IParameterSymbol param,
         HashSet<IParameterSymbol> namedArgIndex,
-        bool forbidNonPrivateParameters,
         string assemblyName,
         string? ownerTypeName = null,
         int? line = null)
@@ -64,26 +63,17 @@ internal static class RenameSafetyValidator
                     : "delegate signature parameter";
             }
 
-            if (CodeInspector.IsNonPrivateCallable(method))
+            if (CodeInspector.IsNonPrivateCallable(method) &&
+                CodeInspector.IsParameterBlockedByNamedArgs(param, namedArgIndex))
             {
-                if (forbidNonPrivateParameters)
-                {
-                    return line.HasValue
-                        ? $"Forbidden rename: parameter '{param.Name}' belongs to non-private method '{method.Name}' at line {line.Value}."
-                        : $"parameter belongs to non-private method '{method.Name}'";
-                }
-
-                if (CodeInspector.IsParameterBlockedByNamedArgs(param, namedArgIndex))
-                {
-                    return line.HasValue
-                        ? $"Forbidden rename: parameter '{param.Name}' of '{ownerTypeName}.{method.Name}' " +
-                          $"is referenced by a named argument call-site in {assemblyName}."
-                        : $"parameter is referenced by a named argument call-site in {assemblyName}";
-                }
+                return line.HasValue
+                    ? $"Forbidden rename: parameter '{param.Name}' of '{ownerTypeName}.{method.Name}' " +
+                      $"is referenced by a named argument call-site in {assemblyName}."
+                    : $"parameter is referenced by a named argument call-site in {assemblyName}";
             }
         }
         else if (param.ContainingSymbol is IPropertySymbol &&
-                 (forbidNonPrivateParameters || CodeInspector.IsParameterBlockedByNamedArgs(param, namedArgIndex)))
+                 CodeInspector.IsParameterBlockedByNamedArgs(param, namedArgIndex))
         {
             return line.HasValue
                 ? $"Forbidden rename: indexer parameter '{param.Name}' at line {line.Value} cannot be renamed safely."

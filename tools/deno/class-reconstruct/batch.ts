@@ -1,7 +1,7 @@
 import { join, relative } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { runWithSlots } from "../lib/concurrency.ts";
-import type { GameIdentity, Override, ScriptingBackend } from "../lib/config.ts";
+import type { GameIdentity, ScriptingBackend } from "../lib/config.ts";
 import {
   type AgentFiles,
   emptyMetrics,
@@ -26,8 +26,9 @@ import {
 import { assertFileExists, copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
 import { parseFullType } from "../lib/reconstruction.ts";
 import type { CheckReport } from "../mcp-reconstruct/checker.ts";
-import { readGameLayout } from "../mcp-reconstruct/config.ts";
+import type { GameLayout } from "../mcp-reconstruct/config.ts";
 import { createCSharpReference } from "../mcp-reconstruct/csharp.ts";
+import { emptyHexRaysHelpers, type HexRaysHelpers } from "../mcp-reconstruct/hexrays.ts";
 import { resolveAssemblyType } from "../mcp-reconstruct/il2cpp.ts";
 import type { TaskNote } from "../mcp-reconstruct/mcp_tools.ts";
 import { type ReconstructionSlotHandle, startReconstructionServer } from "../mcp-reconstruct/server.ts";
@@ -61,8 +62,8 @@ export interface BatchOptions {
   providers: ProvidersMap;
   env: Record<string, string>;
   hostEnv: Record<string, string>;
-  profiles?: string[];
-  overrides?: Override[];
+  layout: GameLayout;
+  hexraysHelpers?: HexRaysHelpers;
   signal?: AbortSignal;
   progress?: (message: string) => void;
   warn?: (message: string) => void;
@@ -164,13 +165,12 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     hostEnv: options.hostEnv,
   });
 
-  const baseLayout = await readGameLayout({
-    profiles: options.profiles,
-    overrides: [...(options.overrides ?? []), ["mcpReconstruct.assembly", assembly]],
-  });
-  const decompiledRoot = options.decompiledRoot ?? baseLayout.decompiledRoot;
-  const sourceRoot = await Deno.realPath(join(decompiledRoot, assembly));
-  const layout = { ...baseLayout, sourceRoot };
+  const sourceRoot = await Deno.realPath(options.layout.sourceRoot);
+  const layout: GameLayout = { ...options.layout, sourceRoot };
+  const hexraysHelpers: HexRaysHelpers = options.hexraysHelpers ?? {
+    ...emptyHexRaysHelpers,
+    gcWriteBarrierGlobals: [],
+  };
   const sources = await resolveTypeSources(layout, options.types, assembly);
 
   const startedAt = new Date().toISOString();
@@ -203,7 +203,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   await using server = await startReconstructionServer({
     preloaded: {
       layout,
-      hexraysHelpers: baseLayout.hexraysHelpers,
+      hexraysHelpers,
     },
     inline: {
       ...(options.idaUrl !== undefined ? { idaUrl: options.idaUrl } : {}),

@@ -187,7 +187,6 @@ export async function runPolishBatch(
     projectPath: config.project,
     targetPath: targets[0].targetPath,
     planPath: preflightPlanPath,
-    forbidNonPrivateParams: config.forbidNonPrivateParams,
     renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
     signal,
   });
@@ -207,7 +206,6 @@ export async function runPolishBatch(
     sfmToolsDll: config.sfmToolsDll,
     projectPath: config.project,
     assembly,
-    forbidNonPrivateParams: config.forbidNonPrivateParams,
     renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
     slotCount,
     verifySemaphore,
@@ -469,7 +467,6 @@ async function runPolishTask(
             targetPath: task.targetPath,
             planPath: savedPlanPath,
             outputPath: finalPolishedPath,
-            forbidNonPrivateParams: config.forbidNonPrivateParams,
             renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
             signal,
           }),

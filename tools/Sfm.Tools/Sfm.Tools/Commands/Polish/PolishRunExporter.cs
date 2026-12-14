@@ -1,11 +1,12 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
-internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
+internal sealed class PolishRunExporter(ISerializationService serializer, ILogger<PolishRunExporter> logger)
 {
+    private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<PolishRunExporter> _logger = logger;
 
     public PolishExportSummary Export(string runsDir, string outputDir, string assembly = "Assembly-CSharp")
@@ -29,7 +30,7 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
 
         foreach (var item in latestByFile.Values.OrderBy(c => c.RelativePath, StringComparer.Ordinal))
         {
-            var plan = PolishService.DeserializePlan(File.ReadAllText(item.PlanPath), item.PlanPath);
+            var plan = PolishService.DeserializePlan(_serializer, File.ReadAllText(item.PlanPath), item.PlanPath);
             var hasEdits = plan.Renames.Count > 0 || plan.Comments.Count > 0;
             string? exportedPlanRelPath = null;
 
@@ -41,7 +42,7 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                 File.WriteAllText(
                     destPath,
-                    JsonSerializer.Serialize(plan, RunExportHelper.WriteJsonOptions) + "\n",
+                    _serializer.Serialize(plan, SerializationFormat.Json) + "\n",
                     RunExportHelper.Utf8NoBom);
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
@@ -77,7 +78,7 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
         PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
         File.WriteAllText(
             manifestPath,
-            JsonSerializer.Serialize(manifest, RunExportHelper.WriteJsonOptions) + "\n",
+            _serializer.Serialize(manifest, SerializationFormat.Json) + "\n",
             RunExportHelper.Utf8NoBom);
 
         _logger.LogInformation(
@@ -97,15 +98,15 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
             ManifestPath: manifestPath);
     }
 
-    private static Dictionary<string, SelectedPolishTask> CollectLatestPassed(string runsDir, string assembly)
+    private Dictionary<string, SelectedPolishTask> CollectLatestPassed(string runsDir, string assembly)
     {
         var selected = new Dictionary<string, SelectedPolishTask>(StringComparer.Ordinal);
 
         foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<PolishRunSummaryJson>(
-                     runsDir, assembly, PolishService.ReadJsonOptions, s => s.Assembly, s => s.Tasks is not null))
+                     runsDir, assembly, _serializer, s => s.Assembly, s => s.Tasks is not null))
         {
             var runId = summary.BatchId ?? Path.GetFileName(runPath);
-            var fallbackVerifiedAt = summary.FinishedAt ?? summary.StartedAt ?? runId;
+            var fallbackVerifiedAt = summary.FinishedAt ?? summary.StartedAt;
             var model = summary.Model ?? "unknown";
 
             foreach (var task in summary.Tasks!)
@@ -121,7 +122,8 @@ internal sealed class PolishRunExporter(ILogger<PolishRunExporter> logger)
                 if (!File.Exists(planPath))
                     throw new FileNotFoundException($"Missing plan.json for '{relPath}' in run '{runId}'.", planPath);
 
-                var verifiedAt = task.FinishedAt ?? fallbackVerifiedAt;
+                var verifiedAt = task.FinishedAt ?? fallbackVerifiedAt
+                    ?? throw new InvalidDataException($"Polish run '{runId}' is missing finishedAt/startedAt timestamp.");
                 var primaryType = string.IsNullOrWhiteSpace(task.PrimaryType)
                     ? Path.GetFileNameWithoutExtension(relPath)
                     : task.PrimaryType;

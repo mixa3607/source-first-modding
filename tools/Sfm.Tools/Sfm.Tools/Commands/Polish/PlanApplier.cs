@@ -45,7 +45,6 @@ internal static class PlanApplier
         LoadedProject project,
         string targetPath,
         PolishPlan plan,
-        bool forbidNonPrivateParameters = false,
         HashSet<IParameterSymbol>? precomputedNamedArgIndex = null,
         bool renameObfuscatedPrivateMembers = false,
         HashSet<string>? precomputedStringLiterals = null)
@@ -99,7 +98,6 @@ internal static class PlanApplier
             declarations,
             forbiddenMembers,
             namedArgIndex,
-            forbidNonPrivateParameters,
             assemblyName,
             targetTree,
             root,
@@ -131,7 +129,6 @@ internal static class PlanApplier
         List<SymbolDecl> declarations,
         Dictionary<string, string> forbiddenMembers,
         HashSet<IParameterSymbol> namedArgIndex,
-        bool forbidNonPrivateParameters,
         string assemblyName,
         SyntaxTree targetTree,
         SyntaxNode root,
@@ -210,7 +207,6 @@ internal static class PlanApplier
                 var disallowReason = RenameSafetyValidator.GetParameterRenameDisallowReason(
                     param,
                     namedArgIndex,
-                    forbidNonPrivateParameters,
                     assemblyName,
                     decl.Owner.TypeName,
                     decl.Line);
