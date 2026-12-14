@@ -105,6 +105,7 @@ interface PolishTaskContext {
   hostEnv: Record<string, string>;
   logger: Logger;
   signal?: AbortSignal;
+  onFatalProviderError?: (reason: string) => void;
   promptTemplate: string;
   serverWorkDir: string;
   batchDirectory: string;
@@ -269,12 +270,21 @@ export async function runPolishBatch(
   const batchDirectory = await createExclusiveDir(config.output, batchId);
   logger.info(`Batch directory: ${batchDirectory}`);
 
+  const providerAbort = new AbortController();
+  const taskSignal = signal ? AbortSignal.any([signal, providerAbort.signal]) : providerAbort.signal;
+  const onFatalProviderError = (reason: string) => {
+    if (providerAbort.signal.aborted) return;
+    logger.warn(`Aborting remaining polish tasks: ${reason}`);
+    providerAbort.abort(reason);
+  };
+
   const results = new Array<PolishTaskResult>(targets.length);
   const taskCtx: PolishTaskContext = {
     config,
     hostEnv,
     logger,
-    signal,
+    signal: taskSignal,
+    onFatalProviderError,
     promptTemplate: agentFiles.prompt,
     serverWorkDir: workspace.serverWorkDir,
     batchDirectory,
@@ -314,7 +324,7 @@ export async function runPolishBatch(
     batchDirectory,
     startedMs,
     startedAt,
-    aborted: Boolean(signal?.aborted),
+    aborted: Boolean(signal?.aborted) || providerAbort.signal.aborted,
     results,
   });
   await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
@@ -411,6 +421,7 @@ async function runPolishTask(
         hostEnv: ctx.hostEnv,
         secrets: ctx.allSecrets,
         signal,
+        onFatalProviderError: ctx.onFatalProviderError,
       });
     } catch (error) {
       outcome = {
@@ -455,7 +466,7 @@ async function runPolishTask(
   // as infra-failed (an untouched empty plan would otherwise falsely appear to pass IL verification).
   let finalResult: ApplyResult | undefined;
   const shouldVerify = planSaved && outcome.started && !outcome.aborted && !outcome.timedOut &&
-    outcome.exitCode === 0 && !signal?.aborted;
+    !outcome.fatalProviderError && outcome.exitCode === 0 && !signal?.aborted;
   if (shouldVerify) {
     const finalPolishedPath = join(outputDir, "Polished.cs");
     try {

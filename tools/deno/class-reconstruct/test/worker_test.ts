@@ -1,6 +1,11 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { buildClientEnvironment, buildServerEnvironment, parseWorkerEvents } from "../../lib/opencode.ts";
+import {
+  buildClientEnvironment,
+  buildServerEnvironment,
+  classifyFatalProviderEvent,
+  parseWorkerEvents,
+} from "../../lib/opencode.ts";
 
 Deno.test("server and client children receive private allowlisted environments separated from workDir", async () => {
   const root = await Deno.makeTempDir({ prefix: "class-reconstruct-worker-" });
@@ -69,4 +74,39 @@ Deno.test("worker event parsing counts metrics and ignores malformed numeric fie
   assertEquals(metrics.cost, 0.5);
   assertEquals(metrics.tokens, { input: 10, output: 20, reasoning: 4, cacheRead: 4 });
   assertEquals(metrics.errors.length, 1);
+});
+
+Deno.test("classifyFatalProviderEvent detects quota, auth, and excessive retry waits while allowing short retries", () => {
+  const quotaLine = JSON.stringify({
+    type: "error",
+    error: { type: "provider.quota", status: 429, message: "Free usage limit reached" },
+  });
+  assert(classifyFatalProviderEvent(quotaLine)?.includes("provider.quota"));
+
+  const regionLine = JSON.stringify({
+    type: "error",
+    error: { type: "provider.auth", status: 403, message: "This model is not available in your country" },
+  });
+  assert(classifyFatalProviderEvent(regionLine)?.includes("provider.auth"));
+
+  const longRetryLine = JSON.stringify({
+    type: "retry",
+    attempt: 2,
+    error: { type: "provider.rate-limit", status: 429, message: "Rate limit exceeded", retryAfterMs: 15_230_000 },
+  });
+  assert(classifyFatalProviderEvent(longRetryLine)?.includes("exceeds limit"));
+
+  const shortRetryLine = JSON.stringify({
+    type: "retry",
+    attempt: 1,
+    error: { type: "provider.rate-limit", status: 429, message: "Rate limit exceeded", retryAfterMs: 5_000 },
+  });
+  assertEquals(classifyFatalProviderEvent(shortRetryLine), null);
+  assert(classifyFatalProviderEvent(shortRetryLine, { remainingTimeoutMs: 2_000 })?.includes("exceeds limit"));
+
+  const genericErrorLine = JSON.stringify({
+    type: "error",
+    error: { type: "provider.invalid-request", status: 400, message: "transient bad request" },
+  });
+  assertEquals(classifyFatalProviderEvent(genericErrorLine), null);
 });

@@ -81,9 +81,14 @@ function resolveScalarHelper(
   return null;
 }
 
+export interface ResolveHexRaysHelpersOptions {
+  gcWriteBarriersPresent?: boolean;
+}
+
 export function resolveHexRaysHelpers(
   configured: HexRaysHelpers,
   detected: HexRaysHelpers,
+  options: ResolveHexRaysHelpersOptions = {},
 ): ResolvedHexRaysHelpers {
   const logs: HexRaysHelperLog[] = [];
   const metadataInit = resolveScalarHelper("metadataInit", configured.metadataInit, detected.metadataInit, logs);
@@ -128,6 +133,12 @@ export function resolveHexRaysHelpers(
       message: `hexraysHelpers.gcWriteBarrierGlobals: auto-detected ${formatHexList(detGlobals)}`,
     });
     gcWriteBarrierGlobals = detGlobals;
+  } else if (options.gcWriteBarriersPresent === false) {
+    logs.push({
+      level: "info",
+      message: "hexraysHelpers.gcWriteBarrierGlobals: none (no inline GC write barriers detected in sample)",
+    });
+    gcWriteBarrierGlobals = [];
   } else {
     logs.push({
       level: "warn",

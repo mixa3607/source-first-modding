@@ -39,9 +39,16 @@ internal static class SemanticPitfallScanner
 
             // 2. Unity Rect.xMin/yMin mutation before width/height read/write in same block corrupts width/height.
             CheckRectMinMutation(block, model, issues);
+
+            // 3. Direct unreachable statement following unconditional return/throw/break/continue in same block.
+            CheckUnreachableStatements(block, issues);
         }
 
-        // 3. Thin forwarding overload dropping a parameter while target overload accepts more parameters (optional args).
+        // 4. Constant-false if (false) / while (false) dead-code blocks (IL2CPP only; impossible in compiled IL2CPP).
+        if (!isMono)
+            CheckConstantFalseBranches(root, issues);
+
+        // 5. Thin forwarding overload dropping a parameter while target overload accepts more parameters (optional args).
         foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             CheckUnusedForwardingParameter(method, model, issues);
 
@@ -251,6 +258,66 @@ internal static class SemanticPitfallScanner
                 lineNum,
                 "UnusedForwardingParameter",
                 $"Forwarding overload '{method.Identifier.ValueText}' drops parameter '{pname}' instead of forwarding it to '{targetMethod.Name}'."));
+        }
+    }
+
+    private static void CheckConstantFalseBranches(SyntaxNode root, List<ArtifactIssue> issues)
+    {
+        foreach (var node in root.DescendantNodes())
+        {
+            var condition = node switch
+            {
+                IfStatementSyntax ifStmt => ifStmt.Condition,
+                WhileStatementSyntax whileStmt => whileStmt.Condition,
+                _ => null,
+            };
+            if (condition is null || !IsConstantFalseCondition(condition))
+                continue;
+
+            var lineNum = condition.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            issues.Add(new ArtifactIssue(
+                lineNum,
+                "ConstantFalseBranch",
+                $"Constant-false condition '{condition.ToString().Trim()}' creates dead code and is forbidden in reconstructed source."));
+        }
+    }
+
+    private static bool IsConstantFalseCondition(ExpressionSyntax expr)
+    {
+        while (expr is ParenthesizedExpressionSyntax paren)
+            expr = paren.Expression;
+
+        if (expr.IsKind(SyntaxKind.FalseLiteralExpression))
+            return true;
+
+        if (expr is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var operand, })
+        {
+            while (operand is ParenthesizedExpressionSyntax paren)
+                operand = paren.Expression;
+            return operand.IsKind(SyntaxKind.TrueLiteralExpression);
+        }
+
+        return false;
+    }
+
+    private static void CheckUnreachableStatements(BlockSyntax block, List<ArtifactIssue> issues)
+    {
+        var stmts = block.Statements;
+        for (var i = 0; i + 1 < stmts.Count; i++)
+        {
+            if (stmts[i] is not (ReturnStatementSyntax or ThrowStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax))
+                continue;
+
+            var next = stmts[i + 1];
+            if (next is LabeledStatementSyntax)
+                continue;
+
+            var lineNum = next.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var snippet = next.ToString().Trim().Split('\n')[0].Trim();
+            issues.Add(new ArtifactIssue(
+                lineNum,
+                "UnreachableStatement",
+                $"Statement '{snippet}' is unreachable after unconditional '{stmts[i].ToString().Trim().Split('\n')[0].Trim()}'."));
         }
     }
 }

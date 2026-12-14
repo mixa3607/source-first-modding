@@ -174,9 +174,11 @@ export interface WorkerRunOptions {
   prompt: string;
   title: string;
   timeoutMs: number;
+  maxRetryWaitMs?: number;
   hostEnv: Record<string, string>;
   secrets: Iterable<string>;
   signal?: AbortSignal;
+  onFatalProviderError?: (reason: string) => void;
 }
 
 export interface WorkerOutcome {
@@ -184,6 +186,7 @@ export interface WorkerOutcome {
   exitCode: number | null;
   timedOut: boolean;
   aborted: boolean;
+  fatalProviderError?: string;
   stdout: string;
   stderr: string;
   error?: string;
@@ -582,10 +585,12 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
       });
   }
 
-  const stdout = toText(child.stdout);
+  const stdoutLines: string[] = [];
   const stderr = toText(child.stderr);
+  const startedAtMs = Date.now();
   let timedOut = false;
   let aborted = false;
+  let fatalProviderError: string | undefined;
   const killer = createProcessTerminator(child);
   const timeout = setTimeout(() => {
     timedOut = true;
@@ -597,9 +602,24 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
   };
   options.signal?.addEventListener("abort", abort, { once: true });
 
+  const stdoutDrain = drainLines(child.stdout, (line) => {
+    stdoutLines.push(line);
+    if (fatalProviderError) return;
+    const remainingTimeoutMs = Math.max(0, options.timeoutMs - (Date.now() - startedAtMs));
+    const fatal = classifyFatalProviderEvent(line, {
+      maxRetryWaitMs: options.maxRetryWaitMs,
+      remainingTimeoutMs,
+    });
+    if (!fatal) return;
+    fatalProviderError = redactSecrets(fatal, secrets);
+    options.onFatalProviderError?.(fatalProviderError);
+    killer.stop();
+  });
+
   try {
     const status = await child.status;
-    const [rawStdout, rawStderr] = await Promise.all([stdout, stderr]);
+    const [, rawStderr] = await Promise.all([stdoutDrain, stderr]);
+    const rawStdout = stdoutLines.length > 0 ? `${stdoutLines.join("\n")}\n` : "";
     const metrics = parseWorkerEvents(rawStdout);
     metrics.errors = metrics.errors.map((entry) => redactSecrets(entry, secrets));
     return {
@@ -607,15 +627,17 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
       exitCode: status.code,
       timedOut,
       aborted,
+      ...(fatalProviderError ? { fatalProviderError } : {}),
       stdout: redactSecrets(rawStdout, secrets),
       stderr: redactSecrets(rawStderr, secrets),
-      ...(status.code === 0 && !timedOut && !aborted ? {} : {
+      ...(status.code === 0 && !timedOut && !aborted && !fatalProviderError ? {} : {
         error: redactSecrets(
-          timedOut
-            ? `OpenCode timed out after ${formatTimeout(options.timeoutMs)}`
-            : aborted
-            ? "OpenCode was stopped"
-            : `OpenCode exited with status ${status.code}`,
+          fatalProviderError ??
+            (timedOut
+              ? `OpenCode timed out after ${formatTimeout(options.timeoutMs)}`
+              : aborted
+              ? "OpenCode was stopped"
+              : `OpenCode exited with status ${status.code}`),
           secrets,
         ),
       }),
@@ -729,6 +751,52 @@ export async function buildServerEnvironment(
     if (value) environment[name] = value;
   }
   return environment;
+}
+
+export const DEFAULT_MAX_RETRY_WAIT_MS = 5 * 60_000;
+
+export function classifyFatalProviderEvent(
+  line: string,
+  options: { maxRetryWaitMs?: number; remainingTimeoutMs?: number } = {},
+): string | null {
+  if (line.trim() === "") return null;
+  let event: unknown;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (event === null || typeof event !== "object") return null;
+  const record = event as Record<string, unknown>;
+  const errorObj = record.error !== null && typeof record.error === "object"
+    ? (record.error as Record<string, unknown>)
+    : null;
+  if (!errorObj) return null;
+
+  const errorType = typeof errorObj.type === "string" ? errorObj.type : "";
+  const status = finiteNumber(errorObj.status);
+  const message = typeof errorObj.message === "string" ? errorObj.message.trim() : "";
+
+  if (record.type === "error" && (errorType === "provider.quota" || errorType === "provider.auth")) {
+    const statusPart = status > 0 ? ` (HTTP ${status})` : "";
+    return `Fatal ${errorType}${statusPart}: ${message || "provider rejected request"}`;
+  }
+
+  if (record.type === "retry") {
+    const retryAfterMs = finiteNumber(errorObj.retryAfterMs);
+    const nextRetryAt = finiteNumber(record.nextRetryAt);
+    const timestamp = finiteNumber(record.timestamp);
+    const waitMs = retryAfterMs > 0 ? retryAfterMs : nextRetryAt > timestamp ? nextRetryAt - timestamp : 0;
+    const maxWait = options.maxRetryWaitMs ?? DEFAULT_MAX_RETRY_WAIT_MS;
+    const limitMs = options.remainingTimeoutMs !== undefined ? Math.min(maxWait, options.remainingTimeoutMs) : maxWait;
+    if (waitMs > limitMs) {
+      return `Provider retry wait (${formatTimeout(waitMs)}) exceeds limit (${formatTimeout(limitMs)}): ${
+        message || errorType || "rate limit exceeded"
+      }`;
+    }
+  }
+
+  return null;
 }
 
 export function parseWorkerEvents(stdout: string): WorkerMetrics {

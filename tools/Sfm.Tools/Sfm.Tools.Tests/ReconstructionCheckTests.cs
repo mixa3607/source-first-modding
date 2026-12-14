@@ -2052,6 +2052,120 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         }
     }
 
+    [Fact]
+    public async Task CandidateVerifier_DefersNativeFactsChecksWhenCompileErrorsExist()
+    {
+        var fullType = "Game.World.DoorController";
+        var candidatePath = Path.Combine(_temp, "DoorControllerCompileErr.cs");
+        var factsPath = Path.Combine(_temp, "door-compile-err-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using UnityEngine;
+
+            namespace Game.World;
+
+            public class DoorController : MonoBehaviour
+            {
+                public void Open()
+                {
+                    UnknownSymbolThatFailsCompile();
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 2,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                  "name": "Game.World.DoorController$$Open",
+                  "size": 64,
+                  "callees": [
+                    "UnityEngine.ExternalBox<object>$$Upsert"
+                  ],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": [
+                    { "value": 0.02, "bits": "0x3ca3d70a", "nbytes": 4, "source": "fnum" }
+                  ]
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.NotEqual(0, res.ExitCode);
+        using var doc = JsonDocument.Parse(res.StandardOutput);
+        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.NotEmpty(doc.RootElement.GetProperty("compileErrors").EnumerateArray());
+        Assert.Empty(doc.RootElement.GetProperty("semanticMismatches").EnumerateArray());
+        Assert.Empty(doc.RootElement.GetProperty("semanticWarnings").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task SemanticPitfallScanner_CatchesConstantFalseBranchesAndUnreachableStatements()
+    {
+        var fullType = "Game.World.DoorController";
+        var candidatePath = Path.Combine(_temp, "DoorControllerDeadCode.cs");
+        var factsPath = Path.Combine(_temp, "door-dead-code-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using UnityEngine;
+
+            namespace Game.World;
+
+            public class DoorController : MonoBehaviour
+            {
+                public void Open()
+                {
+                    if (false)
+                    {
+                        Debug.Log("reward-hack");
+                    }
+                    while (!true)
+                    {
+                        Debug.Log("dead-loop");
+                    }
+                    return;
+                    Debug.Log("unreachable-after-return");
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 2,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                  "name": "Game.World.DoorController$$Open",
+                  "size": 64,
+                  "callees": [],
+                  "strings": [],
+                  "exclusion": null,
+                  "fieldAccesses": [],
+                  "floatConstants": []
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.NotEqual(0, res.ExitCode);
+        using var doc = JsonDocument.Parse(res.StandardOutput);
+        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+        var rules = doc.RootElement.GetProperty("artifacts")
+            .EnumerateArray()
+            .Select(e => e.GetProperty("rule").GetString()!)
+            .ToList();
+        Assert.Equal(2, rules.Count(r => r == "ConstantFalseBranch"));
+        Assert.Contains("UnreachableStatement", rules);
+    }
+
     private static Task<BufferedCommandResult> RunCheckAsync(
         string candidatePath,
         string fullType,

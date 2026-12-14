@@ -280,6 +280,14 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   }
 
   options.progress?.(`Starting ${prepared.length} task(s) across ${slotCount} slot(s)`);
+  const providerAbort = new AbortController();
+  let providerAbortReason: string | undefined;
+  const onFatalProviderError = (reason: string) => {
+    if (providerAbort.signal.aborted) return;
+    providerAbortReason = reason;
+    (options.warn ?? options.progress)?.(`Aborting remaining batch tasks: ${reason}`);
+    providerAbort.abort(reason);
+  };
   const results = await runTasks({
     options,
     agent,
@@ -291,8 +299,19 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     prepared,
     slots,
     serverTasks: server.tasks,
+    providerAbortSignal: providerAbort.signal,
+    getProviderAbortReason: () => providerAbortReason,
+    onFatalProviderError,
   });
-  return await writeSummary(options, agent.agent.name, batchDirectory, batchId, startedAt, results);
+  return await writeSummary(
+    options,
+    agent.agent.name,
+    batchDirectory,
+    batchId,
+    startedAt,
+    results,
+    Boolean(providerAbortReason),
+  );
 }
 
 async function resolveTypeSources(
@@ -398,12 +417,15 @@ async function runTasks(context: {
   prepared: PreparedTask[];
   slots: ReconstructSlotRuntime[];
   serverTasks: ServerTask[];
+  providerAbortSignal: AbortSignal;
+  getProviderAbortReason: () => string | undefined;
+  onFatalProviderError: (reason: string) => void;
 }): Promise<TaskResult[]> {
-  const { options, prepared, slots, serverTasks } = context;
+  const { options, prepared, slots, serverTasks, providerAbortSignal, getProviderAbortReason } = context;
   const results = new Array<TaskResult>(prepared.length);
   await runWithSlots(slots.length, prepared, async (task, slotIndex) => {
-    if (options.signal?.aborted) {
-      results[task.index] = notRunResult(task);
+    if (options.signal?.aborted || providerAbortSignal.aborted) {
+      results[task.index] = notRunResult(task, getProviderAbortReason());
       return;
     }
     const slot = slots[slotIndex];
@@ -421,7 +443,7 @@ async function runTasks(context: {
   return results;
 }
 
-function notRunResult(task: PreparedTask): TaskResult {
+function notRunResult(task: PreparedTask, reason?: string): TaskResult {
   return {
     index: task.index,
     fullType: task.source.fullType,
@@ -429,7 +451,10 @@ function notRunResult(task: PreparedTask): TaskResult {
     source: task.source.sourceRelative,
     status: "not-run",
     durationMs: 0,
-    worker: emptyWorkerSummary({ aborted: true, error: "Batch was stopped before this task started" }),
+    worker: emptyWorkerSummary({
+      aborted: true,
+      error: reason ?? "Batch was stopped before this task started",
+    }),
   };
 }
 
@@ -442,12 +467,24 @@ async function runTask(
     privateRoot: string;
     allSecrets: string[];
     singleBudget: boolean;
+    providerAbortSignal: AbortSignal;
+    onFatalProviderError: (reason: string) => void;
   },
   task: PreparedTask,
   slot: ReconstructSlotRuntime,
   serverTask: ServerTask,
 ): Promise<TaskResult> {
-  const { options, agent, openCodeServer, serverWorkDir, privateRoot, allSecrets, singleBudget } = context;
+  const {
+    options,
+    agent,
+    openCodeServer,
+    serverWorkDir,
+    privateRoot,
+    allSecrets,
+    singleBudget,
+    providerAbortSignal,
+    onFatalProviderError,
+  } = context;
   const start = performance.now();
   const secrets = [...allSecrets, openCodeServer.password].filter((secret) => secret.length >= 6);
 
@@ -468,7 +505,9 @@ async function runTask(
     stalledReason = reason;
     stallAbort.abort(reason);
   });
-  const taskSignal = options.signal ? AbortSignal.any([options.signal, stallAbort.signal]) : stallAbort.signal;
+  const abortSignals = [stallAbort.signal, providerAbortSignal];
+  if (options.signal) abortSignals.push(options.signal);
+  const taskSignal = AbortSignal.any(abortSignals);
 
   let worker;
   try {
@@ -486,6 +525,7 @@ async function runTask(
         hostEnv: options.hostEnv,
         secrets: allSecrets,
         signal: taskSignal,
+        onFatalProviderError,
       });
     } catch (error) {
       worker = {
@@ -500,16 +540,16 @@ async function runTask(
       };
     }
 
-    const batchAborted = options.signal?.aborted ?? false;
+    const batchAborted = Boolean(options.signal?.aborted) || providerAbortSignal.aborted;
     const stalled = Boolean(stalledReason) && !batchAborted;
     const outputs = await writeWorkerLogs(task.outputDir, worker);
     const candidate = await persistCandidate(privateRoot, slot.candidatePath, task.outputDir);
     const notes = await persistNotes(serverTask.connection.notesPath, task.outputDir, secrets);
-    const shouldCheck = worker.started && !batchAborted && (!worker.aborted || stalled);
+    const shouldCheck = worker.started && !batchAborted && !worker.fatalProviderError && (!worker.aborted || stalled);
     const check = shouldCheck
       ? await runFinalCheck(serverTask, task.outputDir, secrets)
       : { nativeFacts: false, checkFile: false, checkErrorFile: false };
-    const status = classify(worker, check, outputs.error, candidate.error, stalled);
+    const status = classify(worker, check, outputs.error, candidate.error, stalled, batchAborted);
     const errors = [stalledReason, outputs.error, candidate.error, notes.error, check.error].filter(
       (error): error is string => Boolean(error),
     );
@@ -547,11 +587,12 @@ function classify(
   outputError: string | undefined,
   candidateError: string | undefined,
   stalled = false,
+  batchAborted = false,
 ): TaskStatus {
   if (outputError || candidateError || check.error) return "infra-failed";
-  if (!worker.started || worker.timedOut) return "infra-failed";
+  if (!worker.started || worker.timedOut || worker.fatalProviderError) return "infra-failed";
   if (stalled) return check.report?.passed ? "passed" : "check-failed";
-  if (worker.aborted || worker.exitCode !== 0) return "infra-failed";
+  if (worker.aborted || batchAborted || worker.exitCode !== 0) return "infra-failed";
   if (check.report?.passed) return "passed";
   return "check-failed";
 }
@@ -664,6 +705,7 @@ async function writeSummary(
   batchId: string,
   startedAt: string,
   tasks: TaskResult[],
+  providerAborted = false,
 ): Promise<BatchSummary> {
   const counts = { passed: 0, checkFailed: 0, infraFailed: 0, notRun: 0 };
   for (const task of tasks) {
@@ -672,7 +714,7 @@ async function writeSummary(
     else if (task.status === "infra-failed") counts.infraFailed++;
     else counts.notRun++;
   }
-  const aborted = options.signal?.aborted ?? false;
+  const aborted = Boolean(options.signal?.aborted) || providerAborted;
   const summary: BatchSummary = {
     schemaVersion: 1,
     scriptingBackend: options.game.scriptingBackend ?? "il2cpp",

@@ -186,6 +186,20 @@ Deno.test("resolveHexRaysHelpers reports auto-detected, config-matched, missing,
       )
     ),
   );
+
+  // 3. Non-incremental GC builds (no inline write barriers observed) log info rather than warn.
+  const noGc = resolveHexRaysHelpers(
+    emptyHexRaysHelpers,
+    { ...detected, gcWriteBarrierGlobals: [] },
+    { gcWriteBarriersPresent: false },
+  );
+  assertEquals(noGc.helpers.gcWriteBarrierGlobals, []);
+  assert(
+    noGc.logs.some((l) =>
+      l.level === "info" && l.message.includes("gcWriteBarrierGlobals: none (no inline GC write barriers")
+    ),
+  );
+  assertFalse(noGc.logs.some((l) => l.level === "warn" && l.message.includes("gcWriteBarrierGlobals")));
 });
 
 Deno.test("isAddress rejects alphabetic identifiers and accepts 64-bit hex addresses", () => {
@@ -460,4 +474,53 @@ Deno.test("findTypeSource strips generic type arguments for nested and top-level
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+Deno.test("collect_facts._unwrap_var_idx unwraps inline cot_asg and cot_cast around a tainted lvar", async () => {
+  const scriptPath = join(import.meta.dirname!, "..", "scripts", "collect_facts.py");
+  const probe = [
+    "import importlib.util, types",
+    `spec = importlib.util.spec_from_file_location("collect_facts", ${JSON.stringify(scriptPath)})`,
+    "mod = importlib.util.module_from_spec(spec)",
+    "spec.loader.exec_module(mod)",
+    "hr = types.SimpleNamespace(cot_cast=1, cot_asg=2, cot_var=3, cot_call=4)",
+    "var0 = types.SimpleNamespace(op=hr.cot_var, v=types.SimpleNamespace(idx=0))",
+    "asg = types.SimpleNamespace(op=hr.cot_asg, x=var0)",
+    "casted_asg = types.SimpleNamespace(op=hr.cot_cast, x=asg)",
+    "call_expr = types.SimpleNamespace(op=hr.cot_call)",
+    "assert mod._unwrap_var_idx(asg, hr) == 0",
+    "assert mod._unwrap_var_idx(casted_asg, hr) == 0",
+    "assert mod._unwrap_var_idx(call_expr, hr) is None",
+  ].join("\n");
+
+  const result = await new Deno.Command("python3", { args: ["-c", probe] }).output();
+  const stderr = new TextDecoder().decode(result.stderr);
+  assertEquals(result.code, 0, stderr);
+});
+
+Deno.test("detect_helpers AST utilities resolve goto-chained calls, pointer null guards, and byte init guards", async () => {
+  const scriptPath = join(import.meta.dirname!, "..", "scripts", "detect_helpers.py");
+  const probe = [
+    "import importlib.util, types",
+    `spec = importlib.util.spec_from_file_location("detect_helpers", ${JSON.stringify(scriptPath)})`,
+    "mod = importlib.util.module_from_spec(spec)",
+    "spec.loader.exec_module(mod)",
+    "hr = types.SimpleNamespace(cot_cast=1, cot_lnot=2, cot_eq=3, cot_lor=4, cot_obj=5, cot_num=6, cot_call=7, cit_block=10, cit_goto=11, cit_expr=12)",
+    "byte_t = types.SimpleNamespace(get_size=lambda: 1, is_ptr=lambda: False)",
+    "ptr_t = types.SimpleNamespace(get_size=lambda: 8, is_ptr=lambda: True)",
+    "zero = types.SimpleNamespace(op=hr.cot_num, n=types.SimpleNamespace(_value=0), type=byte_t)",
+    "guard = types.SimpleNamespace(op=hr.cot_obj, obj_ea=0x182000001, type=byte_t)",
+    "assert mod._is_byte_zero_guard(types.SimpleNamespace(op=hr.cot_eq, x=guard, y=zero), 0x180000000, 0x184000000, hr) == 0x182000001",
+    "ptr_var = types.SimpleNamespace(op=99, type=ptr_t)",
+    "assert mod._is_null_cond(types.SimpleNamespace(op=hr.cot_eq, x=ptr_var, y=zero), hr)",
+    "assert mod._is_null_cond(types.SimpleNamespace(op=hr.cot_lnot, x=ptr_var), hr)",
+    "call_insn = types.SimpleNamespace(op=hr.cit_expr, cexpr=types.SimpleNamespace(op=hr.cot_call, x=types.SimpleNamespace(op=hr.cot_obj, obj_ea=0x180257E10)))",
+    "goto_insn = types.SimpleNamespace(op=hr.cit_goto, cgoto=types.SimpleNamespace(label_num=40))",
+    "blk = types.SimpleNamespace(op=hr.cit_block, cblock=[goto_insn])",
+    "assert mod._first_call_target(blk, {40: call_insn}, hr) == 0x180257E10",
+  ].join("\n");
+
+  const result = await new Deno.Command("python3", { args: ["-c", probe] }).output();
+  const stderr = new TextDecoder().decode(result.stderr);
+  assertEquals(result.code, 0, stderr);
 });

@@ -52,6 +52,7 @@ const detectedHelpersSchema = z.object({
   nullReference: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).nullable(),
   indexOutOfRange: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).nullable(),
   gcWriteBarrierGlobals: z.array(z.number().int().positive()),
+  gcWriteBarriersSeen: z.number().int().nonnegative().default(0),
 });
 
 export type NativeFieldAccess = z.infer<typeof nativeFieldAccess>;
@@ -142,21 +143,77 @@ export async function openIdaSession(
   const configuredHelpers = options.configuredHelpers ?? emptyHexRaysHelpers;
   const log = options.log ?? ((level, message) => console.error(`mcp-reconstruct ${level.toUpperCase()} ${message}`));
   let detectedHelpers: HexRaysHelpers = emptyHexRaysHelpers;
+  let gcWriteBarriersPresent: boolean | undefined;
   try {
     const detectScript = await buildIdaScript("detect_helpers.py", {
       imageBase: image.base,
       imageEnd: image.end,
     });
-    detectedHelpers = await run(detectScript, detectedHelpersSchema, 60);
+    const detected = await run(detectScript, detectedHelpersSchema, 60);
+    detectedHelpers = {
+      metadataInit: detected.metadataInit,
+      nullReference: detected.nullReference,
+      indexOutOfRange: detected.indexOutOfRange,
+      gcWriteBarrierGlobals: detected.gcWriteBarrierGlobals,
+    };
+    gcWriteBarriersPresent = detected.gcWriteBarriersSeen > 0;
   } catch (error) {
     log("warn", `Hex-Rays helper auto-detection failed (${String(error)}); falling back to configured values`);
   }
 
-  const resolvedHelpers = resolveHexRaysHelpers(configuredHelpers, detectedHelpers);
+  const resolvedHelpers = resolveHexRaysHelpers(configuredHelpers, detectedHelpers, { gcWriteBarriersPresent });
   for (const entry of resolvedHelpers.logs) {
     log(entry.level, entry.message);
   }
-  const hexraysHelpers = resolvedHelpers.helpers;
+  let hexraysHelpers = resolvedHelpers.helpers;
+
+  const helperRenames: { field: "nullReference" | "indexOutOfRange"; oldName: string; newName: string }[] = [];
+  if (hexraysHelpers.nullReference) {
+    helperRenames.push({
+      field: "nullReference",
+      oldName: hexraysHelpers.nullReference,
+      newName: "il2cpp_throw_null_ref",
+    });
+  }
+  if (hexraysHelpers.indexOutOfRange) {
+    helperRenames.push({
+      field: "indexOutOfRange",
+      oldName: hexraysHelpers.indexOutOfRange,
+      newName: "il2cpp_throw_index_out_of_range",
+    });
+  }
+  if (helperRenames.length > 0) {
+    try {
+      const renamed = await run(
+        `
+def run(db):
+    import ida_name, idc
+    renamed = {}
+    for item in ${JSON.stringify(helperRenames)}:
+        old_name = item["oldName"]
+        new_name = item["newName"]
+        ea = idc.get_name_ea_simple(old_name)
+        if ea == idc.BADADDR:
+            continue
+        actual_name = new_name
+        if old_name != new_name and not ida_name.set_name(ea, new_name, ida_name.SN_NOWARN):
+            actual_name = old_name
+        idc.SetType(ea, f"void __noreturn {actual_name}(void);")
+        renamed[item["field"]] = actual_name
+    return renamed
+`,
+        z.record(z.enum(["nullReference", "indexOutOfRange"]), z.string()),
+        15,
+      );
+      hexraysHelpers = {
+        ...hexraysHelpers,
+        ...(renamed.nullReference ? { nullReference: renamed.nullReference } : {}),
+        ...(renamed.indexOutOfRange ? { indexOutOfRange: renamed.indexOutOfRange } : {}),
+      };
+    } catch (error) {
+      log("warn", `Failed to annotate throw helpers in IDA (${String(error)})`);
+    }
+  }
 
   const decompile = memoizeAsync(
     (address: number) =>

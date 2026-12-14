@@ -82,8 +82,9 @@ internal sealed class CandidateVerifier(
         var contractMismatches = MonoContractVerifier.Verify(
             repoRoot, managedDir, monoFacts.TargetType, fullType, compilation, syntaxTree, assembly);
 
-        var (semanticMismatches, semanticWarnings) = MonoFactsVerifier.Verify(
-            monoFacts, compilation, syntaxTree, assembly);
+        var (semanticMismatches, semanticWarnings) = compileErrors.Count == 0
+            ? MonoFactsVerifier.Verify(monoFacts, compilation, syntaxTree, assembly)
+            : (new List<string>(), new List<string>());
 
         var coverage = new NativeCoverage(monoFacts.Methods.Count, monoFacts.Methods.Count, []);
         return new CheckResult(
@@ -130,9 +131,15 @@ internal sealed class CandidateVerifier(
             allowUnsafe: allowUnsafe);
         var contractMismatches = ContractVerifier.Verify(
             repoRoot, index, fullType, compilation, syntaxTree, assembly, cpp2ilOutputDir);
-        var (semanticMismatches, semanticWarnings, requestedCalleeVas) = NativeFactsVerifier.Verify(
-            index, fullType, methods, compilation, syntaxTree, expectedAddresses, validatedExtra, assembly, icfAliases,
-            userAssemblies);
+        List<string> semanticMismatches = [];
+        List<string> semanticWarnings = [];
+        List<long> requestedCalleeVas = [];
+        if (compileErrors.Count == 0)
+        {
+            (semanticMismatches, semanticWarnings, requestedCalleeVas) = NativeFactsVerifier.Verify(
+                index, fullType, methods, compilation, syntaxTree, expectedAddresses, validatedExtra, assembly, icfAliases,
+                userAssemblies);
+        }
 
         List<long>? requestedExtraFacts = null;
         if (validatedExtra is null && compileErrors.Count == 0 && contractMismatches.Count == 0)

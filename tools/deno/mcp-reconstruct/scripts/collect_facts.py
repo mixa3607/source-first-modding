@@ -180,7 +180,7 @@ def _collect_arg0_aliases(cfunc, arg0_idx, ida_hexrays):
 
 def _unwrap_var_idx(expr, ida_hexrays):
     cur = expr
-    while cur is not None and cur.op == ida_hexrays.cot_cast:
+    while cur is not None and cur.op in (ida_hexrays.cot_cast, ida_hexrays.cot_asg):
         cur = cur.x
     if cur is not None and cur.op == ida_hexrays.cot_var:
         return int(cur.v.idx)
