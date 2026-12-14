@@ -8,8 +8,8 @@ dotnet test src/Sfm.Mods.slnx -c Release
 dotnet publish src/Sfm.Mods.slnx -c Release
 ```
 
-Projects with `IsBepInExTarget=true` read `game.scriptingBackend` and
-`game.dataDir` from [`game.yaml`](../../game.yaml) automatically:
+Projects with `IsBepInExTarget=true` use `ScriptingBackend` and `GameDataDir`
+configured in [`src/Directory.Build.props`](src/Directory.Build.props):
 - `il2cpp`: targets `net6.0`, defines `SFM_IL2CPP`, and references `BepInEx.Unity.IL2CPP` + `extracted/bepinex-libs/output/interop/`.
 - `mono`: targets `netstandard2.1`, defines `SFM_MONO`, and references `BepInEx.Unity.Mono` + `original/files/<dataDir>/Managed/`.
 

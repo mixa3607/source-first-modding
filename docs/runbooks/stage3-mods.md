@@ -18,7 +18,7 @@ Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b ou
 
 ## 2. Author a BepInEx mod
 
-Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)). `Directory.Build.props` and `BepInEx.Plugin.targets` automatically select `net6.0` + `SFM_IL2CPP` (`BasePlugin`, `interop/`) or `netstandard2.1` + `SFM_MONO` (`BaseUnityPlugin`, `Managed/`) from `game.yaml`:
+Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)). Set `ScriptingBackend` (`il2cpp` or `mono`) and `GameDataDir` in `Directory.Build.props` so `BepInEx.Plugin.targets` selects `net6.0` + `SFM_IL2CPP` (`BasePlugin`, `interop/`) or `netstandard2.1` + `SFM_MONO` (`BaseUnityPlugin`, `Managed/`):
 
 1. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
 2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).

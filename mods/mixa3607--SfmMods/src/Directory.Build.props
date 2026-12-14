@@ -22,14 +22,10 @@
 
     <!-- Nearest ancestor that holds the game baseline, not a fixed ../.. depth. -->
     <RepoRootPath>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'game.yaml'))</RepoRootPath>
-    <GameYamlPath>$(RepoRootPath)/game.yaml</GameYamlPath>
-    <_GameYamlContent Condition="Exists('$(GameYamlPath)')">$([System.IO.File]::ReadAllText('$(GameYamlPath)'))</_GameYamlContent>
-    <_ScriptingBackendMatch Condition="'$(_GameYamlContent)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_GameYamlContent)', '(?m)^\s*scriptingBackend:\s*["'']?([A-Za-z0-9_-]+)["'']?').Groups[1].Value.Trim().ToLowerInvariant())</_ScriptingBackendMatch>
-    <ScriptingBackend Condition="'$(ScriptingBackend)' == '' And '$(_ScriptingBackendMatch)' != ''">$(_ScriptingBackendMatch)</ScriptingBackend>
-    <ScriptingBackend Condition="'$(ScriptingBackend)' == ''">il2cpp</ScriptingBackend>
 
-    <_GameDataDirMatch Condition="'$(_GameYamlContent)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_GameYamlContent)', '(?m)^\s*dataDir:\s*["'']?([^"''\r\n#]+)["'']?').Groups[1].Value.Trim())</_GameDataDirMatch>
-    <GameDataDir Condition="'$(GameDataDir)' == '' And '$(_GameDataDirMatch)' != ''">$(_GameDataDirMatch)</GameDataDir>
+    <!-- Set explicitly per game: 'il2cpp' or 'mono', and the game's *_Data folder name (used on mono). -->
+    <ScriptingBackend Condition="'$(ScriptingBackend)' == ''">il2cpp</ScriptingBackend>
+    <GameDataDir Condition="'$(GameDataDir)' == ''">MyGame_Data</GameDataDir>
 
     <GamePath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
     <GameManagedPath Condition="'$(GameDataDir)' != ''">$([System.IO.Path]::GetFullPath('$(GamePath)/$(GameDataDir)/Managed'))</GameManagedPath>
