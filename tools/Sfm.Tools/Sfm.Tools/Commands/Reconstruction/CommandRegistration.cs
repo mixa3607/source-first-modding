@@ -13,11 +13,13 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<CandidateVerifier>()
             .AddSingleton<ReconstructionExporter>()
+            .AddSingleton<ReconstructionTriageService>()
             ;
 
         var command = parentCommand.AddCommand("reconstruct", "Class reconstruction commands (IL2CPP and Mono)");
         RegisterCheck(command, services);
         RegisterExport(command, services);
+        RegisterTriage(command, services);
         RegisterMonoIndex(command, services);
         RegisterMonoIl(command, services);
     }
@@ -184,6 +186,53 @@ internal static class CommandRegistration
                 opts.GetValue(outputOpt),
                 opts.GetValue(repoRootOpt),
                 opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
+            ));
+    }
+
+    private static void RegisterTriage(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("triage",
+            "Prioritize classes for reconstruction by combining Roslyn compile errors, static artifacts, and Cpp2IL recovery-report.json");
+
+        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
+        {
+            DefaultValueFactory = _ => "Assembly-CSharp",
+            Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
+        });
+        var projectOpt = command.AddOption(new Option<FileInfo?>("--project")
+        {
+            Description = "Override decompiled .csproj path (defaults to datasets.decompiledRoot/<assembly>/<assembly>.csproj)",
+        });
+        var recoveryReportOpt = command.AddOption(new Option<FileInfo?>("--recovery-report")
+        {
+            Description = "Override Cpp2IL recovery-report.json path (auto-detected under datasets.cpp2ilOutput on il2cpp)",
+        });
+        var includeCleanOpt = command.AddOption(new Option<bool>("--include-clean")
+        {
+            Description = "Include Tier 3 clean types in the detailed types array",
+        });
+        var includeNonReconstructableOpt = command.AddOption(new Option<bool>("--include-non-reconstructable")
+        {
+            Description = "Include enums, interfaces, and zero-RVA POD types in the detailed types array",
+        });
+        var topOpt = command.AddOption(new Option<int?>("--top")
+        {
+            Description = "Limit the detailed types array to the highest-priority N entries",
+        });
+        var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
+        {
+            Description = "Repository root (defaults to current working directory's enclosing repository)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.TriageAssembly(
+                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp",
+                opts.GetValue(projectOpt),
+                opts.GetValue(recoveryReportOpt),
+                opts.GetValue(includeCleanOpt),
+                opts.GetValue(includeNonReconstructableOpt),
+                opts.GetValue(topOpt),
+                opts.GetValue(repoRootOpt)
             ));
     }
 }

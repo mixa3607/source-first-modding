@@ -75,3 +75,25 @@ Contracts:
 - Removes stale `.cs` files under `overrides/<assembly>/` that are no longer in the exported set and prunes empty directories.
 - Writes `manifests/<assembly>.json` with per-class provenance and recorded `reconstruct_report_note` entries, and prints a JSON summary to `stdout`.
 - Exits `0` on success, `2` on invalid input, missing baseline/candidate files, escaping paths, or syntax errors.
+
+## `reconstruct triage`
+
+```sh
+./tools/sfm-tools.sh reconstruct triage \
+  [--assembly Assembly-CSharp] \
+  [--project /path/to/Assembly-CSharp.csproj] \
+  [--recovery-report /path/to/recovery-report.json] \
+  [--include-clean] \
+  [--include-non-reconstructable] \
+  [--top N] \
+  [--repo-root .]
+```
+
+Prioritizes classes for Stage 2 reconstruction across both `il2cpp` and `mono` backends by combining:
+
+1. Whole-assembly Roslyn compile diagnostics (loaded with `DummyDllMetadataPatcher` via `ProjectLoader`), separating hard compile errors from `CS0122`/`CS1061` accessibility/backing-field cascades.
+2. Static decompiler artifact and silent-corruption patterns (`ArtifactScanner`: `NoteDecompilerIssue`, `ILSpyError`, `DecompilationFailed`, `ILLabel`, `NullInitDeref`, `NullReceiverCall`, `DiscardedOut`, `PtrDerefCast`, `UnsafeArtifact`, `ConstCondBranch`, `EmptyIf`, `MangledCompilerName`, `BackingFieldArtifact`).
+3. Cpp2IL's `recovery-report.json` (auto-detected under `datasets.cpp2ilOutput` on `il2cpp`, rolling nested/compiler-generated types such as `Outer+<Run>d__1` up to their enclosing top-level type).
+4. Optional `il2cpp.sqlite` RVA counts to exclude non-reconstructable `enum`, `interface`, and zero-RVA POD types (unless they fail to compile or `--include-non-reconstructable` is set).
+
+Assigns every type to a tier (`1` critical broken bodies / missing native EH / hard compile errors, `2` cleanup / `CS0122`/`CS1061` cascades / `goto IL_`, `3` clean) and emits JSON with `summary`, `recommendedTypes` (`tier1`, `tier2`), and sorted per-type `types` entries. Exits `0` on success, `2` on invalid input or missing project.

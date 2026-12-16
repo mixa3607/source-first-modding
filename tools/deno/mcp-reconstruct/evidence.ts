@@ -3,13 +3,20 @@ import { z } from "zod";
 import { splitLookupQuery } from "./backend.ts";
 import { createCSharpReference } from "./csharp.ts";
 import { createIl2CppIndex } from "./il2cpp.ts";
+import { loadRecoveryReport } from "./recovery_report.ts";
 import { createUnityIndex } from "./unity.ts";
 
 export const lookupKind = z.enum(["enum", "type", "field", "cs", "string", "asset"]);
 export type Evidence = ReturnType<typeof openEvidence>;
 
 export function openEvidence(
-  layout: { il2cppDatabase: string; unityDatabase: string | null; sourceRoot: string; assembly?: string },
+  layout: {
+    il2cppDatabase: string;
+    unityDatabase: string | null;
+    sourceRoot: string;
+    assembly?: string;
+    recoveryReportPath?: string | null;
+  },
 ) {
   using startup = new DisposableStack();
   const metadataDb = startup.use(new DatabaseSync(layout.il2cppDatabase, { readOnly: true }));
@@ -17,8 +24,10 @@ export function openEvidence(
     ? startup.use(new DatabaseSync(layout.unityDatabase, { readOnly: true }))
     : null;
   const source = createCSharpReference(layout.sourceRoot);
-  const metadata = createIl2CppIndex(metadataDb, source, `${layout.assembly ?? "Assembly-CSharp"}.dll`);
+  const assembly = layout.assembly ?? "Assembly-CSharp";
+  const metadata = createIl2CppIndex(metadataDb, source, `${assembly}.dll`);
   const unity = assetsDb ? createUnityIndex(assetsDb) : null;
+  const recoveryReport = loadRecoveryReport(layout.recoveryReportPath ?? null, assembly);
 
   const lookups = {
     enum: metadata.lookupEnum,
@@ -30,7 +39,11 @@ export function openEvidence(
   };
 
   function summarize(fullType: string): string[] {
-    return [...metadata.summarizeType(fullType), ...(unity ? unity.summarizeBindings(fullType) : [])];
+    return [
+      ...metadata.summarizeType(fullType),
+      ...(recoveryReport ? recoveryReport.summarizeType(fullType) : []),
+      ...(unity ? unity.summarizeBindings(fullType) : []),
+    ];
   }
 
   async function lookup(kind: z.infer<typeof lookupKind>, queries: string[]): Promise<string> {

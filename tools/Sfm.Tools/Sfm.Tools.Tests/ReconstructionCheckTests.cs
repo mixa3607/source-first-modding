@@ -14,6 +14,7 @@ public sealed class SyntheticReconstructFixture : IDisposable
     public const long MaybeIntOpImplicitVa = 0x180010700L;
     public const long MaybeIntUnsupportedVa = 0x180010740L;
     public const long MaybeIntCtorVa = 0x180010780L;
+    public const long OptBoxOrVa = 0x180010800L;
     public const long DoorOpenVa = 0x180010200L;
     public const long SplineLengthVa = 0x180010300L;
     public const long HighImageBaseVa = 0x195010000L;
@@ -68,7 +69,7 @@ public sealed class SyntheticReconstructFixture : IDisposable
         var bclRefs = CopyCoreBclReferences(cpp2ilDir);
 
         var unityDll = Path.Combine(cpp2ilDir, "UnityEngine.CoreModule.dll");
-        CompileAssembly("UnityEngine.CoreModule", UnityStubSource, bclRefs, unityDll);
+        CompileAssembly("UnityEngine.CoreModule", UnityStubSource, bclRefs, unityDll, allowUnsafe: true);
 
         var baseRefs = bclRefs.Append(MetadataReference.CreateFromFile(unityDll)).ToList();
 
@@ -151,14 +152,15 @@ public sealed class SyntheticReconstructFixture : IDisposable
         string assemblyName,
         string source,
         IEnumerable<MetadataReference> references,
-        string outputPath)
+        string outputPath,
+        bool allowUnsafe = false)
     {
         var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp14));
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [tree,],
             references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
 
         var result = compilation.Emit(outputPath);
         if (!result.Success)
@@ -267,7 +269,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1),
               (20, 110, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'MaybeInt', 'public struct MaybeInt', 1),
               (21, 506, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'ExternalBox<T>', 'public sealed class ExternalBox<T>', 1),
-              (22, 507, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'struct', 'InternalArray<T>', 'internal struct InternalArray<T>', 1);
+              (22, 507, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'struct', 'InternalArray<T>', 'internal struct InternalArray<T>', 1),
+              (23, 111, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'OptBox<T>', 'public readonly struct OptBox<T>', 1);
 
             -- Fields
             INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, declaration, dump_line) VALUES
@@ -293,7 +296,9 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (11, 'fractionsum', 'internal float', 40, '0x28', 0, 0, 'internal float fractionsum', 1),
               (11, 'step', 'internal float', 44, '0x2C', 0, 0, 'internal float step', 1),
               (11, 'LastDecal', 'internal EasyDecal', 48, '0x30', 0, 0, 'internal EasyDecal LastDecal', 1),
-              (20, 'Value', 'public int', 0, '0x0', 0, 0, 'public int Value', 1);
+              (20, 'Value', 'public int', 0, '0x0', 0, 0, 'public int Value', 1),
+              (23, 'HasValue', 'public readonly bool', 0, '0x0', 0, 0, 'public readonly bool HasValue', 1),
+              (23, 'Value', 'public readonly T', 8, '0x8', 0, 0, 'public readonly T Value', 1);
 
             -- Methods
             INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
@@ -333,7 +338,8 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (327680, '0x50000', 6794838016, '0x195010000', 'Game.Save.SerializableMap<long, object>$$OnBeforeSerialize', '', ''),
               (327744, '0x50040', 6794838080, '0x195010040', 'Game.Save.SerializableMap<long, object>$$OnAfterDeserialize', '', ''),
               (131328, '0x20100', 6442582272, '0x180020100', 'Demo.Plugin.Shims$$FindObjectOfType<object>', '', ''),
-              (131440, '0x20170', 6442582384, '0x180020170', 'Demo.Plugin.Shims$$FindObjectsOfType<object>', '', '');
+              (131440, '0x20170', 6442582384, '0x180020170', 'Demo.Plugin.Shims$$FindObjectsOfType<object>', '', ''),
+              (67584, '0x10800', 6442518528, '0x180010800', 'Game.Utility.OptBox<UnityEngine.Vector3>$$Or', '', '');
             """;
         cmd.ExecuteNonQuery();
     }
@@ -465,6 +471,14 @@ public sealed class SyntheticReconstructFixture : IDisposable
                 internal static T GetCheckedDownloader<T>(object www) => default!;
             }
         }
+
+        namespace Unity.Collections.LowLevel.Unsafe
+        {
+            public static unsafe class UnsafeUtility
+            {
+                public static void MemCpy(void* destination, void* source, long size) { }
+            }
+        }
         """;
 
     private const string AssemblyCSharpSource = """
@@ -504,6 +518,14 @@ public sealed class SyntheticReconstructFixture : IDisposable
                 public MaybeInt(int value) { Value = value; }
                 public static implicit operator MaybeInt(int value) => new MaybeInt(value);
                 public int Unsupported() => throw new NotImplementedException();
+            }
+
+            public readonly struct OptBox<T>
+            {
+                public readonly bool HasValue;
+                public readonly T Value;
+                public OptBox(T value) { HasValue = true; Value = value; }
+                public T Or(T fallback) => HasValue ? Value : fallback;
             }
         }
 
@@ -2164,6 +2186,385 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             .ToList();
         Assert.Equal(2, rules.Count(r => r == "ConstantFalseBranch"));
         Assert.Contains("UnreachableStatement", rules);
+    }
+
+    [Fact]
+    public async Task Check_RejectsDecompilationFailedExceptionStub()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("sfm-decompilation-failed-");
+        try
+        {
+            var candidatePath = Path.Combine(tempDir.FullName, "DoorController.cs");
+            var factsPath = Path.Combine(tempDir.FullName, "facts.json");
+            const string fullType = "Game.World.DoorController";
+
+            await File.WriteAllTextAsync(candidatePath, """
+                using System;
+
+                namespace Game.World
+                {
+                    public class DoorController : UnityEngine.MonoBehaviour
+                    {
+                        public void Open()
+                        {
+                            throw new Exception("Decompilation failed: Stack state not settling!");
+                        }
+                    }
+                }
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(factsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                      "name": "Game.World.DoorController$$Open",
+                      "size": 64,
+                      "callees": [],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+            Assert.NotEqual(0, res.ExitCode);
+            using var doc = JsonDocument.Parse(res.StandardOutput);
+            Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
+            var rules = doc.RootElement.GetProperty("artifacts")
+                .EnumerateArray()
+                .Select(e => e.GetProperty("rule").GetString()!)
+                .ToList();
+            Assert.Contains("DecompilationFailed", rules);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Check_AllowsUnsafeWhenNativeFactsCallUnsafeUtility()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("sfm-native-unsafe-");
+        try
+        {
+            var candidatePath = Path.Combine(tempDir.FullName, "DoorController.cs");
+            var unsafeFactsPath = Path.Combine(tempDir.FullName, "facts-unsafe.json");
+            var plainFactsPath = Path.Combine(tempDir.FullName, "facts-plain.json");
+            const string fullType = "Game.World.DoorController";
+
+            await File.WriteAllTextAsync(candidatePath, """
+                using Unity.Collections.LowLevel.Unsafe;
+
+                namespace Game.World
+                {
+                    public class DoorController : UnityEngine.MonoBehaviour
+                    {
+                        public unsafe void Open()
+                        {
+                            int src = 1;
+                            int dst = 0;
+                            UnsafeUtility.MemCpy(&dst, &src, sizeof(int));
+                        }
+                    }
+                }
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(unsafeFactsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                      "name": "Game.World.DoorController$$Open",
+                      "size": 64,
+                      "callees": ["Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemCpy"],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(plainFactsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
+                      "name": "Game.World.DoorController$$Open",
+                      "size": 64,
+                      "callees": [],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            // Without UnsafeUtility in native facts (and with safe dummy DLL), /unsafe stays disabled (CS0227).
+            var rejected = await RunCheckAsync(candidatePath, fullType, plainFactsPath, null, _fixture.RepoRoot);
+            Assert.NotEqual(0, rejected.ExitCode);
+            using (var rejectedDoc = JsonDocument.Parse(rejected.StandardOutput))
+            {
+                Assert.False(rejectedDoc.RootElement.GetProperty("passed").GetBoolean());
+                var errors = rejectedDoc.RootElement.GetProperty("compileErrors")
+                    .EnumerateArray()
+                    .Select(e => e.GetString()!)
+                    .ToList();
+                Assert.Contains(errors, e => e.Contains("CS0227", StringComparison.Ordinal));
+            }
+
+            // With UnsafeUtility$$MemCpy in native facts, /unsafe is enabled and check passes.
+            var accepted = await RunCheckAsync(candidatePath, fullType, unsafeFactsPath, null, _fixture.RepoRoot);
+            Assert.Equal(0, accepted.ExitCode);
+            using var acceptedDoc = JsonDocument.Parse(accepted.StandardOutput);
+            Assert.True(acceptedDoc.RootElement.GetProperty("passed").GetBoolean());
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Check_SkipsForeignArg0FieldWriteForGenericReturnBuffer()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("sfm-generic-retbuf-");
+        try
+        {
+            var candidatePath = Path.Combine(tempDir.FullName, "OptBox.cs");
+            var factsPath = Path.Combine(tempDir.FullName, "facts.json");
+            const string fullType = "Game.Utility.OptBox<T>";
+
+            await File.WriteAllTextAsync(candidatePath, """
+                namespace Game.Utility
+                {
+                    public readonly struct OptBox<T>
+                    {
+                        public readonly bool HasValue;
+                        public readonly T Value;
+
+                        public OptBox(T value)
+                        {
+                            HasValue = true;
+                            Value = value;
+                        }
+
+                        public T Or(T fallback) => HasValue ? Value : fallback;
+                    }
+                }
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(factsPath, $$"""
+                {
+                  "schemaVersion": 2,
+                  "fullType": "{{fullType}}",
+                  "methods": [
+                    {
+                      "address": {{SyntheticReconstructFixture.OptBoxOrVa}},
+                      "name": "Game.Utility.OptBox<UnityEngine.Vector3>$$Or",
+                      "size": 64,
+                      "arg0Type": "UnityEngine_Vector3_o *",
+                      "callees": [],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [
+                        {
+                          "isArg0": true,
+                          "offset": 0,
+                          "kind": "write",
+                          "ownerType": "UnityEngine_Vector3_o"
+                        }
+                      ],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+            Assert.Equal(0, res.ExitCode);
+            using var doc = JsonDocument.Parse(res.StandardOutput);
+            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Check_RestoresStrippedMethodImplAttributeInMscorlib()
+    {
+        var tempRepo = Directory.CreateTempSubdirectory("sfm-stripped-methodimpl-");
+        try
+        {
+            var originalDir = Path.Combine(tempRepo.FullName, "original", "files");
+            var configDir = Path.Combine(tempRepo.FullName, "config");
+            var cpp2ilDir = Path.Combine(tempRepo.FullName, "extracted", "cpp2il", "output");
+            var il2cppDir = Path.Combine(tempRepo.FullName, "extracted", "il2cpp-metadata", "output");
+            Directory.CreateDirectory(originalDir);
+            Directory.CreateDirectory(configDir);
+            Directory.CreateDirectory(cpp2ilDir);
+            Directory.CreateDirectory(il2cppDir);
+
+            await File.WriteAllTextAsync(Path.Combine(tempRepo.FullName, "game.yaml"), """
+                game:
+                  name: StrippedDemo
+                  version: "1.0.0"
+                  exeName: StrippedDemo
+                  dataDir: StrippedDemo_Data
+                  unityVersion: "2022.3.62f2"
+                datasets:
+                  gameAssembly: original/files/GameAssembly.dll
+                  il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(Path.Combine(configDir, "reconstruct.yaml"), """
+                reconstruct:
+                  userAssemblies:
+                    - Assembly-CSharp
+                  icfAliases: []
+                """, TestContext.Current.CancellationToken);
+
+            // Compile a minimal mscorlib.dll with System.Enum & System.Attribute, intentionally omitting MethodImplAttribute/MethodImplOptions.
+            const string strippedMscorlibSource = """
+                namespace System
+                {
+                    public class Object { }
+                    public abstract class ValueType { }
+                    public abstract class Enum : ValueType { }
+                    public abstract class Attribute { }
+                    public struct Void { }
+                    public struct Boolean { }
+                    public struct Byte { }
+                    public struct Char { }
+                    public struct Int16 { }
+                    public struct Int32 { }
+                    public struct Int64 { }
+                    public struct UInt32 { }
+                    public struct UInt64 { }
+                    public struct Single { }
+                    public struct Double { }
+                    public struct IntPtr { }
+                    public struct UIntPtr { }
+                    public sealed class String { }
+                    public abstract class Array { }
+                    public abstract class Delegate { }
+                    public abstract class MulticastDelegate : Delegate { }
+                    public struct RuntimeFieldHandle { }
+                    public struct RuntimeTypeHandle { }
+                    public abstract class Type { }
+                    public class Exception { }
+                    public sealed class ParamArrayAttribute : Attribute { }
+                    public enum AttributeTargets { All = 32767 }
+                    public sealed class AttributeUsageAttribute : Attribute
+                    {
+                        public AttributeUsageAttribute(AttributeTargets validOn) { }
+                        public bool AllowMultiple { get; set; }
+                        public bool Inherited { get; set; }
+                    }
+                }
+                """;
+
+            var ct = TestContext.Current.CancellationToken;
+            var mscorlibPath = Path.Combine(cpp2ilDir, "mscorlib.dll");
+            var mscorlibEmit = CSharpCompilation.Create(
+                "mscorlib",
+                [CSharpSyntaxTree.ParseText(strippedMscorlibSource, new CSharpParseOptions(LanguageVersion.CSharp14), cancellationToken: ct)],
+                [],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                .Emit(mscorlibPath, cancellationToken: ct);
+            Assert.True(mscorlibEmit.Success, string.Join("\n", mscorlibEmit.Diagnostics));
+
+            var asmCSharpPath = Path.Combine(cpp2ilDir, "Assembly-CSharp.dll");
+            var asmEmit = CSharpCompilation.Create(
+                "Assembly-CSharp",
+                [CSharpSyntaxTree.ParseText("namespace Game { public static class FastMath { public static int Add(int a, int b) => a + b; } }",
+                    new CSharpParseOptions(LanguageVersion.CSharp14), cancellationToken: ct)],
+                [MetadataReference.CreateFromFile(mscorlibPath)],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                .Emit(asmCSharpPath, cancellationToken: ct);
+            Assert.True(asmEmit.Success, string.Join("\n", asmEmit.Diagnostics));
+
+            File.Copy(asmCSharpPath, Path.Combine(originalDir, "GameAssembly.dll"));
+
+            var dbPath = Path.Combine(il2cppDir, "il2cpp.sqlite");
+            using (var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString()))
+            {
+                con.Open();
+                using var cmd = con.CreateCommand();
+                cmd.CommandText = """
+                    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    CREATE TABLE types (id INTEGER PRIMARY KEY, typedef_index INTEGER UNIQUE NOT NULL, image TEXT NOT NULL, namespace TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
+                    CREATE TABLE fields (id INTEGER PRIMARY KEY AUTOINCREMENT, type_id INTEGER NOT NULL, name TEXT NOT NULL, type_name TEXT NOT NULL, offset INTEGER, offset_hex TEXT, is_static INTEGER NOT NULL, is_const INTEGER NOT NULL, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
+                    CREATE TABLE dump_methods (id INTEGER PRIMARY KEY AUTOINCREMENT, type_id INTEGER NOT NULL, rva INTEGER, rva_hex TEXT, file_offset INTEGER, va INTEGER, va_hex TEXT, slot INTEGER, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
+                    CREATE TABLE script_methods (id INTEGER PRIMARY KEY AUTOINCREMENT, rva INTEGER NOT NULL, rva_hex TEXT NOT NULL, va INTEGER NOT NULL, va_hex TEXT NOT NULL, name TEXT NOT NULL, signature TEXT NOT NULL, type_signature TEXT NOT NULL);
+                    CREATE TABLE function_ranges (id INTEGER PRIMARY KEY AUTOINCREMENT, start_rva INTEGER NOT NULL, end_rva INTEGER NOT NULL, start_va INTEGER NOT NULL, end_va INTEGER NOT NULL, name TEXT);
+                    INSERT INTO meta VALUES ('image_base', '6442450944'), ('image_base_hex', '0x180000000');
+                    INSERT INTO types VALUES (1, 1, 'Assembly-CSharp.dll', 'Game', 'class', 'FastMath', 'public static class FastMath', 1);
+                    INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
+                      (1, 65536, '0x10000', 0, 6442516480, '0x180010000', NULL, 'public static int Add(int a, int b)', 1);
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            var candidatePath = Path.Combine(tempRepo.FullName, "FastMath.cs");
+            var factsPath = Path.Combine(tempRepo.FullName, "facts.json");
+            await File.WriteAllTextAsync(candidatePath, """
+                using System.Runtime.CompilerServices;
+
+                namespace Game
+                {
+                    public static class FastMath
+                    {
+                        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                        public static int Add(int a, int b) => a + b;
+                    }
+                }
+                """, TestContext.Current.CancellationToken);
+
+            await File.WriteAllTextAsync(factsPath, """
+                {
+                  "schemaVersion": 2,
+                  "fullType": "Game.FastMath",
+                  "methods": [
+                    {
+                      "address": 6442516480,
+                      "name": "Game.FastMath$$Add",
+                      "size": 16,
+                      "callees": [],
+                      "strings": [],
+                      "exclusion": null,
+                      "fieldAccesses": [],
+                      "floatConstants": []
+                    }
+                  ]
+                }
+                """, TestContext.Current.CancellationToken);
+
+            var res = await RunCheckAsync(candidatePath, "Game.FastMath", factsPath, null, tempRepo.FullName);
+            Assert.Equal(0, res.ExitCode);
+            using var doc = JsonDocument.Parse(res.StandardOutput);
+            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        }
+        finally
+        {
+            tempRepo.Delete(recursive: true);
+        }
     }
 
     private static Task<BufferedCommandResult> RunCheckAsync(

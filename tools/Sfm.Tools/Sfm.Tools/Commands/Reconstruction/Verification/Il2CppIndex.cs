@@ -27,6 +27,12 @@ internal readonly record struct Il2CppMethodDeclInfo(string Name, bool IsStatic,
 
 internal readonly record struct Il2CppComdatAlias(string Namespace, string TypeName, string Declaration);
 
+internal readonly record struct Il2CppAssemblyTypeSummary(
+    string Namespace,
+    string Name,
+    string Kind,
+    int RvaMethodCount);
+
 internal sealed class Il2CppIndex : IDisposable
 {
     private static readonly string[] RequiredTables =
@@ -130,6 +136,37 @@ internal sealed class Il2CppIndex : IDisposable
         cmd.Parameters.AddWithValue("$name", name);
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Il2CppTypeRow(r.GetInt64(0), r.GetString(1), r.GetString(2)) : null;
+    }
+
+    public List<Il2CppAssemblyTypeSummary> GetAssemblyTypeSummaries(string assembly = "Assembly-CSharp")
+    {
+        var image = assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+            ? assembly
+            : $"{assembly}.dll";
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+                          SELECT t.namespace, t.name, t.kind,
+                                 COUNT(CASE WHEN m.rva IS NOT NULL AND m.rva > 0 THEN 1 END)
+                          FROM types t
+                          LEFT JOIN dump_methods m ON m.type_id = t.id
+                          WHERE t.image = $image
+                          GROUP BY t.id
+                          """;
+        cmd.Parameters.AddWithValue("$image", image);
+
+        var rows = new List<Il2CppAssemblyTypeSummary>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            rows.Add(new Il2CppAssemblyTypeSummary(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2),
+                r.GetInt32(3)));
+        }
+
+        return rows;
     }
 
     public Il2CppTypeRow? FindType(string fullType, string? preferImage)

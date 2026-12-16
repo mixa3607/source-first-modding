@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 repo="https://github.com/mixa3607/Cpp2IL.git"
 ref="development"
-commit="82587a2dca5acd621853f1f3fe808ab1104e2219"
+commit="fd65ad0519ee463f684fb9e8af79ea3bf16dddc9"
 
 if [[ -e install ]]; then
     if [[ ! -x install/Cpp2IL || ! -s install/export_ida_hints.py ]]; then

@@ -34,7 +34,14 @@ Key Cpp2IL and IL2CPP reconstruction rules:
 1. Call `{{mcpPrefix}}_get_task_context()` first. If `{{candidateFile}}` is large, read the rest with `read`.
 2. Inspect native code with `{{mcpPrefix}}_get_native` whenever you see `NoteDecompilerIssue`,
    `//IL_xxxx: Expected ...`, `Unknown result type`, `Invalid comparison`, `goto IL_`, `((T)null).`, `Unsafe.As<`,
-   `unsafe`, `typeof(_0021_...)`, or `typeof(UnityEngine.Object)`. Batch suspect methods into `targets`.
+   `unsafe`, `typeof(_0021_...)`, or `typeof(UnityEngine.Object)`, AND always inspect every method listed under
+   `Cpp2IL recovery diagnostics` in `{{mcpPrefix}}_get_task_context` even when its decompiled C# looks clean (especially
+   `NativeExceptionHandler`, `CoalescedMultiFieldStore`, `SharedGenericLeak`, and `Invalid*`). For MSVC x64 EH methods,
+   `get_native` automatically appends `#### Catch funclet @ 0x... (continues at 0x...)` blocks showing the exact
+   `il2cpp_class_is_assignable_from(&..._TypeInfo)` caught exception types; do not widen a specific catch to
+   `catch (Exception)` unless a matching funclet is present (a catch-all funclet without
+   `il2cpp_class_is_assignable_from` that rethrows is `finally`, not bare `catch {}`), and inspect `mode='disasm'`
+   around the continuation address whenever Hex-Rays hides a catch/finally body. Batch suspect methods into `targets`.
 3. Signed-versus-unsigned range checks are a classic inverse-reconstruction trap. Native `(unsigned)(x - K) <= N` means
    `x >= K && x <= K + N` only for values at least `K`; a signed translation also swallows `-1`, `None`, and other
    negative sentinels. Reproduce the unsigned form or an explicit two-sided comparison.

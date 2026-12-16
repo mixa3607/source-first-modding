@@ -220,6 +220,7 @@ async function createBackend(
       "IL2CPP reconstruction backend requires mcp.idaPro.url, datasets.gameAssembly, datasets.idaDatabase, and datasets.il2cppDatabase",
     );
   }
+  const cpp2ilOutputDir = layout.cpp2ilOutput ?? join(layout.repoRoot, "extracted", "cpp2il", "output");
   return await openIl2CppBackend({
     repoRoot: layout.repoRoot,
     assembly: config.assembly,
@@ -230,6 +231,7 @@ async function createBackend(
     gameAssembly: layout.gameAssembly,
     idaDatabase: layout.idaDatabase,
     il2cppDatabase: layout.il2cppDatabase,
+    recoveryReportPath: join(cpp2ilOutputDir, "recovery-report.json"),
     unityDatabase: layout.unityDatabase,
     idaUrl: config.idaUrl,
     hexraysHelpers: config.hexraysHelpers,

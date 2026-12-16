@@ -18,9 +18,9 @@ IDA hints exporter. No host .NET SDK or runtime is needed. Move an existing
 
 Extraction: [`extracted/cpp2il/`](../../extracted/cpp2il/README.md).
 
-## Quality analyzer (optional)
+## Recovery telemetry & Stage 2 triage
 
-After `fetch.sh` initializes `sources/`, the fork includes `sources/utils/measure.py` (`--report-only`) for assembly-wide decompilation quality scorecards (`NoteDecompilerIssue`, `goto_IL`, silent semantic corruption patterns, and Roslyn error counts) used during Stage 2 triage.
+`Cpp2IL --output-as dll_il_recovery` automatically emits `recovery-report.json` beside the recovered assemblies (`extracted/cpp2il/output/recovery-report.json`). Stage 2 triage consumes it via `./tools/sfm-tools.sh reconstruct triage --assembly <asm>` (see [`tools/Sfm.Tools/docs/reconstruct.md`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-triage)). Cross-version Cpp2IL regression baselines live inside `sources/TestProject/`.
 
 ## Update
 

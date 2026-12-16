@@ -21,6 +21,8 @@ internal static class ArtifactScanner
         ("MangledCompilerName", new Regex(@"_003[CE]|_002[1E]|_007C|\bCS_0024", RegexOptions.Compiled)),
         ("DeadNullThrow", new Regex(@"throw\s+new\s+NullReferenceException\s*\(", RegexOptions.Compiled)),
         ("MissingMethodThrow", new Regex(@"\bnew\s+MissingMethodException\s*\(", RegexOptions.Compiled)),
+        ("DecompilationFailed",
+            new Regex(@"\bnew\s+(?:System\.)?Exception\s*\(\s*""Decompilation failed:", RegexOptions.Compiled)),
         ("NullReceiverCall", new Regex(@"\(\([^)\n]+\)null\)\.", RegexOptions.Compiled)),
         ("UnmanagedMemoryLoad",
             new Regex(@"Unmanaged memory (?:load|store)", RegexOptions.Compiled)),
@@ -51,6 +53,80 @@ internal static class ArtifactScanner
     private static readonly Regex HexEscapedFormatIdentifierRegex = new(
         @"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}",
         RegexOptions.Compiled);
+
+    private static readonly (string Name, Regex Pattern)[] TriageSilentRules =
+    [
+        ("DiscardedOut", new Regex(@"\bout\s+[A-Za-z0-9_.<>]+\s+_\b", RegexOptions.Compiled)),
+        ("PtrDerefCast", new Regex(@"\*\([^)\n]+\*\)\(&", RegexOptions.Compiled)),
+        ("ConstCondBranch",
+            new Regex(@"\bif\s*\(\s*(?:true|false|\(nint\)0\s*[!=]=\s*0|0\s*[!=<>]=\s*0)\s*\)",
+                RegexOptions.Compiled)),
+        ("EmptyIf", new Regex(@"\bif\s*\([^\n]+\)\s*\{\s*\}(?!\s*else\b)", RegexOptions.Compiled)),
+    ];
+
+    private static readonly Regex NullLocalDeclarationRegex = new(
+        @"^\s+([A-Za-z0-9_.<>`\[\]]+)\s+([A-Za-z0-9_]+)\s*=\s*null;$",
+        RegexOptions.Compiled);
+
+    public static Dictionary<string, int> ScanTriagePatterns(string sourceText)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        void Increment(string name, int delta = 1)
+        {
+            if (delta <= 0)
+                return;
+            counts[name] = counts.TryGetValue(name, out var existing) ? existing + delta : delta;
+        }
+
+        var lines = sourceText.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            foreach (var (name, regex) in LineRules)
+            {
+                if (name == "Cpp2ILInjected" &&
+                    (line.Contains("NoteDecompilerIssue", StringComparison.Ordinal) ||
+                     line.TrimStart().StartsWith("using ", StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                if (!regex.IsMatch(line))
+                    continue;
+                Increment(name);
+            }
+
+            foreach (var (name, regex) in TriageSilentRules)
+            {
+                if (regex.IsMatch(line))
+                    Increment(name);
+            }
+
+            if (i < lines.Length - 1)
+            {
+                var nullDecl = NullLocalDeclarationRegex.Match(line);
+                if (nullDecl.Success)
+                {
+                    var varName = Regex.Escape(nullDecl.Groups[2].Value);
+                    var limit = Math.Min(lines.Length, i + 6);
+                    for (var j = i + 1; j < limit; j++)
+                    {
+                        var later = lines[j];
+                        if (Regex.IsMatch(later, $@"\b{varName}\s*=") && !Regex.IsMatch(later, $@"\b{varName}\s*=="))
+                            break;
+                        if (Regex.IsMatch(later, $@"\b{varName}\."))
+                        {
+                            Increment("NullInitDeref");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        return counts;
+    }
 
     public static (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
         string sourceText,

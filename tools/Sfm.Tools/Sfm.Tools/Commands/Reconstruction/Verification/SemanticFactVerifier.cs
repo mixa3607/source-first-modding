@@ -195,7 +195,9 @@ internal static class SemanticFactVerifier
                 canCheckPerMethod = false;
         }
 
-        var returnsHiddenStruct = matchedCsMethods.Any(m => Il2CppFieldLayout.IsStructReturnedByHiddenPtr(m.ReturnType));
+        var returnsHiddenStruct = matchedCsMethods.Any(m => Il2CppFieldLayout.IsStructReturnedByHiddenPtr(m.ReturnType)) ||
+                                  (matchedCsMethods.Any(m => m.ReturnType.TypeKind == TypeKind.TypeParameter) &&
+                                   IsForeignArg0Type(native.Arg0Type, declSym, ctx));
         var isStaticStructBuilder = binding.IsStatic && returnsHiddenStruct;
         var isCtor = binding.MethodName is ".ctor" or ".cctor";
         var inlined = ctx.GetInlinedFactsForMethod(canCheckPerMethod ? perMethodCs : null, isCtor);
@@ -569,6 +571,21 @@ internal static class SemanticFactVerifier
         var asm = type.ContainingAssembly?.Name;
         return string.Equals(asm, assembly, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(asm, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsForeignArg0Type(
+        string? arg0Type,
+        INamedTypeSymbol? declSym,
+        SemanticVerificationContext ctx)
+    {
+        if (string.IsNullOrWhiteSpace(arg0Type) || declSym is null)
+            return false;
+        if (ctx.OwnMangledInst.ContainsKey(arg0Type))
+            return false;
+
+        var declFull = Il2CppFieldLayout.NormalizeTypeFull(declSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+        var declMangledPrefix = Il2CppFieldLayout.MangleIl2CppName(declFull) + "_";
+        return !arg0Type.StartsWith(declMangledPrefix, StringComparison.Ordinal);
     }
 
     private static NativeMethodBinding ParseFallbackNativeName(string nativeName, string strippedTarget)

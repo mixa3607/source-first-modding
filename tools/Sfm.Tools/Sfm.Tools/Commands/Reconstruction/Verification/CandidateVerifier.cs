@@ -114,7 +114,8 @@ internal sealed class CandidateVerifier(
         var (methods, coverage) = NativeFacts.Validate(facts, fullType, expectedAddresses);
         var validatedExtra = extraFacts is not null ? ExtraNativeFacts.Validate(extraFacts) : null;
 
-        var allowUnsafe = TargetTypeUsesUnsafe(cpp2ilOutputDir, assembly, fullType);
+        var allowUnsafe = TargetTypeUsesUnsafe(cpp2ilOutputDir, assembly, fullType) ||
+                          NativeFactsUseUnsafe(methods, validatedExtra);
         var (compilation, syntaxTree, compileErrors) =
             CandidateCompiler.Compile(repoRoot, source, fullType, _logger, assembly, cpp2ilOutputDir,
                 allowUnsafe: allowUnsafe);
@@ -168,6 +169,61 @@ internal sealed class CandidateVerifier(
         var module = AttributeContractVerifier.LoadReferenceModule(dllPath);
         var refType = AttributeContractVerifier.FindType(module, TypeNameHelper.ToMetadataName(fullType));
         return refType is not null && MonoCilFactExtractor.TypeTreeUsesUnsafe(refType);
+    }
+
+    private static readonly string[] UnsafeCalleePrefixes =
+    [
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemCpy",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemSet",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemMove",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemCmp",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$MemClear",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$Malloc",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$Free",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$AddressOf",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$CopyStructureToPtr",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$CopyPtrToStructure",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$ReadArrayElement",
+        "Unity.Collections.LowLevel.Unsafe.UnsafeUtility$$WriteArrayElement",
+        "System.Runtime.CompilerServices.Unsafe$$AsPointer",
+        "System.Runtime.CompilerServices.Unsafe$$CopyBlock",
+        "System.Runtime.CompilerServices.Unsafe$$InitBlock",
+    ];
+
+    private static bool NativeFactsUseUnsafe(
+        IReadOnlyList<NativeMethodFacts> methods,
+        IReadOnlyList<ExtraMethodFacts>? extraFacts)
+    {
+        foreach (var method in methods)
+        {
+            if (HasUnsafeCallee(method.Callees))
+                return true;
+        }
+
+        if (extraFacts is not null)
+        {
+            foreach (var extra in extraFacts)
+            {
+                if (HasUnsafeCallee(extra.Callees))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasUnsafeCallee(IReadOnlyList<string> callees)
+    {
+        foreach (var callee in callees)
+        {
+            foreach (var prefix in UnsafeCalleePrefixes)
+            {
+                if (callee.StartsWith(prefix, StringComparison.Ordinal))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     internal static string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)

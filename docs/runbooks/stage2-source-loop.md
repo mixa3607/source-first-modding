@@ -24,11 +24,14 @@ Write the selected target assemblies into [`config/reconstruct.yaml`](../../conf
 
 ## 2. Quality triage & budget estimate
 
-1. Optionally run Cpp2IL's quality analyzer (`measure.py --report-only`, see [`vendor/cpp2il/README.md`](../../vendor/cpp2il/README.md)) per target assembly for an assembly-wide health scorecard.
-2. Scan candidate types per assembly:
-   - Exclude pure `enum`, `interface`, and zero-method POD/const-only types (types with zero non-empty `rva` rows in `il2cpp.sqlite` `dump_methods`, which `class-reconstruct` rejects because there is no native code to inspect).
-   - Flag files with Cpp2IL/ILSpy artifacts (`NoteDecompilerIssue`, `Cpp2ILHelpers`, `goto IL_`, `//IL_`, `IL_xxxx:`, `_002Ector`, `DecompilerException`, or `measure.py` silent corruption markers such as `null_init_deref`, `discarded_out`, `ptr_deref_cast`, `unsafe_as`, `empty_if`).
-3. **Confirm scope and budget before launching workers**:
+1. Run [`sfm-tools reconstruct triage`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-triage) per target assembly to generate a prioritized JSON queue (works for both `il2cpp` and `mono`):
+   ```bash
+   ./tools/sfm-tools.sh reconstruct triage --assembly <asm>
+   ```
+   - Automatically combines whole-assembly Roslyn compile errors, static decompiler/silent-corruption patterns (`NoteDecompilerIssue`, `ILSpyError`, `DecompilationFailed`, `ILLabel`, `NullInitDeref`, `NullReceiverCall`, `DiscardedOut`, `PtrDerefCast`, `UnsafeArtifact`, `EmptyIf`), and Cpp2IL's `extracted/cpp2il/output/recovery-report.json` (including `NativeExceptionHandler` and `UninitializedLocalRead`), while filtering out non-reconstructable `enum`, `interface`, and zero-RVA POD types via `il2cpp.sqlite`.
+   - Use `recommendedTypes.tier1` (hard compile errors, `NoteDecompilerIssue`, missing native EH, silent corruption) for the first reconstruction wave, followed by `recommendedTypes.tier2` (`CS0122`/`CS1061` cascades, `goto IL_`, mangled names) as needed; `tier3` clean types are skipped in errors-first mode.
+   - Pass `--project extracted/reconstructed-cs/output/<asm>/<asm>.csproj` mid-Stage-2 to re-triage remaining compile or artifact issues after exporting a batch.
+2. **Confirm scope and budget before launching workers**:
    - If LLM provider setup was deferred in Stage 0, configure `opencode.providers` / `opencode.env` in `game.local.yaml` now (using `sk-replace-me` placeholders so the operator pastes keys directly into the file).
    - Estimate class volume, rough wall time, and token/dollar/quota impact using [`docs/tested-stack.md`](../tested-stack.md) (recommend setting an API spend cap).
    - Recommend an **errors-first policy**: reconstruct artifact-bearing classes first (plus any compile-broken classes caught in Step 4.3), treating already-clean classes as an optional follow-up pass. Polishing entire assemblies is usually cheap enough to run on all files.

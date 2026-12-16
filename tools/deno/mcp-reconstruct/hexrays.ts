@@ -258,6 +258,144 @@ function annotateLanePacking(line: string): string {
   return line;
 }
 
+const vtableCallSitePattern = /->klass->vtable\._(\d+)_(\w+)\.methodPtr\s*\)\s*\(/g;
+const vtableReceiverPattern = /([A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*)*)$/;
+const vtableCastPattern = /^\(\s*[^;{}]+\(\s*(?:__\w+\s+)?\*\s*\)\s*\([^;{}]*\)\s*\)$/;
+const syntheticArgLabelPattern = /^a\d+:\s*/;
+
+function findMatchingOpenParen(text: string, closeIdx: number): number {
+  let depth = 0;
+  for (let i = closeIdx; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === ";") return -1;
+    if (ch === "{" || ch === "}") return -1;
+    if (ch === ")") {
+      depth++;
+    } else if (ch === "(") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function parseCallArguments(text: string, openParenIdx: number): { closeIdx: number; args: string[] } | null {
+  const args: string[] = [];
+  let depth = 1;
+  let argStart = openParenIdx + 1;
+  let quote: string | null = null;
+  let inBlockComment = false;
+
+  for (let i = openParenIdx + 1; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+
+    if (quote !== null) {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      // Never flatten a call whose arguments contain a line comment.
+      return null;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth++;
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) {
+        if (ch !== ")") return null;
+        args.push(text.slice(argStart, i));
+        return { closeIdx: i, args };
+      }
+    } else if (ch === "," && depth === 1) {
+      args.push(text.slice(argStart, i));
+      argStart = i + 1;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Mechanically collapse Hex-Rays virtual-dispatch boilerplate:
+ * `((Ret (__fastcall *)(...))recv->klass->vtable._NN_Name.methodPtr)(a1: recv, a2: x, a3: recv->klass->vtable._NN_Name.method)`
+ * into `recv->Name(x)` (or `recv->vtable_NN_unknown(x)` when the slot name is `unknown`).
+ * Leaves hoisted `methodPtr` loads and non-standard receiver/MethodInfo calls untouched.
+ */
+function collapseVtableCalls(text: string): string {
+  if (!text.includes("->klass->vtable.")) return text;
+
+  const matches = [...text.matchAll(vtableCallSitePattern)];
+  if (matches.length === 0) return text;
+
+  let result = text;
+  // Process right-to-left so nested vtable calls inside arguments collapse before their enclosing call.
+  for (let m = matches.length - 1; m >= 0; m--) {
+    const match = matches[m];
+    const arrowIdx = match.index;
+    const slot = match[1];
+    const name = match[2];
+    const callOpenIdx = arrowIdx + match[0].length - 1;
+
+    const recvMatch = vtableReceiverPattern.exec(result.slice(0, arrowIdx));
+    if (!recvMatch) continue;
+    const recv = recvMatch[1];
+    const recvStart = arrowIdx - recv.length;
+
+    let castCloseIdx = recvStart - 1;
+    while (castCloseIdx >= 0 && /\s/.test(result[castCloseIdx])) castCloseIdx--;
+    if (castCloseIdx < 0 || result[castCloseIdx] !== ")") continue;
+
+    const castOpenIdx = findMatchingOpenParen(result, castCloseIdx);
+    if (castOpenIdx < 0) continue;
+    if (!vtableCastPattern.test(result.slice(castOpenIdx, castCloseIdx + 1))) continue;
+
+    let outerOpenIdx = castOpenIdx - 1;
+    while (outerOpenIdx >= 0 && /\s/.test(result[outerOpenIdx])) outerOpenIdx--;
+    if (outerOpenIdx < 0 || result[outerOpenIdx] !== "(") continue;
+
+    const parsed = parseCallArguments(result, callOpenIdx);
+    if (!parsed || parsed.args.length < 2) continue;
+
+    const normalizedArgs = parsed.args.map((arg) => arg.replace(/\s*\n\s*/g, " ").trim());
+    const firstArg = normalizedArgs[0].replace(syntheticArgLabelPattern, "");
+    const lastArg = normalizedArgs[normalizedArgs.length - 1].replace(syntheticArgLabelPattern, "");
+    const expectedMethodArg = `${recv}->klass->vtable._${slot}_${name}.method`;
+
+    if (firstArg !== recv || lastArg !== expectedMethodArg) continue;
+
+    const middleArgs = normalizedArgs.slice(1, -1).map((arg) => arg.replace(syntheticArgLabelPattern, ""));
+    const displaySlot = name === "unknown" ? `vtable_${slot}_unknown` : name;
+    const replacement = `${recv}->${displaySlot}(${middleArgs.join(", ")})`;
+    result = result.slice(0, outerOpenIdx) + replacement + result.slice(parsed.closeIdx + 1);
+  }
+
+  return result;
+}
+
 export function cleanHexRays(
   raw: string,
   resolveString: (id: number) => string | undefined,
@@ -386,7 +524,7 @@ export function cleanHexRays(
   }
 
   const compacted = stripDeclarationPreamble(out);
-  return compacted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return collapseVtableCalls(compacted.join("\n")).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function annotateDisassembly(text: string, resolveString: (id: number) => string | undefined): string {

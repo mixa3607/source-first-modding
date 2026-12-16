@@ -79,6 +79,7 @@ const schema = z.object({
     gameAssembly: optionalNonEmptyString,
     idaDatabase: optionalNonEmptyString,
     il2cppDatabase: optionalNonEmptyString,
+    cpp2ilOutput: optionalNonEmptyString,
     managedDir: optionalNonEmptyString,
     unityDatabase: optionalNonEmptyString,
     decompiledRoot: z.string().trim().min(1),
@@ -152,6 +153,7 @@ export interface GameLayout {
   gameAssembly: string | null;
   idaDatabase: string | null;
   il2cppDatabase: string | null;
+  cpp2ilOutput?: string | null;
   managedDir: string | null;
   unityDatabase: string | null;
   decompiledRoot: string;
@@ -229,6 +231,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
       "datasets.gameAssembly": root,
       "datasets.idaDatabase": root,
       "datasets.il2cppDatabase": root,
+      "datasets.cpp2ilOutput": root,
       "datasets.managedDir": root,
       "datasets.unityDatabase": root,
       "datasets.decompiledRoot": root,
@@ -263,6 +266,7 @@ async function loadConfig(options: ReadBatchConfigOptions = {}) {
       gameAssembly: datasets.gameAssembly ?? null,
       idaDatabase: datasets.idaDatabase ?? null,
       il2cppDatabase: datasets.il2cppDatabase ?? null,
+      cpp2ilOutput: datasets.cpp2ilOutput ?? null,
       managedDir,
       unityDatabase: datasets.unityDatabase ?? null,
       decompiledRoot: datasets.decompiledRoot,

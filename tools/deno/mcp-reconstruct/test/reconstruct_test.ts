@@ -3,11 +3,12 @@ import { join } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { readBatchConfig } from "../config.ts";
 import { createCSharpReference } from "../csharp.ts";
-import { describeTypedValue, isAddress } from "../game_image.ts";
+import { describeTypedValue, isAddress, readGameImage } from "../game_image.ts";
 import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../hexrays.ts";
 import type { CheckReport } from "../checker.ts";
 import { createStallTracker } from "../mcp_tools.ts";
 import { createMonoIndex } from "../mono_index.ts";
+import { loadRecoveryReport } from "../recovery_report.ts";
 
 Deno.test("C# lookup searches code queries with leading dots or regex punctuation without crashing", async () => {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-cs-" }));
@@ -128,6 +129,120 @@ Deno.test("cleanHexRays preserves real if (vN != 0) logic containing write barri
   assertFalse(cleaned.includes("if ( v12 != 0 )"));
   assertFalse(cleaned.includes("_m_prefetchw"));
   assertFalse(cleaned.includes("_InterlockedCompareExchange64"));
+});
+
+Deno.test("cleanHexRays collapses multiline IL2CPP vtable calls while preserving casts, unknown slot indices, and non-standard calls", () => {
+  const raw = [
+    "void __fastcall Refresh(void *this, void *v9, void *v11, void *other)",
+    "{",
+    "  ((void (__fastcall *)(TMPro_TextMeshProUGUI_o *, System_String_o *, const MethodInfo *))rewardRp->klass->vtable._66_set_text.methodPtr)(",
+    "    a1: rewardRp,",
+    "    a2: StringLiteral_42,",
+    "    a3: rewardRp->klass->vtable._66_set_text.method);",
+    "  ((void (__fastcall *)(DroneMissionBase_o *, const MethodInfo *))activeMission->klass->vtable._13_Reset.methodPtr)(",
+    "    a1: activeMission,",
+    "    a2: activeMission->klass->vtable._13_Reset.method);",
+    "  if ( ((unsigned int (__fastcall *)(MemberInfo_o *, const MethodInfo *))v11->klass->vtable._6_unknown.methodPtr)(",
+    "         a1: v11,",
+    "         a2: v11->klass->vtable._6_unknown.method) != 32",
+    "    && ((unsigned int (__fastcall *)(MemberInfo_o *, const MethodInfo *))v11->klass->vtable._8_unknown.methodPtr)(",
+    "         v11,",
+    "         v11->klass->vtable._8_unknown.method) != 128 )",
+    "  {",
+    "    v14 = (System_String_o *)((__int64 (__fastcall *)(TMPro_TextMeshProUGUI_o *, const MethodInfo *))v9->klass->vtable._65_get_text.methodPtr)(",
+    "                               a1: v9,",
+    "                               a2: v9->klass->vtable._65_get_text.method);",
+    "  }",
+    "  if ( (((void (__fastcall *)(TMPro_TextMeshProUGUI_o *, System_String_o *, const MethodInfo *))description->klass->vtable._66_set_text.methodPtr)(",
+    "          a1: description,",
+    "          a2: ((System_String_o *(__fastcall *)(TMPro_TextMeshProUGUI_o *, const MethodInfo *))v9->klass->vtable._65_get_text.methodPtr)(",
+    "                a1: v9,",
+    "                a2: v9->klass->vtable._65_get_text.method),",
+    "          a3: description->klass->vtable._66_set_text.method),",
+    "        v9 == nullptr) )",
+    "    return;",
+    "  methodPtr = memberInfo->klass->vtable._7_unknown.methodPtr;",
+    "  ((void (__fastcall *)(void *, const MethodInfo *))v9->klass->vtable._5_Ping.methodPtr)(",
+    "    a1: other,",
+    "    a2: v9->klass->vtable._5_Ping.method);",
+    "}",
+  ].join("\n");
+
+  const cleaned = cleanHexRays(
+    raw,
+    (id) => (id === 42 ? "Hello, world" : undefined),
+    () => null,
+  );
+
+  assertStringIncludes(cleaned, '  rewardRp->set_text(StringLiteral_42 /* "Hello, world" */);');
+  assertStringIncludes(cleaned, "  activeMission->Reset();");
+  assertStringIncludes(cleaned, "  if ( v11->vtable_6_unknown() != 32\n    && v11->vtable_8_unknown() != 128 )");
+  assertStringIncludes(cleaned, "    v14 = (System_String_o *)v9->get_text();");
+  assertStringIncludes(cleaned, "  if ( (description->set_text(v9->get_text()),\n        v9 == nullptr) )");
+  assertStringIncludes(cleaned, "  methodPtr = memberInfo->klass->vtable._7_unknown.methodPtr;");
+  // Mismatched receiver argument (`other` vs `v9`) must stay uncollapsed.
+  assertStringIncludes(cleaned, "v9->klass->vtable._5_Ping.methodPtr");
+});
+
+Deno.test("loadRecoveryReport rolls nested state machines and generics into top-level summaries and degrades cleanly when missing", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "mcp-reconstruct-rr-" });
+  try {
+    assertEquals(loadRecoveryReport(join(dir, "missing.json"), "Assembly-CSharp"), null);
+
+    const reportPath = join(dir, "recovery-report.json");
+    await Deno.writeTextFile(
+      reportPath,
+      JSON.stringify({
+        flaggedMethods: [
+          {
+            assembly: "Assembly-CSharp.dll",
+            type: "Canary.Torture.ControlFlowAndAsyncTorture+<ComputeAsync>d__7",
+            method: "MoveNext",
+            rva: "0x1CECD0",
+            status: "ok",
+            hasNativeEhHandler: true,
+            issues: [
+              { code: "NativeExceptionHandler" },
+              { code: "UninitializedLocalRead" },
+              { code: "UninitializedLocalRead" },
+              { code: "InvalidStoreType" },
+            ],
+          },
+          {
+            assembly: "Assembly-CSharp.dll",
+            type: "Canary.Torture.TaggedPair`2",
+            method: "GetHashCode",
+            rva: "0x1D0000",
+            status: "ok",
+            issues: [{ code: "InvalidOperandType" }],
+          },
+          {
+            assembly: "Other.dll",
+            type: "Canary.Torture.ControlFlowAndAsyncTorture",
+            method: "Ignored",
+            rva: "0x1",
+            issues: [{ code: "MethodNotFound" }],
+          },
+        ],
+      }),
+    );
+
+    const index = loadRecoveryReport(reportPath, "Assembly-CSharp");
+    assert(index !== null);
+    const asyncLines = index.summarizeType("Canary.Torture.ControlFlowAndAsyncTorture").join("\n");
+    assertStringIncludes(
+      asyncLines,
+      "- <ComputeAsync>d__7.MoveNext [0x1CECD0]: NativeExceptionHandler, InvalidStoreType, UninitializedLocalRead×2",
+    );
+    assertFalse(asyncLines.includes("Ignored"));
+
+    const genericLines = index.summarizeType("Canary.Torture.TaggedPair<TKey, TValue>").join("\n");
+    assertStringIncludes(genericLines, "- GetHashCode [0x1D0000]: InvalidOperandType");
+
+    assertEquals(index.summarizeType("Canary.CleanType"), []);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("resolveHexRaysHelpers reports auto-detected, config-matched, missing, and mismatched helpers", () => {
@@ -523,4 +638,141 @@ Deno.test("detect_helpers AST utilities resolve goto-chained calls, pointer null
   const result = await new Deno.Command("python3", { args: ["-c", probe] }).output();
   const stderr = new TextDecoder().decode(result.stderr);
   assertEquals(result.code, 0, stderr);
+});
+
+function buildSyntheticEhPe(): Uint8Array {
+  const buf = new ArrayBuffer(0x600);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) bytes[offset + i] = text.charCodeAt(i);
+  };
+
+  // DOS header -> PE header at 0x80
+  writeAscii(0, "MZ");
+  view.setUint32(0x3C, 0x80, true);
+
+  // PE signature + COFF header (2 sections, PE32+ optional header size 0xF0)
+  writeAscii(0x80, "PE\0\0");
+  view.setUint16(0x84, 0x8664, true); // AMD64
+  view.setUint16(0x86, 2, true); // NumberOfSections
+  view.setUint16(0x94, 0xF0, true); // SizeOfOptionalHeader
+  view.setUint16(0x96, 0x2022, true); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DLL
+
+  // PE32+ Optional Header at 0x98
+  const opt = 0x98;
+  view.setUint16(opt, 0x020B, true); // PE32+
+  view.setBigUint64(opt + 24, 0x180000000n, true); // ImageBase
+  view.setUint32(opt + 32, 0x1000, true); // SectionAlignment
+  view.setUint32(opt + 36, 0x200, true); // FileAlignment
+  view.setUint32(opt + 56, 0x4000, true); // SizeOfImage
+  view.setUint32(opt + 60, 0x200, true); // SizeOfHeaders
+  view.setUint32(opt + 108, 16, true); // NumberOfRvaAndSizes
+  // DataDirectory[3] = EXCEPTION (.pdata at RVA 0x2000, 6 entries * 12 bytes = 72)
+  view.setUint32(opt + 112 + 3 * 8, 0x2000, true);
+  view.setUint32(opt + 112 + 3 * 8 + 4, 6 * 12, true);
+
+  // Section headers at 0x188
+  const writeSection = (idx: number, name: string, rva: number, rawPtr: number) => {
+    const s = 0x188 + idx * 40;
+    writeAscii(s, name);
+    view.setUint32(s + 8, 0x200, true); // VirtualSize
+    view.setUint32(s + 12, rva, true); // VirtualAddress
+    view.setUint32(s + 16, 0x200, true); // SizeOfRawData
+    view.setUint32(s + 20, rawPtr, true); // PointerToRawData
+    view.setUint32(s + 36, 0x40000040, true); // IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
+  };
+  writeSection(0, ".pdata", 0x2000, 0x200);
+  writeSection(1, ".xdata", 0x3000, 0x400);
+
+  // .pdata (file offset 0x200, RVA 0x2000): sorted RUNTIME_FUNCTION entries
+  const entries: [number, number, number][] = [
+    [0x1000, 0x1100, 0x3000], // FH4 function
+    [0x1100, 0x1180, 0x3010], // Chained UNWIND_INFO -> FH4 parent
+    [0x1200, 0x1300, 0x3100], // FH3 function
+    [0x1300, 0x1380, 0x3180], // Non-EH function
+    [0x1400, 0x1440, 0x3180], // FH4 catch funclet
+    [0x1500, 0x1540, 0x3180], // FH3 catch funclet
+  ];
+  entries.forEach(([begin, end, unwind], i) => {
+    const off = 0x200 + i * 12;
+    view.setUint32(off, begin, true);
+    view.setUint32(off + 4, end, true);
+    view.setUint32(off + 8, unwind, true);
+  });
+
+  // .xdata (file offset 0x400, RVA 0x3000)
+  const x = 0x400;
+  // 0x3000: UNWIND_INFO (version=1, flags=UNW_FLAG_EHANDLER=1 -> 0x09), 0 codes, handler=0x1000, FuncInfo4=0x3020
+  bytes[x + 0x00] = (1 << 3) | 1;
+  view.setUint32(x + 0x04, 0x1000, true);
+  view.setUint32(x + 0x08, 0x3020, true);
+
+  // 0x3010: UNWIND_INFO (version=1, flags=UNW_FLAG_CHAININFO=4 -> 0x21), 0 codes, parent RUNTIME_FUNCTION (unwind=0x3000)
+  bytes[x + 0x10] = (4 << 3) | 1;
+  view.setUint32(x + 0x14, 0x1000, true);
+  view.setUint32(x + 0x18, 0x1100, true);
+  view.setUint32(x + 0x1C, 0x3000, true);
+
+  // 0x3020: FH4 FuncInfo4 (header=0x10 TryBlockMap only, dispTryBlockMap=0x3040)
+  bytes[x + 0x20] = 0x10;
+  view.setUint32(x + 0x21, 0x3040, true);
+
+  // 0x3040: FH4 TryBlockMap (1 try block: tryLow=0, tryHigh=0, catchHigh=1, handlerMapRva=0x3060)
+  const fh4Small = (n: number) => (n << 1) & 0xFF;
+  bytes[x + 0x40] = fh4Small(1);
+  bytes[x + 0x41] = fh4Small(0);
+  bytes[x + 0x42] = fh4Small(0);
+  bytes[x + 0x43] = fh4Small(1);
+  view.setUint32(x + 0x44, 0x3060, true);
+
+  // 0x3060: FH4 HandlerMap (1 handler: flags=0x10 [contCount=1, relative], funcletRva=0x1400, contOff=0x40)
+  bytes[x + 0x60] = fh4Small(1);
+  bytes[x + 0x61] = 0x10;
+  view.setUint32(x + 0x62, 0x1400, true);
+  bytes[x + 0x66] = fh4Small(0x40);
+
+  // 0x3100: UNWIND_INFO for FH3 function (UNW_FLAG_EHANDLER, FuncInfo3=0x3120)
+  bytes[x + 0x100] = (1 << 3) | 1;
+  view.setUint32(x + 0x104, 0x1000, true);
+  view.setUint32(x + 0x108, 0x3120, true);
+
+  // 0x3120: FH3 FuncInfo (magic=0x19930522, nTryBlocks=1 at +12, dispTryBlockMap=0x3140 at +16)
+  view.setUint32(x + 0x120, 0x19930522, true);
+  view.setUint32(x + 0x120 + 12, 1, true);
+  view.setUint32(x + 0x120 + 16, 0x3140, true);
+
+  // 0x3140: FH3 TryBlockMapEntry (nCatches=1 at +12, dispHandlers=0x3160 at +16)
+  view.setInt32(x + 0x140 + 12, 1, true);
+  view.setUint32(x + 0x140 + 16, 0x3160, true);
+
+  // 0x3160: FH3 HandlerType (dispOfHandler=0x1500 at +12)
+  view.setUint32(x + 0x160 + 12, 0x1500, true);
+
+  // 0x3180: plain UNWIND_INFO (no EH flags)
+  bytes[x + 0x180] = 1;
+
+  return bytes;
+}
+
+Deno.test("readGameImage.findCatchFunclets parses MSVC FH4, chained UNWIND_INFO, and FH3 catch funclets", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "mcp-reconstruct-pe-" });
+  try {
+    const pePath = join(dir, "GameAssembly.dll");
+    await Deno.writeFile(pePath, buildSyntheticEhPe());
+    const image = await readGameImage(pePath);
+
+    assertEquals(image.findCatchFunclets(0x180001000), [
+      { address: 0x180001400, continuations: [0x180001040] },
+    ]);
+    assertEquals(image.findCatchFunclets(0x180001100), [
+      { address: 0x180001400, continuations: [0x180001140] },
+    ]);
+    assertEquals(image.findCatchFunclets(0x180001200), [
+      { address: 0x180001500, continuations: [] },
+    ]);
+    assertEquals(image.findCatchFunclets(0x180001300), []);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

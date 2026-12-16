@@ -11,6 +11,7 @@ internal sealed class CommandHandlers(
     ISerializationService serializer,
     CandidateVerifier verifier,
     ReconstructionExporter exporter,
+    ReconstructionTriageService triage,
     ILogger<CommandHandlers> logger)
 {
     private readonly IRepoManager _repos = repos;
@@ -18,6 +19,7 @@ internal sealed class CommandHandlers(
     private readonly ISerializationService _serializer = serializer;
     private readonly CandidateVerifier _verifier = verifier;
     private readonly ReconstructionExporter _exporter = exporter;
+    private readonly ReconstructionTriageService _triage = triage;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
@@ -103,6 +105,36 @@ internal sealed class CommandHandlers(
         catch (Exception error)
         {
             _logger.LogError("Reconstruction export failed: {Error}", error.Message);
+            return 2;
+        }
+    }
+
+    public int TriageAssembly(
+        string assembly,
+        FileInfo? project,
+        FileInfo? recoveryReport,
+        bool includeClean,
+        bool includeNonReconstructable,
+        int? top,
+        DirectoryInfo? root)
+    {
+        try
+        {
+            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? project?.DirectoryName ?? Environment.CurrentDirectory);
+            var report = _triage.Triage(
+                repoRoot,
+                assembly,
+                project?.FullName,
+                recoveryReport?.FullName,
+                includeClean,
+                includeNonReconstructable,
+                top);
+            _files.Write(_serializer.Serialize(report), "-");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            _logger.LogError("Reconstruction triage failed: {Error}", error.Message);
             return 2;
         }
     }

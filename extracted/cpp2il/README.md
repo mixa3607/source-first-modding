@@ -15,8 +15,10 @@ The recipe exports required hints from a disposable copy of the IDA database
 and passes them to Cpp2IL with the verified `original/files/` game baseline.
 `IDA_MCP_URL` overrides the IDA MCP endpoint.
 
-`output/` contains the recovered assemblies and `extract.log` with both the
-IDA export summary and the Cpp2IL log.
+`output/` contains the recovered assemblies, `recovery-report.json` (per-method
+recovery diagnostics consumed by `sfm-tools reconstruct triage` and
+`mcp-reconstruct`), and `extract.log` with both the IDA export summary and the
+Cpp2IL log.
 
 Recovered IL is not the original source and may contain invalid or incomplete
 method bodies. Successful extraction does not establish semantic correctness.

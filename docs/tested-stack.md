@@ -6,7 +6,7 @@
 ## Target game & engine
 
 - **Distribution**: Windows x64 Standalone Unity **IL2CPP** (`GameAssembly.dll` + `global-metadata.dat`) or **Mono** (`MonoBleedingEdge/` + `<DataDir>/Managed/*.dll`).
-- **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2` IL2CPP `v31.1` and `2022.3.26f1` Mono, C# 9.0, `netstandard2.1`).
+- **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2` IL2CPP `v31.1` and `2022.3.26f1` Mono, C# 9.0, `netstandard2.1`), with `Cpp2IL` recovery canary coverage through **Unity `6000.7`** (`v112`).
   - [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) lowers modern C# syntax to the target `game.langVersion` declared in [`game.yaml`](../game.yaml).
   - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `Il2CppDumper`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
 
@@ -23,8 +23,9 @@ All extraction tools are pinned by commit or release checksum under `vendor/`:
 Batch reconstruction and polishing run through the vendored `OpenCode` CLI (`vendor/opencode/install/opencode`) using OpenAI-compatible provider entries in `game.local.yaml` (see [`game.local.example.yaml`](../game.local.example.yaml)):
 
 - **`class-reconstruct` (heavy semantic recovery)**:
-  - Verified workhorse: `deepseek-v4.1-flash` with **`high`** reasoning effort (`opencode-go/deepseek-v4.1-flash#high` or `nous/deepseek/deepseek-v4.1-flash-1017#high`).
-  - Typical settings: dynamic `stepBudget` (`steps: null`), `timeoutMinutes: 45`, `concurrency: 8` (all workers share one private IDA database copy).
+  - Verified primary workhorse: `deepseek-v4.1-flash` with **`high`** reasoning effort (`opencode-go/deepseek-v4.1-flash#high`; highest semantic fidelity across 30-class game and 21-class torture benchmarks).
+  - Fast secondary option: `muse-ember-1.1` with **`high`** reasoning effort (`opencode-go/muse-ember-1.1-free#high`; ~2x faster wall time, slightly lower accuracy on the hardest classes).
+  - Typical settings: dynamic `stepBudget` (`steps: null`), `timeoutMinutes: 45`, `concurrency: 8–12` (all workers share one private IDA database copy).
   - Observed token volume on `deepseek-v4.1-flash#high`: `~250k–500k` combined tokens per class (mostly prompt-cache reads).
 - **`class-polish` (local/parameter renames + cross-class XML docs)**:
   - Verified workhorse: `deepseek-v4.1-flash` with **`low`** reasoning effort (`opencode-go/deepseek-v4.1-flash#low`).
@@ -37,8 +38,8 @@ Any OpenCode-compatible model with reliable tool calling and reasoning support c
 
 Deterministic Stage 2 gates verify compilation, type/attribute contracts, native facts, IL-equivalent polishing, and syntax lowering — not full semantic equivalence of method bodies. Across real games, surviving defects concentrate in three patterns (targeted during Stage 3a Phase A audit):
 
-- **Dropped exception handlers**: Cpp2IL can drop `try`/`catch`/`finally` blocks around I/O, networking, or parsing.
-- **Subtle LLM body errors**: swapped same-typed struct fields, unboxing boxed JSON integers as `(int)` instead of `(int)(long)`, or dropped property setters.
+- **Exception-handler semantics**: Cpp2IL strips native C++ `try`/`catch`/`finally` blocks, but `recovery-report.json` flags `NativeExceptionHandler` methods for `reconstruct triage` / `get_task_context`, and `get_native` appends PE `.pdata` MSVC FH4/FH3 catch funclets automatically. Still verify catch-all `finally` rethrow funclets are not misread as bare `catch {}`.
+- **Subtle LLM body errors**: swapped same-typed struct fields, coalesced multi-field literal bit-offsets, unboxing boxed JSON integers as `(int)` instead of `(int)(long)`, or dropped property setters.
 - **Duplicated inlined constructors**: IL2CPP constructor inlining duplicated alongside a `new` call.
 
 ## Recurring Unity & AssetRipper pitfalls

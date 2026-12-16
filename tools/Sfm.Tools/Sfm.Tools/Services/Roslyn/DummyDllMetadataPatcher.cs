@@ -7,7 +7,7 @@ namespace Sfm.Tools.Services.Roslyn;
 internal static class DummyDllMetadataPatcher
 {
     // Bump whenever any DummyDll metadata repair or stripped-type shim changes behavior.
-    public const string PatcherVersion = "v7";
+    public const string PatcherVersion = "v8";
 
     public static bool PatchProjectReference(ModuleDefinition module)
     {
@@ -42,6 +42,7 @@ internal static class DummyDllMetadataPatcher
     {
         var modified = RestoreMissingExtensionAttributes(module);
         modified |= RestoreStrippedUnityTypes(module);
+        modified |= RestoreStrippedMethodImplAttribute(module);
         if (includeBclAwaiterShims)
             modified |= RestoreStrippedBclTypes(module);
         return modified;
@@ -320,6 +321,109 @@ internal static class DummyDllMetadataPatcher
                 MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final |
                 MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 onCompletedSig));
+            modified = true;
+        }
+
+        return modified;
+    }
+
+    private static bool RestoreStrippedMethodImplAttribute(ModuleDefinition module)
+    {
+        if (!string.Equals(module.Assembly?.Name, "mscorlib", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        const string ns = "System.Runtime.CompilerServices";
+        var modified = false;
+        var factory = module.CorLibTypeFactory;
+
+        var optionsType = module.TopLevelTypes.FirstOrDefault(t =>
+            string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
+            string.Equals(t.Name, "MethodImplOptions", StringComparison.Ordinal));
+        if (optionsType is null)
+        {
+            var enumBase = module.TopLevelTypes.FirstOrDefault(t =>
+                string.Equals(t.Namespace, "System", StringComparison.Ordinal) &&
+                string.Equals(t.Name, "Enum", StringComparison.Ordinal));
+            if (enumBase is null)
+                return false;
+
+            optionsType = new TypeDefinition(
+                ns,
+                "MethodImplOptions",
+                TypeAttributes.Public | TypeAttributes.Sealed,
+                enumBase);
+            optionsType.Fields.Add(new FieldDefinition(
+                "value__",
+                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RuntimeSpecialName,
+                new FieldSignature(factory.Int32)));
+
+            var optionsSig = new FieldSignature(optionsType.ToTypeSignature());
+            (string Name, int Value)[] entries =
+            [
+                ("Unmanaged", 4),
+                ("NoInlining", 8),
+                ("ForwardRef", 16),
+                ("Synchronized", 32),
+                ("NoOptimization", 64),
+                ("PreserveSig", 128),
+                ("AggressiveInlining", 256),
+                ("AggressiveOptimization", 512),
+                ("InternalCall", 4096),
+            ];
+            foreach (var (name, value) in entries)
+            {
+                var field = new FieldDefinition(
+                    name,
+                    FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                    optionsSig)
+                {
+                    Constant = Constant.FromValue(value),
+                };
+                optionsType.Fields.Add(field);
+            }
+
+            module.TopLevelTypes.Add(optionsType);
+            modified = true;
+        }
+
+        var attrType = module.TopLevelTypes.FirstOrDefault(t =>
+            string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
+            string.Equals(t.Name, "MethodImplAttribute", StringComparison.Ordinal));
+        if (attrType is null)
+        {
+            var attributeBase = module.TopLevelTypes.FirstOrDefault(t =>
+                string.Equals(t.Namespace, "System", StringComparison.Ordinal) &&
+                string.Equals(t.Name, "Attribute", StringComparison.Ordinal));
+            if (attributeBase is null)
+                return modified;
+
+            attrType = new TypeDefinition(
+                ns,
+                "MethodImplAttribute",
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+                attributeBase);
+
+            const MethodAttributes ctorAttrs =
+                MethodAttributes.Public | MethodAttributes.HideBySig |
+                MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName;
+            var optionsSig = optionsType.ToTypeSignature();
+            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void)));
+            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void, [optionsSig,])));
+            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void, [factory.Int16,])));
+
+            var getter = new MethodDefinition(
+                "get_Value",
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodSignature.CreateInstance(optionsSig));
+            attrType.Methods.Add(getter);
+            var prop = new PropertyDefinition(
+                "Value",
+                PropertyAttributes.None,
+                PropertySignature.CreateInstance(optionsSig));
+            prop.Semantics.Add(new MethodSemantics(getter, MethodSemanticsAttributes.Getter));
+            attrType.Properties.Add(prop);
+
+            module.TopLevelTypes.Add(attrType);
             modified = true;
         }
 
