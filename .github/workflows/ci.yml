@@ -48,6 +48,11 @@ jobs:
         with:
           deno-version: "2.9.x"
 
+      - name: Install ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ripgrep
+
       - name: Build Sfm.Tools CLI for Deno config tests
         run: dotnet build tools/Sfm.Tools/Sfm.Tools/Sfm.Tools.csproj -c Release
 
