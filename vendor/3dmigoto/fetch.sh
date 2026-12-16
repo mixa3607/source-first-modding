@@ -19,15 +19,7 @@ curl -fsSL --retry 3 -o "$work/$asset" "$url"
 echo "$sha256  $work/$asset" | sha256sum -c -
 
 mkdir -p "$work/extracted" "$work/install"
-if command -v 7z >/dev/null 2>&1; then
-    7z x -y "$work/$asset" "-o$work/extracted" "cmd_Decompiler/*" >/dev/null
-else
-    uv run --with py7zr python3 -c "
-import py7zr, sys
-with py7zr.SevenZipFile(sys.argv[1], 'r') as z:
-    z.extractall(path=sys.argv[2])
-" "$work/$asset" "$work/extracted"
-fi
+7z x -y "$work/$asset" "-o$work/extracted" "cmd_Decompiler/*" >/dev/null
 
 cp -a "$work/extracted/cmd_Decompiler/." "$work/install/"
 chmod +x "$work/install/cmd_Decompiler.exe"

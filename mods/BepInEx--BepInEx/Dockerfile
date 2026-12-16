@@ -1,6 +1,6 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0.428-noble AS build
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip=6.0-28ubuntu4.1 \
+    && apt-get install -y --no-install-recommends unzip \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY sources/ ./

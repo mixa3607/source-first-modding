@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:11.0.100-azurelinux3.0-aot@sha256:79d82f1923bab93b3cb580eb7305bc36d607a23ca74f9bf9af3f733e5238ce7b AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100-azurelinux3.0-aot AS build
 WORKDIR /src
 COPY sources/ ./
 ARG COMMIT
