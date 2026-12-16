@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: Sfm.Tools (.NET)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Sfm.Tools solution
+        run: dotnet build tools/Sfm.Tools/Sfm.Tools.slnx -c Release
+
+      - name: Run Sfm.Tools tests (excluding WSL interop)
+        working-directory: tools/Sfm.Tools
+        # GameProcessTests exercises live WSL2 <-> Windows process interop
+        # (wslpath + powershell.exe + Win32_Process), which is unavailable on
+        # Linux runners; run it locally from WSL2.
+        run: dotnet test -c Release --no-build -- --filter-not-trait Category=WslInterop
+
+  deno:
+    name: Deno tools & docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: "2.9.x"
+
+      - name: Build Sfm.Tools CLI for Deno config tests
+        run: dotnet build tools/Sfm.Tools/Sfm.Tools/Sfm.Tools.csproj -c Release
+
+      - name: Check, lint, format, test, and verify docs
+        working-directory: tools/deno
+        run: |
+          deno task check
+          deno task lint
+          deno task fmt:check
+          deno task test
+          deno task docs-check
+
+      - name: Check and test vendor/unity-plugins fetcher
+        working-directory: vendor/unity-plugins
+        run: |
+          deno check --config ../../tools/deno/deno.json fetch.ts fetch_test.ts
+          deno test --config ../../tools/deno/deno.json --allow-read --allow-write --allow-net --allow-run=git,python3 fetch_test.ts
+
+  scripts:
+    name: Shell & Python checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Bash syntax and ShellCheck
+        run: |
+          mapfile -t all_sh < <(git ls-files '*.sh')
+          bash -n "${all_sh[@]}"
+          mapfile -t entry_sh < <(git ls-files '*.sh' ':!tools/doctor/*.sh')
+          shellcheck -x -P tools "${entry_sh[@]}"
+
+      - name: Check Python syntax
+        run: |
+          mapfile -t all_py < <(git ls-files '*.py')
+          python3 -c '
+          import ast, pathlib, sys
+          for file in sys.argv[1:]:
+              ast.parse(pathlib.Path(file).read_text(encoding="utf-8"), filename=file)
+          ' "${all_py[@]}"

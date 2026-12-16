@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Sfm.Tools.Tests;
 
+[Trait("Category", "WslInterop")]
 public sealed class GameProcessTests
 {
     [Fact]

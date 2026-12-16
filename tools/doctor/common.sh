@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers and counters for tools/doctor.sh.
 # Sourced by tools/doctor.sh; not intended to be executed directly.
 

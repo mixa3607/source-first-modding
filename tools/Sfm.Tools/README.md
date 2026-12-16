@@ -28,8 +28,14 @@ dotnet build tools/Sfm.Tools/Sfm.Tools -c Release
 
 ## Tests
 
-Run the safety and invariant checks:
+Run the safety and invariant checks (from WSL2, includes `Category=WslInterop` tests):
 
 ```sh
 dotnet run --project tools/Sfm.Tools/Sfm.Tools.Tests
+```
+
+On pure Linux without WSL2 interop (such as CI), exclude WSL interop tests:
+
+```sh
+dotnet run --project tools/Sfm.Tools/Sfm.Tools.Tests -- --filter-not-trait Category=WslInterop
 ```

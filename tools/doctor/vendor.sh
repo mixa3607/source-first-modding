@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Pinned vendor tool installation checks.
 
 check_vendor_install() {

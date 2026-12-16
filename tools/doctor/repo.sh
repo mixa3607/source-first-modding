@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Repository configuration, game baseline, IDA MCP, and Unity Editor checks.
 
 scripting_backend="il2cpp"

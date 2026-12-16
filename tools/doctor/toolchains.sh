@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Core language runtimes and container toolchain checks.
 
 net10_sdk=""

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Host Linux CLI binaries invoked across toolkit scripts and tools.
 
 check_binaries() {

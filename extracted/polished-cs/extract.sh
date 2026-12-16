@@ -59,7 +59,7 @@ for asm in "${assemblies[@]}"; do
     dest="$work/$asm"
     mkdir -p "$dest"
     cp -a "$reconstructed_dir/." "$dest/"
-    rm -rf "$dest/bin" "$dest/obj"
+    rm -rf "${dest:?}/bin" "${dest:?}/obj"
 
     # Keep <asm> directly under $work so relative HintPaths resolve identically to output/<asm>/.
     if [[ -d "$plans_root/$asm" ]] && [[ -n "$(ls -A "$plans_root/$asm")" ]]; then

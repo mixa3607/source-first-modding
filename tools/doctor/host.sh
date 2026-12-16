@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Host environment (WSL2 + Windows interop + Git) checks.
 
 check_host() {
