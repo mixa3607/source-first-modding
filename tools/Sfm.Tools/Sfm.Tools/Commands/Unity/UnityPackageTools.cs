@@ -1,13 +1,14 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.RegularExpressions;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Commands.Unity;
 
 internal static partial class UnityPackageTools
 {
-    [GeneratedRegex(@"^guid:\s*([0-9a-f]{32})", RegexOptions.Multiline)]
-    private static partial Regex GuidRegex();
+    [GeneratedRegex(@"^[0-9a-f]{32}$")]
+    private static partial Regex HexGuidRegex();
 
     [GeneratedRegex(@"error\s+(CS\d+):\s*(.*)$")]
     private static partial Regex CompilerErrorRegex();
@@ -22,9 +23,11 @@ internal static partial class UnityPackageTools
 
         try
         {
-            var text = File.ReadAllText(metaPath);
-            var match = GuidRegex().Match(text);
-            return match.Success ? match.Groups[1].Value : null;
+            if (!UnityYamlFile.TryLoad(metaPath, out var yaml) || yaml is null || yaml.Documents.Count == 0)
+                return null;
+
+            var guid = yaml.Documents[0].Root.GetString("guid");
+            return guid is not null && HexGuidRegex().IsMatch(guid) ? guid : null;
         }
         catch
         {

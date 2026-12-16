@@ -1,11 +1,12 @@
 using System.Text;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Commands.Unity;
 
 internal static class UnityYamlFileTools
 {
-    public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    public static readonly UTF8Encoding Utf8NoBom = UnityYamlFile.Utf8NoBom;
 
     public static readonly HashSet<string> AllYamlExtensions = new(StringComparer.OrdinalIgnoreCase)
     {

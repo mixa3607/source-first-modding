@@ -1,6 +1,5 @@
-using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -42,13 +41,10 @@ internal sealed record UnityRebindResult(
     Dictionary<string, int> ScriptsRemappedByDll,
     List<UnityRebindUnresolvedSample> UnresolvedSamples);
 
-internal sealed partial class UnityRebindService(
+internal sealed class UnityRebindService(
     UnityScriptIndexer scriptIndexer,
     ILogger<UnityRebindService> logger)
 {
-    [GeneratedRegex(@"\{fileID:\s*(-?\d+),\s*guid:\s*([0-9a-f]{32}),\s*type:\s*(\d+)\}")]
-    private static partial Regex YamlRefRegex();
-
     private readonly UnityScriptIndexer _scriptIndexer = scriptIndexer;
     private readonly ILogger<UnityRebindService> _logger = logger;
 
@@ -150,56 +146,70 @@ internal sealed partial class UnityRebindService(
             if (UnityYamlFileTools.IsSkippableNonScriptAsset(fullPath))
                 continue;
 
+            if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
+                continue;
+
             filesScanned++;
             var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
-            var original = File.ReadAllText(fullPath, Encoding.UTF8);
-            var changed = false;
 
-            var updated = YamlRefRegex().Replace(original, match =>
+            foreach (var doc in yaml.Documents)
             {
-                var fidStr = match.Groups[1].Value;
-                var guid = match.Groups[2].Value;
+                if (doc.RawBody is null || !doc.RawBody.Contains("guid:", StringComparison.Ordinal))
+                    continue;
 
-                if (dllNameByGuid.TryGetValue(guid, out var dllName))
+                var docChanged = false;
+                foreach (var match in doc.FindObjectRefs())
                 {
-                    if (long.TryParse(fidStr, out var fid) && scriptByFileId.TryGetValue(fid, out var script))
+                    if (match.Reference.Guid is not { } guid)
+                        continue;
+
+                    var fid = match.Reference.FileId;
+
+                    if (dllNameByGuid.TryGetValue(guid, out var dllName))
                     {
-                        scriptsRemapped++;
-                        remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
-                        changed = true;
-                        return $"{{fileID: 11500000, guid: {script.Guid}, type: 3}}";
+                        if (scriptByFileId.TryGetValue(fid, out var script))
+                        {
+                            scriptsRemapped++;
+                            remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
+                            new UnityObjectRef(11500000, script.Guid, 3).WriteTo(match.Node);
+                            docChanged = true;
+                        }
+                        else
+                        {
+                            scriptsUnresolved++;
+                            if (unresolvedSamples.Count < 50)
+                                unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, fid));
+                        }
+
+                        continue;
                     }
 
-                    scriptsUnresolved++;
-                    if (unresolvedSamples.Count < 50 && long.TryParse(fidStr, out var unresolvedFid))
-                        unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, unresolvedFid));
+                    if (shaderGuidMap.TryGetValue(guid, out var nextShader))
+                    {
+                        shadersRemapped++;
+                        new UnityObjectRef(fid, nextShader, 3).WriteTo(match.Node);
+                        docChanged = true;
+                        continue;
+                    }
 
-                    return match.Value;
+                    if (computeGuidMap.TryGetValue(guid, out var nextCompute))
+                    {
+                        computesRemapped++;
+                        new UnityObjectRef(fid, nextCompute, 3).WriteTo(match.Node);
+                        docChanged = true;
+                    }
                 }
 
-                if (shaderGuidMap.TryGetValue(guid, out var nextShader))
-                {
-                    shadersRemapped++;
-                    changed = true;
-                    return $"{{fileID: {fidStr}, guid: {nextShader}, type: 3}}";
-                }
+                if (docChanged)
+                    doc.MarkDirty();
+            }
 
-                if (computeGuidMap.TryGetValue(guid, out var nextCompute))
-                {
-                    computesRemapped++;
-                    changed = true;
-                    return $"{{fileID: {fidStr}, guid: {nextCompute}, type: 3}}";
-                }
-
-                return match.Value;
-            });
-
-            if (!changed)
+            if (!yaml.IsModified)
                 continue;
 
             filesModified++;
             if (!options.DryRun)
-                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, updated);
+                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
         }
 
         // 5. Delete duplicate dummy .shader and .shader.meta files when applying

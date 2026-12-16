@@ -157,9 +157,12 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
 
         var fixedPopulated = await File.ReadAllTextAsync(populatedPath, TestContext.Current.CancellationToken);
         Assert.DoesNotContain("RefIds:", fixedPopulated, StringComparison.Ordinal);
-        Assert.Contains("      00000000:", fixedPopulated, StringComparison.Ordinal);
-        Assert.Contains("      0000000a:", fixedPopulated, StringComparison.Ordinal);
-        Assert.Contains("      000000c6:", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("    00000000:", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("    0000000a:", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("    000000c6:", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("m_CommentText: Zero", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("m_CommentText: Ten", fixedPopulated, StringComparison.Ordinal);
+        Assert.Contains("m_CommentText: OneNinetyEight", fixedPopulated, StringComparison.Ordinal);
         Assert.Contains("  m_After: 42", fixedPopulated, StringComparison.Ordinal);
 
         var fixedEmpty = await File.ReadAllTextAsync(emptyPath, TestContext.Current.CancellationToken);

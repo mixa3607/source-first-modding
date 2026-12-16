@@ -1,7 +1,8 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Services.Unity.Yaml;
+using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -57,9 +58,6 @@ internal sealed partial class UnityAddressablesDecodeService(
 
     [GeneratedRegex(@"^[0-9a-f]{32}$")]
     private static partial Regex GuidOnlyRegex();
-
-    [GeneratedRegex(@"(?<prefix>(?:\b(?:m_AssetGUID|_guid|m_TableCollectionNameGuidString):\s*""?|\bm_TableCollectionName:\s*""?GUID:))(?<guid>[0-9a-f]{32})\b")]
-    private static partial Regex AddressableGuidFieldRegex();
 
     private readonly ILogger<UnityAddressablesDecodeService> _logger = logger;
 
@@ -264,29 +262,87 @@ internal sealed partial class UnityAddressablesDecodeService(
             if (UnityYamlFileTools.IsSkippableNonScriptAsset(fullPath))
                 continue;
 
-            var original = File.ReadAllText(fullPath, Encoding.UTF8);
-            var changed = false;
+            if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
+                continue;
 
-            var updated = AddressableGuidFieldRegex().Replace(original, match =>
+            foreach (var doc in yaml.Documents)
             {
-                var oldGuid = match.Groups["guid"].Value;
-                if (!catalogToNewGuid.TryGetValue(oldGuid, out var newGuid))
-                    return match.Value;
+                if (doc.RawBody is null || !ContainsAddressableGuidField(doc.RawBody))
+                    continue;
 
-                changed = true;
-                guidsRemapped++;
-                return match.Groups["prefix"].Value + newGuid;
-            });
+                var docChanged = false;
+                RemapGuidScalars(doc.Root, catalogToNewGuid, ref docChanged, ref guidsRemapped);
+                if (docChanged)
+                    doc.MarkDirty();
+            }
 
-            if (!changed)
+            if (!yaml.IsModified)
                 continue;
 
             filesModified++;
             if (!dryRun)
-                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, updated);
+                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
         }
 
         return (filesModified, guidsRemapped);
+    }
+
+    private static bool ContainsAddressableGuidField(string rawBody)
+    {
+        return rawBody.Contains("m_AssetGUID", StringComparison.Ordinal) ||
+               rawBody.Contains("_guid", StringComparison.Ordinal) ||
+               rawBody.Contains("m_TableCollectionName", StringComparison.Ordinal);
+    }
+
+    private static void RemapGuidScalars(
+        YamlNode node,
+        Dictionary<string, string> catalogToNewGuid,
+        ref bool docChanged,
+        ref int guidsRemapped)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                foreach (var (keyNode, valueNode) in mapping.Children)
+                {
+                    if (keyNode is YamlScalarNode { Value: { } key } && valueNode is YamlScalarNode { Value: { } val } scalar)
+                    {
+                        if (key is "m_AssetGUID" or "_guid" or "m_TableCollectionNameGuidString")
+                        {
+                            if (catalogToNewGuid.TryGetValue(val, out var newGuid))
+                            {
+                                scalar.Value = newGuid;
+                                docChanged = true;
+                                guidsRemapped++;
+                            }
+
+                            continue;
+                        }
+
+                        if (key == "m_TableCollectionName" && val.StartsWith("GUID:", StringComparison.Ordinal))
+                        {
+                            var oldGuid = val[5..];
+                            if (catalogToNewGuid.TryGetValue(oldGuid, out var newGuid))
+                            {
+                                scalar.Value = "GUID:" + newGuid;
+                                docChanged = true;
+                                guidsRemapped++;
+                            }
+
+                            continue;
+                        }
+                    }
+
+                    RemapGuidScalars(valueNode, catalogToNewGuid, ref docChanged, ref guidsRemapped);
+                }
+
+                break;
+
+            case YamlSequenceNode sequence:
+                foreach (var child in sequence.Children)
+                    RemapGuidScalars(child, catalogToNewGuid, ref docChanged, ref guidsRemapped);
+                break;
+        }
     }
 
     private static void RecordGuidMapping(
