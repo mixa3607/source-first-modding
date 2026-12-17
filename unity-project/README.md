@@ -31,7 +31,7 @@ Keep the Unity project on Windows NTFS rather than inside the WSL filesystem so
 Unity Editor I/O and native Windows Git LFS operations stay fast.
 
 1. Bootstrap and push the standalone Unity repository (configured with Git LFS)
-   using [`tools/deno/unity-project-bootstrap`](../tools/deno/unity-project-bootstrap/README.md)
+   using [`Sfm.Tools unity bootstrap`](../tools/Sfm.Tools/docs/unity.md#unity-bootstrap)
    (and [`vendor/unity-plugins`](../vendor/unity-plugins/README.md) for any external
    non-UPM plugins), then record its remote URL under `unityProject.repo` in
    [`game.yaml`](../game.yaml) and your local Windows NTFS clone path under

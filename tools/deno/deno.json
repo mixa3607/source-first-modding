@@ -5,7 +5,6 @@
     "./mcp-reconstruct",
     "./class-reconstruct",
     "./class-polish",
-    "./unity-project-bootstrap",
     "./docs-check"
   ],
   "imports": {
@@ -29,8 +28,8 @@
     "zod": "npm:zod@4.6.7"
   },
   "tasks": {
-    "check": "deno check lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts unity-project-bootstrap/*.ts unity-project-bootstrap/test/*.ts docs-check/*.ts docs-check/test/*.ts",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ class-reconstruct/test/ class-polish/test/ unity-project-bootstrap/test/ docs-check/test/",
+    "check": "deno check lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts docs-check/*.ts docs-check/test/*.ts",
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ class-reconstruct/test/ class-polish/test/ docs-check/test/",
     "docs-check": "deno run --allow-read --allow-env --allow-run docs-check/cli.ts",
     "lint": "deno lint",
     "fmt:check": "deno fmt --check"

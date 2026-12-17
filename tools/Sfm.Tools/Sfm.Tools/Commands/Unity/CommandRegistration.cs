@@ -14,15 +14,51 @@ internal static class CommandRegistration
             .AddSingleton<UnityShaderExtractService>()
             .AddSingleton<UnitySerializeRefFixService>()
             .AddSingleton<UnityAddressablesDecodeService>()
+            .AddSingleton<UnityBootstrapService>()
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
+        RegisterBootstrap(command, services);
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
         RegisterFixSerializeRefs(command, services);
         RegisterDecodeAddressables(command, services);
+    }
+
+    private static void RegisterBootstrap(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("bootstrap",
+            "Bootstrap a standalone Unity Editor project (asset sync, lowered script overlay, UPM package resolution, GUID rebinding, and compile verification)");
+
+        var phaseOpt = command.AddOption(new Option<string?>("--phase")
+        {
+            Description = "Run a single phase (all, prepare, resolve-packages, rebind, verify-compile)",
+        });
+        var dryRunOpt = command.AddOption(new Option<bool?>("--dry-run")
+        {
+            Description = "Preview planned bootstrap operations without modifying files or launching Unity",
+        });
+        var targetDirOpt = command.AddOption(new Option<DirectoryInfo?>("--target-dir")
+        {
+            Description = "Override target Unity project directory (defaults to unityProjectBootstrap.targetDir or unityProject.localDir)",
+        });
+        var configOpt = command.AddOption(new Option<string[]>("--config")
+        {
+            Description = "Additional YAML/JSON configuration file layered over config/unity-project-bootstrap.yaml (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.BootstrapAsync(
+                opts.GetValue(repoRootOpt),
+                opts.GetValue(configOpt) ?? [],
+                opts.GetValue(phaseOpt),
+                opts.GetValue(dryRunOpt),
+                opts.GetValue(targetDirOpt),
+                ct));
     }
 
     private static void RegisterRebind(Command parentCommand, IServiceCollection services)

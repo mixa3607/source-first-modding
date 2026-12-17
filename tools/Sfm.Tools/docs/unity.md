@@ -1,8 +1,38 @@
-# `unity` — Unity reverse-engineering and project repair
+# `unity` — Unity reverse-engineering, bootstrap, and project repair
 
-In-place Unity YAML GUID rebinding, SerializeReference repair, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
+Standalone Unity project bootstrapping, in-place Unity YAML GUID rebinding, SerializeReference repair, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
 
 ## Commands
+
+### `unity bootstrap`
+
+Bootstraps a standalone Unity Editor project on Windows NTFS from [`extracted/unity-assets/`](../../../extracted/unity-assets/README.md), [`extracted/lowered-cs/`](../../../extracted/lowered-cs/README.md), [`unity-project/template/`](../../../unity-project/README.md), and [`vendor/unity-plugins/`](../../../vendor/unity-plugins/README.md), then resolves UPM packages, rebinds stub plugin and shader GUIDs in-process, and verifies clean Unity C# compilation.
+
+```sh
+# All four phases end-to-end (prepare -> resolve-packages -> rebind -> verify-compile)
+./tools/sfm-tools.sh unity bootstrap
+
+# Single phase, dry-run, explicit target directory, or extra config overlays
+./tools/sfm-tools.sh unity bootstrap \
+  --phase prepare \
+  --dry-run \
+  --target-dir /mnt/d/Projects/MyGame-unity-project \
+  --config path/to/override.yaml
+```
+
+Configuration is loaded through the standard `--tool unity-project-bootstrap` layers ([`config.md`](config.md)), with annotated per-game item schemas in [`config/unity-project-bootstrap.yaml`](../../../config/unity-project-bootstrap.yaml), optional repeatable `--config <path>` YAML/JSON overlays (later files win; relative paths resolve against the overlay file's directory), and CLI overrides (`--phase`, `--dry-run`, `--target-dir`, `--repo-root`).
+
+Phases and invariants:
+
+- **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template` into `targetDir` via `rsync` (never touching `.git`), disambiguates ext4-to-NTFS case-only filename collisions as `*__case<N>.<ext>` preserving `.meta` GUIDs (keeping `MonoBehaviour`/`ScriptableObject` filenames intact and reporting `inResources: true` collisions in `prepare.caseCollisions`), applies AssetRipper project/meta compatibility fixes (URP `URPProjectSettings.asset`, RGBM lightmap encoding, `.ogg.meta` `quality: 0 -> 0.75`, auto `com.unity.2d.sprite`), overlays `primaryAssembly` (skipped when `null`) and `localAssemblies` (rebound in-process), replaces `externalPlugins`, merges `packages` into `Packages/manifest.json`, and deletes `removePlugins`.
+- **`resolve-packages`**: runs `Tools/unity.sh compile` once (passing `UNITY_EXE` from `unityProject.unityExe` or `UNITY_EXE` env) to populate `Library/PackageCache` and fails fast on UPM resolution errors.
+- **`rebind`**: unpacks `unpackPackageResources` (rejecting path traversal), runs `unity rebind` in-process across `rebindPlugins` (plus `BuiltInPackages`, optional dummy shader/compute remapping, and optional `dedupDummyShaders`), deletes rebound stub DLLs + `.meta`, and optionally runs `unity fix-serialize-refs` (`fixSerializeRefV1`).
+- **`verify-compile`**: runs `Tools/unity.sh compile` and summarizes `Logs/batch-compile.log` in-process via `unity parse-log`.
+
+Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2` on invalid configuration or failed bootstrap phase.
+
+> [!NOTE]
+> `unity bootstrap` passes `UNITY_EXE` only to its own `Tools/unity.sh` invocations and does not write `Tools/.env` in `targetDir`. Create `<targetDir>/Tools/.env` from `Tools/.env.example` before running `./Tools/unity.sh` directly.
 
 ### `unity rebind`
 

@@ -2,7 +2,7 @@
 
 Freeze the static pipeline (Stages 0–2) and bootstrap a standalone Unity Editor repository on Windows NTFS (`unityProject.localDir`) with zero C# compile errors.
 
-Component contracts live in [`tools/deno/unity-project-bootstrap/README.md`](../../tools/deno/unity-project-bootstrap/README.md), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
+Component contracts live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
 
 > [!IMPORTANT]
 > After Unity Handoff, Stages 0–2 are hard-locked for the Unity project. Do not regenerate `extracted/` expecting edits to flow back into Unity; ongoing Unity fixes live directly in the standalone Unity repository.
@@ -37,7 +37,7 @@ Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS pat
 
 ## 3. Classify third-party dependencies & configure bootstrap
 
-Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/deno/unity-project-bootstrap/README.md`](../../tools/deno/unity-project-bootstrap/README.md) and its `appsettings.yaml` for exact schema keys):
+Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
 
 > [!TIP]
 > **Mono plugin advantage (`game.scriptingBackend: mono`):** AssetRipper exports real compiled Mono assemblies into `ExportedProject/Assets/Plugins/*.dll` (not empty IL2CPP stubs). Third-party DLLs that do not collide with UPM packages or Unity's BCL can stay in `Assets/Plugins/` directly without hunting down upstream sources; only rebind UPM packages, first-party `localAssemblies`, and strip BCL-colliding shims (such as `System.Runtime.CompilerServices.Unsafe.dll`).
@@ -50,29 +50,28 @@ Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions 
 - **Zero-ref & BCL-conflicting stubs (`removePlugins`)**: strip `__Generated.dll` and system shim stubs (e.g. `System.Runtime.CompilerServices.Unsafe.dll`) that collide with Unity's BCL.
 - **Engine & asset flags**: configure package resource unpacking (e.g. TMP Essential Resources), shader/compute remapping, `SerializeReference` v1 fix (Unity 2020.3), and URP version as applicable.
 
-## 4. Run `unity-project-bootstrap` & reach `0` compile errors
+## 4. Run `unity bootstrap` & reach `0` compile errors
 
 Run all four phases (`prepare` → `resolve-packages` → `rebind` → `verify-compile`):
 
 ```bash
-cd tools/deno/unity-project-bootstrap
-deno task run
+./tools/sfm-tools.sh unity bootstrap
 ```
 
 Verify in the JSON summary:
 - `prepare.localRebinds`: `0` unresolved script references across local assemblies (set `allowUnresolved: true` on a `localAssemblies` entry only when stripped/deleted script refs in experimental scenes are confirmed).
-- `rebind.rebindPlugins`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
+- `rebind.report` / `rebind.relaxedReport`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
 - `verifyCompile.errors`: **`0`**.
-- **NTFS case-collision check**: `unity-project-bootstrap` automatically disambiguates ext4-to-NTFS case-only collisions as `*__case<N>.<ext>` while preserving `.meta` GUIDs; inspect `prepare.caseCollisions` in the JSON summary and review any entry flagged `inResources: true` (since `Resources.Load` resolves by asset path).
+- **NTFS case-collision check**: `unity bootstrap` automatically disambiguates ext4-to-NTFS case-only collisions as `*__case<N>.<ext>` while preserving `.meta` GUIDs; inspect `prepare.caseCollisions` in the JSON summary and review any entry flagged `inResources: true` (since `Resources.Load` resolves by asset path).
 
-Common first-compile issues to resolve before re-running `--set unityProjectBootstrap.phase=verify-compile`:
+Common first-compile issues to resolve before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).
 - Cross-assembly namespace collisions (`CS0104`) exposed by unstripped third-party DLLs — qualify ambiguous type names cleanly.
 - Empty AssetRipper stubs left in `Assets/Plugins/Assembly-CSharp-firstpass/` — restore missing logic if referenced.
 
 ## 5. Configure `Tools/.env`, run baseline audit & shader verification
 
-`unity-project-bootstrap` passes `unityProject.unityExe` to `Tools/unity.sh` only for its own phases; for standalone `./Tools/unity.sh` invocations, create gitignored `Tools/.env` inside `unityProject.localDir` from `Tools/.env.example`:
+`unity bootstrap` passes `unityProject.unityExe` to `Tools/unity.sh` only for its own phases; for standalone `./Tools/unity.sh` invocations, create gitignored `Tools/.env` inside `unityProject.localDir` from `Tools/.env.example`:
 
 ```bash
 printf 'UNITY_EXE="%s"\n' "$(./tools/sfm-tools.sh config get unityProject.unityExe)" > "<unityProject.localDir>/Tools/.env"

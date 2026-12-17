@@ -23,7 +23,7 @@ dotnet build tools/Sfm.Tools/Sfm.Tools -c Release
 - [`reconstruct`](docs/reconstruct.md) — validate LLM-reconstructed C# candidates and export verified overrides to `extracted/reconstructed-cs/`.
 - [`polish`](docs/polish.md) — inspect, IL-verify, batch-apply, and export declarative cross-class polish plans for `extracted/polished-cs/`.
 - [`lower`](docs/lower.md) — lower modern C# sources to a target Unity C# language version for `extracted/lowered-cs/`.
-- [`unity`](docs/unity.md) — rebind Unity YAML GUID references in-place and parse Unity compile logs.
+- [`unity`](docs/unity.md) — bootstrap standalone Unity projects, rebind Unity YAML GUID references in-place, extract shaders, decode Addressables, and parse Unity compile logs.
 - [`lfs`](docs/lfs.md) — pack, unpack, and diff deterministic `.tar` archives declared in [`config/lfs.yaml`](../../config/lfs.yaml).
 
 ## Tests

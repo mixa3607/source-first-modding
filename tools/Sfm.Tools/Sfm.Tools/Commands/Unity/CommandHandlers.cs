@@ -14,6 +14,7 @@ internal sealed class CommandHandlers(
     UnityShaderExtractService shaderExtractService,
     UnitySerializeRefFixService serializeRefFixService,
     UnityAddressablesDecodeService addressablesDecodeService,
+    UnityBootstrapService bootstrapService,
     ILogger<CommandHandlers> logger)
 {
     private readonly ICommandFileManager _files = files;
@@ -23,7 +24,29 @@ internal sealed class CommandHandlers(
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
     private readonly UnitySerializeRefFixService _serializeRefFixService = serializeRefFixService;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
+    private readonly UnityBootstrapService _bootstrapService = bootstrapService;
     private readonly ILogger<CommandHandlers> _logger = logger;
+
+    public Task<int> BootstrapAsync(
+        DirectoryInfo? repoRoot,
+        string[] extraConfigFiles,
+        string? phase,
+        bool? dryRun,
+        DirectoryInfo? targetDir,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity project bootstrap",
+            () => _bootstrapService.RunAsync(
+                repoRoot?.FullName,
+                extraConfigFiles,
+                phase,
+                dryRun,
+                targetDir?.FullName,
+                cancellationToken),
+            summary => summary.VerifyCompile is { } vc && (vc.UnityExitCode != 0 || vc.Errors > 0) ? 1 : 0);
 
     public int Rebind(UnityRebindOptions options, bool failOnUnresolved) =>
         CommandExecution.RunJson(
