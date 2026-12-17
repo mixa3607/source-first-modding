@@ -1,0 +1,176 @@
+using System.Collections.Concurrent;
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Cil;
+
+namespace Sfm.Tools.Services.Roslyn;
+
+public interface IReferenceModuleLoader
+{
+    ModuleDefinition Load(string dllPath);
+
+    TypeDefinition? FindType(ModuleDefinition module, string metadataName);
+}
+
+public sealed class ReferenceModuleLoader : IReferenceModuleLoader
+{
+    private readonly ConcurrentDictionary<(string Path, long LastWriteTicks), ModuleDefinition> _cache = new();
+
+    public ModuleDefinition Load(string dllPath)
+    {
+        var fullPath = Path.GetFullPath(dllPath);
+        var ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+        return _cache.GetOrAdd((fullPath, ticks), static key => ModuleDefinition.FromFile(key.Path));
+    }
+
+    public TypeDefinition? FindType(ModuleDefinition module, string metadataName)
+    {
+        var parts = metadataName.Split('+');
+        TypeDefinition? current = null;
+        foreach (var top in module.TopLevelTypes)
+        {
+            var full = string.IsNullOrEmpty(top.Namespace) ? top.Name?.Value : $"{top.Namespace}.{top.Name}";
+            if (string.Equals(full, parts[0], StringComparison.Ordinal))
+            {
+                current = top;
+                break;
+            }
+        }
+
+        if (current is null)
+            return null;
+
+        for (var i = 1; i < parts.Length; i++)
+        {
+            current = current.NestedTypes.FirstOrDefault(nt =>
+                string.Equals(nt.Name?.Value, parts[i], StringComparison.Ordinal));
+            if (current is null)
+                return null;
+        }
+
+        return current;
+    }
+
+    public static string FormatDotFullName(ITypeDescriptor? type)
+    {
+        if (type is null)
+            return "";
+
+        if (type is TypeSpecification spec)
+        {
+            return spec.Signature switch
+            {
+                GenericInstanceTypeSignature git => FormatDotFullName(git.GenericType),
+                SzArrayTypeSignature arr => FormatDotFullName(arr.BaseType) + "[]",
+                ArrayTypeSignature arr => FormatDotFullName(arr.BaseType) + "[]",
+                ByReferenceTypeSignature byRef => FormatDotFullName(byRef.BaseType),
+                PointerTypeSignature ptr => FormatDotFullName(ptr.BaseType) + "*",
+                PinnedTypeSignature pin => FormatDotFullName(pin.BaseType),
+                CustomModifierTypeSignature mod => FormatDotFullName(mod.BaseType),
+                _ => StripArity(type.FullName),
+            };
+        }
+
+        if (type.DeclaringType is not null)
+            return $"{FormatDotFullName(type.DeclaringType)}.{StripArity(type.Name ?? "")}";
+
+        var ns = type.Namespace;
+        var name = StripArity(type.Name ?? "");
+        return string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}";
+    }
+
+    public static bool TypeTreeUsesUnsafe(TypeDefinition type)
+    {
+        if (TypeUsesUnsafe(type))
+            return true;
+
+        foreach (var nested in type.NestedTypes)
+        {
+            if (TypeTreeUsesUnsafe(nested))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static bool TypeUsesUnsafe(TypeDefinition type)
+    {
+        foreach (var f in type.Fields)
+        {
+            if (SignatureUsesPointer(f.Signature?.FieldType))
+                return true;
+            if (f.CustomAttributes.Any(ca => string.Equals(ca.Constructor?.DeclaringType?.FullName,
+                    "System.Runtime.CompilerServices.FixedBufferAttribute", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        foreach (var m in type.Methods)
+        {
+            if (MethodUsesUnsafe(m))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static bool MethodUsesUnsafe(MethodDefinition method)
+    {
+        if (SignatureUsesPointer(method.Signature?.ReturnType))
+            return true;
+        if (method.Signature is not null)
+        {
+            foreach (var p in method.Signature.ParameterTypes)
+            {
+                if (SignatureUsesPointer(p))
+                    return true;
+            }
+        }
+
+        if (method.CilMethodBody is { } body)
+        {
+            foreach (var local in body.LocalVariables)
+            {
+                if (SignatureUsesPointer(local.VariableType))
+                    return true;
+            }
+
+            foreach (var ins in body.Instructions)
+            {
+                if (ins.OpCode.Code is CilCode.Localloc or CilCode.Cpblk or CilCode.Initblk or CilCode.Sizeof)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool SignatureUsesPointer(TypeSignature? sig)
+    {
+        while (sig is not null)
+        {
+            switch (sig)
+            {
+                case PointerTypeSignature:
+                case FunctionPointerTypeSignature:
+                    return true;
+                case TypeSpecificationSignature spec:
+                    sig = spec.BaseType;
+                    continue;
+                case GenericInstanceTypeSignature git:
+                    return git.TypeArguments.Any(SignatureUsesPointer);
+                default:
+                    return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static string StripArity(string name)
+    {
+        var tick = name.IndexOf('`');
+        return tick >= 0 ? name[..tick] : name;
+    }
+}

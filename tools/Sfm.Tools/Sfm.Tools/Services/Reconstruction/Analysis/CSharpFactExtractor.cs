@@ -2,10 +2,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Analysis;
 
-internal sealed class CSharpFactsBag
+public sealed class CSharpFactsBag
 {
     public HashSet<(string TypeFull, string FieldLogical)> FieldReads { get; } = [];
     public HashSet<(string TypeFull, string FieldLogical)> FieldWrites { get; } = [];
@@ -36,7 +37,7 @@ internal sealed class CSharpFactsBag
     }
 }
 
-internal static class CSharpFactExtractor
+public static class CSharpFactExtractor
 {
     public static void CollectFromNode(
         SyntaxNode rootNode,
@@ -194,7 +195,7 @@ internal static class CSharpFactExtractor
                 foreach (var f in fi.InitializedFields)
                 {
                     if (f.IsConst) continue;
-                    var tFull = Il2CppFieldLayout.NormalizeTypeFull(f.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(f.ContainingType, shadowedFullName, strippedTarget);
                     target.FieldWrites.Add((tFull, f.Name));
                 }
 
@@ -203,7 +204,7 @@ internal static class CSharpFactExtractor
             case IPropertyInitializerOperation pi:
                 foreach (var p in pi.InitializedProperties)
                 {
-                    var tFull = Il2CppFieldLayout.NormalizeTypeFull(p.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(p.ContainingType, shadowedFullName, strippedTarget);
                     target.FieldWrites.Add((tFull, p.Name));
                 }
 
@@ -212,7 +213,7 @@ internal static class CSharpFactExtractor
             case IFieldReferenceOperation fr:
                 if (!fr.Field.IsConst)
                 {
-                    var tFull = Il2CppFieldLayout.NormalizeTypeFull(fr.Field.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(fr.Field.ContainingType, shadowedFullName, strippedTarget);
                     var logicalName = fr.Field.IsImplicitlyDeclared && fr.Field.AssociatedSymbol is IPropertySymbol assocProp
                         ? assocProp.Name
                         : fr.Field.Name;
@@ -226,7 +227,7 @@ internal static class CSharpFactExtractor
             case IPropertyReferenceOperation pr:
             {
                 var prop = pr.Property;
-                var tFull = Il2CppFieldLayout.NormalizeTypeFull(prop.ContainingType, shadowedFullName, strippedTarget);
+                var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(prop.ContainingType, shadowedFullName, strippedTarget);
                 var (isRead, isWrite) = ClassifyMemberUsage(pr, prop.Type.IsValueType);
                 if (isRead) target.FieldReads.Add((tFull, prop.Name));
                 if (isWrite) target.FieldWrites.Add((tFull, prop.Name));
@@ -243,7 +244,7 @@ internal static class CSharpFactExtractor
 
             case IEventReferenceOperation er:
             {
-                var tFull = Il2CppFieldLayout.NormalizeTypeFull(er.Event.ContainingType, shadowedFullName, strippedTarget);
+                var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(er.Event.ContainingType, shadowedFullName, strippedTarget);
                 var (isRead, isWrite) = ClassifyMemberUsage(er, isValueType: false);
                 if (isRead || er.Parent is IEventAssignmentOperation)
                     target.FieldReads.Add((tFull, er.Event.Name));
@@ -255,7 +256,7 @@ internal static class CSharpFactExtractor
             case IEventAssignmentOperation ea:
                 if (ea.EventReference is IEventReferenceOperation evRef)
                 {
-                    var tFull = Il2CppFieldLayout.NormalizeTypeFull(evRef.Event.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(evRef.Event.ContainingType, shadowedFullName, strippedTarget);
                     target.FieldReads.Add((tFull, evRef.Event.Name));
                     target.FieldWrites.Add((tFull, evRef.Event.Name));
                     if (ea.Adds && evRef.Event.AddMethod is { } am)
@@ -317,7 +318,7 @@ internal static class CSharpFactExtractor
         if (m.ContainingType is null)
             return;
 
-        var tFull = Il2CppFieldLayout.NormalizeTypeFull(m.ContainingType, shadowedFullName, strippedTarget);
+        var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(m.ContainingType, shadowedFullName, strippedTarget);
         if (!string.IsNullOrEmpty(tFull) && !string.IsNullOrEmpty(m.Name))
         {
             var entry = (tFull, m.Name, m.OriginalDefinition.Parameters.Length);

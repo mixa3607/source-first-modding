@@ -4,20 +4,25 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Roslyn;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
-internal sealed class PolishService(ISerializationService serializer, ILogger<PolishService> logger)
+internal sealed class PolishService(
+    ISerializationService serializer,
+    IProjectLoader projectLoader,
+    ILogger<PolishService> logger)
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly ISerializationService _serializer = serializer;
+    private readonly IProjectLoader _projectLoader = projectLoader;
     private readonly ILogger<PolishService> _logger = logger;
 
     public ScanResult Scan(string projectPath, string? overridesDir, int top, bool renameObfuscatedPrivateMembers = false)
     {
-        var project = ProjectLoader.Load(projectPath, _logger);
+        var project = _projectLoader.Load(projectPath);
         return CodeInspector.ScanProject(project, overridesDir, top, renameObfuscatedPrivateMembers);
     }
 
@@ -27,7 +32,7 @@ internal sealed class PolishService(ISerializationService serializer, ILogger<Po
         int maxIncoming,
         bool renameObfuscatedPrivateMembers = false)
     {
-        var project = ProjectLoader.Load(projectPath, _logger);
+        var project = _projectLoader.Load(projectPath);
         return CodeInspector.InspectFile(project, targetPath, maxIncoming, renameObfuscatedPrivateMembers);
     }
 
@@ -47,7 +52,7 @@ internal sealed class PolishService(ISerializationService serializer, ILogger<Po
         };
 
         var plan = DeserializePlan(_serializer, File.ReadAllText(planPath), planPath);
-        var project = ProjectLoader.Load(projectPath, _logger);
+        var project = _projectLoader.Load(projectPath);
         var applied = PlanApplier.Apply(
             project,
             fullTarget,
@@ -133,7 +138,7 @@ internal sealed class PolishService(ISerializationService serializer, ILogger<Po
             return result;
         }
 
-        var project = ProjectLoader.Load(projectPath, _logger);
+        var project = _projectLoader.Load(projectPath);
         var fullOutputDir = Path.GetFullPath(outputDir ?? project.ProjectDir);
         var namedArgIndex = CodeInspector.BuildNamedArgumentIndex(project.Compilation);
         var stringLiterals = renameObfuscatedPrivateMembers

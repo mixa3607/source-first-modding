@@ -2,20 +2,19 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Reconstruction.Analysis;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal sealed record IcfAliasRule(
-    string Native,
-    IReadOnlyList<string> Aliases,
-    string? Reason = null);
-
-internal static class NativeFactsVerifier
+internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
 {
     private const int MaxExtraFactAddresses = 128;
 
-    public static (List<string> Mismatches, List<string> Warnings, List<long> RequestedExtraFactVas) Verify(
+    private readonly SemanticFactVerifier _semanticVerifier = semanticVerifier;
+
+    public (List<string> Mismatches, List<string> Warnings, List<long> RequestedExtraFactVas) Verify(
         Il2CppIndex index,
         string fullType,
         IReadOnlyList<NativeMethodFacts> methods,
@@ -116,7 +115,7 @@ internal static class NativeFactsVerifier
 
         void AddMethodKey(IMethodSymbol m, bool isBaseCall = false)
         {
-            var tName = NormalizeTypeName(m.ContainingType);
+            var tName = RoslynReferenceLoader.FormatDotFullName(m.ContainingType);
             var isTarget = false;
             if (string.Equals(tName, shadowedFullName, StringComparison.Ordinal))
             {
@@ -150,7 +149,7 @@ internal static class NativeFactsVerifier
             {
                 for (var ov = m.OverriddenMethod; ov is not null; ov = ov.OverriddenMethod)
                 {
-                    var ovType = NormalizeTypeName(ov.ContainingType);
+                    var ovType = RoslynReferenceLoader.FormatDotFullName(ov.ContainingType);
                     if (string.IsNullOrEmpty(ovType) || string.IsNullOrEmpty(ov.Name))
                         continue;
                     referencedCallees.Add($"{ovType}.{ov.Name}");
@@ -233,7 +232,7 @@ internal static class NativeFactsVerifier
             }
         }
 
-        SemanticFactVerifier.Verify(
+        _semanticVerifier.Verify(
             index,
             fullType,
             targetSymbol,
@@ -258,82 +257,6 @@ internal static class NativeFactsVerifier
             or "enumType" or "source" or "predicate" or "selector" or "collection" or "match" or "comparison"
             or "Name cannot be null" or "obj" or "start" or "name" or "value" or "index" or "count";
 
-    private static string NormalizeTypeName(INamedTypeSymbol type) =>
-        RoslynReferenceLoader.FormatDotFullName(type);
-
-    private static List<INamedTypeSymbol> ResolveTypeSymbols(CSharpCompilation compilation, string typePart)
-    {
-        if (string.IsNullOrEmpty(typePart))
-            return [];
-
-        var current = new List<INamespaceOrTypeSymbol> { compilation.GlobalNamespace, };
-        foreach (var segment in typePart.Split('.'))
-        {
-            if (segment.Length == 0)
-                return [];
-
-            var next = new List<INamespaceOrTypeSymbol>();
-            foreach (var container in current)
-            {
-                foreach (var member in container.GetMembers(segment))
-                {
-                    if (member is INamespaceSymbol or INamedTypeSymbol)
-                        next.Add((INamespaceOrTypeSymbol)member);
-                }
-            }
-
-            if (next.Count == 0)
-                return [];
-            current = next;
-        }
-
-        return current.OfType<INamedTypeSymbol>().ToList();
-    }
-
-    private static bool HasAccessibleMethod(
-        INamedTypeSymbol extSymbol,
-        INamedTypeSymbol? targetSymbol,
-        string methodPart)
-    {
-        var canAccessProtected = DerivesFrom(targetSymbol, extSymbol);
-        for (var current = extSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var m in current.GetMembers(methodPart).OfType<IMethodSymbol>())
-            {
-                if (m.DeclaredAccessibility == Accessibility.Public ||
-                    (canAccessProtected && m.DeclaredAccessibility is Accessibility.Protected
-                        or Accessibility.ProtectedOrInternal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool DerivesFrom(INamedTypeSymbol? derived, INamedTypeSymbol baseType)
-    {
-        for (var current = derived; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, baseType.OriginalDefinition))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsPubliclyAccessibleType(INamedTypeSymbol type)
-    {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.DeclaredAccessibility != Accessibility.Public)
-                return false;
-        }
-
-        return true;
-    }
-
     private static bool IsInlinedNonCallableExternalOrPrivate(
         Il2CppIndex index,
         CSharpCompilation compilation,
@@ -353,7 +276,7 @@ internal static class NativeFactsVerifier
         // External assembly types (e.g. UnityEngine.*, TMPro.*, mscorlib): if the type itself is non-public
         // or exposes no accessible overload of methodPart, valid C# cannot call it directly —
         // it only appeared in native code via C++ inlining.
-        var resolvedSymbols = ResolveTypeSymbols(compilation, typePart);
+        var resolvedSymbols = RoslynSymbolHelper.ResolveTypeSymbols(compilation, typePart);
         var externalSymbols = resolvedSymbols
             .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
                         !string.Equals(s.ContainingAssembly?.Name, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal))
@@ -361,8 +284,8 @@ internal static class NativeFactsVerifier
         if (externalSymbols.Count > 0 && externalSymbols.Count == resolvedSymbols.Count)
         {
             var anyCallable = externalSymbols.Any(extSymbol =>
-                IsPubliclyAccessibleType(extSymbol) &&
-                HasAccessibleMethod(extSymbol, targetSymbol, methodPart));
+                RoslynSymbolHelper.IsPubliclyAccessibleType(extSymbol) &&
+                RoslynSymbolHelper.HasAccessibleMethod(extSymbol, targetSymbol, methodPart));
             if (!anyCallable)
                 return true;
         }
@@ -498,7 +421,7 @@ internal static class NativeFactsVerifier
             return null;
         }
 
-        if (!TypeNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart))
+        if (!Il2CppNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart))
             return null;
 
         // Skip runtime/BCL/operator/compiler-folded internals that have no 1:1 C# call syntax

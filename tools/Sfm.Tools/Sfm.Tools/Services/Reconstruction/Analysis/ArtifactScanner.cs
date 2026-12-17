@@ -2,10 +2,30 @@ using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Analysis;
 
-internal static class ArtifactScanner
+// ReSharper disable NotAccessedPositionalProperty.Global
+public sealed record ArtifactIssue(int Line, string Rule, string Message);
+
+public interface IArtifactScanner
+{
+    Dictionary<string, int> ScanTriagePatterns(string sourceText);
+
+    (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
+        string sourceText,
+        SyntaxTree syntaxTree,
+        CSharpCompilation compilation,
+        Dictionary<string, long> methodSizes,
+        HashSet<string> pureNoopMethods,
+        string? targetFullType = null,
+        bool allowUnsafe = false,
+        IReadOnlySet<string>? observedExceptions = null,
+        bool isMono = false);
+}
+
+public sealed class ArtifactScanner : IArtifactScanner
 {
     private static readonly (string Name, Regex Pattern)[] LineRules =
     [
@@ -68,7 +88,7 @@ internal static class ArtifactScanner
         @"^\s+([A-Za-z0-9_.<>`\[\]]+)\s+([A-Za-z0-9_]+)\s*=\s*null;$",
         RegexOptions.Compiled);
 
-    public static Dictionary<string, int> ScanTriagePatterns(string sourceText)
+    public Dictionary<string, int> ScanTriagePatterns(string sourceText)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -128,46 +148,20 @@ internal static class ArtifactScanner
         return counts;
     }
 
-    public static (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
+    public (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
         string sourceText,
         SyntaxTree syntaxTree,
         CSharpCompilation compilation,
         Dictionary<string, long> methodSizes,
         HashSet<string> pureNoopMethods,
-        IReadOnlyList<NativeMethodFacts>? nativeMethods = null,
-        IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null,
         string? targetFullType = null,
         bool allowUnsafe = false,
-        IReadOnlySet<string>? extraObservedExceptions = null,
+        IReadOnlySet<string>? observedExceptions = null,
         bool isMono = false)
     {
-        var observedExceptions = new HashSet<string>(StringComparer.Ordinal);
-        if (extraObservedExceptions is not null)
-            observedExceptions.UnionWith(extraObservedExceptions);
-        void CollectExceptions(IEnumerable<string> callees)
-        {
-            foreach (var callee in callees)
-            {
-                if (!TypeNameHelper.TryParseNativeMethodName(callee, out var typeSegment, out _))
-                    continue;
-                var dot = typeSegment.LastIndexOf('.');
-                var simpleName = dot >= 0 ? typeSegment[(dot + 1)..] : typeSegment;
-                if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
-                    observedExceptions.Add(simpleName);
-            }
-        }
-
-        if (nativeMethods is not null)
-        {
-            foreach (var method in nativeMethods)
-                CollectExceptions(method.Callees);
-        }
-
-        if (extraTargetMethods is not null)
-        {
-            foreach (var method in extraTargetMethods)
-                CollectExceptions(method.Callees);
-        }
+        var observed = observedExceptions is not null
+            ? new HashSet<string>(observedExceptions, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
 
         var issues = new List<ArtifactIssue>();
         var unresolvedGenericExceptionMethods = new HashSet<string>(StringComparer.Ordinal);
@@ -182,7 +176,7 @@ internal static class ArtifactScanner
             {
                 if (!regex.IsMatch(line))
                     continue;
-                if (name == "DeadNullThrow" && observedExceptions.Contains("NullReferenceException"))
+                if (name == "DeadNullThrow" && observed.Contains("NullReferenceException"))
                     continue;
 
                 if (name == "DeadNullThrow")
@@ -201,7 +195,7 @@ internal static class ArtifactScanner
 
             if (typeName is not ("NotImplementedException" or "NotSupportedException"))
                 continue;
-            if (observedExceptions.Contains(typeName))
+            if (observed.Contains(typeName))
                 continue;
 
             var lineNum = creation.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -220,7 +214,7 @@ internal static class ArtifactScanner
             }
 
             if (token.IsKind(SyntaxKind.IdentifierToken) &&
-                (MonoCilFactExtractor.HasInvisibleFormatChars(token.ValueText) ||
+                (TypeNameHelper.HasInvisibleFormatChars(token.ValueText) ||
                  HexEscapedFormatIdentifierRegex.IsMatch(token.ValueText)))
             {
                 var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -281,7 +275,7 @@ internal static class ArtifactScanner
             if (!methodSizes.TryGetValue(key, out var nativeSize) || nativeSize <= minSizeForStubCheck)
                 continue;
 
-            if (IsTrivialStubBody(method, model, observedExceptions))
+            if (IsTrivialStubBody(method, model, observed))
             {
                 var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 var sizeKind = isMono ? "CIL" : "native";

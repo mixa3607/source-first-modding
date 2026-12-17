@@ -4,14 +4,30 @@ using System.Text.Json;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Mono;
 
-internal sealed record MonoIlReport(string Text);
+// ReSharper disable NotAccessedPositionalProperty.Global
+public sealed record MonoIlReport(string Text);
 
-internal static class MonoIlDisassembler
+public interface IMonoIlDisassembler
 {
-    public static MonoIlReport Inspect(
+    MonoIlReport Inspect(
+        string managedDir,
+        string assembly,
+        string fullType,
+        IReadOnlyList<string> targets,
+        bool raw,
+        int instructionOffset,
+        int instructionLimit);
+}
+
+public sealed class MonoIlDisassembler(IReferenceModuleLoader moduleLoader) : IMonoIlDisassembler
+{
+    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+
+    public MonoIlReport Inspect(
         string managedDir,
         string assembly,
         string fullType,
@@ -24,9 +40,9 @@ internal static class MonoIlDisassembler
         if (!File.Exists(dllPath))
             throw new FileNotFoundException($"Missing Mono assembly '{assembly}.dll' under '{managedDir}'.", dllPath);
 
-        var module = AttributeContractVerifier.LoadReferenceModule(dllPath);
+        var module = _moduleLoader.Load(dllPath);
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var targetType = AttributeContractVerifier.FindType(module, metadataName)
+        var targetType = _moduleLoader.FindType(module, metadataName)
             ?? throw new InvalidDataException($"Type '{fullType}' not found in '{dllPath}'.");
 
         var targetMethods = CollectAllMethods(targetType);
@@ -50,7 +66,7 @@ internal static class MonoIlDisassembler
             foreach (var method in matches.Take(limit))
             {
                 var token = method.MetadataToken.ToUInt32();
-                var label = $"{MonoCilFactExtractor.FormatDotFullName(method.DeclaringType)} :: {MonoMetadataIndexBuilder.FormatMethodDeclaration(method)}";
+                var label = $"{ReferenceModuleLoader.FormatDotFullName(method.DeclaringType)} :: {MonoDeclarationFormatter.FormatMethodDeclaration(method)}";
                 if (!seenTokens.Add(token))
                 {
                     sections.Add($"### {label}: already shown (token 0x{token:X8})");
@@ -63,7 +79,7 @@ internal static class MonoIlDisassembler
             if (matches.Count > limit)
             {
                 var extra = string.Join(", ", matches.Skip(limit).Take(12).Select(m =>
-                    $"0x{m.MetadataToken.ToUInt32():X8} {MonoCilFactExtractor.FormatDotFullName(m.DeclaringType)}.{m.Name}"));
+                    $"0x{m.MetadataToken.ToUInt32():X8} {ReferenceModuleLoader.FormatDotFullName(m.DeclaringType)}.{m.Name}"));
                 sections.Add($"More matches (select a metadata token 0x06...): {extra}");
             }
         }
@@ -78,7 +94,7 @@ internal static class MonoIlDisassembler
         {
             foreach (var m in t.Methods)
             {
-                if (!MonoCilFactExtractor.IsPrivateScope(m))
+                if (!MonoProxyResolver.IsPrivateScope(m))
                     list.Add(m);
             }
 
@@ -119,9 +135,9 @@ internal static class MonoIlDisassembler
         foreach (var m in targetMethods)
         {
             var mName = m.Name?.Value ?? "";
-            var declFull = MonoCilFactExtractor.FormatDotFullName(m.DeclaringType);
+            var declFull = ReferenceModuleLoader.FormatDotFullName(m.DeclaringType);
             var shortType = declFull.Contains('.') ? declFull[(declFull.LastIndexOf('.') + 1)..] : declFull;
-            var decl = MonoMetadataIndexBuilder.FormatMethodDeclaration(m);
+            var decl = MonoDeclarationFormatter.FormatMethodDeclaration(m);
 
             if (string.Equals(mName, query, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals($"{shortType}.{mName}", query, StringComparison.OrdinalIgnoreCase) ||
@@ -166,7 +182,7 @@ internal static class MonoIlDisassembler
             var crossMatches = new List<MethodDefinition>();
             foreach (var t in module.GetAllTypes())
             {
-                var full = MonoCilFactExtractor.FormatDotFullName(t);
+                var full = ReferenceModuleLoader.FormatDotFullName(t);
                 var shortName = full.Contains('.') ? full[(full.LastIndexOf('.') + 1)..] : full;
                 if (!string.Equals(full, typeQuery, StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(shortName, typeQuery, StringComparison.OrdinalIgnoreCase))
@@ -176,7 +192,7 @@ internal static class MonoIlDisassembler
 
                 foreach (var m in t.Methods)
                 {
-                    if (MonoCilFactExtractor.IsPrivateScope(m))
+                    if (MonoProxyResolver.IsPrivateScope(m))
                         continue;
                     if (string.Equals(m.Name?.Value, methodQuery, StringComparison.OrdinalIgnoreCase))
                         crossMatches.Add(m);
@@ -216,7 +232,7 @@ internal static class MonoIlDisassembler
         if (body.LocalVariables.Count > 0)
         {
             var locals = body.LocalVariables.Select(v =>
-                $"[{v.Index}] {MonoMetadataIndexBuilder.FormatTypeSignature(v.VariableType)}");
+                $"[{v.Index}] {MonoDeclarationFormatter.FormatTypeSignature(v.VariableType)}");
             sb.AppendLine($"// Locals: {string.Join(", ", locals)}");
         }
 
@@ -229,7 +245,7 @@ internal static class MonoIlDisassembler
                 var handlerStart = eh.HandlerStart?.Offset ?? 0;
                 var handlerEnd = eh.HandlerEnd?.Offset ?? 0;
                 var excType = eh.ExceptionType is not null
-                    ? $" ({MonoCilFactExtractor.FormatDotFullName(eh.ExceptionType)})"
+                    ? $" ({ReferenceModuleLoader.FormatDotFullName(eh.ExceptionType)})"
                     : "";
                 sb.AppendLine(
                     $"// EH {eh.HandlerType}{excType}: try IL_{tryStart:X4}..IL_{tryEnd:X4}, handler IL_{handlerStart:X4}..IL_{handlerEnd:X4}");
@@ -282,8 +298,8 @@ internal static class MonoIlDisassembler
             AsmResolver.DotNet.Collections.Parameter param =>
                 string.IsNullOrEmpty(param.Name) ? $"arg{param.Index}" : param.Name,
             IMethodDescriptor md => FormatMethodOperand(md, raw, out annotation),
-            IFieldDescriptor fd => $"{MonoCilFactExtractor.FormatDotFullName(fd.DeclaringType)}::{SanitizeName(fd.Name?.Value)}",
-            ITypeDescriptor td => MonoCilFactExtractor.FormatDotFullName(td),
+            IFieldDescriptor fd => $"{ReferenceModuleLoader.FormatDotFullName(fd.DeclaringType)}::{SanitizeName(fd.Name?.Value)}",
+            ITypeDescriptor td => ReferenceModuleLoader.FormatDotFullName(td),
             float f => $"{f:G9}f",
             double d => $"{d:G17}",
             _ => ins.Operand.ToString() ?? "",
@@ -293,19 +309,19 @@ internal static class MonoIlDisassembler
     private static string FormatMethodOperand(IMethodDescriptor md, bool raw, out string? annotation)
     {
         annotation = null;
-        var rawText = $"{MonoCilFactExtractor.FormatDotFullName(md.DeclaringType)}::{SanitizeName(md.Name?.Value)}";
-        if (!raw && MonoCilFactExtractor.TryUnwrapProxy(md, out var targetMethod, out var targetField, out var fieldIsWrite))
+        var rawText = $"{ReferenceModuleLoader.FormatDotFullName(md.DeclaringType)}::{SanitizeName(md.Name?.Value)}";
+        if (!raw && MonoProxyResolver.TryUnwrapProxy(md, out var targetMethod, out var targetField, out var fieldIsWrite))
         {
             if (targetField is not null)
             {
                 var action = fieldIsWrite ? "stfld" : "ldfld";
-                annotation = $"proxy -> {action} {MonoCilFactExtractor.FormatDotFullName(targetField.DeclaringType)}::{targetField.Name}";
+                annotation = $"proxy -> {action} {ReferenceModuleLoader.FormatDotFullName(targetField.DeclaringType)}::{targetField.Name}";
                 return $"<proxy 0x{md.MetadataToken.ToUInt32():X8}>";
             }
 
             if (targetMethod is not null)
             {
-                annotation = $"proxy -> {MonoCilFactExtractor.FormatDotFullName(targetMethod.DeclaringType)}::{targetMethod.Name}";
+                annotation = $"proxy -> {ReferenceModuleLoader.FormatDotFullName(targetMethod.DeclaringType)}::{targetMethod.Name}";
                 return $"<proxy 0x{md.MetadataToken.ToUInt32():X8}>";
             }
         }
@@ -317,7 +333,7 @@ internal static class MonoIlDisassembler
     {
         if (string.IsNullOrEmpty(name))
             return "";
-        if (!MonoCilFactExtractor.HasInvisibleFormatChars(name))
+        if (!TypeNameHelper.HasInvisibleFormatChars(name))
             return name;
 
         var sb = new StringBuilder();

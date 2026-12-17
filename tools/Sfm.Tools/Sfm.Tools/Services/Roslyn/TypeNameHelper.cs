@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Roslyn;
 
-internal static partial class TypeNameHelper
+public static partial class TypeNameHelper
 {
     public static string ToMetadataName(string fullType)
     {
@@ -56,27 +58,6 @@ internal static partial class TypeNameHelper
         return (ns, last[..lt], arity);
     }
 
-    public static bool TryParseNativeMethodName(string rawName, out string typeName, out string methodName)
-    {
-        var sep = rawName.IndexOf("$$", StringComparison.Ordinal);
-        if (sep <= 0)
-        {
-            typeName = "";
-            methodName = "";
-            return false;
-        }
-
-        typeName = StripGenericArgs(rawName[..sep]);
-        methodName = StripGenericArgs(rawName[(sep + 2)..]);
-
-        // Strip IDA collision address suffixes such as Foo$$Bar_6447405072
-        var us = methodName.LastIndexOf('_');
-        if (us > 0 && long.TryParse(methodName[(us + 1)..], out _))
-            methodName = methodName[..us];
-
-        return true;
-    }
-
     public static bool TryExtractBackingPropertyName(string fieldName, out string propertyName)
     {
         var match = BackingFieldRegex().Match(fieldName);
@@ -88,6 +69,35 @@ internal static partial class TypeNameHelper
 
         propertyName = "";
         return false;
+    }
+
+    public static bool HasInvisibleFormatChars(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+        foreach (var ch in text)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+                return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsValidCSharpIdentifier(string? name) =>
+        !string.IsNullOrEmpty(name) &&
+        !HasInvisibleFormatChars(name) &&
+        SyntaxFacts.IsValidIdentifier(name);
+
+    public static bool IsValidCSharpMethodName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || HasInvisibleFormatChars(name))
+            return false;
+        if (name is ".ctor" or ".cctor")
+            return true;
+        var lastDot = name.LastIndexOf('.');
+        var member = lastDot >= 0 ? name[(lastDot + 1)..] : name;
+        return SyntaxFacts.IsValidIdentifier(member);
     }
 
     private static List<string> SplitSegments(string fullType)

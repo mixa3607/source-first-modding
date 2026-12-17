@@ -1,9 +1,14 @@
 using System.Text.Json.Serialization;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Il2Cpp;
+
+// ReSharper disable NotAccessedPositionalProperty.Global
+public sealed record NativeExclusion(long Address, string Name, string Reason);
+
+public sealed record NativeCoverage(int ExpectedMethods, int CheckedMethods, List<NativeExclusion> Exclusions);
 
 [method: JsonConstructor]
-internal sealed record NativeFieldAccess(
+public sealed record NativeFieldAccess(
     [property: JsonPropertyName("ownerType")] string? OwnerType,
     [property: JsonPropertyName("isArg0")] bool IsArg0,
     [property: JsonPropertyName("isStatic")] bool IsStatic,
@@ -15,17 +20,17 @@ internal sealed record NativeFieldAccess(
     [property: JsonPropertyName("isZeroWrite")] bool IsZeroWrite = false);
 
 [method: JsonConstructor]
-internal sealed record NativeFloatConst(
+public sealed record NativeFloatConst(
     [property: JsonPropertyName("value")] double Value,
     [property: JsonPropertyName("bits")] string? Bits,
     [property: JsonPropertyName("nbytes")] int NBytes,
     [property: JsonPropertyName("source")] string? Source);
 
 [method: JsonConstructor]
-internal sealed record NativeFacts(int SchemaVersion, string? FullType, List<NativeFacts.Method?>? Methods)
+public sealed record NativeFacts(int SchemaVersion, string? FullType, List<NativeFacts.Method?>? Methods)
 {
     [method: JsonConstructor]
-    internal sealed record Method(
+    public sealed record Method(
         long Address,
         string? Name,
         long Size,
@@ -89,6 +94,40 @@ internal sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nat
         return (methods, new NativeCoverage(addresses.Count, methods.Count, exclusions));
     }
 
+    public static HashSet<string> CollectObservedExceptions(
+        IReadOnlyList<NativeMethodFacts>? nativeMethods,
+        IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null)
+    {
+        var observed = new HashSet<string>(StringComparer.Ordinal);
+
+        void Collect(IEnumerable<string> callees)
+        {
+            foreach (var callee in callees)
+            {
+                if (!Il2CppNameHelper.TryParseNativeMethodName(callee, out var typeSegment, out _))
+                    continue;
+                var dot = typeSegment.LastIndexOf('.');
+                var simpleName = dot >= 0 ? typeSegment[(dot + 1)..] : typeSegment;
+                if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
+                    observed.Add(simpleName);
+            }
+        }
+
+        if (nativeMethods is not null)
+        {
+            foreach (var method in nativeMethods)
+                Collect(method.Callees);
+        }
+
+        if (extraTargetMethods is not null)
+        {
+            foreach (var method in extraTargetMethods)
+                Collect(method.Callees);
+        }
+
+        return observed;
+    }
+
     internal static string[] ReadEvidence(List<string?> values) =>
         values.Select(value => value ?? throw new InvalidDataException("Native evidence contains a null entry."))
             .ToArray();
@@ -122,10 +161,10 @@ internal sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nat
 }
 
 [method: JsonConstructor]
-internal sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.Method?>? Methods)
+public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.Method?>? Methods)
 {
     [method: JsonConstructor]
-    internal sealed record Method(
+    public sealed record Method(
         long Address,
         string? Name,
         long Size,
@@ -169,7 +208,7 @@ internal sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts
     }
 }
 
-internal sealed record NativeMethodFacts(
+public sealed record NativeMethodFacts(
     long Address,
     string Name,
     string[] Callees,
@@ -179,7 +218,7 @@ internal sealed record NativeMethodFacts(
     NativeFloatConst[] FloatConstants,
     int CatchCount = 0);
 
-internal sealed record ExtraMethodFacts(
+public sealed record ExtraMethodFacts(
     long Address,
     string Name,
     string[] Callees,

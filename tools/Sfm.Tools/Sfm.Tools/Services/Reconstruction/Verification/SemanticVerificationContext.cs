@@ -1,8 +1,11 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Reconstruction.Analysis;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Verification;
 
 internal sealed class InlinedFactsBag
 {
@@ -251,8 +254,8 @@ internal sealed class SemanticVerificationContext
 
     private static void IndexTypeRecursive(INamedTypeSymbol type, Dictionary<string, INamedTypeSymbol> index)
     {
-        var full = Il2CppFieldLayout.NormalizeTypeFull(type, "", "");
-        index.TryAdd(Il2CppFieldLayout.MangleIl2CppName(full), type);
+        var full = RoslynSymbolHelper.NormalizeShadowedTypeFull(type, "", "");
+        index.TryAdd(Il2CppNameHelper.MangleIl2CppName(full), type);
 
         foreach (var nested in type.GetTypeMembers())
             IndexTypeRecursive(nested, index);
@@ -283,7 +286,7 @@ internal sealed class SemanticVerificationContext
         if (extra.Address != 0 && allowedVas.Contains(extra.Address))
             return true;
 
-        if (!TypeNameHelper.TryParseNativeMethodName(extra.Name, out var decl, out var mName))
+        if (!Il2CppNameHelper.TryParseNativeMethodName(extra.Name, out var decl, out var mName))
             return false;
 
         if (allowedKeys.Contains((decl, mName)))

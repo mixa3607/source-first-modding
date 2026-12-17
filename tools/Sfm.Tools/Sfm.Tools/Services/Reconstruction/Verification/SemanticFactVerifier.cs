@@ -1,11 +1,14 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Reconstruction.Analysis;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal static class SemanticFactVerifier
+internal sealed class SemanticFactVerifier
 {
-    public static void Verify(
+    public void Verify(
         Il2CppIndex index,
         string fullType,
         INamedTypeSymbol? targetSymbol,
@@ -41,7 +44,7 @@ internal static class SemanticFactVerifier
             return;
         }
 
-        var layout = new Il2CppFieldLayout(index, assembly);
+        var layout = new Il2CppFieldLayout(index, assembly, CandidateCompiler.CandidateAssemblyName);
         var bindingsByVa = layout.LoadMethodBindings(fullType);
         var baseClassVas = layout.LoadBaseMethodVas(targetSymbol, shadowedFullName, strippedTarget);
 
@@ -89,13 +92,13 @@ internal static class SemanticFactVerifier
         string strippedTarget)
     {
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        CollectTypeTree(targetSymbol, shadowedFullName, strippedTarget, ownTypeTree);
+        RoslynSymbolHelper.CollectTypeTree(targetSymbol, shadowedFullName, strippedTarget, ownTypeTree);
 
         var ownMangledInst = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         var ownMangledStatic = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         foreach (var (tFull, sym) in ownTypeTree)
         {
-            var mangled = Il2CppFieldLayout.MangleIl2CppName(tFull);
+            var mangled = Il2CppNameHelper.MangleIl2CppName(tFull);
             ownMangledInst[mangled + "_o"] = sym;
             ownMangledInst[mangled + "_Fields"] = sym;
             ownMangledStatic[mangled + "_StaticFields"] = sym;
@@ -106,9 +109,9 @@ internal static class SemanticFactVerifier
         {
             if (!IsTargetAssemblyOrCandidate(bt, assembly))
                 break;
-            var btFull = Il2CppFieldLayout.NormalizeTypeFull(bt, shadowedFullName, strippedTarget);
+            var btFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(bt, shadowedFullName, strippedTarget);
             baseUserTypes.Add(btFull);
-            var mangled = Il2CppFieldLayout.MangleIl2CppName(btFull);
+            var mangled = Il2CppNameHelper.MangleIl2CppName(btFull);
             ownMangledInst.TryAdd(mangled + "_o", bt);
             ownMangledInst.TryAdd(mangled + "_Fields", bt);
             ownMangledStatic.TryAdd(mangled + "_StaticFields", bt);
@@ -260,7 +263,7 @@ internal static class SemanticFactVerifier
             if (isClassInstance && fa.Offset < 0x10)
                 continue; // Il2CppObject header (klass/monitor)
 
-            var ownerFull = Il2CppFieldLayout.NormalizeTypeFull(ownerSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+            var ownerFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(ownerSym, ctx.ShadowedFullName, ctx.StrippedTarget);
             var fieldLayout = fa.IsStatic ? ctx.GetStaticLayout(ownerSym) : ctx.GetInstanceLayout(ownerSym);
             if (fieldLayout.Count == 0)
                 continue;
@@ -317,7 +320,7 @@ internal static class SemanticFactVerifier
         if (otherHits.Count <= 1)
             return;
 
-        var otherFull = Il2CppFieldLayout.NormalizeTypeFull(otherSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+        var otherFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(otherSym, ctx.ShadowedFullName, ctx.StrippedTarget);
         var checkBag = canCheckPerMethod ? perMethodCs! : ctx.ClassWideCs;
         if (!otherHits.Any(f => HasField(checkBag.FieldWrites, otherFull, f)))
             return;
@@ -417,10 +420,10 @@ internal static class SemanticFactVerifier
     {
         foreach (var fc in native.FloatConstants)
         {
-            if (IsTrivialOrNoiseFloat(fc.Value))
+            if (FloatConstantMatcher.IsTrivialOrNoiseFloat(fc.Value))
                 continue;
 
-            if (!MatchesFloat(fc.Value, fc.NBytes, ctx.ClassWideCs, ctx.ClassWideInlined.FloatValues))
+            if (!FloatConstantMatcher.MatchesFloat(fc.Value, fc.NBytes, ctx.ClassWideCs, ctx.ClassWideInlined.FloatValues))
             {
                 var key = $"float:{fc.Bits}:{fc.NBytes}";
                 if (ctx.ReportedMismatches.Add(key))
@@ -494,78 +497,6 @@ internal static class SemanticFactVerifier
         return false;
     }
 
-    internal static bool IsTrivialOrNoiseFloat(double val)
-    {
-        if (!double.IsFinite(val)) return true;
-        var abs = Math.Abs(val);
-        if (abs.Equals(1.0)) return true;
-        if (abs < 1e-12 || abs > 1e15) return true;
-        return false;
-    }
-
-    internal static bool MatchesFloat(
-        double val,
-        int nbytes,
-        CSharpFactsBag cs,
-        List<(double Value, int NBytes)> inlinedFloats)
-    {
-        var absVal = Math.Abs(val);
-        var tol = nbytes == 4 ? 1e-5 : 1e-10;
-
-        foreach (var cv in cs.FloatValues)
-        {
-            if (AlmostEqual(val, cv, tol) || AlmostEqual(-val, cv, tol))
-                return true;
-            if (Math.Abs(cv) > 1e-9 && (AlmostEqual(val, 1.0 / cv, tol) || AlmostEqual(-val, 1.0 / cv, tol)))
-                return true;
-        }
-
-        foreach (var (iv, _) in inlinedFloats)
-        {
-            if (AlmostEqual(val, iv, tol) || AlmostEqual(-val, iv, tol))
-                return true;
-        }
-
-        if (Math.Abs(val - Math.Round(val)) < 1e-6 && absVal < 1e9)
-        {
-            var asLong = (long)Math.Round(val);
-            if (cs.IntValues.Contains(asLong) || cs.IntValues.Contains(-asLong))
-                return true;
-        }
-
-        if (absVal > 1e-9)
-        {
-            var recip = 1.0 / val;
-            if (Math.Abs(recip - Math.Round(recip)) < 1e-4 && Math.Abs(recip) < 1e6)
-            {
-                var asLong = (long)Math.Round(recip);
-                if (cs.IntValues.Contains(asLong) || cs.IntValues.Contains(-asLong))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool AlmostEqual(double a, double b, double relTol)
-    {
-        var diff = Math.Abs(a - b);
-        var scale = Math.Max(Math.Abs(a), Math.Abs(b));
-        return diff <= Math.Max(relTol * scale, 1e-7);
-    }
-
-    private static void CollectTypeTree(
-        INamedTypeSymbol root,
-        string shadowedFullName,
-        string strippedTarget,
-        Dictionary<string, INamedTypeSymbol> map)
-    {
-        var full = Il2CppFieldLayout.NormalizeTypeFull(root, shadowedFullName, strippedTarget);
-        map[full] = root;
-        foreach (var nested in root.GetTypeMembers())
-            CollectTypeTree(nested, shadowedFullName, strippedTarget, map);
-    }
-
     private static bool IsTargetAssemblyOrCandidate(INamedTypeSymbol type, string assembly)
     {
         var asm = type.ContainingAssembly?.Name;
@@ -583,14 +514,14 @@ internal static class SemanticFactVerifier
         if (ctx.OwnMangledInst.ContainsKey(arg0Type))
             return false;
 
-        var declFull = Il2CppFieldLayout.NormalizeTypeFull(declSym, ctx.ShadowedFullName, ctx.StrippedTarget);
-        var declMangledPrefix = Il2CppFieldLayout.MangleIl2CppName(declFull) + "_";
+        var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(declSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+        var declMangledPrefix = Il2CppNameHelper.MangleIl2CppName(declFull) + "_";
         return !arg0Type.StartsWith(declMangledPrefix, StringComparison.Ordinal);
     }
 
     private static NativeMethodBinding ParseFallbackNativeName(string nativeName, string strippedTarget)
     {
-        if (!TypeNameHelper.TryParseNativeMethodName(nativeName, out var decl, out var mName))
+        if (!Il2CppNameHelper.TryParseNativeMethodName(nativeName, out var decl, out var mName))
             return new NativeMethodBinding(strippedTarget, nativeName, false, null);
 
         return new NativeMethodBinding(decl, mName, mName == ".cctor", null);

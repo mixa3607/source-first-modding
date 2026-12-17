@@ -2,9 +2,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Analysis;
 
-internal static class SemanticPitfallScanner
+public static class SemanticPitfallScanner
 {
     public static void Scan(SyntaxNode root, SemanticModel model, List<ArtifactIssue> issues, bool isMono = false)
     {
@@ -52,7 +52,7 @@ internal static class SemanticPitfallScanner
         foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             CheckUnusedForwardingParameter(method, model, issues);
 
-        // 4. Activator.CreateInstance(Type, bool, bool) silently binds to Activator.CreateInstance(Type, params object[])
+        // 6. Activator.CreateInstance(Type, bool, bool) silently binds to Activator.CreateInstance(Type, params object[])
         //    when an LLM copies mscorlib's internal (Type, bool nonPublic, bool wrapExceptions) overload from native IL2CPP.
         foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {

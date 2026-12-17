@@ -1,18 +1,18 @@
-using System.Globalization;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Mono;
 
-internal sealed record MonoCalleeFact(
+public sealed record MonoCalleeFact(
     string TypeFull,
     string MethodName,
     bool IsPrivateScopeOrObfuscatedHelper);
 
-internal sealed record MonoFieldAccessFact(
+public sealed record MonoFieldAccessFact(
     string DeclaringTypeFull,
     string LogicalName,
     bool IsBackingField,
@@ -20,11 +20,11 @@ internal sealed record MonoFieldAccessFact(
     bool IsWrite,
     bool IsRead);
 
-internal sealed record MonoFloatConstFact(
+public sealed record MonoFloatConstFact(
     double Value,
     int NBytes);
 
-internal sealed record MonoMethodFacts(
+public sealed record MonoMethodFacts(
     uint MetadataToken,
     string DeclaringFullType,
     string MethodName,
@@ -41,7 +41,7 @@ internal sealed record MonoMethodFacts(
     int CatchCount,
     IReadOnlySet<string> ObservedExceptions);
 
-internal sealed record MonoTypeFacts(
+public sealed record MonoTypeFacts(
     string FullType,
     TypeDefinition TargetType,
     bool TargetUsesUnsafe,
@@ -50,27 +50,31 @@ internal sealed record MonoTypeFacts(
     HashSet<string> ObservedExceptions,
     List<MonoMethodFacts> Methods);
 
-internal static class MonoCilFactExtractor
+public interface IMonoCilFactExtractor
 {
-    private const int MaxProxyUnwrapDepth = 4;
-    private const int MaxProxyInstructions = 16;
+    MonoTypeFacts Extract(string managedDir, string assembly, string fullType);
+}
 
-    public static MonoTypeFacts Extract(string managedDir, string assembly, string fullType)
+public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : IMonoCilFactExtractor
+{
+    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+
+    public MonoTypeFacts Extract(string managedDir, string assembly, string fullType)
     {
         var dllPath = Path.Combine(managedDir, $"{assembly}.dll");
         if (!File.Exists(dllPath))
             throw new FileNotFoundException($"Missing Mono assembly '{assembly}.dll' under '{managedDir}'.", dllPath);
 
-        var module = AttributeContractVerifier.LoadReferenceModule(dllPath);
+        var module = _moduleLoader.Load(dllPath);
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var targetType = AttributeContractVerifier.FindType(module, metadataName)
+        var targetType = _moduleLoader.FindType(module, metadataName)
             ?? throw new InvalidDataException($"Type '{fullType}' not found in '{dllPath}'.");
 
         var methodSizes = new Dictionary<string, long>(StringComparer.Ordinal);
         var allNoopCandidates = new Dictionary<string, bool>(StringComparer.Ordinal);
         var observedExceptions = new HashSet<string>(StringComparer.Ordinal);
         var methods = new List<MonoMethodFacts>();
-        var targetUsesUnsafe = TypeUsesUnsafe(targetType);
+        var targetUsesUnsafe = ReferenceModuleLoader.TypeUsesUnsafe(targetType);
 
         CollectTypeMethods(
             targetType,
@@ -97,212 +101,6 @@ internal static class MonoCilFactExtractor
             methods);
     }
 
-    public static bool IsPrivateScope(MethodDefinition method) =>
-        (method.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.CompilerControlled;
-
-    public static bool HasInvisibleFormatChars(string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-            return false;
-        foreach (var ch in text)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
-                return true;
-        }
-
-        return false;
-    }
-
-    public static bool IsValidCSharpIdentifier(string? name) =>
-        !string.IsNullOrEmpty(name) &&
-        !HasInvisibleFormatChars(name) &&
-        Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(name);
-
-    public static bool IsValidCSharpMethodName(string? name)
-    {
-        if (string.IsNullOrEmpty(name) || HasInvisibleFormatChars(name))
-            return false;
-        if (name is ".ctor" or ".cctor")
-            return true;
-        var lastDot = name.LastIndexOf('.');
-        var member = lastDot >= 0 ? name[(lastDot + 1)..] : name;
-        return Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(member);
-    }
-
-    public static bool TryUnwrapProxy(
-        IMethodDescriptor descriptor,
-        out IMethodDescriptor? targetMethod,
-        out IFieldDescriptor? targetField,
-        out bool fieldIsWrite)
-    {
-        targetMethod = null;
-        targetField = null;
-        fieldIsWrite = false;
-
-        var current = descriptor;
-        var visited = new HashSet<MetadataToken>();
-
-        for (var depth = 0; depth < MaxProxyUnwrapDepth; depth++)
-        {
-            var resolved = ResolveMethodDefinition(current);
-            if (resolved is null || resolved.CilMethodBody is null)
-                return depth > 0;
-
-            // Only unwrap PrivateScope (ConfuserEx/obfuscator) or invisible-name tiny forwarding thunks
-            var isCandidateProxy = IsPrivateScope(resolved) || HasInvisibleFormatChars(resolved.Name?.Value);
-            if (!isCandidateProxy)
-                return depth > 0;
-
-            if (!visited.Add(resolved.MetadataToken))
-                return depth > 0;
-
-            var instrs = resolved.CilMethodBody.Instructions
-                .Where(i => i.OpCode.Code != CilCode.Nop)
-                .ToList();
-            if (instrs.Count == 0 || instrs.Count > MaxProxyInstructions || instrs[^1].OpCode.Code != CilCode.Ret)
-                return depth > 0;
-
-            IMethodDescriptor? singleCall = null;
-            IFieldDescriptor? singleField = null;
-            var singleFieldWrite = false;
-            var complex = false;
-
-            for (var i = 0; i < instrs.Count - 1; i++)
-            {
-                var ins = instrs[i];
-                switch (ins.OpCode.Code)
-                {
-                    case CilCode.Ldarg:
-                    case CilCode.Ldarg_0:
-                    case CilCode.Ldarg_1:
-                    case CilCode.Ldarg_2:
-                    case CilCode.Ldarg_3:
-                    case CilCode.Ldarg_S:
-                    case CilCode.Ldarga:
-                    case CilCode.Ldarga_S:
-                    case CilCode.Box:
-                    case CilCode.Unbox:
-                    case CilCode.Unbox_Any:
-                    case CilCode.Castclass:
-                    case CilCode.Isinst:
-                    case CilCode.Constrained:
-                    case CilCode.Tailcall:
-                    case CilCode.Volatile:
-                        break;
-
-                    case CilCode.Call:
-                    case CilCode.Callvirt:
-                    case CilCode.Newobj:
-                        if (singleCall is not null || singleField is not null || ins.Operand is not IMethodDescriptor nextMethod)
-                        {
-                            complex = true;
-                            break;
-                        }
-
-                        singleCall = nextMethod;
-                        break;
-
-                    case CilCode.Ldfld:
-                    case CilCode.Ldflda:
-                    case CilCode.Ldsfld:
-                    case CilCode.Ldsflda:
-                        if (singleCall is not null || singleField is not null || ins.Operand is not IFieldDescriptor readField)
-                        {
-                            complex = true;
-                            break;
-                        }
-
-                        singleField = readField;
-                        singleFieldWrite = false;
-                        break;
-
-                    case CilCode.Stfld:
-                    case CilCode.Stsfld:
-                        if (singleCall is not null || singleField is not null || ins.Operand is not IFieldDescriptor writeField)
-                        {
-                            complex = true;
-                            break;
-                        }
-
-                        singleField = writeField;
-                        singleFieldWrite = true;
-                        break;
-
-                    default:
-                        complex = true;
-                        break;
-                }
-
-                if (complex)
-                    break;
-            }
-
-            if (complex)
-                return depth > 0;
-
-            if (singleField is not null)
-            {
-                targetMethod = null;
-                targetField = singleField;
-                fieldIsWrite = singleFieldWrite;
-                return true;
-            }
-
-            if (singleCall is null)
-                return depth > 0;
-
-            targetMethod = singleCall;
-            current = singleCall;
-        }
-
-        return targetMethod is not null;
-    }
-
-    public static string FormatDotFullName(ITypeDescriptor? type)
-    {
-        if (type is null)
-            return "";
-
-        if (type is TypeSpecification spec)
-        {
-            return spec.Signature switch
-            {
-                GenericInstanceTypeSignature git => FormatDotFullName(git.GenericType),
-                SzArrayTypeSignature arr => FormatDotFullName(arr.BaseType) + "[]",
-                ArrayTypeSignature arr => FormatDotFullName(arr.BaseType) + "[]",
-                ByReferenceTypeSignature byRef => FormatDotFullName(byRef.BaseType),
-                PointerTypeSignature ptr => FormatDotFullName(ptr.BaseType) + "*",
-                PinnedTypeSignature pin => FormatDotFullName(pin.BaseType),
-                CustomModifierTypeSignature mod => FormatDotFullName(mod.BaseType),
-                _ => StripArity(type.FullName),
-            };
-        }
-
-        if (type.DeclaringType is not null)
-            return $"{FormatDotFullName(type.DeclaringType)}.{StripArity(type.Name ?? "")}";
-
-        var ns = type.Namespace;
-        var name = StripArity(type.Name ?? "");
-        return string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}";
-    }
-
-    private static MethodDefinition? ResolveMethodDefinition(IMethodDescriptor descriptor)
-    {
-        if (descriptor is MethodDefinition direct)
-            return direct;
-        if (descriptor is MethodSpecification { Method: { } inner, })
-            return ResolveMethodDefinition(inner);
-        return descriptor.Resolve(descriptor.ContextModule?.RuntimeContext, out var resolved) == ResolutionStatus.Success
-            ? resolved
-            : null;
-    }
-
-    private static string StripArity(string name)
-    {
-        var tick = name.IndexOf('`');
-        return tick >= 0 ? name[..tick] : name;
-    }
-
     private static void CollectTypeMethods(
         TypeDefinition type,
         bool isOuterType,
@@ -313,11 +111,11 @@ internal static class MonoCilFactExtractor
         HashSet<string> observedExceptions,
         ref bool targetUsesUnsafe)
     {
-        var declaringFull = FormatDotFullName(type);
+        var declaringFull = ReferenceModuleLoader.FormatDotFullName(type);
 
         foreach (var method in type.Methods)
         {
-            if (IsPrivateScope(method))
+            if (MonoProxyResolver.IsPrivateScope(method))
                 continue;
 
             var name = method.Name?.Value ?? "";
@@ -327,7 +125,7 @@ internal static class MonoCilFactExtractor
             if (method.CilMethodBody is null)
                 continue;
 
-            if (MethodUsesUnsafe(method))
+            if (ReferenceModuleLoader.MethodUsesUnsafe(method))
                 targetUsesUnsafe = true;
 
             var body = method.CilMethodBody;
@@ -364,7 +162,7 @@ internal static class MonoCilFactExtractor
                                       nestedName.Contains('<') ||
                                       nestedName.Contains('>') ||
                                       HasCompilerGeneratedAttribute(nested);
-            if (TypeUsesUnsafe(nested))
+            if (ReferenceModuleLoader.TypeUsesUnsafe(nested))
                 targetUsesUnsafe = true;
 
             CollectTypeMethods(
@@ -476,7 +274,7 @@ internal static class MonoCilFactExtractor
         List<MonoFieldAccessFact> fieldAccesses,
         HashSet<string> observedExceptions)
     {
-        if (TryUnwrapProxy(calleeDesc, out var unwrappedMethod, out var unwrappedField, out var fieldIsWrite))
+        if (MonoProxyResolver.TryUnwrapProxy(calleeDesc, out var unwrappedMethod, out var unwrappedField, out var fieldIsWrite))
         {
             if (unwrappedField is not null)
             {
@@ -489,12 +287,12 @@ internal static class MonoCilFactExtractor
                 calleeDesc = unwrappedMethod;
         }
 
-        var declType = FormatDotFullName(calleeDesc.DeclaringType);
+        var declType = ReferenceModuleLoader.FormatDotFullName(calleeDesc.DeclaringType);
         var mName = calleeDesc.Name?.Value ?? "";
-        var resolved = ResolveMethodDefinition(calleeDesc);
-        var isPrivateScopeOrObfuscated = (resolved is not null && IsPrivateScope(resolved)) ||
-                                         HasInvisibleFormatChars(declType) ||
-                                         !IsValidCSharpMethodName(mName);
+        var resolved = MonoProxyResolver.ResolveMethodDefinition(calleeDesc);
+        var isPrivateScopeOrObfuscated = (resolved is not null && MonoProxyResolver.IsPrivateScope(resolved)) ||
+                                         TypeNameHelper.HasInvisibleFormatChars(declType) ||
+                                         !TypeNameHelper.IsValidCSharpMethodName(mName);
 
         if ((isNewObj || mName == ".ctor") && !string.IsNullOrEmpty(declType))
         {
@@ -518,7 +316,7 @@ internal static class MonoCilFactExtractor
         if (string.IsNullOrEmpty(rawName))
             return;
 
-        var declType = FormatDotFullName(fieldDesc.DeclaringType);
+        var declType = ReferenceModuleLoader.FormatDotFullName(fieldDesc.DeclaringType);
         if (string.IsNullOrEmpty(declType) || declType.Contains('<') || declType.Contains('>'))
             return;
 
@@ -530,7 +328,7 @@ internal static class MonoCilFactExtractor
 
         if (rawName.StartsWith('<') || rawName.StartsWith('$') || rawName.StartsWith("CS$<>", StringComparison.Ordinal))
             return;
-        if (!IsValidCSharpIdentifier(rawName))
+        if (!TypeNameHelper.IsValidCSharpIdentifier(rawName))
             return;
 
         fieldAccesses.Add(new MonoFieldAccessFact(declType, rawName, IsBackingField: false, isStatic, isWrite, isRead));
@@ -566,95 +364,6 @@ internal static class MonoCilFactExtractor
         }
 
         return seenRet;
-    }
-
-    public static bool TypeTreeUsesUnsafe(TypeDefinition type)
-    {
-        if (TypeUsesUnsafe(type))
-            return true;
-
-        foreach (var nested in type.NestedTypes)
-        {
-            if (TypeTreeUsesUnsafe(nested))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool TypeUsesUnsafe(TypeDefinition type)
-    {
-        foreach (var f in type.Fields)
-        {
-            if (SignatureUsesPointer(f.Signature?.FieldType))
-                return true;
-            if (f.CustomAttributes.Any(ca => string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                    "System.Runtime.CompilerServices.FixedBufferAttribute", StringComparison.Ordinal)))
-            {
-                return true;
-            }
-        }
-
-        foreach (var m in type.Methods)
-        {
-            if (MethodUsesUnsafe(m))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool MethodUsesUnsafe(MethodDefinition method)
-    {
-        if (SignatureUsesPointer(method.Signature?.ReturnType))
-            return true;
-        if (method.Signature is not null)
-        {
-            foreach (var p in method.Signature.ParameterTypes)
-            {
-                if (SignatureUsesPointer(p))
-                    return true;
-            }
-        }
-
-        if (method.CilMethodBody is { } body)
-        {
-            foreach (var local in body.LocalVariables)
-            {
-                if (SignatureUsesPointer(local.VariableType))
-                    return true;
-            }
-
-            foreach (var ins in body.Instructions)
-            {
-                if (ins.OpCode.Code is CilCode.Localloc or CilCode.Cpblk or CilCode.Initblk or CilCode.Sizeof)
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool SignatureUsesPointer(TypeSignature? sig)
-    {
-        while (sig is not null)
-        {
-            switch (sig)
-            {
-                case PointerTypeSignature:
-                case FunctionPointerTypeSignature:
-                    return true;
-                case TypeSpecificationSignature spec:
-                    sig = spec.BaseType;
-                    continue;
-                case GenericInstanceTypeSignature git:
-                    return git.TypeArguments.Any(SignatureUsesPointer);
-                default:
-                    return false;
-            }
-        }
-
-        return false;
     }
 
     private static bool HasCompilerGeneratedAttribute(IHasCustomAttribute target) =>

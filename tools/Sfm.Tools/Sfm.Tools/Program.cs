@@ -4,6 +4,7 @@ using Serilog;
 using Serilog.Events;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
+using Sfm.Tools.Services.Roslyn;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools;
@@ -51,6 +52,8 @@ public static class Program
             .AddSingleton<ICommandFileManager, CommandFileManager>()
             .AddSingleton<IRepoManager, RepoManager>()
             .AddSingleton<IRepoConfigService, RepoConfigService>()
+            .AddSingleton<IReferenceModuleLoader, ReferenceModuleLoader>()
+            .AddSingleton<IProjectLoader, ProjectLoader>()
             ;
 
         // exec

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.Reconstruction.Verification;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Reconstruction;
@@ -9,17 +10,21 @@ internal sealed class CommandHandlers(
     IRepoManager repos,
     ICommandFileManager files,
     ISerializationService serializer,
-    CandidateVerifier verifier,
+    ReconstructionCheckService checkService,
     ReconstructionExporter exporter,
     ReconstructionTriageService triage,
+    IMonoMetadataIndexBuilder monoIndexBuilder,
+    IMonoIlDisassembler monoIlDisassembler,
     ILogger<CommandHandlers> logger)
 {
     private readonly IRepoManager _repos = repos;
     private readonly ICommandFileManager _files = files;
     private readonly ISerializationService _serializer = serializer;
-    private readonly CandidateVerifier _verifier = verifier;
+    private readonly ReconstructionCheckService _checkService = checkService;
     private readonly ReconstructionExporter _exporter = exporter;
     private readonly ReconstructionTriageService _triage = triage;
+    private readonly IMonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
+    private readonly IMonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
@@ -37,7 +42,7 @@ internal sealed class CommandHandlers(
                     _files.ReadString(extraFacts.FullName), SerializationFormat.Json)
                 : null;
             var source = _files.ReadString(candidate.FullName);
-            var report = _verifier.Check(
+            var report = _checkService.Check(
                 repoRoot, fullType, source, facts, extra, assembly,
                 backendOverride: backend,
                 managedDirOverride: managedDir?.FullName);
@@ -55,7 +60,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var summary = MonoMetadataIndexBuilder.Build(managedDir.FullName, assembly, output.FullName, _logger);
+            var summary = _monoIndexBuilder.Build(managedDir.FullName, assembly, output.FullName);
             _files.Write(_serializer.Serialize(summary), "-");
             return 0;
         }
@@ -77,7 +82,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var report = MonoIlDisassembler.Inspect(
+            var report = _monoIlDisassembler.Inspect(
                 managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit);
             _files.Write(_serializer.Serialize(report), "-");
             return 0;

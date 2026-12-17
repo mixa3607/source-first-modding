@@ -1,17 +1,15 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using AsmResolver;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using Microsoft.CodeAnalysis;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal static class AttributeContractVerifier
+internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoader)
 {
-    private static readonly ConcurrentDictionary<(string Path, long LastWriteTicks), ModuleDefinition> ModuleCache = new();
-
     private static readonly HashSet<string> IgnoredAttributes = new(StringComparer.Ordinal)
     {
         "System.Runtime.CompilerServices.CompilerGeneratedAttribute",
@@ -42,63 +40,28 @@ internal static class AttributeContractVerifier
         "Sfm.ReconstructionAttribute",
     };
 
-    public static HashSet<string> Verify(
-        string repoRoot,
+    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+
+    public HashSet<string> Verify(
+        string refDir,
         string assembly,
         string fullType,
         INamedTypeSymbol candidateType,
-        List<string> mismatches,
-        string? cpp2ilOutputDir = null)
+        List<string> mismatches)
     {
         var serializedBackingProps = new HashSet<string>(StringComparer.Ordinal);
-        var refDir = cpp2ilOutputDir ?? Path.Combine(repoRoot, "extracted", "cpp2il", "output");
         var dllPath = Path.Combine(refDir, $"{assembly}.dll");
         if (!File.Exists(dllPath))
             return serializedBackingProps;
 
-        var module = LoadReferenceModule(dllPath);
+        var module = _moduleLoader.Load(dllPath);
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var refType = FindType(module, metadataName);
+        var refType = _moduleLoader.FindType(module, metadataName);
         if (refType is null)
             return serializedBackingProps;
 
         VerifyTypeRecursive(refType, candidateType, mismatches, serializedBackingProps);
         return serializedBackingProps;
-    }
-
-    internal static ModuleDefinition LoadReferenceModule(string dllPath)
-    {
-        var fullPath = Path.GetFullPath(dllPath);
-        var ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
-        return ModuleCache.GetOrAdd((fullPath, ticks), static key => ModuleDefinition.FromFile(key.Path));
-    }
-
-    internal static TypeDefinition? FindType(ModuleDefinition module, string metadataName)
-    {
-        var parts = metadataName.Split('+');
-        TypeDefinition? current = null;
-        foreach (var top in module.TopLevelTypes)
-        {
-            var full = string.IsNullOrEmpty(top.Namespace) ? top.Name?.Value : $"{top.Namespace}.{top.Name}";
-            if (string.Equals(full, parts[0], StringComparison.Ordinal))
-            {
-                current = top;
-                break;
-            }
-        }
-
-        if (current is null)
-            return null;
-
-        for (var i = 1; i < parts.Length; i++)
-        {
-            current = current.NestedTypes.FirstOrDefault(nt =>
-                string.Equals(nt.Name?.Value, parts[i], StringComparison.Ordinal));
-            if (current is null)
-                return null;
-        }
-
-        return current;
     }
 
     private static void VerifyTypeRecursive(

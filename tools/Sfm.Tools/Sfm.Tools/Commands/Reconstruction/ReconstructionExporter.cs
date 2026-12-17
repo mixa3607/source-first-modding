@@ -1,37 +1,17 @@
-using System.Text;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.Reconstruction.Verification;
 using Sfm.Tools.Services;
-using Sfm.Tools.Services.Config;
+using Sfm.Tools.Services.Reconstruction;
+using Sfm.Tools.Services.Roslyn;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class ReconstructionExporter(
-    IRepoConfigService configService,
+    ReconstructConfigResolver configResolver,
     ISerializationService serializer,
     ILogger<ReconstructionExporter> logger)
 {
-    private const string AttributeFileName = "SfmReconstructionAttribute.cs";
-
-    private const string AttributeSource = """
-        using System;
-
-        namespace Sfm;
-
-        [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Delegate, Inherited = false)]
-        internal sealed class ReconstructionAttribute : Attribute
-        {
-            public string Model { get; set; } = string.Empty;
-            public string Run { get; set; } = string.Empty;
-            public int Notes { get; set; }
-        }
-        """;
-
-    private readonly IRepoConfigService _configService = configService;
+    private readonly ReconstructConfigResolver _configResolver = configResolver;
     private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<ReconstructionExporter> _logger = logger;
 
@@ -41,15 +21,9 @@ internal sealed class ReconstructionExporter(
         string outputDir,
         string assembly = "Assembly-CSharp")
     {
-        var config = _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
-        var scriptingBackend = CandidateVerifier.ResolveScriptingBackend(config);
-        var defaultDecompiledRoot = scriptingBackend == "mono"
-            ? Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "managed")
-            : Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il");
-        var decompiledRoot = CandidateVerifier.ResolveDatasetPath(
-            config,
-            "datasets.decompiledRoot",
-            defaultDecompiledRoot);
+        var config = _configResolver.LoadConfig(repoRoot);
+        var scriptingBackend = _configResolver.ResolveScriptingBackend(config);
+        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot, scriptingBackend);
         var baselineDir = Path.GetFullPath(Path.Combine(decompiledRoot, assembly));
         if (!Directory.Exists(baselineDir))
         {
@@ -72,17 +46,17 @@ internal sealed class ReconstructionExporter(
         var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
         var manifestEntries = new List<ManifestEntry>(latestByType.Count);
 
-        var attrPath = Path.GetFullPath(Path.Combine(overridesDir, AttributeFileName));
+        var attrPath = Path.GetFullPath(Path.Combine(overridesDir, ReconstructionAttributeStamper.AttributeFileName));
         PathSafety.EnsureNoSymlinks(overridesDir, attrPath);
-        File.WriteAllText(attrPath, AttributeSource + "\n", RunExportHelper.Utf8NoBom);
+        File.WriteAllText(attrPath, ReconstructionAttributeStamper.AttributeSource + "\n", RunExportHelper.Utf8NoBom);
         writtenFiles.Add(attrPath);
 
         foreach (var candidate in latestByType.Values.OrderBy(c => c.FullType, StringComparer.Ordinal))
         {
             var relativePath = ResolveRelativePath(baselineDir, candidate.FullType);
             var source = File.ReadAllText(candidate.CandidatePath);
-            var stamped = StampAttribute(source, candidate.FullType, candidate.Model, candidate.RunId,
-                candidate.Notes.Count);
+            var stamped = ReconstructionAttributeStamper.StampAttribute(
+                source, candidate.FullType, candidate.Model, candidate.RunId, candidate.Notes.Count);
 
             var destPath = Path.GetFullPath(Path.Combine(overridesDir, relativePath));
             if (!PathSafety.IsWithinRoot(overridesDir, destPath))
@@ -192,126 +166,6 @@ internal sealed class ReconstructionExporter(
         if (!File.Exists(fullBaseline))
             throw new FileNotFoundException($"Baseline C# file not found for type '{fullType}': '{relative}'.", fullBaseline);
         return relative;
-    }
-
-    internal static string StampAttribute(string source, string fullType, string model, string runId, int notesCount)
-    {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp14);
-        var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
-        var syntaxErrors = tree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
-        if (syntaxErrors.Count > 0)
-        {
-            throw new InvalidDataException(
-                $"Syntax error in reconstructed '{fullType}': {syntaxErrors[0].GetMessage()}");
-        }
-
-        var root = tree.GetRoot();
-        var targetDecl = FindTargetTypeDeclaration(root, fullType)
-                         ?? throw new InvalidDataException($"Target type declaration '{fullType}' not found in Candidate.cs.");
-
-        var newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var leadingTrivia = targetDecl.GetLeadingTrivia();
-        var indent = ExtractIndent(leadingTrivia);
-
-        var attrText =
-            $"[Sfm.Reconstruction(Model = {SymbolDisplay.FormatLiteral(model, quote: true)}, Run = {SymbolDisplay.FormatLiteral(runId, quote: true)}, Notes = {notesCount})]";
-        var parsedAttrList = SyntaxFactory.ParseCompilationUnit($"{attrText}\nclass _Dummy {{}}")
-            .Members.OfType<ClassDeclarationSyntax>().Single().AttributeLists[0];
-
-        // Remove any prior Sfm.Reconstruction attribute lists for idempotency.
-        var cleanedLists = targetDecl.AttributeLists
-            .Where(al => !al.Attributes.All(IsReconstructionAttribute))
-            .ToList();
-
-        var newAttrList = parsedAttrList
-            .WithLeadingTrivia(leadingTrivia)
-            .WithTrailingTrivia(SyntaxFactory.EndOfLine(newline));
-
-        MemberDeclarationSyntax updatedDecl;
-        if (cleanedLists.Count > 0)
-        {
-            cleanedLists[0] = cleanedLists[0].WithLeadingTrivia(SyntaxFactory.Whitespace(indent));
-            cleanedLists.Insert(0, newAttrList);
-            updatedDecl = targetDecl.WithAttributeLists(SyntaxFactory.List(cleanedLists));
-        }
-        else
-        {
-            var strippedTarget = targetDecl.WithLeadingTrivia(SyntaxFactory.Whitespace(indent));
-            updatedDecl = strippedTarget.WithAttributeLists(SyntaxFactory.SingletonList(newAttrList));
-        }
-
-        var updatedSource = root.ReplaceNode(targetDecl, updatedDecl).ToFullString();
-        var verifyTree = CSharpSyntaxTree.ParseText(updatedSource, parseOptions);
-        var postErrors = verifyTree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
-        if (postErrors.Count > 0)
-        {
-            throw new InvalidDataException(
-                $"Stamped '{fullType}' failed syntax verification: {postErrors[0].GetMessage()}");
-        }
-
-        return updatedSource;
-    }
-
-    private static bool IsReconstructionAttribute(AttributeSyntax attr)
-    {
-        var text = attr.Name.ToString();
-        return text is "Sfm.Reconstruction" or "Sfm.ReconstructionAttribute"
-            or "global::Sfm.Reconstruction" or "global::Sfm.ReconstructionAttribute";
-    }
-
-    private static MemberDeclarationSyntax? FindTargetTypeDeclaration(SyntaxNode root, string fullType)
-    {
-        var (expectedNs, expectedName, expectedArity) = TypeNameHelper.SplitGenericArity(fullType);
-
-        foreach (var decl in root.DescendantNodes().OfType<MemberDeclarationSyntax>())
-        {
-            if (decl is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
-                continue;
-            if (decl.Parent is BaseTypeDeclarationSyntax)
-                continue;
-            var identifier = decl switch
-            {
-                BaseTypeDeclarationSyntax baseType => baseType.Identifier.ValueText,
-                DelegateDeclarationSyntax delegateDecl => delegateDecl.Identifier.ValueText,
-                _ => string.Empty,
-            };
-            if (!string.Equals(identifier, expectedName, StringComparison.Ordinal))
-                continue;
-            var actualArity = decl switch
-            {
-                TypeDeclarationSyntax typeDecl => typeDecl.TypeParameterList?.Parameters.Count ?? 0,
-                DelegateDeclarationSyntax delegateDecl => delegateDecl.TypeParameterList?.Parameters.Count ?? 0,
-                _ => 0,
-            };
-            if (actualArity != expectedArity)
-                continue;
-
-            var nsParts = new Stack<string>();
-            for (var parent = decl.Parent; parent is not null; parent = parent.Parent)
-            {
-                if (parent is BaseNamespaceDeclarationSyntax nsDecl)
-                    nsParts.Push(nsDecl.Name.ToString());
-            }
-
-            var actualNs = string.Join('.', nsParts);
-            if (string.Equals(actualNs, expectedNs, StringComparison.Ordinal))
-                return decl;
-        }
-
-        return null;
-    }
-
-    private static string ExtractIndent(SyntaxTriviaList trivia)
-    {
-        for (var i = trivia.Count - 1; i >= 0; i--)
-        {
-            if (trivia[i].IsKind(SyntaxKind.WhitespaceTrivia))
-                return trivia[i].ToFullString();
-            if (trivia[i].IsKind(SyntaxKind.EndOfLineTrivia))
-                return string.Empty;
-        }
-
-        return string.Empty;
     }
 
     private sealed record SelectedCandidate(

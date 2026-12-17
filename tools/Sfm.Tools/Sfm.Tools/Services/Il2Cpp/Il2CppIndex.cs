@@ -1,12 +1,13 @@
 using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Il2Cpp;
 
-internal readonly record struct Il2CppTypeRow(long Id, string Image, string Kind);
+public readonly record struct Il2CppTypeRow(long Id, string Image, string Kind);
 
-internal readonly record struct Il2CppNestedTypeRow(long Id, string QualifiedName);
+public readonly record struct Il2CppNestedTypeRow(long Id, string QualifiedName);
 
-internal readonly record struct Il2CppFieldRow(
+public readonly record struct Il2CppFieldRow(
     string Name,
     string TypeName,
     string Declaration,
@@ -15,7 +16,7 @@ internal readonly record struct Il2CppFieldRow(
     bool IsConst,
     int DumpLine);
 
-internal readonly record struct Il2CppDumpMethodRow(
+public readonly record struct Il2CppDumpMethodRow(
     string Declaration,
     long? Rva,
     long? Va,
@@ -23,17 +24,17 @@ internal readonly record struct Il2CppDumpMethodRow(
     long? RangeStartRva,
     long? RangeEndRva);
 
-internal readonly record struct Il2CppMethodDeclInfo(string Name, bool IsStatic, int ParamCount);
+public readonly record struct Il2CppMethodDeclInfo(string Name, bool IsStatic, int ParamCount);
 
-internal readonly record struct Il2CppComdatAlias(string Namespace, string TypeName, string Declaration);
+public readonly record struct Il2CppComdatAlias(string Namespace, string TypeName, string Declaration);
 
-internal readonly record struct Il2CppAssemblyTypeSummary(
+public readonly record struct Il2CppAssemblyTypeSummary(
     string Namespace,
     string Name,
     string Kind,
     int RvaMethodCount);
 
-internal sealed class Il2CppIndex : IDisposable
+public sealed class Il2CppIndex : IDisposable
 {
     private static readonly string[] RequiredTables =
     [

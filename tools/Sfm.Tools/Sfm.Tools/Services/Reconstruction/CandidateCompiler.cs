@@ -7,13 +7,15 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction;
 
-internal static class CandidateCompiler
+internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
 {
     public const string CandidateAssemblyName = "ReconstructCandidate";
     public const string ShadowedNamespace = "__TargetShadowed";
     public const string ShadowedTypePrefix = "__Shadowed_";
+
+    private readonly ILogger<CandidateCompiler> _logger = logger;
 
     public static string GetShadowedFullName(string fullType)
     {
@@ -24,14 +26,16 @@ internal static class CandidateCompiler
         return $"{ShadowedNamespace}.{ShadowedTypePrefix}{shortName}";
     }
 
-    public static (CSharpCompilation Compilation, SyntaxTree Tree, List<string> CompileErrors) Compile(
-        string repoRoot, string sourceText, string fullType, ILogger logger, string assembly = "Assembly-CSharp",
-        string? cpp2ilOutputDir = null, bool allowUnsafe = false)
+    public (CSharpCompilation Compilation, SyntaxTree Tree, List<string> CompileErrors) Compile(
+        string refDir,
+        string cacheDir,
+        string sourceText,
+        string fullType,
+        string assembly = "Assembly-CSharp",
+        bool allowUnsafe = false)
     {
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var refDir = cpp2ilOutputDir ?? Path.Combine(repoRoot, "extracted", "cpp2il", "output");
-        var cacheDir = Path.Combine(repoRoot, "tools", "Sfm.Tools", ".cache", "reconstruction", "references");
-        var references = BuildReferences(refDir, cacheDir, metadataName, assembly, logger);
+        var references = BuildReferences(refDir, cacheDir, metadataName, assembly);
         var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(LanguageVersion.CSharp14));
         var compilation = CSharpCompilation.Create(
             CandidateAssemblyName,
@@ -125,8 +129,11 @@ internal static class CandidateCompiler
         return false;
     }
 
-    private static List<MetadataReference> BuildReferences(string refDir, string cacheDir,
-        string targetFullType, string assembly, ILogger logger)
+    private List<MetadataReference> BuildReferences(
+        string refDir,
+        string cacheDir,
+        string targetFullType,
+        string assembly)
     {
         var targetImage = $"{assembly}.dll";
         if (!File.Exists(Path.Combine(refDir, targetImage)))
@@ -208,7 +215,7 @@ internal static class CandidateCompiler
             }
         }
 
-        logger.LogDebug("Loaded {Count} assembly references", refs.Count);
+        _logger.LogDebug("Loaded {Count} assembly references", refs.Count);
         return refs;
     }
 

@@ -1,9 +1,9 @@
 using Microsoft.CodeAnalysis;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Il2Cpp;
 
-internal sealed record Il2CppFieldSlot(
+public sealed record Il2CppFieldSlot(
     string Name,
     string LogicalName,
     bool IsBackingField,
@@ -19,26 +19,31 @@ internal sealed record Il2CppFieldSlot(
     public int EndOffset => Offset + Size;
 }
 
-internal sealed record NativeMethodBinding(
+public sealed record NativeMethodBinding(
     string DeclaringFullType,
     string MethodName,
     bool IsStatic,
     int? ParamCount);
 
-internal sealed class Il2CppFieldLayout
+public sealed class Il2CppFieldLayout
 {
     private readonly Il2CppIndex _index;
     private readonly string _assembly;
     private readonly string _assemblyImage;
+    private readonly string? _candidateAssemblyName;
     private readonly Dictionary<string, int> _structSizeCache = new(StringComparer.Ordinal);
 
     private sealed record RawFieldRow(string Name, string TypeName, int Offset, bool IsStatic, bool IsConst);
 
-    public Il2CppFieldLayout(Il2CppIndex index, string assembly = "Assembly-CSharp")
+    public Il2CppFieldLayout(
+        Il2CppIndex index,
+        string assembly = "Assembly-CSharp",
+        string? candidateAssemblyName = null)
     {
         _index = index;
         _assembly = assembly;
         _assemblyImage = $"{assembly}.dll";
+        _candidateAssemblyName = candidateAssemblyName;
     }
 
     public Dictionary<long, List<NativeMethodBinding>> LoadMethodBindings(string fullType)
@@ -69,7 +74,7 @@ internal sealed class Il2CppFieldLayout
         {
             foreach (var (va, sname) in _index.GetOpenGenericScriptMethods(fullType))
             {
-                if (!TypeNameHelper.TryParseNativeMethodName(sname, out var declFull, out var mName))
+                if (!Il2CppNameHelper.TryParseNativeMethodName(sname, out var declFull, out var mName))
                     continue;
                 AddBinding(result, va, new NativeMethodBinding(declFull, mName, mName == ".cctor", null));
             }
@@ -85,12 +90,12 @@ internal sealed class Il2CppFieldLayout
         {
             var asm = bt.ContainingAssembly?.Name;
             if (!string.Equals(asm, _assembly, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(asm, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase))
+                !IsCandidateAssembly(asm))
             {
                 break;
             }
 
-            var btFull = NormalizeTypeFull(bt, shadowedFullName, strippedTarget);
+            var btFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(bt, shadowedFullName, strippedTarget);
             var typeRec = _index.FindType(btFull, _assemblyImage);
             if (typeRec is null) continue;
 
@@ -108,9 +113,9 @@ internal sealed class Il2CppFieldLayout
 
         for (var cur = sym; cur is not null && cur.SpecialType != SpecialType.System_Object; cur = cur.BaseType)
         {
-            var declFull = NormalizeTypeFull(cur, shadowedFullName, strippedTarget);
+            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(cur, shadowedFullName, strippedTarget);
             var preferImage = cur.ContainingAssembly?.Name is { Length: > 0 } an
-                ? (string.Equals(an, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
+                ? (IsCandidateAssembly(an) ? _assemblyImage : an + ".dll")
                 : null;
             var typeRec = _index.FindType(declFull, preferImage);
             if (typeRec is null) continue;
@@ -133,9 +138,9 @@ internal sealed class Il2CppFieldLayout
 
     public List<Il2CppFieldSlot> BuildStaticLayout(INamedTypeSymbol sym, string shadowedFullName, string strippedTarget)
     {
-        var declFull = NormalizeTypeFull(sym, shadowedFullName, strippedTarget);
+        var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym, shadowedFullName, strippedTarget);
         var preferImage = sym.ContainingAssembly?.Name is { Length: > 0 } an
-            ? (string.Equals(an, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal) ? _assemblyImage : an + ".dll")
+            ? (IsCandidateAssembly(an) ? _assemblyImage : an + ".dll")
             : null;
         var typeRec = _index.FindType(declFull, preferImage);
         if (typeRec is null) return [];
@@ -171,22 +176,6 @@ internal sealed class Il2CppFieldLayout
         return hits;
     }
 
-    public static string NormalizeTypeFull(INamedTypeSymbol type, string shadowedFullName, string strippedTarget)
-    {
-        var raw = FormatSymbolFull(type);
-        if (string.Equals(raw, shadowedFullName, StringComparison.Ordinal))
-            return strippedTarget;
-        if (raw.StartsWith(shadowedFullName + ".", StringComparison.Ordinal))
-            return strippedTarget + raw[shadowedFullName.Length..];
-        return raw;
-    }
-
-    public static string FormatSymbolFull(INamedTypeSymbol type) =>
-        RoslynReferenceLoader.FormatDotFullName(type);
-
-    public static string MangleIl2CppName(string fullName) =>
-        fullName.Replace('.', '_').Replace('+', '_');
-
     public static bool IsStructReturnedByHiddenPtr(ITypeSymbol? returnType)
     {
         if (returnType is null || !returnType.IsValueType)
@@ -198,7 +187,7 @@ internal sealed class Il2CppFieldLayout
         // On Windows x64 ABI, structs of size > 8 (or non-power-of-two, e.g. Vector3 = 12B) use hidden retstr in RCX.
         if (returnType is INamedTypeSymbol nts)
         {
-            if (KnownStructSizeByFullName(FormatSymbolFull(nts)) is { } ksz)
+            if (KnownStructSizeByFullName(RoslynReferenceLoader.FormatDotFullName(nts)) is { } ksz)
                 return ksz is not (1 or 2 or 4 or 8);
 
             var instFields = nts.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).ToList();
@@ -221,6 +210,10 @@ internal sealed class Il2CppFieldLayout
         return false;
     }
 
+    private bool IsCandidateAssembly(string? assemblyName) =>
+        _candidateAssemblyName is not null &&
+        string.Equals(assemblyName, _candidateAssemblyName, StringComparison.OrdinalIgnoreCase);
+
     private static (int Size, int Align) EstimateFieldLayout(ITypeSymbol type)
     {
         if (type.IsReferenceType)
@@ -235,7 +228,7 @@ internal sealed class Il2CppFieldLayout
         if (PrimitiveSize(type.SpecialType) is { } ps)
             return (ps, ps);
 
-        if (type is INamedTypeSymbol nts && KnownStructSizeByFullName(FormatSymbolFull(nts)) is { } ksz)
+        if (type is INamedTypeSymbol nts && KnownStructSizeByFullName(RoslynReferenceLoader.FormatDotFullName(nts)) is { } ksz)
             return (ksz, Math.Min(ksz, 8));
 
         return (8, 8);
@@ -353,7 +346,7 @@ internal sealed class Il2CppFieldLayout
             if (PrimitiveSize(roslynType.SpecialType) is { } ps) return ps;
             if (roslynType is INamedTypeSymbol nts)
             {
-                var full = FormatSymbolFull(nts);
+                var full = RoslynReferenceLoader.FormatDotFullName(nts);
                 if (KnownStructSizeByFullName(full) is { } ks) return ks;
                 if (nts.TypeKind == TypeKind.Struct && _index.FindType(full, null) is { } rec)
                     return ComputeStructSize(rec.Id, full, 0);

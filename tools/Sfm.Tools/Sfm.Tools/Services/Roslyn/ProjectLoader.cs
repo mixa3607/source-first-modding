@@ -3,20 +3,26 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Polish;
+namespace Sfm.Tools.Services.Roslyn;
 
-internal sealed record LoadedProject(
+public sealed record LoadedProject(
     string ProjectPath,
     string ProjectDir,
     CSharpParseOptions ParseOptions,
     CSharpCompilation Compilation,
     Dictionary<string, SyntaxTree> TreesByFullPath);
 
-internal static class ProjectLoader
+public interface IProjectLoader
 {
-    public static LoadedProject Load(string projectPath, ILogger logger)
+    LoadedProject Load(string projectPath);
+}
+
+public sealed class ProjectLoader(ILogger<ProjectLoader> logger) : IProjectLoader
+{
+    private readonly ILogger<ProjectLoader> _logger = logger;
+
+    public LoadedProject Load(string projectPath)
     {
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -88,7 +94,7 @@ internal static class ProjectLoader
             references,
             compilationOptions);
 
-        logger.LogDebug(
+        _logger.LogDebug(
             "Loaded {AssemblyName}: {FileCount} source files, {RefCount} references",
             assemblyName, csFiles.Count, references.Count);
 

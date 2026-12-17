@@ -2,14 +2,15 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Operations;
+using Sfm.Tools.Services.Mono;
+using Sfm.Tools.Services.Reconstruction.Analysis;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Reconstruction.Verification;
+namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal static class MonoFactsVerifier
+internal sealed class MonoFactsVerifier
 {
-    public static (List<string> Mismatches, List<string> Warnings) Verify(
+    public (List<string> Mismatches, List<string> Warnings) Verify(
         MonoTypeFacts facts,
         CSharpCompilation compilation,
         SyntaxTree syntaxTree,
@@ -33,7 +34,7 @@ internal static class MonoFactsVerifier
 
         // Build candidate type tree and auto-property / event lookup sets
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        CollectTypeTree(targetSymbol, shadowedFullName, strippedFullType, ownTypeTree);
+        RoslynSymbolHelper.CollectTypeTree(targetSymbol, shadowedFullName, strippedFullType, ownTypeTree);
 
         var autoPropGetters = new HashSet<(string TypeFull, string Name)>();
         var autoPropSetters = new HashSet<(string TypeFull, string Name)>();
@@ -123,7 +124,7 @@ internal static class MonoFactsVerifier
             var isUnmatchedObfuscatedMethod = !canCheckPerMethod &&
                                               !method.IsCompilerGeneratedOwner &&
                                               !method.IsCompilerGeneratedMethod &&
-                                              !MonoCilFactExtractor.IsValidCSharpMethodName(method.MethodName);
+                                              !TypeNameHelper.IsValidCSharpMethodName(method.MethodName);
             if (isUnmatchedObfuscatedMethod)
                 hasUnmatchedObfuscatedMethods = true;
 
@@ -163,7 +164,7 @@ internal static class MonoFactsVerifier
 
                 if (fa.IsRead && isUnmatchedObfuscatedMethod &&
                     !fa.IsBackingField &&
-                    MonoCilFactExtractor.IsValidCSharpIdentifier(fa.LogicalName))
+                    TypeNameHelper.IsValidCSharpIdentifier(fa.LogicalName))
                 {
                     unmatchedObfuscatedFieldReads.Add((fa.DeclaringTypeFull, fa.LogicalName));
                 }
@@ -195,10 +196,10 @@ internal static class MonoFactsVerifier
             // 4. Float/double constants (class-wide, exact same tolerances as SemanticFactVerifier)
             foreach (var fc in method.FloatConstants)
             {
-                if (SemanticFactVerifier.IsTrivialOrNoiseFloat(fc.Value))
+                if (FloatConstantMatcher.IsTrivialOrNoiseFloat(fc.Value))
                     continue;
 
-                if (!SemanticFactVerifier.MatchesFloat(fc.Value, fc.NBytes, classWideCs, []))
+                if (!FloatConstantMatcher.MatchesFloat(fc.Value, fc.NBytes, classWideCs, []))
                 {
                     var bits = fc.NBytes == 4
                         ? $"0x{BitConverter.SingleToUInt32Bits((float)fc.Value):X8}"
@@ -302,7 +303,7 @@ internal static class MonoFactsVerifier
             if (methodSym.DeclaredAccessibility != Accessibility.Private)
                 continue;
 
-            var declFull = NormalizeCandidateType(methodSym.ContainingType, shadowedFullName, strippedFullType);
+            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
             var key = (declFull, methodSym.Name, methodSym.Parameters.Length);
             if (matchedCandidateKeys.Contains(key))
                 continue;
@@ -345,7 +346,7 @@ internal static class MonoFactsVerifier
         {
             void RecordOne(IMethodSymbol sym)
             {
-                var tName = NormalizeCandidateType(sym.ContainingType, shadowedFullName, strippedFullType);
+                var tName = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym.ContainingType, shadowedFullName, strippedFullType);
                 var mName = sym.Name;
                 if (string.IsNullOrEmpty(tName) || string.IsNullOrEmpty(mName))
                     return;
@@ -451,7 +452,7 @@ internal static class MonoFactsVerifier
             if (!ownSymbols.Contains(methodSym.ContainingType))
                 return;
 
-            var declFull = NormalizeCandidateType(methodSym.ContainingType, shadowedFullName, strippedFullType);
+            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
             var key = (declFull, methodSym.Name, methodSym.Parameters.Length);
             if (!map.TryGetValue(key, out var bag))
             {
@@ -521,8 +522,8 @@ internal static class MonoFactsVerifier
         }
 
         var shortType = typePart.Contains('.') ? typePart[(typePart.LastIndexOf('.') + 1)..] : typePart;
-        if (!MonoCilFactExtractor.IsValidCSharpIdentifier(shortType) ||
-            !MonoCilFactExtractor.IsValidCSharpMethodName(methodPart))
+        if (!TypeNameHelper.IsValidCSharpIdentifier(shortType) ||
+            !TypeNameHelper.IsValidCSharpMethodName(methodPart))
         {
             return null;
         }
@@ -544,7 +545,7 @@ internal static class MonoFactsVerifier
             return false;
         }
 
-        var resolved = ResolveTypeSymbols(compilation, typePart);
+        var resolved = RoslynSymbolHelper.ResolveTypeSymbols(compilation, typePart);
         var external = resolved
             .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
                         !string.Equals(s.ContainingAssembly?.Name, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase))
@@ -552,89 +553,11 @@ internal static class MonoFactsVerifier
         if (external.Count > 0 && external.Count == resolved.Count)
         {
             return !external.Any(ext =>
-                IsPubliclyAccessibleType(ext) && HasAccessibleMethod(ext, targetSymbol, methodPart));
+                RoslynSymbolHelper.IsPubliclyAccessibleType(ext) &&
+                RoslynSymbolHelper.HasAccessibleMethod(ext, targetSymbol, methodPart));
         }
 
         return false;
-    }
-
-    private static List<INamedTypeSymbol> ResolveTypeSymbols(CSharpCompilation compilation, string typePart)
-    {
-        if (string.IsNullOrEmpty(typePart))
-            return [];
-
-        var current = new List<INamespaceOrTypeSymbol> { compilation.GlobalNamespace, };
-        foreach (var segment in typePart.Split('.'))
-        {
-            if (segment.Length == 0)
-                return [];
-            var next = new List<INamespaceOrTypeSymbol>();
-            foreach (var container in current)
-            {
-                foreach (var member in container.GetMembers(segment))
-                {
-                    if (member is INamespaceSymbol or INamedTypeSymbol)
-                        next.Add((INamespaceOrTypeSymbol)member);
-                }
-            }
-
-            if (next.Count == 0)
-                return [];
-            current = next;
-        }
-
-        return current.OfType<INamedTypeSymbol>().ToList();
-    }
-
-    private static bool IsPubliclyAccessibleType(INamedTypeSymbol type)
-    {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.DeclaredAccessibility != Accessibility.Public)
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool HasAccessibleMethod(INamedTypeSymbol extSymbol, INamedTypeSymbol targetSymbol, string methodPart)
-    {
-        var canAccessProtected = DerivesFrom(targetSymbol, extSymbol);
-        for (var current = extSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var m in current.GetMembers(methodPart).OfType<IMethodSymbol>())
-            {
-                if (m.DeclaredAccessibility == Accessibility.Public ||
-                    (canAccessProtected && m.DeclaredAccessibility is Accessibility.Protected
-                        or Accessibility.ProtectedOrInternal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool DerivesFrom(INamedTypeSymbol? derived, INamedTypeSymbol baseType)
-    {
-        for (var current = derived; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, baseType.OriginalDefinition))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static string NormalizeCandidateType(INamedTypeSymbol type, string shadowedFullName, string strippedFullType)
-    {
-        var full = RoslynReferenceLoader.FormatDotFullName(type);
-        if (string.Equals(full, shadowedFullName, StringComparison.Ordinal))
-            return strippedFullType;
-        if (full.StartsWith(shadowedFullName + ".", StringComparison.Ordinal))
-            return strippedFullType + full[shadowedFullName.Length..];
-        return full;
     }
 
     private static bool HasFieldAccessInCalledOwnMethods(
@@ -648,7 +571,7 @@ internal static class MonoFactsVerifier
     {
         foreach (var called in methodBag.CalledOwnMethods)
         {
-            var decl = NormalizeCandidateType(called.ContainingType, shadowedFullName, strippedFullType);
+            var decl = RoslynSymbolHelper.NormalizeShadowedTypeFull(called.ContainingType, shadowedFullName, strippedFullType);
             if (perMethodCache.TryGetValue((decl, called.Name, called.Parameters.Length), out var calleeBag))
             {
                 var set = isWrite ? calleeBag.FieldWrites : calleeBag.FieldReads;
@@ -658,17 +581,5 @@ internal static class MonoFactsVerifier
         }
 
         return false;
-    }
-
-    private static void CollectTypeTree(
-        INamedTypeSymbol root,
-        string shadowedFullName,
-        string strippedTarget,
-        Dictionary<string, INamedTypeSymbol> map)
-    {
-        var full = NormalizeCandidateType(root, shadowedFullName, strippedTarget);
-        map[full] = root;
-        foreach (var nested in root.GetTypeMembers())
-            CollectTypeTree(nested, shadowedFullName, strippedTarget, map);
     }
 }
