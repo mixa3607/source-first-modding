@@ -4,6 +4,8 @@ using Serilog;
 using Serilog.Events;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
+using Sfm.Tools.Services.Lowering;
+using Sfm.Tools.Services.Polish;
 using Sfm.Tools.Services.Roslyn;
 using Sfm.Tools.Services.Serialization;
 using Sfm.Tools.Services.Unity;
@@ -55,6 +57,8 @@ public static class Program
             .AddSingleton<IRepoConfigService, RepoConfigService>()
             .AddSingleton<IReferenceModuleLoader, ReferenceModuleLoader>()
             .AddSingleton<IProjectLoader, ProjectLoader>()
+            .AddLoweringServices()
+            .AddPolishServices()
             .AddUnityServices()
             ;
 

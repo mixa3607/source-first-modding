@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Sfm.Tools.Commands.Polish;
+namespace Sfm.Tools.Services.Polish.Analysis;
 
-internal static partial class UninformativeNames
+public static partial class UninformativeNames
 {
     private static readonly HashSet<string> AllowedSingleLetter =
     [

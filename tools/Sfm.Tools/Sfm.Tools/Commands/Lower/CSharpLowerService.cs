@@ -1,9 +1,9 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Lowering;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Lower;
@@ -18,32 +18,14 @@ internal sealed record LowerResult(
     Dictionary<string, int> Rewrites,
     List<string> SampleErrors);
 
-internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
+internal sealed class CSharpLowerService(
+    ICSharpSyntaxLowerer syntaxLowerer,
+    ILoweredAssemblyVerifier assemblyVerifier,
+    ILogger<CSharpLowerService> logger)
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
-    private static readonly ISyntaxLoweringPass[] AllPasses =
-    [
-        new FieldKeywordAutoPropertyPass(),
-        new PrimaryConstructorPass(),
-        new FileScopedNamespacePass(),
-    ];
-
+    private readonly ICSharpSyntaxLowerer _syntaxLowerer = syntaxLowerer;
+    private readonly ILoweredAssemblyVerifier _assemblyVerifier = assemblyVerifier;
     private readonly ILogger<CSharpLowerService> _logger = logger;
-
-    public static LanguageVersion ParseTargetLanguageVersion(string langVersion)
-    {
-        if (string.IsNullOrWhiteSpace(langVersion) ||
-            !LanguageVersionFacts.TryParse(langVersion.Trim(), out var parsed) ||
-            parsed is LanguageVersion.Default or LanguageVersion.Latest or LanguageVersion.LatestMajor or LanguageVersion.Preview)
-        {
-            throw new ArgumentException(
-                $"Invalid or non-concrete C# language version '{langVersion}'. Specify an explicit version such as '8.0' or '9.0'.",
-                nameof(langVersion));
-        }
-
-        return parsed;
-    }
 
     public LowerResult Lower(
         string inputDir,
@@ -52,7 +34,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
         string? dummyDllDir,
         string? assemblyName = null)
     {
-        var targetVersion = ParseTargetLanguageVersion(langVersion);
+        var targetVersion = _syntaxLowerer.ParseTargetLanguageVersion(langVersion);
         var fullInput = Path.GetFullPath(inputDir);
         var fullOutput = Path.GetFullPath(outputDir);
         if (!Directory.Exists(fullInput))
@@ -62,15 +44,7 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
             ? "Assembly-CSharp"
             : assemblyName.Trim();
 
-        var activePasses = AllPasses
-            .Where(p => p.IntroducedIn > targetVersion)
-            .OrderByDescending(p => p.IntroducedIn)
-            .ToArray();
-
         var csFiles = RoslynReferenceLoader.EnumerateCSharpFiles(fullInput);
-        var parseLatest = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp14);
-        var parseTarget = CSharpParseOptions.Default.WithLanguageVersion(targetVersion);
-
         var rewrittenCount = 0;
         var stats = new Dictionary<string, int>(StringComparer.Ordinal);
         var loweredTrees = new List<SyntaxTree>(csFiles.Count);
@@ -81,15 +55,9 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
         {
             var rel = Path.GetRelativePath(fullInput, file);
             var text = File.ReadAllText(file, Encoding.UTF8);
-            var tree = CSharpSyntaxTree.ParseText(text, parseLatest, path: rel);
-            var nextRoot = (CompilationUnitSyntax)tree.GetRoot();
+            var lowered = _syntaxLowerer.LowerSource(text, rel, targetVersion, stats);
 
-            foreach (var pass in activePasses)
-                nextRoot = pass.Apply(nextRoot, stats);
-
-            var nextText = nextRoot.ToFullString();
-
-            if (!string.Equals(text, nextText, StringComparison.Ordinal))
+            if (lowered.Modified)
                 rewrittenCount++;
 
             var destPath = Path.GetFullPath(Path.Combine(fullOutput, rel));
@@ -97,10 +65,10 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
                 throw new InvalidDataException($"Destination path escapes output directory: '{destPath}'.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-            if (!File.Exists(destPath) || !string.Equals(File.ReadAllText(destPath, Encoding.UTF8), nextText, StringComparison.Ordinal))
-                File.WriteAllText(destPath, nextText, Utf8NoBom);
+            if (!File.Exists(destPath) || !string.Equals(File.ReadAllText(destPath, Encoding.UTF8), lowered.Text, StringComparison.Ordinal))
+                File.WriteAllText(destPath, lowered.Text, RunExportHelper.Utf8NoBom);
 
-            loweredTrees.Add(CSharpSyntaxTree.ParseText(nextText, parseTarget, path: rel));
+            loweredTrees.Add(lowered.TargetSyntaxTree);
         }
 
         var syntaxErrors = loweredTrees
@@ -113,38 +81,10 @@ internal sealed class CSharpLowerService(ILogger<CSharpLowerService> logger)
 
         if (!string.IsNullOrWhiteSpace(dummyDllDir))
         {
-            var fullDummyDir = Path.GetFullPath(dummyDllDir);
-            if (!Directory.Exists(fullDummyDir))
-                throw new DirectoryNotFoundException($"DummyDll directory not found: '{fullDummyDir}'.");
-
-            var dummySkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                resolvedAssemblyName + ".dll",
-                "mscorlib.dll",
-                "netstandard.dll",
-                "System.dll",
-            };
-            var dummyDlls = Directory.EnumerateFiles(fullDummyDir, "*.dll")
-                .OrderBy(p => p, StringComparer.Ordinal)
-                .Where(dll => !dummySkip.Contains(Path.GetFileName(dll)));
-            var refs = RoslynReferenceLoader.LoadBclAndPatchedReferences(dummyDlls);
-
-            var compilation = CSharpCompilation.Create(
-                resolvedAssemblyName,
-                loweredTrees,
-                refs,
-                new CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary,
-                    allowUnsafe: true,
-                    concurrentBuild: true,
-                    assemblyIdentityComparer: DesktopAssemblyIdentityComparer.Default));
-
-            var semErrors = compilation.GetDiagnostics()
-                .Where(d => d.Severity == DiagnosticSeverity.Error)
-                .ToArray();
-            semanticErrorCount = semErrors.Length;
+            var semErrors = _assemblyVerifier.VerifySemantics(loweredTrees, dummyDllDir, resolvedAssemblyName);
+            semanticErrorCount = semErrors.Count;
             foreach (var diag in semErrors.Take(Math.Max(0, 30 - sampleErrors.Count)))
-                sampleErrors.Add(diag.ToString());
+                sampleErrors.Add(diag);
         }
 
         var passed = syntaxErrors.Length == 0 && (semanticErrorCount is null or 0);

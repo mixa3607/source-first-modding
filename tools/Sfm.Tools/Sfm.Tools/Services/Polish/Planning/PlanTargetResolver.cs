@@ -2,16 +2,10 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Polish.Analysis;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Polish;
-
-internal sealed record SymbolDecl(
-    ISymbol Symbol,
-    SyntaxToken DeclToken,
-    SyntaxNode DeclNode,
-    (string TypeName, string MethodName, string[] ParameterTypes) Owner,
-    int Line);
+namespace Sfm.Tools.Services.Polish.Planning;
 
 internal static class PlanTargetResolver
 {
@@ -205,7 +199,7 @@ internal static class PlanTargetResolver
         if (type is null)
             return false;
 
-        return string.Equals(CodeInspector.FormatNestedTypeName(type), requested, StringComparison.Ordinal) ||
+        return string.Equals(PolishSymbolHelper.FormatNestedTypeName(type), requested, StringComparison.Ordinal) ||
                string.Equals(type.Name, requested, StringComparison.Ordinal) ||
                string.Equals(RoslynReferenceLoader.FormatDotFullName(type), requested, StringComparison.Ordinal);
     }
@@ -254,7 +248,7 @@ internal static class PlanTargetResolver
             return false;
 
         if (!string.IsNullOrWhiteSpace(entry.Kind) &&
-            !string.Equals(CodeInspector.GetSymbolKindName(decl.Symbol), entry.Kind.Trim(), StringComparison.OrdinalIgnoreCase))
+            !string.Equals(PolishSymbolHelper.GetSymbolKindName(decl.Symbol), entry.Kind.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -296,7 +290,7 @@ internal static class PlanTargetResolver
 
         if (entry.ParameterTypes is not null && decl.Symbol is not IFieldSymbol)
         {
-            var callable = decl.Symbol as IMethodSymbol ?? CodeInspector.GetEnclosingCallableOrMember(decl.Symbol);
+            var callable = decl.Symbol as IMethodSymbol ?? PolishSymbolHelper.GetEnclosingCallableOrMember(decl.Symbol);
             var paramSymbols = callable switch
             {
                 IMethodSymbol m => m.Parameters,

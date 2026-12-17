@@ -1,8 +1,9 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Polish;
+namespace Sfm.Tools.Services.Polish.Planning;
 
 internal static class PolishSyntaxRewriter
 {
@@ -44,7 +45,7 @@ internal static class PolishSyntaxRewriter
         var appliedComments = 0;
         if (commentMap.Count > 0)
         {
-            var newline = DetectNewLine(root.ToFullString());
+            var newline = SyntaxTriviaHelper.DetectEndOfLine(root);
             var annotatedNodes = workingRoot.GetAnnotatedNodes(CommentAnnotationKind).ToList();
             workingRoot = workingRoot.ReplaceNodes(
                 annotatedNodes,
@@ -63,9 +64,7 @@ internal static class PolishSyntaxRewriter
     private static SyntaxNode ApplyXmlDocComment(SyntaxNode node, string summary, string newline)
     {
         var leading = node.GetLeadingTrivia();
-        var indent = "";
-        if (leading.Count > 0 && leading[^1].IsKind(SyntaxKind.WhitespaceTrivia))
-            indent = leading[^1].ToFullString();
+        var indent = SyntaxTriviaHelper.GetTrailingIndent(leading);
 
         var kept = new List<SyntaxTrivia>();
         for (var i = 0; i < leading.Count; i++)
@@ -110,7 +109,4 @@ internal static class PolishSyntaxRewriter
         kept.InsertRange(insertIndex, docTrivia);
         return node.WithLeadingTrivia(SyntaxFactory.TriviaList(kept));
     }
-
-    private static string DetectNewLine(string text) =>
-        text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 }

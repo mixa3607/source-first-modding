@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Polish;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
@@ -30,14 +31,15 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
         foreach (var item in latestByFile.Values.OrderBy(c => c.RelativePath, StringComparer.Ordinal))
         {
-            var plan = PolishService.DeserializePlan(_serializer, File.ReadAllText(item.PlanPath), item.PlanPath);
+            var plan = _serializer.Deserialize<PolishPlan?>(File.ReadAllText(item.PlanPath), SerializationFormat.Json)
+                       ?? throw new InvalidDataException($"Polish plan '{item.PlanPath}' deserialized to null.");
             var hasEdits = plan.Renames.Count > 0 || plan.Comments.Count > 0;
             string? exportedPlanRelPath = null;
 
             if (hasEdits)
             {
                 var relPlan = item.RelativePath + ".json";
-                var destPath = PolishService.ResolveInsideDirectory(plansDir, relPlan, "plans directory");
+                var destPath = PathSafety.ResolveWithin(plansDir, relPlan);
                 PathSafety.EnsureNoSymlinks(plansDir, destPath);
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                 File.WriteAllText(
@@ -204,3 +206,30 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
     // ReSharper restore UnusedAutoPropertyAccessor.Local
     // ReSharper restore ClassNeverInstantiated.Local
 }
+
+// ReSharper disable NotAccessedPositionalProperty.Global
+internal sealed record PolishManifestEntry(
+    string RelativePath,
+    string PrimaryType,
+    string? PlanPath,
+    int Renames,
+    int Comments,
+    string Model,
+    string Run,
+    string VerifiedAt);
+
+internal sealed record PolishManifestDocument(
+    int SchemaVersion,
+    string Assembly,
+    int Count,
+    int WithEditsCount,
+    List<PolishManifestEntry> Files);
+
+internal sealed record PolishExportSummary(
+    int ExportedCount,
+    int PlansWritten,
+    int EmptyPlansCount,
+    int RemovedStaleFiles,
+    string PlansDirectory,
+    string ManifestPath);
+// ReSharper restore NotAccessedPositionalProperty.Global

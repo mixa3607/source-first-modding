@@ -4,9 +4,24 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Roslyn;
 
-namespace Sfm.Tools.Commands.Polish;
+namespace Sfm.Tools.Services.Polish.Analysis;
 
-internal static class CodeInspector
+public interface IPolishCodeInspector
+{
+    InspectResult InspectFile(
+        LoadedProject project,
+        string targetPath,
+        int maxIncoming = 20,
+        bool renameObfuscatedPrivateMembers = false);
+
+    ScanResult ScanProject(
+        LoadedProject project,
+        string? overridesDir,
+        int top,
+        bool renameObfuscatedPrivateMembers = false);
+}
+
+internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder indexBuilder) : IPolishCodeInspector
 {
     private static readonly HashSet<string> SkippedGeneratedFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -16,10 +31,12 @@ internal static class CodeInspector
         "Properties/AssemblyInfo.cs",
     };
 
+    private readonly ICompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
+
     public static bool IsGeneratedSupportFile(string relativePath) =>
         SkippedGeneratedFiles.Contains(relativePath.Replace('\\', '/'));
 
-    public static InspectResult InspectFile(
+    public InspectResult InspectFile(
         LoadedProject project,
         string targetPath,
         int maxIncoming = 20,
@@ -31,10 +48,10 @@ internal static class CodeInspector
 
         var model = project.Compilation.GetSemanticModel(targetTree);
         var root = targetTree.GetRoot();
-        var namedArgIndex = BuildNamedArgumentIndex(project.Compilation);
-        var stringLiterals = renameObfuscatedPrivateMembers
-            ? BuildStringLiteralIndex(project.Compilation)
-            : null;
+        var referenceIndex = _indexBuilder.Build(
+            project.Compilation,
+            includeNamedArguments: true,
+            includeStringLiterals: renameObfuscatedPrivateMembers);
 
         var types = new List<string>();
         var topLevelSymbols = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -53,10 +70,9 @@ internal static class CodeInspector
             targetTree,
             root,
             model,
-            namedArgIndex,
+            referenceIndex,
             assemblyName,
-            renameObfuscatedPrivateMembers,
-            stringLiterals);
+            renameObfuscatedPrivateMembers);
         var commentTargets = CollectCommentTargets(root, model);
         var neighbors = CollectNeighbors(project, targetTree, model, root);
         var incomingNeighbors = CollectIncomingNeighbors(project, targetTree, topLevelSymbols, maxIncoming);
@@ -74,7 +90,7 @@ internal static class CodeInspector
         };
     }
 
-    public static ScanResult ScanProject(
+    public ScanResult ScanProject(
         LoadedProject project,
         string? overridesDir,
         int top,
@@ -82,7 +98,7 @@ internal static class CodeInspector
     {
         var fullOverridesDir = overridesDir is not null ? Path.GetFullPath(overridesDir) : null;
         var stringLiterals = renameObfuscatedPrivateMembers
-            ? BuildStringLiteralIndex(project.Compilation)
+            ? _indexBuilder.BuildStringLiteralIndex(project.Compilation)
             : null;
         var entries = new ConcurrentBag<ScanFileEntry>();
 
@@ -112,7 +128,7 @@ internal static class CodeInspector
             var uninfPrivateMembers = 0;
             var samples = new Dictionary<string, int>(StringComparer.Ordinal);
 
-            foreach (var (symbol, _) in EnumerateLocalAndParameterDeclarations(root, model))
+            foreach (var (symbol, _) in PolishSymbolHelper.EnumerateLocalAndParameterDeclarations(root, model))
             {
                 if (symbol.IsImplicitlyDeclared)
                     continue;
@@ -129,11 +145,11 @@ internal static class CodeInspector
 
             if (renameObfuscatedPrivateMembers && stringLiterals is not null)
             {
-                foreach (var (symbol, _) in EnumeratePrivateMemberDeclarations(root, model))
+                foreach (var (symbol, _) in PolishSymbolHelper.EnumeratePrivateMemberDeclarations(root, model))
                 {
                     if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
                         continue;
-                    if (RenameSafetyValidator.GetPrivateMemberRenameDisallowReason(
+                    if (RenameEligibilityChecker.GetPrivateMemberRenameDisallowReason(
                             symbol, tree, root, model, stringLiterals) is not null)
                     {
                         continue;
@@ -178,261 +194,23 @@ internal static class CodeInspector
         };
     }
 
-    public static IEnumerable<(ISymbol Symbol, SyntaxToken IdentifierToken)> EnumerateLocalAndParameterDeclarations(
-        SyntaxNode root, SemanticModel model)
-    {
-        foreach (var node in root.DescendantNodes())
-        {
-            switch (node)
-            {
-                case VariableDeclaratorSyntax vd:
-                    if (model.GetDeclaredSymbol(vd) is ILocalSymbol local)
-                        yield return (local, vd.Identifier);
-                    break;
-
-                case SingleVariableDesignationSyntax svd:
-                    if (model.GetDeclaredSymbol(svd) is ILocalSymbol designLocal)
-                        yield return (designLocal, svd.Identifier);
-                    break;
-
-                case ForEachStatementSyntax fes:
-                    if (model.GetDeclaredSymbol(fes) is { } feLocal)
-                        yield return (feLocal, fes.Identifier);
-                    break;
-
-                case CatchDeclarationSyntax cd when cd.Identifier.IsKind(SyntaxKind.IdentifierToken):
-                    if (model.GetDeclaredSymbol(cd) is { } catchLocal)
-                        yield return (catchLocal, cd.Identifier);
-                    break;
-
-                case ParameterSyntax ps:
-                    if (model.GetDeclaredSymbol(ps) is { } param)
-                        yield return (param, ps.Identifier);
-                    break;
-            }
-        }
-    }
-
-    public static IEnumerable<(ISymbol Symbol, SyntaxToken IdentifierToken)> EnumeratePrivateMemberDeclarations(
-        SyntaxNode root, SemanticModel model)
-    {
-        foreach (var node in root.DescendantNodes())
-        {
-            switch (node)
-            {
-                case FieldDeclarationSyntax fd:
-                    foreach (var v in fd.Declaration.Variables)
-                    {
-                        if (model.GetDeclaredSymbol(v) is IFieldSymbol
-                            {
-                                DeclaredAccessibility: Accessibility.Private,
-                                IsImplicitlyDeclared: false,
-                            } field)
-                        {
-                            yield return (field, v.Identifier);
-                        }
-                    }
-
-                    break;
-
-                case MethodDeclarationSyntax md:
-                    if (model.GetDeclaredSymbol(md) is IMethodSymbol
-                        {
-                            DeclaredAccessibility: Accessibility.Private,
-                            IsImplicitlyDeclared: false,
-                            MethodKind: MethodKind.Ordinary,
-                        } method)
-                    {
-                        yield return (method, md.Identifier);
-                    }
-
-                    break;
-            }
-        }
-    }
-
-    public static HashSet<string> BuildStringLiteralIndex(CSharpCompilation compilation)
-    {
-        var result = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-
-        Parallel.ForEach(compilation.SyntaxTrees, tree =>
-        {
-            var root = tree.GetRoot();
-            foreach (var token in root.DescendantTokens())
-            {
-                if (token.IsKind(SyntaxKind.StringLiteralToken) &&
-                    token.ValueText is { Length: > 0 } text)
-                {
-                    result.TryAdd(text, 0);
-                }
-            }
-        });
-
-        return new HashSet<string>(result.Keys, StringComparer.Ordinal);
-    }
-
-    public static string GetSymbolKindName(ISymbol symbol) => symbol switch
-    {
-        ILocalSymbol => "local",
-        IParameterSymbol => "parameter",
-        IFieldSymbol => "field",
-        IMethodSymbol => "method",
-        _ => "unknown",
-    };
-
-    public static HashSet<IParameterSymbol> BuildNamedArgumentIndex(CSharpCompilation compilation)
-    {
-        var result = new ConcurrentDictionary<IParameterSymbol, byte>(SymbolEqualityComparer.Default);
-
-        Parallel.ForEach(compilation.SyntaxTrees, tree =>
-        {
-            var root = tree.GetRoot();
-            List<ArgumentSyntax>? namedArgs = null;
-            foreach (var arg in root.DescendantNodes().OfType<ArgumentSyntax>())
-            {
-                if (arg.NameColon is not null)
-                    (namedArgs ??= []).Add(arg);
-            }
-
-            if (namedArgs is null)
-                return;
-
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var arg in namedArgs)
-            {
-                if (model.GetSymbolInfo(arg.NameColon!.Name).Symbol is not IParameterSymbol paramSymbol)
-                    continue;
-
-                AddParameterAndHierarchy(result, paramSymbol);
-            }
-        });
-
-        return new HashSet<IParameterSymbol>(result.Keys, SymbolEqualityComparer.Default);
-    }
-
-    private static void AddParameterAndHierarchy(
-        ConcurrentDictionary<IParameterSymbol, byte> set,
-        IParameterSymbol param)
-    {
-        foreach (var related in EnumerateParameterHierarchy(param))
-            set.TryAdd(related, 0);
-    }
-
-    public static bool IsParameterBlockedByNamedArgs(
-        IParameterSymbol param,
-        HashSet<IParameterSymbol> namedArgParams) =>
-        EnumerateParameterHierarchy(param).Any(namedArgParams.Contains);
-
-    private static IEnumerable<IParameterSymbol> EnumerateParameterHierarchy(IParameterSymbol param)
-    {
-        yield return param;
-        yield return param.OriginalDefinition;
-
-        if (param.ContainingSymbol is not IMethodSymbol method)
-            yield break;
-
-        var ordinal = param.Ordinal;
-        for (var cur = method.OriginalDefinition.OverriddenMethod; cur is not null; cur = cur.OverriddenMethod)
-        {
-            if (ordinal < cur.Parameters.Length)
-                yield return cur.Parameters[ordinal].OriginalDefinition;
-        }
-
-        if (method.ContainingType is not { } containingType)
-            yield break;
-
-        foreach (var iface in containingType.AllInterfaces)
-        {
-            foreach (var ifaceMember in iface.GetMembers(method.Name).OfType<IMethodSymbol>())
-            {
-                var impl = containingType.FindImplementationForInterfaceMember(ifaceMember);
-                if (SymbolEqualityComparer.Default.Equals(impl?.OriginalDefinition, method.OriginalDefinition) &&
-                    ordinal < ifaceMember.Parameters.Length)
-                {
-                    yield return ifaceMember.Parameters[ordinal].OriginalDefinition;
-                }
-            }
-        }
-    }
-
-    public static (string TypeName, string MethodName, string[] ParameterTypes) DescribeOwner(ISymbol symbol)
-    {
-        if (symbol is IFieldSymbol field)
-            return (FormatNestedTypeName(field.ContainingType), "", []);
-
-        if (symbol is IMethodSymbol method)
-        {
-            var methodParamTypes = method.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (FormatNestedTypeName(method.ContainingType), method.Name, methodParamTypes);
-        }
-
-        var owner = GetEnclosingCallableOrMember(symbol);
-        var typeName = FormatNestedTypeName(owner?.ContainingType ?? symbol.ContainingType);
-
-        if (owner is IMethodSymbol m)
-        {
-            var paramTypes = m.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (typeName, m.Name, paramTypes);
-        }
-
-        if (owner is IPropertySymbol prop)
-        {
-            var paramTypes = prop.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (typeName, prop.Name, paramTypes);
-        }
-
-        return (typeName, owner?.Name ?? "<unknown>", []);
-    }
-
-    public static ISymbol? GetEnclosingCallableOrMember(ISymbol symbol)
-    {
-        var cur = symbol.ContainingSymbol;
-        while (cur is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction, } inner)
-            cur = inner.ContainingSymbol;
-        return cur;
-    }
-
-    public static string FormatNestedTypeName(INamedTypeSymbol? type)
-    {
-        if (type is null)
-            return "";
-        var parts = new Stack<string>();
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
-            parts.Push(cur.Name);
-        return string.Join('.', parts);
-    }
-
-    public static bool IsNonPrivateCallable(IMethodSymbol method)
-    {
-        if (method.MethodKind is MethodKind.AnonymousFunction or MethodKind.LocalFunction)
-            return false;
-        return method.DeclaredAccessibility != Accessibility.Private;
-    }
-
     private static List<SymbolCandidate> CollectRenameCandidates(
         SyntaxTree targetTree,
         SyntaxNode root,
         SemanticModel model,
-        HashSet<IParameterSymbol> namedArgIndex,
+        CompilationReferenceIndex referenceIndex,
         string assemblyName,
-        bool renameObfuscatedPrivateMembers,
-        HashSet<string>? stringLiterals)
+        bool renameObfuscatedPrivateMembers)
     {
         var list = new List<SymbolCandidate>();
-        foreach (var (symbol, token) in EnumerateLocalAndParameterDeclarations(root, model))
+        foreach (var (symbol, token) in PolishSymbolHelper.EnumerateLocalAndParameterDeclarations(root, model))
         {
             if (symbol.IsImplicitlyDeclared)
                 continue;
 
-            var (typeName, methodName, paramTypes) = DescribeOwner(symbol);
+            var (typeName, methodName, paramTypes) = PolishSymbolHelper.DescribeOwner(symbol);
             var line = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            var kind = GetSymbolKindName(symbol);
+            var kind = PolishSymbolHelper.GetSymbolKindName(symbol);
             var symType = symbol switch
             {
                 ILocalSymbol l => l.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -443,9 +221,9 @@ internal static class CodeInspector
             string? disallowReason = null;
             if (symbol is IParameterSymbol param)
             {
-                disallowReason = RenameSafetyValidator.GetParameterRenameDisallowReason(
+                disallowReason = RenameEligibilityChecker.GetParameterRenameDisallowReason(
                     param,
-                    namedArgIndex,
+                    referenceIndex,
                     assemblyName);
             }
 
@@ -464,16 +242,16 @@ internal static class CodeInspector
                 DisallowReason: disallowReason));
         }
 
-        if (renameObfuscatedPrivateMembers && stringLiterals is not null)
+        if (renameObfuscatedPrivateMembers && referenceIndex.StringLiterals is { } stringLiterals)
         {
-            foreach (var (symbol, token) in EnumeratePrivateMemberDeclarations(root, model))
+            foreach (var (symbol, token) in PolishSymbolHelper.EnumeratePrivateMemberDeclarations(root, model))
             {
                 if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
                     continue;
 
-                var (typeName, methodName, paramTypes) = DescribeOwner(symbol);
+                var (typeName, methodName, paramTypes) = PolishSymbolHelper.DescribeOwner(symbol);
                 var line = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                var kind = GetSymbolKindName(symbol);
+                var kind = PolishSymbolHelper.GetSymbolKindName(symbol);
                 var symType = symbol switch
                 {
                     IFieldSymbol f => f.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -481,7 +259,7 @@ internal static class CodeInspector
                     _ => "?",
                 };
 
-                var disallowReason = RenameSafetyValidator.GetPrivateMemberRenameDisallowReason(
+                var disallowReason = RenameEligibilityChecker.GetPrivateMemberRenameDisallowReason(
                     symbol, targetTree, root, model, stringLiterals);
 
                 list.Add(new SymbolCandidate(
@@ -511,7 +289,7 @@ internal static class CodeInspector
                 case BaseTypeDeclarationSyntax td when model.GetDeclaredSymbol(td) is { } ts:
                     targets.Add(new MemberSummaryTarget(
                         "type",
-                        FormatNestedTypeName(ts),
+                        PolishSymbolHelper.FormatNestedTypeName(ts),
                         ts.Name,
                         null,
                         td.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
@@ -521,7 +299,7 @@ internal static class CodeInspector
                 case MethodDeclarationSyntax md when model.GetDeclaredSymbol(md) is { } ms:
                     targets.Add(new MemberSummaryTarget(
                         "method",
-                        FormatNestedTypeName(ms.ContainingType),
+                        PolishSymbolHelper.FormatNestedTypeName(ms.ContainingType),
                         ms.Name,
                         ms.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)).ToArray(),
                         md.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
@@ -531,7 +309,7 @@ internal static class CodeInspector
                 case ConstructorDeclarationSyntax cd when model.GetDeclaredSymbol(cd) is { } cs:
                     targets.Add(new MemberSummaryTarget(
                         "method",
-                        FormatNestedTypeName(cs.ContainingType),
+                        PolishSymbolHelper.FormatNestedTypeName(cs.ContainingType),
                         ".ctor",
                         cs.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)).ToArray(),
                         cd.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
@@ -545,7 +323,7 @@ internal static class CodeInspector
                         {
                             targets.Add(new MemberSummaryTarget(
                                 "field",
-                                FormatNestedTypeName(fs.ContainingType),
+                                PolishSymbolHelper.FormatNestedTypeName(fs.ContainingType),
                                 fs.Name,
                                 null,
                                 v.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
@@ -558,7 +336,7 @@ internal static class CodeInspector
                 case EnumMemberDeclarationSyntax emd when model.GetDeclaredSymbol(emd) is { } ems:
                     targets.Add(new MemberSummaryTarget(
                         "field",
-                        FormatNestedTypeName(ems.ContainingType),
+                        PolishSymbolHelper.FormatNestedTypeName(ems.ContainingType),
                         ems.Name,
                         null,
                         emd.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
@@ -568,7 +346,7 @@ internal static class CodeInspector
                 case PropertyDeclarationSyntax pd when model.GetDeclaredSymbol(pd) is { } ps:
                     targets.Add(new MemberSummaryTarget(
                         "property",
-                        FormatNestedTypeName(ps.ContainingType),
+                        PolishSymbolHelper.FormatNestedTypeName(ps.ContainingType),
                         ps.Name,
                         null,
                         pd.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
