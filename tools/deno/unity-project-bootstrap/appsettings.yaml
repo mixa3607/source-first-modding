@@ -25,6 +25,5 @@ unityProjectBootstrap:
   dummyComputeDirs: []
   fixSerializeRefV1: false
   urpMaterialVersion: null
-  sfmToolsDll: null
   phase: all
   dryRun: false

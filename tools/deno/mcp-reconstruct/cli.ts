@@ -1,5 +1,5 @@
 import { parseCommonCli, runCli, withSignalAbort } from "../lib/cli.ts";
-import { startReconstructionServer } from "./server.ts";
+import { startReconstructionServer } from "../lib/reconstruct/server.ts";
 
 const usage = `Usage: deno task serve [options]
 
@@ -30,7 +30,7 @@ if (import.meta.main) {
         profiles: cli.configs,
         overrides: cli.overrides,
         signal,
-        log: (level, message) => (level === "warn" ? logger.warn(message) : logger.info(message)),
+        logger,
       });
       logger.info(`Serving ${batch.tasks.length} candidate(s) on the loopback interface`);
       if (!signal.aborted) {

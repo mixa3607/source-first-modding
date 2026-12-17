@@ -1,5 +1,5 @@
-import { formatError } from "../lib/cli.ts";
-import type { NativeQuery, ReconstructionBackend } from "./backend.ts";
+import { formatError } from "../cli.ts";
+import type { NativeQuery, ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import { createChecker } from "./checker.ts";
 import { openEvidence } from "./evidence.ts";
 import { formatAddress, readGameImage } from "./game_image.ts";
@@ -9,7 +9,6 @@ import { openIdaSession } from "./ida.ts";
 export interface Il2CppBackendOptions {
   repoRoot: string;
   assembly: string;
-  checkerDll: string;
   workspaceRoot: string;
   workDir: string;
   sourceRoot: string;
@@ -20,7 +19,7 @@ export interface Il2CppBackendOptions {
   unityDatabase: string | null;
   idaUrl: URL;
   hexraysHelpers: HexRaysHelpers;
-  log?: (level: "info" | "warn", message: string) => void;
+  logger?: ReconstructLogger;
 }
 
 export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<ReconstructionBackend> {
@@ -38,11 +37,10 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
   const ida = startup.use(
     await openIdaSession(options.idaUrl, options.idaDatabase, options.workDir, image, {
       configuredHelpers: options.hexraysHelpers,
-      log: options.log,
+      logger: options.logger,
     }),
   );
   const prepareCheckBase = createChecker(
-    options.checkerDll,
     options.repoRoot,
     options.workspaceRoot,
     options.workDir,
@@ -65,6 +63,16 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
   }
 
   const hexraysHelpers = ida.hexraysHelpers ?? emptyHexRaysHelpers;
+
+  async function disassembleFunclet(address: number, fHex: string, errorPrefix: string): Promise<string | null> {
+    try {
+      const fDis = await ida.disassemble(address, 0, 80);
+      if (fDis.text === "") return null;
+      return `${fDis.name}\n\`\`\`asm\n${annotateDisassembly(fDis.text, evidence.resolveStringLiteral)}\n\`\`\``;
+    } catch (error) {
+      return `${errorPrefix} ${fHex}: ${formatError(error)}`;
+    }
+  }
 
   async function inspectMethod(fullType: string, query: NativeQuery): Promise<string> {
     const { targets, mode, raw, instructionOffset, instructionLimit } = query;
@@ -121,46 +129,26 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
           }
         }
         const funclets = image.findCatchFunclets(address);
-        if (funclets.length > 0) {
-          for (const funclet of funclets) {
-            const fHex = formatAddress(funclet.address);
-            const contNote = funclet.continuations.length > 0
-              ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
-              : "";
-            sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
-            if (mode !== "disasm") {
-              try {
-                const fCode = await ida.decompile(funclet.address);
-                const fBody = raw
-                  ? fCode.text
-                  : cleanHexRays(fCode.text, evidence.resolveStringLiteral, image.describeConstant, hexraysHelpers);
-                sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
-              } catch {
-                try {
-                  const fDis = await ida.disassemble(funclet.address, 0, 80);
-                  if (fDis.text !== "") {
-                    sections.push(
-                      `${fDis.name}\n\`\`\`asm\n${
-                        annotateDisassembly(fDis.text, evidence.resolveStringLiteral)
-                      }\n\`\`\``,
-                    );
-                  }
-                } catch (error) {
-                  sections.push(`Could not inspect catch funclet ${fHex}: ${formatError(error)}`);
-                }
-              }
-            } else {
-              try {
-                const fDis = await ida.disassemble(funclet.address, 0, 80);
-                if (fDis.text !== "") {
-                  sections.push(
-                    `${fDis.name}\n\`\`\`asm\n${annotateDisassembly(fDis.text, evidence.resolveStringLiteral)}\n\`\`\``,
-                  );
-                }
-              } catch (error) {
-                sections.push(`Could not disassemble catch funclet ${fHex}: ${formatError(error)}`);
-              }
+        for (const funclet of funclets) {
+          const fHex = formatAddress(funclet.address);
+          const contNote = funclet.continuations.length > 0
+            ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
+            : "";
+          sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
+          if (mode !== "disasm") {
+            try {
+              const fCode = await ida.decompile(funclet.address);
+              const fBody = raw
+                ? fCode.text
+                : cleanHexRays(fCode.text, evidence.resolveStringLiteral, image.describeConstant, hexraysHelpers);
+              sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
+            } catch {
+              const disasm = await disassembleFunclet(funclet.address, fHex, "Could not inspect catch funclet");
+              if (disasm) sections.push(disasm);
             }
+          } else {
+            const disasm = await disassembleFunclet(funclet.address, fHex, "Could not disassemble catch funclet");
+            if (disasm) sections.push(disasm);
           }
         }
       }

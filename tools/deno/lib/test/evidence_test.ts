@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { assertEquals, assertExists, assertMatch } from "@std/assert";
 import { join } from "@std/path";
-import { openEvidence } from "../evidence.ts";
-import { resolveAssemblyType } from "../il2cpp.ts";
+import { openEvidence } from "../reconstruct/evidence.ts";
+import { resolveAssemblyType } from "../reconstruct/il2cpp.ts";
 
 async function createSyntheticEvidence() {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-evidence-" }));

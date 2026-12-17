@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { formatError } from "./cli.ts";
 
 export interface AuthenticatedMcpHttpServerOptions<TContext> {
   entries: ReadonlyMap<string, TContext>;
@@ -46,4 +47,40 @@ export function startAuthenticatedMcpHttpServer<TContext>(
     close,
     [Symbol.asyncDispose]: close,
   };
+}
+
+export type McpToolErrorResult = {
+  isError: true;
+  content: [{ type: "text"; text: string }];
+};
+
+export async function runMcpTool<T>(
+  name: string,
+  fn: () => Promise<T>,
+): Promise<T | McpToolErrorResult> {
+  try {
+    return await fn();
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${name} failed: ${formatError(error)}` }],
+    };
+  }
+}
+
+export class ActiveTaskTracker {
+  readonly #active = new Set<Promise<unknown>>();
+
+  async track<T>(promise: Promise<T>): Promise<T> {
+    this.#active.add(promise);
+    try {
+      return await promise;
+    } finally {
+      this.#active.delete(promise);
+    }
+  }
+
+  async drain(): Promise<void> {
+    await Promise.allSettled(this.#active);
+  }
 }

@@ -1,10 +1,11 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { Semaphore } from "@std/async/unstable-semaphore";
 import { basename, join } from "@std/path";
 import { z } from "zod";
-import { memoizeAsync } from "../lib/cache.ts";
+import { memoizeAsync } from "../cache.ts";
+import { Semaphore } from "../concurrency.ts";
+import type { ReconstructLogger } from "./backend.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers, resolveHexRaysHelpers } from "./hexrays.ts";
 
 const databaseLease = z.object({ instance_id: z.string().min(1) });
@@ -77,7 +78,7 @@ export type IdaSession = Awaited<ReturnType<typeof openIdaSession>>;
 
 export interface OpenIdaSessionOptions {
   configuredHelpers?: HexRaysHelpers;
-  log?: (level: "info" | "warn", message: string) => void;
+  logger?: ReconstructLogger;
 }
 
 export async function openIdaSession(
@@ -99,11 +100,6 @@ export async function openIdaSession(
   const semaphore = new Semaphore(1);
   let instanceId: string;
 
-  async function serial<T>(task: () => Promise<T>): Promise<T> {
-    using _permit = await semaphore.acquire();
-    return await task();
-  }
-
   try {
     await client.connect(new StreamableHTTPClientTransport(url), { timeout: 15_000 });
     const path = join(workDir, basename(source));
@@ -111,7 +107,7 @@ export async function openIdaSession(
     const result = await call(client, "open_database", { path, set_current: false }, 180_000);
     instanceId = databaseLease.parse(result).instance_id;
     startup.defer(async () => {
-      const permit = await tryAcquire(semaphore, closeWaitMs);
+      const permit = await semaphore.tryAcquire(closeWaitMs);
       try {
         await call(client, "close_database", { instance_id: instanceId }, closeTimeoutMs);
       } finally {
@@ -124,7 +120,7 @@ export async function openIdaSession(
   }
 
   function run<T>(code: string, schema: z.ZodType<T>, seconds: number): Promise<T> {
-    return serial(async () => {
+    return semaphore.run(async () => {
       const response = await call(client, "execute_python", {
         instance_id: instanceId,
         code,
@@ -141,7 +137,7 @@ export async function openIdaSession(
   }
 
   const configuredHelpers = options.configuredHelpers ?? emptyHexRaysHelpers;
-  const log = options.log ?? ((level, message) => console.error(`mcp-reconstruct ${level.toUpperCase()} ${message}`));
+  const logger = options.logger;
   let detectedHelpers: HexRaysHelpers = emptyHexRaysHelpers;
   let gcWriteBarriersPresent: boolean | undefined;
   try {
@@ -158,12 +154,13 @@ export async function openIdaSession(
     };
     gcWriteBarriersPresent = detected.gcWriteBarriersSeen > 0;
   } catch (error) {
-    log("warn", `Hex-Rays helper auto-detection failed (${String(error)}); falling back to configured values`);
+    logger?.warn(`Hex-Rays helper auto-detection failed (${String(error)}); falling back to configured values`);
   }
 
   const resolvedHelpers = resolveHexRaysHelpers(configuredHelpers, detectedHelpers, { gcWriteBarriersPresent });
   for (const entry of resolvedHelpers.logs) {
-    log(entry.level, entry.message);
+    if (entry.level === "warn") logger?.warn(entry.message);
+    else logger?.info(entry.message);
   }
   let hexraysHelpers = resolvedHelpers.helpers;
 
@@ -211,7 +208,7 @@ def run(db):
         ...(renamed.indexOutOfRange ? { indexOutOfRange: renamed.indexOutOfRange } : {}),
       };
     } catch (error) {
-      log("warn", `Failed to annotate throw helpers in IDA (${String(error)})`);
+      logger?.warn(`Failed to annotate throw helpers in IDA (${String(error)})`);
     }
   }
 
@@ -268,7 +265,7 @@ def run(db):
     const rows = await run(collectScript, z.array(nativeMethod).length(addresses.length), 180);
     return rows.map(({ ctreeError, ...method }) => {
       if (ctreeError) {
-        log("warn", `Hex-Rays ctree extraction failed for ${method.name}: ${ctreeError}`);
+        logger?.warn(`Hex-Rays ctree extraction failed for ${method.name}: ${ctreeError}`);
       }
       return method;
     });
@@ -282,31 +279,6 @@ def run(db):
     collectFacts,
     [Symbol.asyncDispose]: () => lease.disposeAsync(),
   };
-}
-
-async function tryAcquire(semaphore: Semaphore, timeoutMs: number): Promise<Disposable | null> {
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const acquired = semaphore.acquire().then((permit) => {
-    if (timedOut) {
-      permit[Symbol.dispose]();
-      return null;
-    }
-    return permit;
-  });
-  try {
-    return await Promise.race([
-      acquired,
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          resolve(null);
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
 }
 
 async function call(client: Client, name: string, args: Record<string, unknown>, timeout: number): Promise<unknown> {

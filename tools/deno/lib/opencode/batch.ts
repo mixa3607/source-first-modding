@@ -1,6 +1,16 @@
 import { join } from "@std/path";
-import { emptyMetrics, type McpConnection, redactSecrets, type WorkerMetrics, type WorkerOutcome } from "./opencode.ts";
-import { createExclusiveDir, writeNewText } from "./paths.ts";
+import { createExclusiveDir, removeIfExists, writeNewText } from "../paths.ts";
+import {
+  assertOpenCodeBinary,
+  type McpConnection,
+  parseModelRef,
+  type ProviderConfig,
+  type ProvidersMap,
+  redactSecrets,
+  resolveProviderCredentials,
+  validateModelSelection,
+} from "./config.ts";
+import { emptyMetrics, type WorkerMetrics, type WorkerOutcome } from "./process.ts";
 
 export interface WorkerSummary {
   started: boolean;
@@ -30,6 +40,66 @@ export interface OpenCodeBatchWorkspace {
   slots: BatchSlotDirs[];
   close: () => Promise<void>;
   [Symbol.asyncDispose]: () => Promise<void>;
+}
+
+export interface ProviderAbortHandle {
+  readonly signal: AbortSignal;
+  readonly providerSignal: AbortSignal;
+  readonly reason: string | undefined;
+  readonly abortedByProvider: boolean;
+  onFatalProviderError: (reason: string) => void;
+}
+
+export function makeBatchId(startedAt = new Date().toISOString()): string {
+  return `${startedAt.replaceAll(":", "-").replaceAll(".", "-")}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export async function prepareOpenCodeBatch(options: {
+  opencode: string;
+  model: string;
+  providers: ProvidersMap;
+  env: Record<string, string>;
+  hostEnv: Record<string, string>;
+}): Promise<{
+  provider: ProviderConfig;
+  credentials: Record<string, string>;
+  secrets: string[];
+}> {
+  const selection = parseModelRef(options.model);
+  const provider = validateModelSelection(options.providers, selection);
+  const credentials = resolveProviderCredentials(provider, options.env, options.hostEnv);
+  await assertOpenCodeBinary(options.opencode);
+  return { provider, credentials, secrets: Object.values(credentials) };
+}
+
+export function createProviderAbortController(
+  baseSignal: AbortSignal | undefined,
+  onAbort?: (reason: string) => void,
+): ProviderAbortHandle {
+  const controller = new AbortController();
+  const combinedSignal = baseSignal ? AbortSignal.any([baseSignal, controller.signal]) : controller.signal;
+  let abortReason: string | undefined;
+
+  return {
+    get signal() {
+      return combinedSignal;
+    },
+    get providerSignal() {
+      return controller.signal;
+    },
+    get reason() {
+      return abortReason;
+    },
+    get abortedByProvider() {
+      return controller.signal.aborted;
+    },
+    onFatalProviderError(reason: string) {
+      if (controller.signal.aborted) return;
+      abortReason = reason;
+      onAbort?.(reason);
+      controller.abort(reason);
+    },
+  };
 }
 
 export function extractBearerSecret(connection: McpConnection): string {
@@ -110,11 +180,9 @@ export async function createOpenCodeBatchWorkspace(options: {
     if (closed) return;
     closed = true;
     try {
-      await Deno.remove(privateRoot, { recursive: true });
+      await removeIfExists(privateRoot, { recursive: true });
     } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) {
-        options.onCleanupError?.(error, privateRoot);
-      }
+      options.onCleanupError?.(error, privateRoot);
     }
   };
 

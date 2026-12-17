@@ -1,9 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { readFileWithin } from "../lib/paths.ts";
-import type { ReconstructionBackend } from "./backend.ts";
+import { runMcpTool } from "../mcp.ts";
+import { readFileWithin } from "../paths.ts";
+import { lookupKind, type ReconstructionBackend } from "./backend.ts";
 import type { CheckReport } from "./checker.ts";
-import { lookupKind } from "./evidence.ts";
 import { formatLines } from "./text.ts";
 
 const pageInput = z.object({ page: z.number().int().min(1).default(1) });
@@ -109,7 +109,7 @@ export function createCandidateMcp(
       : "Read the candidate overview, IL2CPP members and Unity prefab/scene bindings.",
     inputSchema: pageInput.shape,
   }, ({ page }: z.infer<typeof pageInput>) =>
-    runTool("get_task_context", async () => {
+    runMcpTool("get_task_context", async () => {
       const { fullType, workspaceRoot, sourcePath } = resolveCandidate();
       const source = await readFileWithin(workspaceRoot, sourcePath);
       return textResult(
@@ -132,7 +132,7 @@ export function createCandidateMcp(
       inputSchema: lookupInput.shape,
     },
     ({ kind, queries, page }: z.infer<typeof lookupInput>) =>
-      runTool("lookup", async () => {
+      runMcpTool("lookup", async () => {
         resolveCandidate();
         return textResult(await evidence.lookup(kind, queries), page);
       }),
@@ -147,7 +147,7 @@ export function createCandidateMcp(
       inputSchema: nativeInput.shape,
     },
     (query: z.infer<typeof nativeInput>) =>
-      runTool("get_native", async () => {
+      runMcpTool("get_native", async () => {
         const { fullType } = resolveCandidate();
         return textResult(await backend.inspectMethod(fullType, query), query.page);
       }),
@@ -158,7 +158,7 @@ export function createCandidateMcp(
       ? "Run the artifact, compilation, Mono metadata/attribute contract, and CIL semantic facts checks on this candidate."
       : "Run the artifact, compilation, IL2CPP contract and native facts checks on this candidate.",
   }, () =>
-    runTool("check_candidate", async () => {
+    runMcpTool("check_candidate", async () => {
       const candidate = resolveCandidate();
       const { fullType, check } = candidate;
       const report = await check();
@@ -190,7 +190,7 @@ export function createCandidateMcp(
       "Record a diagnostic note about a suspected checker/MCP bug, forced workaround, or binary ambiguity. Does not replace passing check_candidate.",
     inputSchema: noteInput.shape,
   }, ({ category, message }: z.infer<typeof noteInput>) =>
-    runTool("report_note", async () => {
+    runMcpTool("report_note", async () => {
       const candidate = resolveCandidate();
       await candidate.recordNote({ timestamp: new Date().toISOString(), category, message });
       return { content: [{ type: "text" as const, text: `Recorded ${category} note.` }] };
@@ -218,21 +218,6 @@ function describeCheck(fullType: string, report: CheckReport, backendKind: "il2c
     ...semanticMismatches.slice(0, 20).map((message) => `[${semanticTag}] ${message}`),
     ...semanticWarnings.slice(0, 15).map((message) => `[WARN] ${message}`),
   ].join("\n");
-}
-
-async function runTool<T>(
-  name: string,
-  fn: () => Promise<T>,
-): Promise<T | { isError: true; content: [{ type: "text"; text: string }] }> {
-  try {
-    return await fn();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      isError: true,
-      content: [{ type: "text", text: `${name} failed: ${message}` }],
-    };
-  }
 }
 
 function textResult(text: string, page = 1): { content: [{ type: "text"; text: string }] } {

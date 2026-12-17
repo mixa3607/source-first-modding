@@ -40,45 +40,75 @@ function sameAddressSet(a: readonly number[], b: readonly number[]): boolean {
   return true;
 }
 
+function resolveHelperValue<T>(options: {
+  field: string;
+  configured: T;
+  detected: T;
+  empty: T;
+  isPresent: (value: T) => boolean;
+  isEqual: (a: T, b: T) => boolean;
+  format: (value: T) => string;
+  logs: HexRaysHelperLog[];
+  missingInfoMessage?: string;
+}): T {
+  const { field, configured, detected, empty, isPresent, isEqual, format, logs, missingInfoMessage } = options;
+  if (isPresent(configured)) {
+    if (!isPresent(detected)) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.${field}: ${format(configured)} (from config; auto-detection found no match)`,
+      });
+    } else if (isEqual(configured, detected)) {
+      logs.push({
+        level: "info",
+        message: `hexraysHelpers.${field}: ${format(configured)} (from config, matches auto-detected)`,
+      });
+    } else {
+      logs.push({
+        level: "warn",
+        message: `hexraysHelpers.${field}: config=${format(configured)} differs from auto-detected=${
+          format(detected)
+        } (using config)`,
+      });
+    }
+    return configured;
+  }
+
+  if (isPresent(detected)) {
+    logs.push({
+      level: "info",
+      message: `hexraysHelpers.${field}: auto-detected ${format(detected)}`,
+    });
+    return detected;
+  }
+
+  if (missingInfoMessage) {
+    logs.push({ level: "info", message: `hexraysHelpers.${field}: ${missingInfoMessage}` });
+  } else {
+    logs.push({
+      level: "warn",
+      message: `hexraysHelpers.${field}: not configured and auto-detection found no match`,
+    });
+  }
+  return empty;
+}
+
 function resolveScalarHelper(
   field: string,
   configured: string | null,
   detected: string | null,
   logs: HexRaysHelperLog[],
 ): string | null {
-  if (configured !== null) {
-    if (detected === null) {
-      logs.push({
-        level: "info",
-        message: `hexraysHelpers.${field}: ${configured} (from config; auto-detection found no match)`,
-      });
-    } else if (detected === configured) {
-      logs.push({
-        level: "info",
-        message: `hexraysHelpers.${field}: ${configured} (from config, matches auto-detected)`,
-      });
-    } else {
-      logs.push({
-        level: "warn",
-        message: `hexraysHelpers.${field}: config=${configured} differs from auto-detected=${detected} (using config)`,
-      });
-    }
-    return configured;
-  }
-
-  if (detected !== null) {
-    logs.push({
-      level: "info",
-      message: `hexraysHelpers.${field}: auto-detected ${detected}`,
-    });
-    return detected;
-  }
-
-  logs.push({
-    level: "warn",
-    message: `hexraysHelpers.${field}: not configured and auto-detection found no match`,
+  return resolveHelperValue({
+    field,
+    configured,
+    detected,
+    empty: null,
+    isPresent: (v): v is string => v !== null,
+    isEqual: (a, b) => a === b,
+    format: (v) => String(v),
+    logs,
   });
-  return null;
 }
 
 export interface ResolveHexRaysHelpersOptions {
@@ -102,50 +132,19 @@ export function resolveHexRaysHelpers(
 
   const cfgGlobals = [...new Set(configured.gcWriteBarrierGlobals)].sort((a, b) => a - b);
   const detGlobals = [...new Set(detected.gcWriteBarrierGlobals)].sort((a, b) => a - b);
-  let gcWriteBarrierGlobals: number[];
-  if (cfgGlobals.length > 0) {
-    if (detGlobals.length === 0) {
-      logs.push({
-        level: "info",
-        message: `hexraysHelpers.gcWriteBarrierGlobals: ${
-          formatHexList(cfgGlobals)
-        } (from config; auto-detection found no match)`,
-      });
-    } else if (sameAddressSet(cfgGlobals, detGlobals)) {
-      logs.push({
-        level: "info",
-        message: `hexraysHelpers.gcWriteBarrierGlobals: ${
-          formatHexList(cfgGlobals)
-        } (from config, matches auto-detected)`,
-      });
-    } else {
-      logs.push({
-        level: "warn",
-        message: `hexraysHelpers.gcWriteBarrierGlobals: config=${
-          formatHexList(cfgGlobals)
-        } differs from auto-detected=${formatHexList(detGlobals)} (using config)`,
-      });
-    }
-    gcWriteBarrierGlobals = cfgGlobals;
-  } else if (detGlobals.length > 0) {
-    logs.push({
-      level: "info",
-      message: `hexraysHelpers.gcWriteBarrierGlobals: auto-detected ${formatHexList(detGlobals)}`,
-    });
-    gcWriteBarrierGlobals = detGlobals;
-  } else if (options.gcWriteBarriersPresent === false) {
-    logs.push({
-      level: "info",
-      message: "hexraysHelpers.gcWriteBarrierGlobals: none (no inline GC write barriers detected in sample)",
-    });
-    gcWriteBarrierGlobals = [];
-  } else {
-    logs.push({
-      level: "warn",
-      message: "hexraysHelpers.gcWriteBarrierGlobals: not configured and auto-detection found no match",
-    });
-    gcWriteBarrierGlobals = [];
-  }
+  const gcWriteBarrierGlobals = resolveHelperValue({
+    field: "gcWriteBarrierGlobals",
+    configured: cfgGlobals,
+    detected: detGlobals,
+    empty: [],
+    isPresent: (v) => v.length > 0,
+    isEqual: sameAddressSet,
+    format: formatHexList,
+    logs,
+    missingInfoMessage: options.gcWriteBarriersPresent === false
+      ? "none (no inline GC write barriers detected in sample)"
+      : undefined,
+  });
 
   return {
     helpers: { metadataInit, nullReference, indexOutOfRange, gcWriteBarrierGlobals },

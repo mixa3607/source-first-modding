@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { runWithSlots, Semaphore } from "../../lib/concurrency.ts";
-import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode.ts";
+import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
 import { buildPolishServerConfig } from "../agent.ts";
 import { loadConfig } from "../config.ts";
 import { classifyPolishTask, formatIncomingNeighborList, formatSymbolTable, renderPolishPrompt } from "../polish.ts";
@@ -35,12 +35,11 @@ const testGame = {
   scriptingBackend: "il2cpp" as const,
 };
 
-Deno.test("loadConfig validates all vs files, verifyConcurrency, derived project/dll, and rejects escaping paths", async () => {
+Deno.test("loadConfig validates all vs files, verifyConcurrency, derived project, and rejects escaping paths", async () => {
   const withAll = await loadConfig([], [["classPolish.all", true], ["classPolish.verifyConcurrency", 6]]);
   assertEquals(withAll.all, true);
   assertEquals(withAll.files, []);
   assertEquals(withAll.verifyConcurrency, 6);
-  assert(withAll.sfmToolsDll.endsWith("/Sfm.Tools.dll"));
   assert(withAll.project.endsWith("/extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj"));
   assert(withAll.opencode.endsWith("/vendor/opencode/install/opencode"));
 
@@ -77,7 +76,7 @@ Deno.test("loadConfig validates all vs files, verifyConcurrency, derived project
   await assertRejects(
     () => loadConfig([], [["classPolish.files", ["../outside.cs"]]]),
     Error,
-    "relative .cs path",
+    "relative path",
   );
 });
 

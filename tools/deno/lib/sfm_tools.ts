@@ -1,7 +1,8 @@
+import { join } from "@std/path";
 import type { z } from "zod";
 
 export interface RunSfmToolsJsonOptions<T> {
-  dll: string;
+  repoRoot: string;
   args: string[];
   schema: z.ZodType<T>;
   allowedExitCodes?: readonly number[];
@@ -20,9 +21,23 @@ export interface SfmToolsJsonResult<T> {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
+export function defaultSfmToolsLauncher(repoRoot: string): string {
+  return join(repoRoot, "tools", "sfm-tools.sh");
+}
+
 export async function runSfmToolsJson<T>(
   options: RunSfmToolsJsonOptions<T>,
 ): Promise<SfmToolsJsonResult<T>> {
+  const launcher = defaultSfmToolsLauncher(options.repoRoot);
+  try {
+    await Deno.stat(launcher);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      throw new Error(`Missing Sfm.Tools launcher at ${launcher}.`);
+    }
+    throw error;
+  }
+
   const allowedExitCodes = options.allowedExitCodes ?? [0];
   const label = options.label ?? `Sfm.Tools ${options.args[0] ?? ""}`.trim();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -33,8 +48,8 @@ export async function runSfmToolsJson<T>(
     commandSignal = commandSignal ? AbortSignal.any([commandSignal, timeout]) : timeout;
   }
 
-  const output = await new Deno.Command("dotnet", {
-    args: [options.dll, ...options.args],
+  const output = await new Deno.Command(launcher, {
+    args: options.args,
     cwd: options.cwd,
     stdin: "null",
     stdout: "piped",

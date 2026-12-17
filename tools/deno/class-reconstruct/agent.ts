@@ -3,12 +3,13 @@ import type { GameIdentity } from "../lib/config.ts";
 import {
   type AgentDefinition,
   buildOpenCodeConfig,
+  buildSlotPermissions,
   type McpConnection,
   type OpenCodeAgentConfigEntry,
   type OpenCodeMcpServerEntry,
   type ProvidersMap,
   renderTemplate,
-} from "../lib/opencode.ts";
+} from "../lib/opencode/config.ts";
 
 export interface ReconstructSlotConfigSpec {
   index: number;
@@ -62,17 +63,13 @@ export function buildReconstructServerConfig(options: ReconstructServerConfigOpt
       timeout: { startup: 60_000, catalog: 60_000, execution: 900_000 },
     };
 
-    const permissions: Array<Record<string, string>> = [
-      { action: "*", resource: "*", effect: "deny" },
-      { action: "external_directory", resource: `${slotDir}/*`, effect: "allow" },
-      { action: "external_directory", resource: `${referenceRoot}/*`, effect: "allow" },
-      { action: "read", resource: slot.candidateRelPath, effect: "allow" },
-      { action: "read", resource: candidatePath, effect: "allow" },
-      { action: "read", resource: `${referenceRoot}/*`, effect: "allow" },
-      { action: "edit", resource: slot.candidateRelPath, effect: "allow" },
-      { action: "edit", resource: candidatePath, effect: "allow" },
-      { action: `${slot.mcpServerName}_*`, resource: "*", effect: "allow" },
-    ];
+    const permissions = buildSlotPermissions({
+      slotDir,
+      editableRelPath: slot.candidateRelPath,
+      editablePath: candidatePath,
+      readOnlyRoot: referenceRoot,
+      mcpServerName: slot.mcpServerName,
+    });
 
     for (const steps of distinctBudgets) {
       const agentName = reconstructSlotAgentName(options.agent.name, slot.index, steps, singleBudget);

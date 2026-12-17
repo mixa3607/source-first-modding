@@ -1,4 +1,4 @@
-import { parseCommonCli, runCli, withSignalAbort } from "../lib/cli.ts";
+import { parseCommonCli, runCli } from "../lib/cli.ts";
 import { checkDocs } from "./checker.ts";
 import { loadConfig } from "./config.ts";
 
@@ -24,7 +24,7 @@ if (import.meta.main) {
       }
 
       const config = await loadConfig(cli.configs, cli.overrides);
-      const report = await withSignalAbort(logger, () => checkDocs(config));
+      const report = await checkDocs(config);
       console.log(JSON.stringify(report, null, 2));
 
       if (!report.passed) {

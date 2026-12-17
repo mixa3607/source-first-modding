@@ -1,25 +1,10 @@
 import { z } from "zod";
-import {
-  defaultSfmToolsDll,
-  type GameIdentity,
-  gameIdentitySchema,
-  loadRepoToolConfigWithRoot,
-  type Override,
-} from "../lib/config.ts";
+import { type GameIdentity, gameIdentitySchema, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import { relativePathSchema } from "../lib/paths.ts";
 
 const directory = import.meta.dirname!;
 
-const relativePath = z
-  .string()
-  .trim()
-  .min(1)
-  .refine(
-    (value) =>
-      !value.startsWith("/") &&
-      !value.includes("\\") &&
-      !value.split("/").some((part) => part === "" || part === "." || part === ".."),
-    "Expected a normalized relative path without '..'",
-  );
+const relativePath = relativePathSchema;
 
 const localAssemblySchema = z.strictObject({
   name: z.string().trim().min(1),
@@ -81,7 +66,6 @@ export const bootstrapSectionSchema = z.strictObject({
   dummyComputeDirs: z.array(relativePath).default([]),
   fixSerializeRefV1: z.boolean().default(false),
   urpMaterialVersion: z.number().int().positive().nullable().optional(),
-  sfmToolsDll: z.string().trim().min(1).nullable().optional(),
   phase: phaseSchema.default("all"),
   dryRun: z.boolean().default(false),
 });
@@ -131,7 +115,6 @@ export interface UnityBootstrapConfig {
   fixSerializeRefV1: boolean;
   urpMaterialVersion: number | null;
   unityExe: string | null;
-  sfmToolsDll: string;
   phase: BootstrapPhase;
   dryRun: boolean;
 }
@@ -152,7 +135,6 @@ export async function loadConfig(
       "unityProject.localDir": root,
       "unityProjectBootstrap.targetDir": root,
       "unityProjectBootstrap.templateDir": root,
-      "unityProjectBootstrap.sfmToolsDll": root,
       "unityProjectBootstrap.externalPlugins.*.source": root,
       "unityProjectBootstrap.localAssemblies.*.sourceDir": root,
     }),
@@ -191,7 +173,6 @@ export async function loadConfig(
     fixSerializeRefV1: section.fixSerializeRefV1,
     urpMaterialVersion: section.urpMaterialVersion ?? null,
     unityExe: unityProject?.unityExe ?? null,
-    sfmToolsDll: section.sfmToolsDll ?? defaultSfmToolsDll(repoRoot),
     phase: section.phase,
     dryRun: section.dryRun,
   };

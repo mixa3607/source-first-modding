@@ -1,14 +1,16 @@
 import { deepMerge } from "@std/collections/deep-merge";
-import { dirname, extname, join, resolve } from "@std/path";
+import { dirname, extname, resolve } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
 import { z } from "zod";
 import { findRepoRoot } from "./paths.ts";
+import { runSfmToolsJson } from "./sfm_tools.ts";
 
 type Settings = Record<string, unknown>;
 export type Override = [path: string, value: unknown];
 
 const extensions = [".yaml", ".yml", ".json"];
 const mergeOptions = { arrays: "replace" } as const;
+const settingsMappingSchema = z.record(z.string(), z.unknown());
 
 export const httpUrl = z.url({ protocol: /^https?$/ });
 
@@ -101,60 +103,14 @@ export async function mergeConfigLayers(
   return settings;
 }
 
-export function defaultSfmToolsDll(repoRoot: string): string {
-  return join(
-    repoRoot,
-    "tools",
-    "Sfm.Tools",
-    "Sfm.Tools",
-    "bin",
-    "linux",
-    "Release",
-    "net10.0",
-    "Sfm.Tools.dll",
-  );
-}
-
-export function defaultSfmToolsLauncher(repoRoot: string): string {
-  return join(repoRoot, "tools", "sfm-tools.sh");
-}
-
 export async function dumpRepoToolConfig(tool: string, repoRoot: string): Promise<Settings> {
-  const launcher = defaultSfmToolsLauncher(repoRoot);
-  try {
-    await Deno.stat(launcher);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      throw new Error(`Missing Sfm.Tools launcher at ${launcher}.`);
-    }
-    throw error;
-  }
-
-  const output = await new Deno.Command(launcher, {
+  const { data } = await runSfmToolsJson({
+    repoRoot,
     args: ["config", "dump", "--tool", tool, "--format", "json", "--repo-root", repoRoot],
-    stdout: "piped",
-    stderr: "piped",
-  }).output();
-  const stdout = new TextDecoder().decode(output.stdout);
-  const stderr = new TextDecoder().decode(output.stderr).trim();
-  if (!output.success) {
-    throw new Error(
-      `Failed to load layered config for '${tool}' via Sfm.Tools (exit ${output.code})${stderr ? `: ${stderr}` : ""}`,
-    );
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch (error) {
-    throw new Error(`Invalid JSON returned by 'Sfm.Tools config dump --tool ${tool}': ${String(error)}`, {
-      cause: error,
-    });
-  }
-  if (!isMapping(parsed)) {
-    throw new Error(`Expected JSON mapping from 'Sfm.Tools config dump --tool ${tool}'`);
-  }
-  return parsed;
+    schema: settingsMappingSchema,
+    label: `Sfm.Tools config dump --tool ${tool}`,
+  });
+  return data;
 }
 
 export async function loadRepoToolConfigWithRoot<T>(

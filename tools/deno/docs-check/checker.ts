@@ -5,7 +5,7 @@ import GithubSlugger from "github-slugger";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { isWithin } from "../lib/paths.ts";
+import { isWithin, toPosix } from "../lib/paths.ts";
 import type { DocsCheckConfig } from "./config.ts";
 import { validateMermaidDiagram } from "./mermaid.ts";
 
@@ -67,10 +67,6 @@ interface ParsedMarkdown {
 }
 
 const parser = unified().use(remarkParse).use(remarkGfm);
-
-function toPosix(path: string): string {
-  return path.replaceAll("\\", "/");
-}
 
 function walkAst(node: MdastNode, visit: (node: MdastNode) => void): void {
   visit(node);

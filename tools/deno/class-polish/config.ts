@@ -1,28 +1,15 @@
 import { join } from "@std/path";
 import { z } from "zod";
-import {
-  defaultSfmToolsDll,
-  type GameIdentity,
-  gameIdentitySchema,
-  loadRepoToolConfigWithRoot,
-  type Override,
-} from "../lib/config.ts";
-import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
+import { type GameIdentity, gameIdentitySchema, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
+import { relativePathSchema } from "../lib/paths.ts";
 
 const directory = import.meta.dirname!;
 
-const relativeCsPath = z
-  .string()
-  .trim()
-  .min(1)
-  .refine(
-    (value) =>
-      value.endsWith(".cs") &&
-      !value.startsWith("/") &&
-      !value.includes("\\") &&
-      !value.split("/").some((part) => part === "" || part === "." || part === ".."),
-    "Expected a normalized relative .cs path under the target assembly (e.g. Scripts/Base/GameEvent.cs)",
-  );
+const relativeCsPath = relativePathSchema.refine(
+  (value) => value.endsWith(".cs"),
+  "Expected a normalized relative .cs path under the target assembly (e.g. Scripts/Base/GameEvent.cs)",
+);
 
 const sectionSchema = z
   .strictObject({
@@ -32,7 +19,6 @@ const sectionSchema = z
     verifyConcurrency: z.number().int().min(1).max(32).default(4),
     steps: z.number().int().min(1).max(100),
     timeoutMinutes: z.number().int().min(1).max(240),
-    sfmToolsDll: z.string().trim().min(1).nullable().optional(),
     project: z.string().trim().min(1).nullable().optional(),
     agentDir: z.string().trim().min(1),
     output: z.string().trim().min(1),
@@ -75,6 +61,7 @@ const schema = z.object({
 });
 
 export interface ClassPolishConfig {
+  repoRoot: string;
   game: GameIdentity;
   model: string;
   assembly: string;
@@ -82,7 +69,6 @@ export interface ClassPolishConfig {
   verifyConcurrency: number;
   steps: number;
   timeoutMinutes: number;
-  sfmToolsDll: string;
   project: string;
   agentDir: string;
   output: string;
@@ -110,7 +96,6 @@ export async function loadConfig(
       "datasets.reconstructedRoot": root,
       "opencode.binary": root,
       "opencode.tempRoot": root,
-      "classPolish.sfmToolsDll": root,
       "classPolish.project": root,
       "classPolish.agentDir": root,
       "classPolish.output": root,
@@ -122,6 +107,7 @@ export async function loadConfig(
     join(datasets.reconstructedRoot, classPolish.assembly, `${classPolish.assembly}.csproj`);
 
   return {
+    repoRoot,
     game,
     model: classPolish.model,
     assembly: classPolish.assembly,
@@ -129,7 +115,6 @@ export async function loadConfig(
     verifyConcurrency: classPolish.verifyConcurrency,
     steps: classPolish.steps,
     timeoutMinutes: classPolish.timeoutMinutes,
-    sfmToolsDll: classPolish.sfmToolsDll ?? defaultSfmToolsDll(repoRoot),
     project,
     agentDir: classPolish.agentDir,
     output: classPolish.output,

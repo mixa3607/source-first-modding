@@ -3,11 +3,11 @@ import { join } from "@std/path";
 import {
   credentialEnvNames,
   loadAgentFiles,
+  parseModelRef,
   type ProvidersMap,
   resolveProviderCredentials,
   validateModelSelection,
-} from "../../lib/opencode.ts";
-import { parseModelRef } from "../../lib/reconstruction.ts";
+} from "../../lib/opencode/config.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
 import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
@@ -149,7 +149,7 @@ Deno.test("CLI supports --config and --set for both whole-array and indexed type
   const directory = await Deno.makeTempDir({ prefix: "class-reconstruct-cli-" });
   try {
     const profile = join(directory, "profile.yaml");
-    const checker = join(directory, "missing-checker.dll");
+    const missingOpenCode = join(directory, "missing-opencode");
     await Deno.writeTextFile(
       profile,
       [
@@ -180,10 +180,10 @@ Deno.test("CLI supports --config and --set for both whole-array and indexed type
       [[], "types must be unique"],
       [["--set", "classReconstruct.types[0]=Example.Type"], "types must be unique"],
       [["Example.Other"], "Unexpected argument: Example.Other"],
-      [["--set", "classReconstruct.types=[Example.Other]"], checker],
+      [["--set", "classReconstruct.types=[Example.Other]"], missingOpenCode],
       [
         ["--set", "classReconstruct.types[0]=Example.First", "--set", "classReconstruct.types[1]=Example.Second"],
-        checker,
+        missingOpenCode,
       ],
     ] as const;
     for (const [args, expected] of cases) {
@@ -198,7 +198,7 @@ Deno.test("CLI supports --config and --set for both whole-array and indexed type
           "--config",
           profile,
           "--set",
-          `classReconstruct.checkerDll=${checker}`,
+          `opencode.binary=${missingOpenCode}`,
           ...args,
         ],
       }).output();

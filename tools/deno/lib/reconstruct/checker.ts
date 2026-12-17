@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { memoizeAsync } from "../lib/cache.ts";
-import { readFileWithin } from "../lib/paths.ts";
-import { runSfmToolsJson } from "../lib/sfm_tools.ts";
+import { memoizeAsync } from "../cache.ts";
+import { readFileWithin, removeIfExists, writeTextAtomic } from "../paths.ts";
+import { runSfmToolsJson } from "../sfm_tools.ts";
 import type { IdaSession, NativeFieldAccess, NativeFloatConst } from "./ida.ts";
-import { splitFullType } from "./il2cpp.ts";
+import { splitFullType } from "./metadata_index.ts";
 
 export const checkReportSchema = z.object({
   passed: z.boolean(),
@@ -32,8 +32,58 @@ type ExtraFactMethod = {
   catchCount: number;
 };
 
+export async function runCandidateCheckProcess(options: {
+  repoRoot: string;
+  snapshot: string;
+  fullType: string;
+  assembly: string;
+  extraArgs: string[];
+  label: string;
+  signal?: AbortSignal;
+}): Promise<CheckReport> {
+  const { data: report, success } = await runSfmToolsJson({
+    repoRoot: options.repoRoot,
+    args: [
+      "reconstruct",
+      "check",
+      "--file",
+      options.snapshot,
+      "--type",
+      options.fullType,
+      "--assembly",
+      options.assembly,
+      ...options.extraArgs,
+      "--repo-root",
+      options.repoRoot,
+    ],
+    schema: checkReportSchema,
+    allowedExitCodes: [0, 1],
+    cwd: options.repoRoot,
+    timeoutMs: checkerTimeout,
+    signal: options.signal,
+    label: options.label,
+  });
+  if (report.passed !== success) throw new Error("Checker report and exit status disagree");
+  return report;
+}
+
+export async function withCandidateSnapshot<T>(
+  workspaceRoot: string,
+  sourcePath: string,
+  workDir: string,
+  run: (snapshotPath: string) => Promise<T>,
+): Promise<T> {
+  const source = await readFileWithin(workspaceRoot, sourcePath);
+  const snapshot = await Deno.makeTempFile({ dir: workDir, suffix: ".cs" });
+  try {
+    await Deno.writeTextFile(snapshot, source);
+    return await run(snapshot);
+  } finally {
+    await removeIfExists(snapshot);
+  }
+}
+
 export function createChecker(
-  checkerDll: string,
   repoRoot: string,
   workspaceRoot: string,
   workDir: string,
@@ -95,86 +145,53 @@ export function createChecker(
     };
   }, (fullType, addresses) => `${fullType}:${addresses.join(",")}`);
 
-  async function runCheckProcess(
+  function runCheckProcess(
     snapshot: string,
     fullType: string,
     factsPath: string,
     extraFactsPath: string | undefined,
     signal?: AbortSignal,
   ): Promise<CheckReport> {
-    const args = [
-      "reconstruct",
-      "check",
-      "--file",
-      snapshot,
-      "--type",
-      fullType,
-      "--assembly",
-      assembly,
-      "--native-facts",
-      factsPath,
-      "--repo-root",
+    const extraArgs = ["--native-facts", factsPath];
+    if (extraFactsPath) extraArgs.push("--extra-facts", extraFactsPath);
+    return runCandidateCheckProcess({
       repoRoot,
-    ];
-    if (extraFactsPath) args.push("--extra-facts", extraFactsPath);
-    const { data: report, success } = await runSfmToolsJson({
-      dll: checkerDll,
-      args,
-      schema: checkReportSchema,
-      allowedExitCodes: [0, 1],
-      cwd: repoRoot,
-      timeoutMs: checkerTimeout,
-      signal,
+      snapshot,
+      fullType,
+      assembly,
+      extraArgs,
       label: "Reconstruction check",
+      signal,
     });
-    if (report.passed !== success) throw new Error("Checker report and exit status disagree");
-    return report;
   }
 
   return function prepareCheck(fullType: string, addresses: number[], sourcePath: string, factsPath: string) {
     const writeFacts = memoizeAsync(async () => {
       const facts = await factsFor(fullType, addresses);
-      const pendingPath = `${factsPath}.${crypto.randomUUID()}.tmp`;
-      try {
-        await Deno.writeTextFile(pendingPath, JSON.stringify(facts, null, 2) + "\n", { mode: 0o600 });
-        await Deno.rename(pendingPath, factsPath);
-      } catch (error) {
-        await removeIfExists(pendingPath);
-        throw error;
-      }
+      await writeTextAtomic(factsPath, JSON.stringify(facts, null, 2) + "\n", { mode: 0o600 });
     }, () => factsPath);
 
-    return async function check(signal?: AbortSignal): Promise<CheckReport> {
-      const source = await readFileWithin(workspaceRoot, sourcePath);
-      await writeFacts();
-      const snapshot = await Deno.makeTempFile({ dir: workDir, suffix: ".cs" });
-      let extraFactsFile: string | undefined;
-      try {
-        await Deno.writeTextFile(snapshot, source);
-        const firstPass = await runCheckProcess(snapshot, fullType, factsPath, undefined, signal);
-        if (firstPass.passed || !firstPass.requestedExtraFacts?.length) {
-          return firstPass;
+    return function check(signal?: AbortSignal): Promise<CheckReport> {
+      return withCandidateSnapshot(workspaceRoot, sourcePath, workDir, async (snapshot) => {
+        await writeFacts();
+        let extraFactsFile: string | undefined;
+        try {
+          const firstPass = await runCheckProcess(snapshot, fullType, factsPath, undefined, signal);
+          if (firstPass.passed || !firstPass.requestedExtraFacts?.length) {
+            return firstPass;
+          }
+          const extraMethods = await collectExtraFacts(firstPass.requestedExtraFacts);
+          extraFactsFile = await Deno.makeTempFile({ dir: workDir, suffix: ".extra-facts.json" });
+          await Deno.writeTextFile(
+            extraFactsFile,
+            JSON.stringify({ schemaVersion: 2, methods: extraMethods }, null, 2) + "\n",
+            { mode: 0o600 },
+          );
+          return await runCheckProcess(snapshot, fullType, factsPath, extraFactsFile, signal);
+        } finally {
+          if (extraFactsFile) await removeIfExists(extraFactsFile);
         }
-        const extraMethods = await collectExtraFacts(firstPass.requestedExtraFacts);
-        extraFactsFile = await Deno.makeTempFile({ dir: workDir, suffix: ".extra-facts.json" });
-        await Deno.writeTextFile(
-          extraFactsFile,
-          JSON.stringify({ schemaVersion: 2, methods: extraMethods }, null, 2) + "\n",
-          { mode: 0o600 },
-        );
-        return await runCheckProcess(snapshot, fullType, factsPath, extraFactsFile, signal);
-      } finally {
-        await removeIfExists(snapshot);
-        if (extraFactsFile) await removeIfExists(extraFactsFile);
-      }
+      });
     };
   };
-}
-
-async function removeIfExists(path: string): Promise<void> {
-  try {
-    await Deno.remove(path);
-  } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
-  }
 }

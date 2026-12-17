@@ -3,12 +3,13 @@ import type { GameIdentity } from "../lib/config.ts";
 import {
   type AgentDefinition,
   buildOpenCodeConfig,
+  buildSlotPermissions,
   type McpConnection,
   type OpenCodeAgentConfigEntry,
   type OpenCodeMcpServerEntry,
   type ProvidersMap,
   renderTemplate,
-} from "../lib/opencode.ts";
+} from "../lib/opencode/config.ts";
 
 export interface PolishSlotConfigSpec {
   index: number;
@@ -61,17 +62,13 @@ export function buildPolishServerConfig(options: PolishServerConfigOptions): Rec
       mode: options.agent.mode,
       steps: options.steps,
       system,
-      permissions: [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "external_directory", resource: `${slotDir}/*`, effect: "allow" },
-        { action: "external_directory", resource: `${assemblyRoot}/*`, effect: "allow" },
-        { action: "read", resource: slot.planRelPath, effect: "allow" },
-        { action: "read", resource: planPath, effect: "allow" },
-        { action: "read", resource: `${assemblyRoot}/*`, effect: "allow" },
-        { action: "edit", resource: slot.planRelPath, effect: "allow" },
-        { action: "edit", resource: planPath, effect: "allow" },
-        { action: `${slot.mcpServerName}_*`, resource: "*", effect: "allow" },
-      ],
+      permissions: buildSlotPermissions({
+        slotDir,
+        editableRelPath: slot.planRelPath,
+        editablePath: planPath,
+        readOnlyRoot: assemblyRoot,
+        mcpServerName: slot.mcpServerName,
+      }),
     };
   }
 

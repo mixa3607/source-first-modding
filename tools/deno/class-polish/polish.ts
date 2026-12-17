@@ -2,27 +2,32 @@ import type { Logger } from "@std/log";
 import { basename, dirname, join, resolve } from "@std/path";
 import { runWithSlots, Semaphore } from "../lib/concurrency.ts";
 import {
-  emptyMetrics,
-  loadAgentFiles,
-  makeBatchId,
-  type OpenCodeServerHandle,
-  prepareOpenCodeBatch,
-  redactSecrets,
-  renderTemplate,
-  runWorker,
-  startOpenCodeServer,
-  type WorkerMetrics,
-  type WorkerOutcome,
-} from "../lib/opencode.ts";
-import {
   createOpenCodeBatchWorkspace,
+  createProviderAbortController,
   emptyWorkerSummary,
   extractBearerSecret,
+  makeBatchId,
+  prepareOpenCodeBatch,
   toWorkerSummary,
   type WorkerSummary,
   writeWorkerLogs,
-} from "../lib/opencode_batch.ts";
-import { assertFileExists, assertFileWithin, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
+} from "../lib/opencode/batch.ts";
+import { loadAgentFiles, redactSecrets, renderTemplate } from "../lib/opencode/config.ts";
+import {
+  type OpenCodeServerHandle,
+  runWorkerSafe,
+  startOpenCodeServer,
+  type WorkerMetrics,
+  type WorkerOutcome,
+} from "../lib/opencode/process.ts";
+import {
+  assertFileExists,
+  assertFileWithin,
+  createExclusiveDir,
+  removeIfExists,
+  sanitizeName,
+  writeNewText,
+} from "../lib/paths.ts";
 import { buildPolishServerConfig, type PolishSlotConfigSpec } from "./agent.ts";
 import type { ClassPolishConfig } from "./config.ts";
 import { type PolishMcpSlotHandle, startPolishMcpServer, type VerificationAttempt } from "./mcp_server.ts";
@@ -121,10 +126,7 @@ export async function runPolishBatch(
   logger: Logger,
   signal?: AbortSignal,
 ): Promise<PolishBatchSummary> {
-  await Promise.all([
-    assertFileExists(config.project),
-    assertFileExists(config.sfmToolsDll),
-  ]);
+  await assertFileExists(config.project);
 
   const { credentials, secrets } = await prepareOpenCodeBatch({
     opencode: config.opencode,
@@ -145,7 +147,7 @@ export async function runPolishBatch(
   if (config.all) {
     logger.info(`Discovering all non-generated C# files in ${assembly}...`);
     const scan = await scanProject(
-      config.sfmToolsDll,
+      config.repoRoot,
       config.project,
       0,
       signal,
@@ -184,7 +186,7 @@ export async function runPolishBatch(
   await writeNewText(preflightPlanPath, emptyPlanJson);
   logger.info(`Running baseline compile preflight on ${assembly}...`);
   const preflight = await applyAndVerifyPlan({
-    sfmToolsDll: config.sfmToolsDll,
+    repoRoot: config.repoRoot,
     projectPath: config.project,
     targetPath: targets[0].targetPath,
     planPath: preflightPlanPath,
@@ -204,7 +206,7 @@ export async function runPolishBatch(
   logger.info(`Baseline compile preflight passed (${preflight.elapsedMs} ms).`);
 
   await using mcpServer = startPolishMcpServer({
-    sfmToolsDll: config.sfmToolsDll,
+    repoRoot: config.repoRoot,
     projectPath: config.project,
     assembly,
     renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
@@ -270,21 +272,17 @@ export async function runPolishBatch(
   const batchDirectory = await createExclusiveDir(config.output, batchId);
   logger.info(`Batch directory: ${batchDirectory}`);
 
-  const providerAbort = new AbortController();
-  const taskSignal = signal ? AbortSignal.any([signal, providerAbort.signal]) : providerAbort.signal;
-  const onFatalProviderError = (reason: string) => {
-    if (providerAbort.signal.aborted) return;
+  const providerAbort = createProviderAbortController(signal, (reason) => {
     logger.warn(`Aborting remaining polish tasks: ${reason}`);
-    providerAbort.abort(reason);
-  };
+  });
 
   const results = new Array<PolishTaskResult>(targets.length);
   const taskCtx: PolishTaskContext = {
     config,
     hostEnv,
     logger,
-    signal: taskSignal,
-    onFatalProviderError,
+    signal: providerAbort.signal,
+    onFatalProviderError: providerAbort.onFatalProviderError,
     promptTemplate: agentFiles.prompt,
     serverWorkDir: workspace.serverWorkDir,
     batchDirectory,
@@ -324,7 +322,7 @@ export async function runPolishBatch(
     batchDirectory,
     startedMs,
     startedAt,
-    aborted: Boolean(signal?.aborted) || providerAbort.signal.aborted,
+    aborted: Boolean(signal?.aborted) || providerAbort.abortedByProvider,
     results,
   });
   await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
@@ -351,7 +349,7 @@ async function runPolishTask(
     inspect = await verifySemaphore.run(
       () =>
         inspectTarget(
-          config.sfmToolsDll,
+          config.repoRoot,
           config.project,
           task.targetPath,
           config.maxIncomingNeighbors,
@@ -386,11 +384,7 @@ async function runPolishTask(
     };
   }
 
-  try {
-    await Deno.remove(slot.polishedTempPath);
-  } catch {
-    // Ignore if not present
-  }
+  await removeIfExists(slot.polishedTempPath);
 
   mcpSlot.bindTask({
     targetPath: task.targetPath,
@@ -407,34 +401,21 @@ async function runPolishTask(
   let outcome: WorkerOutcome;
   let attempts: VerificationAttempt[];
   try {
-    try {
-      outcome = await runWorker({
-        opencode: config.opencode,
-        agentName: slot.agentName,
-        model: config.model,
-        workDir: ctx.serverWorkDir,
-        runtimeDir: slot.clientRuntimeDir,
-        server: ctx.openCodeServer,
-        prompt,
-        title: `polish ${primaryType}`,
-        timeoutMs: config.timeoutMinutes * 60_000,
-        hostEnv: ctx.hostEnv,
-        secrets: ctx.allSecrets,
-        signal,
-        onFatalProviderError: ctx.onFatalProviderError,
-      });
-    } catch (error) {
-      outcome = {
-        started: false,
-        exitCode: null,
-        timedOut: false,
-        aborted: Boolean(signal?.aborted),
-        stdout: "",
-        stderr: "",
-        error: redactSecrets(String(error), redactionSecrets),
-        metrics: emptyMetrics(),
-      };
-    }
+    outcome = await runWorkerSafe({
+      opencode: config.opencode,
+      agentName: slot.agentName,
+      model: config.model,
+      workDir: ctx.serverWorkDir,
+      runtimeDir: slot.clientRuntimeDir,
+      server: ctx.openCodeServer,
+      prompt,
+      title: `polish ${primaryType}`,
+      timeoutMs: config.timeoutMinutes * 60_000,
+      hostEnv: ctx.hostEnv,
+      secrets: ctx.allSecrets,
+      signal,
+      onFatalProviderError: ctx.onFatalProviderError,
+    });
   } finally {
     attempts = mcpSlot.unbindTask();
   }
@@ -473,7 +454,7 @@ async function runPolishTask(
       finalResult = await verifySemaphore.run(
         () =>
           applyAndVerifyPlan({
-            sfmToolsDll: config.sfmToolsDll,
+            repoRoot: config.repoRoot,
             projectPath: config.project,
             targetPath: task.targetPath,
             planPath: savedPlanPath,

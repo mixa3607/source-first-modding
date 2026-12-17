@@ -47,9 +47,9 @@ Uses the standard `--tool mcp-reconstruct` config layers ([`config.md`](../../Sf
 
 - Shared sections live in [`game.yaml`](../../../game.yaml) (`game.scriptingBackend`, `datasets.*`, and `mcp.idaPro.url`
   on `il2cpp`) and can be overridden machine-locally in `game.local.yaml`.
-- Tool-specific settings live under `mcpReconstruct:` (`assembly`, optional `checkerDll` and `sourceRoot` overrides,
-  `workRoot`, `workspaceRoot`, `tasks`, and optional binary-specific `hexraysHelpers` in `config/mcp-reconstruct.yaml`).
-  When `mcpReconstruct.sourceRoot` is `null`, it defaults to `<datasets.decompiledRoot>/<mcpReconstruct.assembly>`.
+- Tool-specific settings live under `mcpReconstruct:` (`assembly`, optional `sourceRoot` override, `workRoot`,
+  `workspaceRoot`, `tasks`, and optional binary-specific `hexraysHelpers` in `config/mcp-reconstruct.yaml`). When
+  `mcpReconstruct.sourceRoot` is `null`, it defaults to `<datasets.decompiledRoot>/<mcpReconstruct.assembly>`.
 - To change one task field in place, use `--set 'mcpReconstruct.tasks[0].fullType=Example.Type'`.
 
 ## Hex-Rays helpers (`mcpReconstruct.hexraysHelpers`)
@@ -72,7 +72,7 @@ infrastructure failures are MCP tool errors. `nativeFactsPath` is populated on f
 Stop with `SIGINT` or `SIGTERM` to release IDA and remove the working copy. From TypeScript:
 
 ```ts
-import { startReconstructionServer } from "./server.ts";
+import { startReconstructionServer } from "../lib/reconstruct/server.ts";
 
 await using batch = await startReconstructionServer({
   inline: {
@@ -86,5 +86,4 @@ await using batch = await startReconstructionServer({
 
 ```sh
 deno task check
-deno task test
 ```

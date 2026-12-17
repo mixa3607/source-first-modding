@@ -114,7 +114,7 @@ export type IlDiffEntry = z.infer<typeof ilDiffEntrySchema>;
 export type ApplyResult = z.infer<typeof applyResultSchema>;
 
 export async function scanProject(
-  sfmToolsDll: string,
+  repoRoot: string,
   projectPath: string,
   top = 0,
   signal?: AbortSignal,
@@ -123,7 +123,7 @@ export async function scanProject(
   const args = ["polish", "scan", "--project", projectPath, "--top", String(top)];
   if (renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
   const { data } = await runSfmToolsJson({
-    dll: sfmToolsDll,
+    repoRoot,
     args,
     schema: scanResultSchema,
     allowedExitCodes: [0],
@@ -134,7 +134,7 @@ export async function scanProject(
 }
 
 export async function inspectTarget(
-  sfmToolsDll: string,
+  repoRoot: string,
   projectPath: string,
   targetPath: string,
   maxIncoming = 20,
@@ -153,7 +153,7 @@ export async function inspectTarget(
   ];
   if (renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
   const { data } = await runSfmToolsJson({
-    dll: sfmToolsDll,
+    repoRoot,
     args,
     schema: inspectResultSchema,
     allowedExitCodes: [0],
@@ -164,7 +164,7 @@ export async function inspectTarget(
 }
 
 export async function applyAndVerifyPlan(options: {
-  sfmToolsDll: string;
+  repoRoot: string;
   projectPath: string;
   targetPath: string;
   planPath: string;
@@ -186,7 +186,7 @@ export async function applyAndVerifyPlan(options: {
   if (options.renameObfuscatedPrivateMembers) args.push("--rename-obfuscated-private-members");
 
   const { data, success } = await runSfmToolsJson({
-    dll: options.sfmToolsDll,
+    repoRoot: options.repoRoot,
     args,
     schema: applyResultSchema,
     allowedExitCodes: [0, 1],

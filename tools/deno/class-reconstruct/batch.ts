@@ -3,35 +3,40 @@ import { DatabaseSync } from "node:sqlite";
 import { runWithSlots } from "../lib/concurrency.ts";
 import type { GameIdentity, ScriptingBackend } from "../lib/config.ts";
 import {
-  type AgentFiles,
-  emptyMetrics,
-  loadAgentFiles,
-  makeBatchId,
-  type OpenCodeServerHandle,
-  prepareOpenCodeBatch,
-  type ProvidersMap,
-  redactSecrets,
-  renderTemplate,
-  runWorker,
-  startOpenCodeServer,
-} from "../lib/opencode.ts";
-import {
   createOpenCodeBatchWorkspace,
+  createProviderAbortController,
   emptyWorkerSummary,
   extractBearerSecret,
+  makeBatchId,
+  prepareOpenCodeBatch,
+  type ProviderAbortHandle,
   toWorkerSummary,
   type WorkerSummary,
   writeWorkerLogs,
-} from "../lib/opencode_batch.ts";
-import { assertFileExists, copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
-import { parseFullType } from "../lib/reconstruction.ts";
-import type { CheckReport } from "../mcp-reconstruct/checker.ts";
-import type { GameLayout } from "../mcp-reconstruct/config.ts";
-import { createCSharpReference } from "../mcp-reconstruct/csharp.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "../mcp-reconstruct/hexrays.ts";
-import { resolveAssemblyType } from "../mcp-reconstruct/il2cpp.ts";
-import type { TaskNote } from "../mcp-reconstruct/mcp_tools.ts";
-import { type ReconstructionSlotHandle, startReconstructionServer } from "../mcp-reconstruct/server.ts";
+} from "../lib/opencode/batch.ts";
+import {
+  type AgentFiles,
+  loadAgentFiles,
+  type ProvidersMap,
+  redactSecrets,
+  renderTemplate,
+} from "../lib/opencode/config.ts";
+import {
+  type OpenCodeServerHandle,
+  runWorkerSafe,
+  startOpenCodeServer,
+  type WorkerOutcome,
+} from "../lib/opencode/process.ts";
+import { copyFileNew, createExclusiveDir, sanitizeName, writeNewText } from "../lib/paths.ts";
+import type { ReconstructLogger } from "../lib/reconstruct/backend.ts";
+import type { CheckReport } from "../lib/reconstruct/checker.ts";
+import type { GameLayout } from "../lib/reconstruct/config.ts";
+import { createCSharpReference } from "../lib/reconstruct/csharp.ts";
+import { emptyHexRaysHelpers, type HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
+import { resolveAssemblyType } from "../lib/reconstruct/il2cpp.ts";
+import type { TaskNote } from "../lib/reconstruct/mcp_tools.ts";
+import { type ReconstructionSlotHandle, startReconstructionServer } from "../lib/reconstruct/server.ts";
+import { parseFullType, splitTypeCandidates } from "../lib/reconstruct/types.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName, type ReconstructSlotConfigSpec } from "./agent.ts";
 import { defaultStepBudget, resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
 
@@ -43,7 +48,6 @@ type ServerTask = Awaited<ReturnType<typeof startReconstructionServer>>["tasks"]
 export interface BatchOptions {
   game: GameIdentity;
   assembly?: string;
-  decompiledRoot?: string;
   types: string[];
   concurrency: number;
   model: string;
@@ -56,7 +60,6 @@ export interface BatchOptions {
   tempRoot: string;
   idaUrl?: string | null;
   managedDir?: string | null;
-  checkerDll: string;
   agentDir?: string;
   agent?: AgentFiles;
   providers: ProvidersMap;
@@ -65,8 +68,7 @@ export interface BatchOptions {
   layout: GameLayout;
   hexraysHelpers?: HexRaysHelpers;
   signal?: AbortSignal;
-  progress?: (message: string) => void;
-  warn?: (message: string) => void;
+  logger?: ReconstructLogger;
 }
 
 interface ResolvedSource {
@@ -156,7 +158,6 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   const agent = options.agent ?? (options.agentDir ? await loadAgentFiles(options.agentDir) : undefined);
   if (!agent) throw new Error("BatchOptions requires agent or agentDir");
 
-  await assertFileExists(options.checkerDll);
   const { credentials, secrets } = await prepareOpenCodeBatch({
     opencode: options.opencode,
     model: options.model,
@@ -191,7 +192,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     prefix: "class-reconstruct-",
     slotCount,
     onCleanupError: (error, privateRoot) => {
-      options.progress?.(`Could not remove private batch directory ${privateRoot}: ${String(error)}`);
+      options.logger?.info(`Could not remove private batch directory ${privateRoot}: ${String(error)}`);
     },
   });
 
@@ -199,7 +200,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     workspace.slots.map((slotDirs) => writeNewText(join(slotDirs.slotDir, "Candidate.cs"), "")),
   );
 
-  options.progress?.(`Starting reconstruction server for ${taskSpecs.length} task(s) in ${assembly}...`);
+  options.logger?.info(`Starting reconstruction server for ${taskSpecs.length} task(s) in ${assembly}...`);
   await using server = await startReconstructionServer({
     preloaded: {
       layout,
@@ -210,7 +211,6 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
       ...(options.managedDir !== undefined ? { managedDir: options.managedDir } : {}),
       assembly,
       sourceRoot,
-      checkerDll: options.checkerDll,
       workspaceRoot: workspace.serverWorkDir,
       tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
       slots: workspace.slots.map((slotDirs) => ({
@@ -220,10 +220,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     },
     signal: options.signal,
     maxStalledChecks: options.maxStalledChecks ?? 0,
-    log: (level, message) => {
-      if (level === "warn") (options.warn ?? options.progress)?.(message);
-      else options.progress?.(message);
-    },
+    logger: options.logger,
   });
   assertServerTaskOrder(server.tasks, taskSpecs);
 
@@ -254,9 +251,9 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   const allSecrets = [
     ...secrets,
     ...slots.map((s) => extractBearerSecret(s.connection)),
-  ].filter((secret) => secret.length >= 6);
+  ];
 
-  options.progress?.(`Starting shared OpenCode server for ${slotCount} slot(s)...`);
+  options.logger?.info(`Starting shared OpenCode server for ${slotCount} slot(s)...`);
   await using openCodeServer = await startOpenCodeServer({
     opencode: options.opencode,
     workDir: workspace.serverWorkDir,
@@ -267,27 +264,22 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     secrets: allSecrets,
     signal: options.signal,
     onUnexpectedExit: (code, logs) => {
-      (options.warn ?? options.progress)?.(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
+      options.logger?.warn(`Shared OpenCode server exited unexpectedly with status ${code}: ${logs}`);
     },
   });
 
   const batchDirectory = await createExclusiveDir(options.output, batchId);
-  options.progress?.(`Batch: ${batchDirectory}`);
+  options.logger?.info(`Batch: ${batchDirectory}`);
   const prepared: PreparedTask[] = [];
   for (const spec of taskSpecs) {
     const outputDir = await createExclusiveDir(batchDirectory, spec.name);
     prepared.push({ ...spec, outputDir });
   }
 
-  options.progress?.(`Starting ${prepared.length} task(s) across ${slotCount} slot(s)`);
-  const providerAbort = new AbortController();
-  let providerAbortReason: string | undefined;
-  const onFatalProviderError = (reason: string) => {
-    if (providerAbort.signal.aborted) return;
-    providerAbortReason = reason;
-    (options.warn ?? options.progress)?.(`Aborting remaining batch tasks: ${reason}`);
-    providerAbort.abort(reason);
-  };
+  options.logger?.info(`Starting ${prepared.length} task(s) across ${slotCount} slot(s)`);
+  const providerAbort = createProviderAbortController(options.signal, (reason) => {
+    options.logger?.warn(`Aborting remaining batch tasks: ${reason}`);
+  });
   const results = await runTasks({
     options,
     agent,
@@ -299,9 +291,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     prepared,
     slots,
     serverTasks: server.tasks,
-    providerAbortSignal: providerAbort.signal,
-    getProviderAbortReason: () => providerAbortReason,
-    onFatalProviderError,
+    providerAbort,
   });
   return await writeSummary(
     options,
@@ -310,7 +300,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     batchId,
     startedAt,
     results,
-    Boolean(providerAbortReason),
+    providerAbort.abortedByProvider,
   );
 }
 
@@ -333,9 +323,7 @@ async function resolveTypeSources(
       let matchedNs = "";
       let matchedName = fullType;
       let sourcePath: string | null = null;
-      for (let dot = fullType.lastIndexOf(".");; dot = dot > 0 ? fullType.lastIndexOf(".", dot - 1) : -1) {
-        const namespace = dot === -1 ? "" : fullType.slice(0, dot);
-        const name = dot === -1 ? fullType : fullType.slice(dot + 1);
+      for (const { namespace, name } of splitTypeCandidates(fullType)) {
         const candidate = await csharp.findTypeSource(namespace, name);
         if (candidate) {
           matchedNs = namespace;
@@ -343,7 +331,6 @@ async function resolveTypeSources(
           sourcePath = candidate;
           break;
         }
-        if (dot === -1) break;
       }
       if (!sourcePath) {
         throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
@@ -417,24 +404,22 @@ async function runTasks(context: {
   prepared: PreparedTask[];
   slots: ReconstructSlotRuntime[];
   serverTasks: ServerTask[];
-  providerAbortSignal: AbortSignal;
-  getProviderAbortReason: () => string | undefined;
-  onFatalProviderError: (reason: string) => void;
+  providerAbort: ProviderAbortHandle;
 }): Promise<TaskResult[]> {
-  const { options, prepared, slots, serverTasks, providerAbortSignal, getProviderAbortReason } = context;
+  const { options, prepared, slots, serverTasks, providerAbort } = context;
   const results = new Array<TaskResult>(prepared.length);
   await runWithSlots(slots.length, prepared, async (task, slotIndex) => {
-    if (options.signal?.aborted || providerAbortSignal.aborted) {
-      results[task.index] = notRunResult(task, getProviderAbortReason());
+    if (providerAbort.signal.aborted) {
+      results[task.index] = notRunResult(task, providerAbort.reason);
       return;
     }
     const slot = slots[slotIndex];
     const serverTask = serverTasks[task.index];
-    options.progress?.(
+    options.logger?.info(
       `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: started (budget=${task.stepBudget} steps)`,
     );
     const result = await runTask(context, task, slot, serverTask);
-    options.progress?.(
+    options.logger?.info(
       `[${task.index + 1}/${prepared.length}] ${task.source.fullType}: ${result.status} ` +
         `(${(result.durationMs / 1000).toFixed(1)}s)`,
     );
@@ -467,8 +452,7 @@ async function runTask(
     privateRoot: string;
     allSecrets: string[];
     singleBudget: boolean;
-    providerAbortSignal: AbortSignal;
-    onFatalProviderError: (reason: string) => void;
+    providerAbort: ProviderAbortHandle;
   },
   task: PreparedTask,
   slot: ReconstructSlotRuntime,
@@ -482,11 +466,10 @@ async function runTask(
     privateRoot,
     allSecrets,
     singleBudget,
-    providerAbortSignal,
-    onFatalProviderError,
+    providerAbort,
   } = context;
   const start = performance.now();
-  const secrets = [...allSecrets, openCodeServer.password].filter((secret) => secret.length >= 6);
+  const secrets = [...allSecrets, openCodeServer.password];
 
   await Deno.copyFile(task.source.sourcePath, slot.candidatePath);
   slot.mcpSlot.bindTask(task.index);
@@ -505,42 +488,26 @@ async function runTask(
     stalledReason = reason;
     stallAbort.abort(reason);
   });
-  const abortSignals = [stallAbort.signal, providerAbortSignal];
-  if (options.signal) abortSignals.push(options.signal);
-  const taskSignal = AbortSignal.any(abortSignals);
+  const taskSignal = AbortSignal.any([stallAbort.signal, providerAbort.signal]);
 
-  let worker;
   try {
-    try {
-      worker = await runWorker({
-        opencode: options.opencode,
-        agentName,
-        model: options.model,
-        workDir: serverWorkDir,
-        runtimeDir: slot.clientRuntimeDir,
-        server: openCodeServer,
-        prompt,
-        title,
-        timeoutMs: options.timeoutMinutes * 60_000,
-        hostEnv: options.hostEnv,
-        secrets: allSecrets,
-        signal: taskSignal,
-        onFatalProviderError,
-      });
-    } catch (error) {
-      worker = {
-        started: false,
-        exitCode: null,
-        timedOut: false,
-        aborted: taskSignal.aborted,
-        stdout: "",
-        stderr: "",
-        error: redactSecrets(String(error), secrets),
-        metrics: emptyMetrics(),
-      };
-    }
+    const worker = await runWorkerSafe({
+      opencode: options.opencode,
+      agentName,
+      model: options.model,
+      workDir: serverWorkDir,
+      runtimeDir: slot.clientRuntimeDir,
+      server: openCodeServer,
+      prompt,
+      title,
+      timeoutMs: options.timeoutMinutes * 60_000,
+      hostEnv: options.hostEnv,
+      secrets: allSecrets,
+      signal: taskSignal,
+      onFatalProviderError: providerAbort.onFatalProviderError,
+    });
 
-    const batchAborted = Boolean(options.signal?.aborted) || providerAbortSignal.aborted;
+    const batchAborted = providerAbort.signal.aborted;
     const stalled = Boolean(stalledReason) && !batchAborted;
     const outputs = await writeWorkerLogs(task.outputDir, worker);
     const candidate = await persistCandidate(privateRoot, slot.candidatePath, task.outputDir);
@@ -582,7 +549,7 @@ async function runTask(
 }
 
 function classify(
-  worker: Awaited<ReturnType<typeof runWorker>>,
+  worker: WorkerOutcome,
   check: { report?: CheckReport; error?: string },
   outputError: string | undefined,
   candidateError: string | undefined,
@@ -736,7 +703,7 @@ async function writeSummary(
     tasks,
   };
   await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  options.progress?.(
+  options.logger?.info(
     `Summary: passed=${summary.counts.passed} check-failed=${summary.counts.checkFailed} ` +
       `infra-failed=${summary.counts.infraFailed} not-run=${summary.counts.notRun}`,
   );

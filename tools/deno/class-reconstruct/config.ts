@@ -1,18 +1,25 @@
 import { join } from "@std/path";
 import { z } from "zod";
 import {
-  defaultSfmToolsDll,
   type GameIdentity,
   gameIdentitySchema,
-  httpUrl,
   loadRepoToolConfigWithRoot,
   type Override,
   type ScriptingBackend,
 } from "../lib/config.ts";
-import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode.ts";
-import { fullTypeName } from "../lib/reconstruction.ts";
-import { type GameLayout, hexraysHelpersSchema, mcpReconstructDirectory } from "../mcp-reconstruct/config.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "../mcp-reconstruct/hexrays.ts";
+import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
+import {
+  buildGameLayout,
+  type GameLayout,
+  hexraysHelpersSchema,
+  optionalNonEmptyString,
+  reconstructDatasetPathAnchors,
+  reconstructDatasetsSchema,
+  reconstructMcpConfigSchema,
+  validateBackendDatasetConfig,
+} from "../lib/reconstruct/config.ts";
+import { emptyHexRaysHelpers, type HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
+import { fullTypeName } from "../lib/reconstruct/types.ts";
 
 const directory = import.meta.dirname!;
 
@@ -58,50 +65,27 @@ const sectionSchema = z.strictObject({
   stepBudget: stepBudgetSchema.default(defaultStepBudget),
   maxStalledChecks: z.number().int().min(0).max(100).default(6),
   timeoutMinutes: z.number().int().min(1).max(1440),
-  checkerDll: z.string().trim().min(1).nullable().optional(),
   output: z.string().trim().min(1),
-  agentDir: z.string().trim().min(1).nullable().optional(),
+  agentDir: optionalNonEmptyString,
   types: z.array(fullTypeName).min(1),
 }).refine((config) => new Set(config.types).size === config.types.length, {
   message: "types must be unique",
   path: ["types"],
 });
 
-const optionalNonEmptyString = z.string().trim().min(1).nullable().optional();
-
 const schema = z.object({
   game: gameIdentitySchema.extend({
     dataDir: optionalNonEmptyString,
   }),
-  mcp: z.object({
-    idaPro: z.object({
-      url: httpUrl.nullable().optional(),
-    }).optional(),
-  }).optional(),
-  datasets: z.object({
-    gameAssembly: optionalNonEmptyString,
-    idaDatabase: optionalNonEmptyString,
-    il2cppDatabase: optionalNonEmptyString,
-    cpp2ilOutput: optionalNonEmptyString,
-    managedDir: optionalNonEmptyString,
-    unityDatabase: optionalNonEmptyString,
-    decompiledRoot: z.string().trim().min(1),
-  }),
+  mcp: reconstructMcpConfigSchema,
+  datasets: reconstructDatasetsSchema,
   mcpReconstruct: z.object({
     sourceRoot: optionalNonEmptyString,
     hexraysHelpers: hexraysHelpersSchema,
   }).optional(),
   opencode: openCodeSectionSchema,
   classReconstruct: sectionSchema,
-}).superRefine((cfg, ctx) => {
-  if (cfg.game.scriptingBackend === "il2cpp" && !cfg.mcp?.idaPro?.url) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["mcp", "idaPro", "url"],
-      message: "mcp.idaPro.url is required when game.scriptingBackend is 'il2cpp'",
-    });
-  }
-});
+}).superRefine((cfg, ctx) => validateBackendDatasetConfig(cfg, ctx, false));
 
 export interface ClassReconstructConfig {
   game: GameIdentity;
@@ -113,9 +97,7 @@ export interface ClassReconstructConfig {
   maxStalledChecks: number;
   timeoutMinutes: number;
   idaUrl: string | null;
-  decompiledRoot: string;
   managedDir: string | null;
-  checkerDll: string;
   output: string;
   agentDir: string;
   opencode: string;
@@ -138,39 +120,23 @@ export async function loadConfig(
     overrides,
     schema,
     pathAnchors: (root) => ({
-      "datasets.gameAssembly": root,
-      "datasets.idaDatabase": root,
-      "datasets.il2cppDatabase": root,
-      "datasets.cpp2ilOutput": root,
-      "datasets.managedDir": root,
-      "datasets.unityDatabase": root,
-      "datasets.decompiledRoot": root,
-      "mcpReconstruct.sourceRoot": root,
+      ...reconstructDatasetPathAnchors(root),
       "opencode.binary": root,
       "opencode.tempRoot": root,
-      "classReconstruct.checkerDll": root,
       "classReconstruct.output": root,
       "classReconstruct.agentDir": root,
     }),
   });
 
   const { game, mcp, datasets, mcpReconstruct, opencode, classReconstruct } = loaded;
-  const managedDir = datasets.managedDir ??
-    (game.dataDir ? join(repoRoot, "original", "files", game.dataDir, "Managed") : null);
-  const sourceRoot = mcpReconstruct?.sourceRoot ?? join(datasets.decompiledRoot, classReconstruct.assembly);
-  const layout: GameLayout = {
-    componentDirectory: mcpReconstructDirectory,
+  const layout = buildGameLayout({
     repoRoot,
     scriptingBackend: game.scriptingBackend,
-    gameAssembly: datasets.gameAssembly ?? null,
-    idaDatabase: datasets.idaDatabase ?? null,
-    il2cppDatabase: datasets.il2cppDatabase ?? null,
-    cpp2ilOutput: datasets.cpp2ilOutput ?? null,
-    managedDir,
-    unityDatabase: datasets.unityDatabase ?? null,
-    decompiledRoot: datasets.decompiledRoot,
-    sourceRoot,
-  };
+    dataDir: game.dataDir,
+    assembly: classReconstruct.assembly,
+    sourceRootOverride: mcpReconstruct?.sourceRoot,
+    datasets,
+  });
   const hexraysHelpers: HexRaysHelpers = mcpReconstruct?.hexraysHelpers ?? {
     ...emptyHexRaysHelpers,
     gcWriteBarrierGlobals: [],
@@ -186,9 +152,7 @@ export async function loadConfig(
     maxStalledChecks: classReconstruct.maxStalledChecks,
     timeoutMinutes: classReconstruct.timeoutMinutes,
     idaUrl: mcp?.idaPro?.url ?? null,
-    decompiledRoot: datasets.decompiledRoot,
-    managedDir,
-    checkerDll: classReconstruct.checkerDll ?? defaultSfmToolsDll(repoRoot),
+    managedDir: layout.managedDir,
     output: classReconstruct.output,
     agentDir: classReconstruct.agentDir ?? defaultAgentDir(repoRoot, game.scriptingBackend),
     opencode: opencode.binary,

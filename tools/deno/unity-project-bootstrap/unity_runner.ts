@@ -109,7 +109,7 @@ async function runSfmJsonCommand(
   const args = [...subcommandArgs];
   if (config.dryRun) args.push("--dry-run");
   const { exitCode, data } = await runSfmToolsJson({
-    dll: config.sfmToolsDll,
+    repoRoot: config.repoRoot,
     args,
     schema: jsonObjectSchema,
     allowedExitCodes: [0, 1],
@@ -179,7 +179,7 @@ export async function runSfmParseLog(
   }
   const logPath = join(config.targetDir, "Logs", "batch-compile.log");
   const { data } = await runSfmToolsJson({
-    dll: config.sfmToolsDll,
+    repoRoot: config.repoRoot,
     args: ["unity", "parse-log", "--log", logPath],
     schema: parseLogSchema,
     allowedExitCodes: [0, 1],

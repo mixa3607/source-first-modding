@@ -1,14 +1,14 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertRejects, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
-import { readBatchConfig } from "../config.ts";
-import { createCSharpReference } from "../csharp.ts";
-import { describeTypedValue, isAddress, readGameImage } from "../game_image.ts";
-import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../hexrays.ts";
-import type { CheckReport } from "../checker.ts";
-import { createStallTracker } from "../mcp_tools.ts";
-import { createMonoIndex } from "../mono_index.ts";
-import { loadRecoveryReport } from "../recovery_report.ts";
+import type { CheckReport } from "../reconstruct/checker.ts";
+import { readBatchConfig } from "../reconstruct/config.ts";
+import { createCSharpReference } from "../reconstruct/csharp.ts";
+import { describeTypedValue, isAddress, readGameImage } from "../reconstruct/game_image.ts";
+import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../reconstruct/hexrays.ts";
+import { createStallTracker } from "../reconstruct/mcp_tools.ts";
+import { createMonoIndex } from "../reconstruct/mono_index.ts";
+import { loadRecoveryReport } from "../reconstruct/recovery_report.ts";
 
 Deno.test("C# lookup searches code queries with leading dots or regex punctuation without crashing", async () => {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-cs-" }));
@@ -350,12 +350,9 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
     await Deno.writeTextFile(join(taskDir, "Candidate.cs"), "class Candidate {}\n");
     await Deno.writeTextFile(join(outsideDir, "Candidate.cs"), "class Secret {}\n");
     await Deno.symlink(outsideDir, join(workspace, "linked"));
-    const checkerDll = join(root, "checker.dll");
-    await Deno.writeTextFile(checkerDll, "");
 
     const config = await readBatchConfig({
       inline: {
-        checkerDll,
         workspaceRoot: workspace,
         workRoot: join(root, "work"),
         tasks: [{ fullType: "Example.Candidate", directory: "task" }],
@@ -380,7 +377,6 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
     // Mono backend does not require IDA or IL2CPP datasets and derives managedDir + sourceRoot cleanly.
     const monoConfig = await readBatchConfig({
       inline: {
-        checkerDll,
         assembly: "Example.Plugin",
         workspaceRoot: workspace,
         tasks: [{ fullType: "Example.Candidate", directory: "task" }],
@@ -398,7 +394,7 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
     assert(monoConfig.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/managed/Example.Plugin"));
     assert(monoConfig.layout.managedDir?.endsWith("/original/files/Demo_Data/Managed"));
 
-    // Defaults checkerDll to Sfm.Tools.dll and derives sourceRoot from datasets.decompiledRoot + assembly.
+    // Derives sourceRoot from datasets.decompiledRoot + assembly and parses hexraysHelpers overrides.
     const defaultDerived = await readBatchConfig({
       inline: {
         assembly: "Example.Plugin",
@@ -415,7 +411,6 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
         ["mcpReconstruct.hexraysHelpers.gcWriteBarrierGlobals", ["0x182000010"]],
       ],
     });
-    assert(defaultDerived.checkerDll.endsWith("/Sfm.Tools.dll"));
     assert(defaultDerived.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Example.Plugin"));
     assertEquals(defaultDerived.hexraysHelpers.metadataInit, "sub_180001110");
     assertEquals(defaultDerived.hexraysHelpers.gcWriteBarrierGlobals, [0x182000010]);
@@ -424,7 +419,6 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
       () =>
         readBatchConfig({
           inline: {
-            checkerDll,
             workspaceRoot: workspace,
             tasks: [{ fullType: "Example.Candidate", directory: "../outside" }],
           },
@@ -437,7 +431,6 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
       () =>
         readBatchConfig({
           inline: {
-            checkerDll,
             workspaceRoot: workspace,
             tasks: [{ fullType: "Example.Candidate", directory: "linked" }],
           },
@@ -454,7 +447,6 @@ Deno.test("readBatchConfig rejects escaping candidate directories and accepts in
       () =>
         readBatchConfig({
           inline: {
-            checkerDll,
             workspaceRoot: workspace,
             tasks: [{ fullType: "Example.Candidate", directory: "symlink-file-task" }],
           },
@@ -592,7 +584,7 @@ Deno.test("findTypeSource strips generic type arguments for nested and top-level
 });
 
 Deno.test("collect_facts._unwrap_var_idx unwraps inline cot_asg and cot_cast around a tainted lvar", async () => {
-  const scriptPath = join(import.meta.dirname!, "..", "scripts", "collect_facts.py");
+  const scriptPath = join(import.meta.dirname!, "..", "reconstruct", "scripts", "collect_facts.py");
   const probe = [
     "import importlib.util, types",
     `spec = importlib.util.spec_from_file_location("collect_facts", ${JSON.stringify(scriptPath)})`,
@@ -614,7 +606,7 @@ Deno.test("collect_facts._unwrap_var_idx unwraps inline cot_asg and cot_cast aro
 });
 
 Deno.test("detect_helpers AST utilities resolve goto-chained calls, pointer null guards, and byte init guards", async () => {
-  const scriptPath = join(import.meta.dirname!, "..", "scripts", "detect_helpers.py");
+  const scriptPath = join(import.meta.dirname!, "..", "reconstruct", "scripts", "detect_helpers.py");
   const probe = [
     "import importlib.util, types",
     `spec = importlib.util.spec_from_file_location("detect_helpers", ${JSON.stringify(scriptPath)})`,

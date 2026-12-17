@@ -5,7 +5,7 @@ import {
   buildServerEnvironment,
   classifyFatalProviderEvent,
   parseWorkerEvents,
-} from "../../lib/opencode.ts";
+} from "../../lib/opencode/process.ts";
 
 Deno.test("server and client children receive private allowlisted environments separated from workDir", async () => {
   const root = await Deno.makeTempDir({ prefix: "class-reconstruct-worker-" });

@@ -1,4 +1,22 @@
+import { ensureDir } from "@std/fs/ensure-dir";
 import { dirname, isAbsolute, join, relative, resolve, SEPARATOR } from "@std/path";
+import { z } from "zod";
+
+export const relativePathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (value) =>
+      !value.startsWith("/") &&
+      !value.includes("\\") &&
+      !value.split("/").some((part) => part === "" || part === "." || part === ".."),
+    "Expected a normalized relative path without '..'",
+  );
+
+export function toPosix(path: string): string {
+  return path.replaceAll("\\", "/");
+}
 
 export function isWithin(root: string, path: string): boolean {
   const child = relative(resolve(root), resolve(path));
@@ -24,6 +42,28 @@ export async function assertFileWithin(root: string, path: string): Promise<stri
     throw new Error(`Path escapes ${realRoot}: ${path}`);
   }
   return real;
+}
+
+export async function tryResolveFileWithin(root: string, path: string): Promise<string | null> {
+  if (!isWithin(root, path)) {
+    throw new Error(`Path escapes ${resolve(root)}: ${path}`);
+  }
+  try {
+    const info = await Deno.lstat(path);
+    if (info.isSymlink) {
+      throw new Error(`Expected a regular file without symbolic links: ${path}`);
+    }
+    if (!info.isFile) return null;
+    const real = await Deno.realPath(path);
+    const realRoot = await Deno.realPath(root);
+    if (!isWithin(realRoot, real)) {
+      throw new Error(`Path escapes ${realRoot}: ${path}`);
+    }
+    return real;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
+  }
 }
 
 export async function readFileWithin(root: string, path: string): Promise<string> {
@@ -61,6 +101,32 @@ export async function createExclusiveDir(parent: string, name: string): Promise<
 
 export async function writeNewText(path: string, text: string): Promise<void> {
   await Deno.writeTextFile(path, text, { createNew: true });
+}
+
+export async function writeTextAtomic(
+  path: string,
+  text: string,
+  options: { mode?: number; ensureParent?: boolean } = {},
+): Promise<void> {
+  if (options.ensureParent) {
+    await ensureDir(dirname(path));
+  }
+  const temporaryPath = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    await Deno.writeTextFile(temporaryPath, text, options.mode !== undefined ? { mode: options.mode } : undefined);
+    await Deno.rename(temporaryPath, path);
+  } catch (error) {
+    await removeIfExists(temporaryPath).catch(() => {});
+    throw error;
+  }
+}
+
+export async function removeIfExists(path: string, options?: Deno.RemoveOptions): Promise<void> {
+  try {
+    await Deno.remove(path, options);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
 }
 
 export async function copyFileNew(source: string, destination: string, confinedRoot?: string): Promise<void> {

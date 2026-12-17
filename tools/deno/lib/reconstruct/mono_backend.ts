@@ -1,17 +1,11 @@
 import { join } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { readFileWithin } from "../lib/paths.ts";
-import { runSfmToolsJson } from "../lib/sfm_tools.ts";
-import {
-  type NativeQuery,
-  type ReconstructionBackend,
-  type ReconstructionEvidence,
-  splitLookupQuery,
-} from "./backend.ts";
-import { type CheckReport, checkReportSchema } from "./checker.ts";
+import { runSfmToolsJson } from "../sfm_tools.ts";
+import type { NativeQuery, ReconstructionBackend, ReconstructLogger } from "./backend.ts";
+import { type CheckReport, runCandidateCheckProcess, withCandidateSnapshot } from "./checker.ts";
 import { createCSharpReference } from "./csharp.ts";
-import type { lookupKind } from "./evidence.ts";
+import { createEvidence } from "./evidence.ts";
 import { createMonoIndex } from "./mono_index.ts";
 import { createUnityIndex } from "./unity.ts";
 
@@ -34,13 +28,12 @@ const monoIlReportSchema = z.object({
 export interface MonoBackendOptions {
   repoRoot: string;
   assembly: string;
-  checkerDll: string;
   workspaceRoot: string;
   workDir: string;
   sourceRoot: string;
   managedDir: string;
   unityDatabase: string | null;
-  log?: (level: "info" | "warn", message: string) => void;
+  logger?: ReconstructLogger;
 }
 
 export async function openMonoBackend(options: MonoBackendOptions): Promise<ReconstructionBackend> {
@@ -49,9 +42,9 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
   const sourceRoot = await Deno.realPath(options.sourceRoot);
   const indexPath = join(options.workDir, "mono-index.sqlite");
 
-  options.log?.("info", `Indexing Mono metadata from ${managedDir} (${options.assembly}.dll)...`);
+  options.logger?.info(`Indexing Mono metadata from ${managedDir} (${options.assembly}.dll)...`);
   const { data: indexSummary } = await runSfmToolsJson({
-    dll: options.checkerDll,
+    repoRoot: options.repoRoot,
     args: [
       "reconstruct",
       "mono-index",
@@ -67,8 +60,7 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
     timeoutMs: indexBuildTimeout,
     label: "Mono metadata index build",
   });
-  options.log?.(
-    "info",
+  options.logger?.info(
     `Indexed ${indexSummary.assembliesIndexed} Mono assemblies ` +
       `(${indexSummary.typesIndexed} types, ${indexSummary.methodsIndexed} methods, ${indexSummary.stringsIndexed} strings).`,
   );
@@ -81,39 +73,12 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
   const metadata = createMonoIndex(monoDb, source, `${options.assembly}.dll`);
   const unity = assetsDb ? createUnityIndex(assetsDb) : null;
 
-  const lookups = {
-    enum: metadata.lookupEnum,
-    type: metadata.lookupType,
-    field: metadata.lookupField,
-    cs: source.lookup,
-    string: metadata.lookupString,
-    asset: (query: string) =>
-      unity ? unity.lookup(query) : "Unity asset index is not configured for this Mono session.",
-  };
-
-  const evidence: ReconstructionEvidence = {
-    sourceRoot: source.root,
-    summarize(fullType: string): string[] {
-      return [
-        ...metadata.summarizeType(fullType),
-        ...(unity ? unity.summarizeBindings(fullType) : []),
-      ];
-    },
-    async lookup(kind: z.infer<typeof lookupKind>, queries: string[]): Promise<string> {
-      const expanded = queries
-        .flatMap((query) => splitLookupQuery(kind, query))
-        .map((query) => query.trim())
-        .filter(Boolean);
-      if (expanded.length === 0) return "ERROR: Provide a non-empty query or queries array.";
-
-      const results: string[] = [];
-      for (const query of expanded.slice(0, 12)) results.push(await lookups[kind](query));
-      return results.join("\n\n");
-    },
-    [Symbol.dispose]() {
-      // Owned by backend startup stack.
-    },
-  };
+  const evidence = createEvidence({
+    source,
+    metadata,
+    unity,
+    missingUnityMessage: "Unity asset index is not configured for this Mono session.",
+  });
 
   async function inspectMethod(fullType: string, query: NativeQuery): Promise<string> {
     const args = [
@@ -136,7 +101,7 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
     }
 
     const { data } = await runSfmToolsJson({
-      dll: options.checkerDll,
+      repoRoot: options.repoRoot,
       args,
       schema: monoIlReportSchema,
       cwd: options.repoRoot,
@@ -147,41 +112,22 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
   }
 
   function prepareCheck(fullType: string, sourcePath: string, _factsPath: string) {
-    return async function check(signal?: AbortSignal): Promise<CheckReport> {
-      const content = await readFileWithin(options.workspaceRoot, sourcePath);
-      const snapshot = await Deno.makeTempFile({ dir: options.workDir, suffix: ".cs" });
-      try {
-        await Deno.writeTextFile(snapshot, content);
-        const { data: report, success } = await runSfmToolsJson({
-          dll: options.checkerDll,
-          args: [
-            "reconstruct",
-            "check",
-            "--file",
+    return function check(signal?: AbortSignal): Promise<CheckReport> {
+      return withCandidateSnapshot(
+        options.workspaceRoot,
+        sourcePath,
+        options.workDir,
+        (snapshot) =>
+          runCandidateCheckProcess({
+            repoRoot: options.repoRoot,
             snapshot,
-            "--type",
             fullType,
-            "--assembly",
-            options.assembly,
-            "--backend",
-            "mono",
-            "--managed-dir",
-            managedDir,
-            "--repo-root",
-            options.repoRoot,
-          ],
-          schema: checkReportSchema,
-          allowedExitCodes: [0, 1],
-          cwd: options.repoRoot,
-          timeoutMs: checkerTimeout,
-          signal,
-          label: "Mono reconstruction check",
-        });
-        if (report.passed !== success) throw new Error("Checker report and exit status disagree");
-        return report;
-      } finally {
-        await removeIfExists(snapshot);
-      }
+            assembly: options.assembly,
+            extraArgs: ["--backend", "mono", "--managed-dir", managedDir],
+            label: "Mono reconstruction check",
+            signal,
+          }),
+      );
     };
   }
 
@@ -200,12 +146,4 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
       await resources.disposeAsync();
     },
   };
-}
-
-async function removeIfExists(path: string): Promise<void> {
-  try {
-    await Deno.remove(path);
-  } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
-  }
 }

@@ -28,8 +28,7 @@ if (import.meta.main) {
           ...config,
           hostEnv: Deno.env.toObject(),
           signal,
-          progress: (message) => logger.info(message),
-          warn: (message) => logger.warn(message),
+          logger,
         }));
 
       console.log(JSON.stringify(

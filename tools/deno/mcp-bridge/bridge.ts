@@ -9,9 +9,9 @@ import {
   type ListToolsResult,
   ListToolsResultSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { ensureDir } from "@std/fs/ensure-dir";
 import type { Logger } from "@std/log";
-import { dirname } from "@std/path";
+import { runMcpTool } from "../lib/mcp.ts";
+import { writeTextAtomic } from "../lib/paths.ts";
 import type { BridgeConfig } from "./config.ts";
 
 async function upstream<T>(config: BridgeConfig, action: (client: Client) => Promise<T>): Promise<T> {
@@ -52,19 +52,7 @@ export async function refreshCatalog(config: BridgeConfig): Promise<ListToolsRes
   if (catalog.tools.length === 0) {
     throw new Error("Upstream MCP returned an empty tool catalog; refusing to overwrite cached catalog.");
   }
-  await ensureDir(dirname(config.cachePath));
-  const temporaryPath = `${config.cachePath}.${crypto.randomUUID()}.tmp`;
-  try {
-    await Deno.writeTextFile(temporaryPath, JSON.stringify(catalog, null, 2) + "\n");
-    await Deno.rename(temporaryPath, config.cachePath);
-  } catch (error) {
-    try {
-      await Deno.remove(temporaryPath);
-    } catch {
-      // Ignore cleanup failure when preserving the primary write/rename error.
-    }
-    throw error;
-  }
+  await writeTextAtomic(config.cachePath, JSON.stringify(catalog, null, 2) + "\n", { ensureParent: true });
   return catalog;
 }
 
@@ -84,16 +72,12 @@ export async function runBridge(config: BridgeConfig, logger: Logger, signal?: A
 
   const server = new Server({ name: "game-mcp-bridge", version: "1" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => catalog);
-  server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
-    try {
-      return await upstream(
+  server.setRequestHandler(CallToolRequestSchema, (request: CallToolRequest) =>
+    runMcpTool("call_tool", () =>
+      upstream(
         config,
         (client) => client.callTool(request.params, undefined, { timeout: config.timeouts.callMs }),
-      );
-    } catch (error) {
-      return { isError: true, content: [{ type: "text", text: String(error) }] };
-    }
-  });
+      )));
 
   const transport = new StdioServerTransport();
   const done = Promise.withResolvers<void>();

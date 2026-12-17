@@ -1,8 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { formatError } from "../lib/cli.ts";
 import type { Semaphore } from "../lib/concurrency.ts";
-import { startAuthenticatedMcpHttpServer } from "../lib/mcp_http.ts";
-import type { McpConnection } from "../lib/opencode.ts";
+import { ActiveTaskTracker, runMcpTool, startAuthenticatedMcpHttpServer } from "../lib/mcp.ts";
+import type { McpConnection } from "../lib/opencode/config.ts";
 import { applyAndVerifyPlan, type ApplyResult, formatApplyReport } from "./sfm_polish.ts";
 
 export interface VerificationAttempt {
@@ -32,7 +31,7 @@ export interface PolishMcpSlotHandle {
 }
 
 export function startPolishMcpServer(options: {
-  sfmToolsDll: string;
+  repoRoot: string;
   projectPath: string;
   assembly?: string;
   renameObfuscatedPrivateMembers?: boolean;
@@ -40,7 +39,7 @@ export function startPolishMcpServer(options: {
   verifySemaphore: Semaphore;
   signal?: AbortSignal;
 }) {
-  const activeChecks = new Set<Promise<unknown>>();
+  const activeChecks = new ActiveTaskTracker();
   let shutdown = false;
 
   const entries = Array.from({ length: options.slotCount }, (_, index) => {
@@ -67,26 +66,21 @@ export function startPolishMcpServer(options: {
       if (!bound) throw new Error(`No active polish task is bound to slot ${index}`);
 
       const boundAttempts = attempts;
-      const pending = options.verifySemaphore.run(
-        () =>
-          applyAndVerifyPlan({
-            sfmToolsDll: options.sfmToolsDll,
-            projectPath: options.projectPath,
-            targetPath: bound.targetPath,
-            planPath: bound.planPath,
-            outputPath: bound.polishedOutputPath,
-            renameObfuscatedPrivateMembers: options.renameObfuscatedPrivateMembers,
-            signal: options.signal,
-          }),
-        options.signal,
+      const result = await activeChecks.track(
+        options.verifySemaphore.run(
+          () =>
+            applyAndVerifyPlan({
+              repoRoot: options.repoRoot,
+              projectPath: options.projectPath,
+              targetPath: bound.targetPath,
+              planPath: bound.planPath,
+              outputPath: bound.polishedOutputPath,
+              renameObfuscatedPrivateMembers: options.renameObfuscatedPrivateMembers,
+              signal: options.signal,
+            }),
+          options.signal,
+        ),
       );
-      activeChecks.add(pending);
-      let result: ApplyResult;
-      try {
-        result = await pending;
-      } finally {
-        activeChecks.delete(pending);
-      }
 
       if (activeTask === bound) {
         boundAttempts.push({
@@ -129,17 +123,11 @@ export function startPolishMcpServer(options: {
             `Applies the slot's plan.json to the target C# file via Roslyn and verifies bit-for-bit IL equivalence across ${assemblyLabel}.`,
           inputSchema: {},
         },
-        async () => {
-          try {
+        () =>
+          runMcpTool("verify_plan", async () => {
             const text = await entry.verifyFromMcp();
-            return { content: [{ type: "text", text }] };
-          } catch (error) {
-            return {
-              isError: true,
-              content: [{ type: "text", text: `verify_plan failed: ${formatError(error)}` }],
-            };
-          }
-        },
+            return { content: [{ type: "text" as const, text }] };
+          }),
       );
       return server;
     },
@@ -156,7 +144,7 @@ export function startPolishMcpServer(options: {
     if (shutdown) return;
     shutdown = true;
     await http.close();
-    await Promise.allSettled(activeChecks);
+    await activeChecks.drain();
   }
 
   return {

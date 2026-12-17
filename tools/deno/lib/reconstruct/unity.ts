@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { escapeLike } from "./metadata_index.ts";
 
 const buttonType = "UnityEngine.UI.Button";
 const unityFields =
@@ -10,10 +11,6 @@ type ComponentRow = {
   script_name: string;
   yaml_body: string;
 };
-
-function escapeLike(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
-}
 
 export function createUnityIndex(database: DatabaseSync) {
   const findComponents = database.prepare(

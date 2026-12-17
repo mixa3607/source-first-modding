@@ -1,7 +1,8 @@
 import { join } from "@std/path";
-import { startAuthenticatedMcpHttpServer } from "../lib/mcp_http.ts";
-import type { McpConnection } from "../lib/opencode.ts";
-import type { ReconstructionBackend } from "./backend.ts";
+import { ActiveTaskTracker, startAuthenticatedMcpHttpServer } from "../mcp.ts";
+import type { McpConnection } from "../opencode/config.ts";
+import { removeIfExists } from "../paths.ts";
+import type { ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import { readBatchConfig, type ReadBatchConfigOptions } from "./config.ts";
 import { openIl2CppBackend } from "./il2cpp_backend.ts";
 import { type Candidate, createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
@@ -10,7 +11,7 @@ import { openMonoBackend } from "./mono_backend.ts";
 export type StartServerOptions = ReadBatchConfigOptions & {
   signal?: AbortSignal;
   maxStalledChecks?: number;
-  log?: (level: "info" | "warn", message: string) => void;
+  logger?: ReconstructLogger;
 };
 
 export interface ReconstructionSlotHandle {
@@ -30,24 +31,16 @@ export async function startReconstructionServer(options: StartServerOptions = {}
 
   await Deno.mkdir(config.workRoot, { recursive: true });
   const workDir = await Deno.makeTempDir({ dir: config.workRoot, prefix: ".work-" });
-  startup.defer(async () => {
-    try {
-      await Deno.remove(workDir, { recursive: true });
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
-  });
+  startup.defer(() => removeIfExists(workDir, { recursive: true }));
 
-  const backend = startup.use(await createBackend(config, workDir, options.log));
+  const backend = startup.use(await createBackend(config, workDir, options.logger));
   for (const task of config.tasks) {
     backend.validateTask(task.fullType);
   }
 
-  const activeChecks = new Set<Promise<unknown>>();
+  const activeChecks = new ActiveTaskTracker();
   let shutdown: Promise<void> | undefined;
-  startup.defer(async () => {
-    await Promise.allSettled(activeChecks);
-  });
+  startup.defer(() => activeChecks.drain());
 
   const maxStalledChecks = options.maxStalledChecks ?? 0;
   const entries = config.tasks.map(({ fullType, directory, sourcePath: initialSourcePath }) => {
@@ -68,19 +61,13 @@ export async function startReconstructionServer(options: StartServerOptions = {}
       runCheck = backend.prepareCheck(fullType, sourcePath, nativeFactsPath);
     }
 
-    async function check(signal?: AbortSignal) {
+    function check(signal?: AbortSignal) {
       if (shutdown) throw new Error("Reconstruction server is shutting down");
       if (!runCheck) throw new Error(`Task '${fullType}' is not bound to a candidate source path`);
       const checkSignal = options.signal && signal
         ? AbortSignal.any([options.signal, signal])
         : signal ?? options.signal;
-      const pending = runCheck(checkSignal);
-      activeChecks.add(pending);
-      try {
-        return await pending;
-      } finally {
-        activeChecks.delete(pending);
-      }
+      return activeChecks.track(runCheck(checkSignal));
     }
     async function recordNote(note: TaskNote): Promise<void> {
       if (shutdown) throw new Error("Reconstruction server is shutting down");
@@ -195,7 +182,7 @@ export async function startReconstructionServer(options: StartServerOptions = {}
 async function createBackend(
   config: Awaited<ReturnType<typeof readBatchConfig>>,
   workDir: string,
-  log?: (level: "info" | "warn", message: string) => void,
+  logger?: ReconstructLogger,
 ): Promise<ReconstructionBackend> {
   const { layout } = config;
   if (config.scriptingBackend === "mono") {
@@ -205,13 +192,12 @@ async function createBackend(
     return await openMonoBackend({
       repoRoot: layout.repoRoot,
       assembly: config.assembly,
-      checkerDll: config.checkerDll,
       workspaceRoot: config.workspaceRoot,
       workDir,
       sourceRoot: layout.sourceRoot,
       managedDir: layout.managedDir,
       unityDatabase: layout.unityDatabase,
-      log,
+      logger,
     });
   }
 
@@ -224,7 +210,6 @@ async function createBackend(
   return await openIl2CppBackend({
     repoRoot: layout.repoRoot,
     assembly: config.assembly,
-    checkerDll: config.checkerDll,
     workspaceRoot: config.workspaceRoot,
     workDir,
     sourceRoot: layout.sourceRoot,
@@ -235,6 +220,6 @@ async function createBackend(
     unityDatabase: layout.unityDatabase,
     idaUrl: config.idaUrl,
     hexraysHelpers: config.hexraysHelpers,
-    log,
+    logger,
   });
 }

@@ -5,7 +5,6 @@ classPolish:
   verifyConcurrency: 4
   steps: 14
   timeoutMinutes: 15
-  sfmToolsDll: null
   project: null
   agentDir: tools/deno/class-polish/agents/polish
   output: tools/deno/class-polish/runs

@@ -50,9 +50,6 @@ export async function runUnityBootstrap(
   }
   const unityDataDir = unityExe ? resolve(dirname(unityExe), "Data") : null;
 
-  if (!(await exists(config.sfmToolsDll))) {
-    throw new Error(`Sfm.Tools Release DLL not found at ${config.sfmToolsDll}`);
-  }
   if (!(await exists(config.targetDir))) {
     throw new Error(`Target Unity project directory does not exist: ${config.targetDir}`);
   }
