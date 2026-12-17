@@ -156,9 +156,8 @@ internal sealed class CommandHandlers(
         }
 
         string? localProfilesDir = null;
-        if (config.TrySelect("profiles.localDir", out var localDirNode) && localDirNode is not null)
+        if (config.TryBind<string>("profiles.localDir", out var rawLocalDir))
         {
-            var rawLocalDir = config.Bind<string>("profiles.localDir");
             if (string.IsNullOrWhiteSpace(rawLocalDir))
             {
                 throw new ConfigQueryException("Configuration key 'profiles.localDir' must not be empty.");
@@ -177,7 +176,7 @@ internal sealed class CommandHandlers(
             return Path.Combine(profileDirPath, ".run");
         }
 
-        if (ProfilePaths.Within(localProfilesDir, repoRootPath) || ProfilePaths.Within(repoRootPath, localProfilesDir))
+        if (PathSafety.PathsOverlap(localProfilesDir, repoRootPath))
         {
             throw new IOException(
                 $"Configuration key 'profiles.localDir' must be outside the repository and must not contain it: {localProfilesDir}");
@@ -185,8 +184,7 @@ internal sealed class CommandHandlers(
 
         ProfilePaths.CheckDirectories(localProfilesDir);
 
-        var relativeProfilePath = Path.GetRelativePath(repoRootPath, profileDirPath).Replace('\\', '/');
-        if (relativeProfilePath == "." || relativeProfilePath.StartsWith("..", StringComparison.Ordinal))
+        if (!PathSafety.TryGetRelativeUnixPath(repoRootPath, profileDirPath, out var relativeProfilePath))
         {
             throw new IOException($"Profile must be a subdirectory inside the repository: {profileDirPath}");
         }

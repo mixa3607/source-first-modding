@@ -94,35 +94,10 @@ internal static class RoslynReferenceLoader
         throw new InvalidOperationException("Unable to locate .NET BCL reference assemblies.");
     }
 
-    public static List<string> EnumerateCSharpFiles(string rootDir)
-    {
-        var files = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
+    private static readonly HashSet<string> CSharpExtensions = new(StringComparer.OrdinalIgnoreCase) { ".cs", };
 
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var name = Path.GetFileName(subDir);
-                if (string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "obj", StringComparison.OrdinalIgnoreCase) ||
-                    name.StartsWith('.'))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current, "*.cs"))
-                files.Add(Path.GetFullPath(file));
-        }
-
-        files.Sort(StringComparer.Ordinal);
-        return files;
-    }
+    public static List<string> EnumerateCSharpFiles(string rootDir) =>
+        FileOps.EnumerateFilesDeterministic(rootDir, CSharpExtensions, skipDotDirs: true, skipBuildDirs: true);
 
     public static string FormatDotFullName(INamedTypeSymbol type)
     {

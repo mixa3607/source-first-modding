@@ -21,7 +21,10 @@ public interface IUnityProjectFiles
 
 internal sealed class UnityProjectFiles : IUnityProjectFiles
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly HashSet<string> SourceAssetExtensionSet = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".shader", ".compute",
+    };
 
     private static readonly HashSet<string> AllYamlExtensionSet = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,67 +41,11 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
 
     public IReadOnlySet<string> SerializeRefExtensions => SerializeRefExtensionSet;
 
-    public List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions)
-    {
-        var files = new List<string>();
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
+    public List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions) =>
+        FileOps.EnumerateFilesDeterministic(rootDir, extensions, skipDotDirs: true, skipBuildDirs: false);
 
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var name = Path.GetFileName(subDir);
-                if (name.StartsWith('.'))
-                    continue;
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current))
-            {
-                if (extensions.Contains(Path.GetExtension(file)))
-                    files.Add(file);
-            }
-        }
-
-        files.Sort(StringComparer.Ordinal);
-        return files;
-    }
-
-    public IEnumerable<string> EnumerateSourceAssets(string rootDir)
-    {
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current).OrderBy(d => d, StringComparer.Ordinal))
-            {
-                var name = Path.GetFileName(subDir);
-                if (name.StartsWith('.') ||
-                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current).OrderBy(f => f, StringComparer.Ordinal))
-            {
-                var ext = Path.GetExtension(file);
-                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".compute", StringComparison.OrdinalIgnoreCase))
-                {
-                    yield return file;
-                }
-            }
-        }
-    }
+    public IEnumerable<string> EnumerateSourceAssets(string rootDir) =>
+        FileOps.EnumerateFilesDeterministic(rootDir, SourceAssetExtensionSet, skipDotDirs: true, skipBuildDirs: true);
 
     // Skip binary .asset blobs and heavy pure-geometry/baked Unity YAML assets
     // (Mesh, TerrainData, NavMeshData, OcclusionCullingData, LightProbes, LightingDataAsset).
@@ -135,7 +82,7 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
         PathSafety.ResolveWithin(projectDir, relPath);
         PathSafety.EnsureNoSymlinks(projectDir, fullPath);
-        File.WriteAllText(fullPath, content, Utf8NoBom);
+        File.WriteAllText(fullPath, content, FileOps.Utf8NoBom);
     }
 
     public void DeleteFileSafely(string projectDir, string fullPath)

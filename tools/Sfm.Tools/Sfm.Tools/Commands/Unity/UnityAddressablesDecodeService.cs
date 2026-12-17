@@ -1,6 +1,6 @@
-using System.Text;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
 using Sfm.Tools.Services.Unity.Addressables;
 using Sfm.Tools.Services.Unity.Project;
@@ -40,8 +40,6 @@ internal sealed class UnityAddressablesDecodeService(
     IAddressablesGuidRemapper guidRemapper,
     ILogger<UnityAddressablesDecodeService> logger)
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private readonly ISerializationService _serializer = serializer;
     private readonly IUnityProjectFiles _projectFiles = projectFiles;
     private readonly IAddressablesCatalogReader _catalogReader = catalogReader;
@@ -65,12 +63,7 @@ internal sealed class UnityAddressablesDecodeService(
         var resolution = _catalogResolver.Resolve(catalog, projectDir, assetsDir);
 
         if (!options.DryRun)
-        {
-            var outDir = Path.GetDirectoryName(outManifestPath);
-            if (!string.IsNullOrEmpty(outDir))
-                Directory.CreateDirectory(outDir);
-            File.WriteAllText(outManifestPath, _serializer.Serialize(resolution.Manifest), Utf8NoBom);
-        }
+            FileOps.WriteAllTextUtf8(outManifestPath, _serializer.Serialize(resolution.Manifest));
 
         var yamlFilesModified = 0;
         var yamlGuidsRemapped = 0;

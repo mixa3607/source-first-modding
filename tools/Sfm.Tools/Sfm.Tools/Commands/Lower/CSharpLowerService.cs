@@ -62,13 +62,9 @@ internal sealed class CSharpLowerService(
             if (lowered.Modified)
                 rewrittenCount++;
 
-            var destPath = Path.GetFullPath(Path.Combine(fullOutput, rel));
-            if (!PathSafety.IsWithinRoot(fullOutput, destPath))
-                throw new InvalidDataException($"Destination path escapes output directory: '{destPath}'.");
-
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            var destPath = PathSafety.ResolveWithin(fullOutput, rel, checkSymlinks: true);
             if (!File.Exists(destPath) || !string.Equals(File.ReadAllText(destPath, Encoding.UTF8), lowered.Text, StringComparison.Ordinal))
-                File.WriteAllText(destPath, lowered.Text, RunExportHelper.Utf8NoBom);
+                FileOps.WriteAllTextUtf8(destPath, lowered.Text);
 
             loweredTrees.Add(lowered.TargetSyntaxTree);
         }

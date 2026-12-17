@@ -35,7 +35,6 @@ public sealed class LfsArchiveService
 
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var resolved = new List<ResolvedLfsArchive>(manifest.Archives.Count);
-        var normalizedRepoRoot = PathSafety.NormalizeDirectoryPath(repoRoot);
 
         foreach (var entry in manifest.Archives)
         {
@@ -49,15 +48,8 @@ public sealed class LfsArchiveService
                 throw new InvalidOperationException($"Duplicate archive name in manifest: {entry.Name}");
             }
 
-            var archiveFull = ResolveInsideRoot(repoRoot, entry.Archive, $"{entry.Name}.archive");
-            var sourceFull = ResolveInsideRoot(repoRoot, entry.Source, $"{entry.Name}.source");
-            PathSafety.EnsureNoSymlinks(repoRoot, archiveFull);
-            PathSafety.EnsureNoSymlinks(repoRoot, sourceFull);
-
-            if (string.Equals(PathSafety.NormalizeDirectoryPath(sourceFull), normalizedRepoRoot, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException($"Archive '{entry.Name}' source cannot be the repository root.");
-            }
+            var archiveFull = PathSafety.ResolveWithin(repoRoot, entry.Archive, checkSymlinks: true);
+            var sourceFull = PathSafety.ResolveWithin(repoRoot, entry.Source, checkSymlinks: true);
 
             if (PathSafety.IsWithinRoot(sourceFull, archiveFull))
             {
@@ -205,53 +197,33 @@ public sealed class LfsArchiveService
             }
         }
 
-        var archiveDir = Path.GetDirectoryName(entry.ArchiveFullPath);
-        if (!string.IsNullOrEmpty(archiveDir))
-        {
-            Directory.CreateDirectory(archiveDir);
-        }
+        _logger.LogInformation("Packing '{Name}' ({Count} files) into {Archive}",
+            entry.Name, src.Count, entry.ArchiveRelativePath);
 
-        var tempPath = $"{entry.ArchiveFullPath}.tmp.{Guid.NewGuid():N}";
-        try
+        FileOps.WriteAtomic(entry.ArchiveFullPath, tempPath =>
         {
-            _logger.LogInformation("Packing '{Name}' ({Count} files) into {Archive}",
-                entry.Name, src.Count, entry.ArchiveRelativePath);
-
-            using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var tarWriter = new TarWriter(fileStream, TarEntryFormat.Gnu, leaveOpen: false))
+            using var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var tarWriter = new TarWriter(fileStream, TarEntryFormat.Gnu, leaveOpen: false);
+            foreach (var relPath in src.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
-                foreach (var relPath in src.Keys.OrderBy(k => k, StringComparer.Ordinal))
+                var fullPath = Path.Combine(entry.SourceFullPath, relPath.Replace('/', Path.DirectorySeparatorChar));
+                var tarEntry = new GnuTarEntry(TarEntryType.RegularFile, relPath)
                 {
-                    var fullPath = Path.Combine(entry.SourceFullPath, relPath.Replace('/', Path.DirectorySeparatorChar));
-                    var tarEntry = new GnuTarEntry(TarEntryType.RegularFile, relPath)
-                    {
-                        ModificationTime = DateTimeOffset.UnixEpoch,
-                        AccessTime = DateTimeOffset.UnixEpoch,
-                        ChangeTime = DateTimeOffset.UnixEpoch,
-                        Uid = 0,
-                        Gid = 0,
-                        UserName = string.Empty,
-                        GroupName = string.Empty,
-                        Mode = GetNormalizedMode(fullPath),
-                    };
+                    ModificationTime = DateTimeOffset.UnixEpoch,
+                    AccessTime = DateTimeOffset.UnixEpoch,
+                    ChangeTime = DateTimeOffset.UnixEpoch,
+                    Uid = 0,
+                    Gid = 0,
+                    UserName = string.Empty,
+                    GroupName = string.Empty,
+                    Mode = GetNormalizedMode(fullPath),
+                };
 
-                    using var input = File.OpenRead(fullPath);
-                    tarEntry.DataStream = input;
-                    tarWriter.WriteEntry(tarEntry);
-                }
+                using var input = File.OpenRead(fullPath);
+                tarEntry.DataStream = input;
+                tarWriter.WriteEntry(tarEntry);
             }
-
-            File.Move(tempPath, entry.ArchiveFullPath, overwrite: true);
-        }
-        catch
-        {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
-
-            throw;
-        }
+        });
 
         return new LfsArchiveResult
         {
@@ -298,7 +270,7 @@ public sealed class LfsArchiveService
                 }
 
                 var relPath = NormalizeAndValidateEntryPath(tarEntry.Name, entry.ArchiveRelativePath);
-                var targetFull = ResolveInsideRoot(entry.SourceFullPath, relPath, relPath);
+                var targetFull = PathSafety.ResolveWithin(entry.SourceFullPath, relPath);
                 var expected = archiveFiles[relPath];
 
                 if (existingSource.TryGetValue(relPath, out var current)
@@ -348,7 +320,7 @@ public sealed class LfsArchiveService
         {
             foreach (var relPath in extra)
             {
-                var targetFull = ResolveInsideRoot(entry.SourceFullPath, relPath, relPath);
+                var targetFull = PathSafety.ResolveWithin(entry.SourceFullPath, relPath);
                 if (File.Exists(targetFull))
                 {
                     File.Delete(targetFull);
@@ -356,7 +328,7 @@ public sealed class LfsArchiveService
                 }
             }
 
-            PruneEmptyDirectories(entry.SourceFullPath);
+            FileOps.PruneEmptyDirectories(entry.SourceFullPath);
             extra.Clear();
         }
 
@@ -423,7 +395,7 @@ public sealed class LfsArchiveService
                     throw new InvalidOperationException($"Symbolic links are not supported in LFS archives: {file.FullName}");
                 }
 
-                var relPath = Path.GetRelativePath(sourceRoot, file.FullName).Replace('\\', '/');
+                var relPath = PathSafety.GetRelativeUnixPath(sourceRoot, file.FullName);
                 using var stream = file.OpenRead();
                 var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
                 result.Add(relPath, new FileFingerprint(file.Length, hash));
@@ -510,43 +482,21 @@ public sealed class LfsArchiveService
 
     private static string NormalizeAndValidateEntryPath(string entryName, string archiveLabel)
     {
-        var normalized = entryName.Replace('\\', '/');
-        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        var stripped = entryName.Replace('\\', '/');
+        while (stripped.StartsWith("./", StringComparison.Ordinal))
         {
-            normalized = normalized[2..];
+            stripped = stripped[2..];
         }
 
-        if (string.IsNullOrWhiteSpace(normalized) || normalized.StartsWith('/'))
+        try
         {
-            throw new InvalidOperationException($"Invalid archive entry path '{entryName}' in '{archiveLabel}'.");
+            return PathSafety.NormalizeRelativePath(stripped);
         }
-
-        var segments = normalized.Split('/');
-        foreach (var segment in segments)
+        catch (InvalidDataException ex)
         {
-            if (string.IsNullOrEmpty(segment) || segment is "." or "..")
-            {
-                throw new InvalidOperationException($"Unsafe archive entry path '{entryName}' in '{archiveLabel}'.");
-            }
+            throw new InvalidOperationException(
+                $"Unsafe archive entry path '{entryName}' in '{archiveLabel}': {ex.Message}", ex);
         }
-
-        return normalized;
-    }
-
-    private static string ResolveInsideRoot(string root, string relativePath, string label)
-    {
-        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
-        {
-            throw new InvalidOperationException($"Path '{label}' must be relative: {relativePath}");
-        }
-
-        var fullPath = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
-        if (!PathSafety.IsWithinRoot(root, fullPath, allowEqual: true))
-        {
-            throw new InvalidOperationException($"Path '{label}' escapes root directory: {relativePath}");
-        }
-
-        return fullPath;
     }
 
     private static UnixFileMode GetNormalizedMode(string fullPath)
@@ -561,18 +511,6 @@ public sealed class LfsArchiveService
 
         var mode = File.GetUnixFileMode(fullPath);
         return (mode & UnixFileMode.UserExecute) != 0 ? rwx : rw;
-    }
-
-    private static void PruneEmptyDirectories(string root)
-    {
-        foreach (var dir in Directory.EnumerateDirectories(root))
-        {
-            PruneEmptyDirectories(dir);
-            if (!Directory.EnumerateFileSystemEntries(dir).Any())
-            {
-                Directory.Delete(dir);
-            }
-        }
     }
 
     private readonly record struct FileFingerprint(long Size, string Sha256);

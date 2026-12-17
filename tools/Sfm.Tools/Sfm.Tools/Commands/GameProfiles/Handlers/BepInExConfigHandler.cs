@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.GameProfiles.Profile;
 using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.GameProfiles.Handlers;
 
@@ -91,7 +92,7 @@ internal sealed class BepInExConfigHandler(ILogger<BepInExConfigHandler> logger)
         foreach (var (virtualPath, fsPath) in files)
         {
             var doc = desiredPaths.Contains(virtualPath)
-                ? BepInExConfigDocument.Parse(File.ReadAllText(fsPath, BepInExConfigDocument.Encoding))
+                ? BepInExConfigDocument.Parse(File.ReadAllText(fsPath, FileOps.Utf8NoBom))
                 : null;
             result[virtualPath] = new Actual(doc);
         }
@@ -137,7 +138,7 @@ internal sealed class BepInExConfigHandler(ILogger<BepInExConfigHandler> logger)
         _logger.LogDebug("Write BepInEx config {Path}", item.TargetFsPath);
         Directory.CreateDirectory(Path.GetDirectoryName(item.TargetFsPath)!);
         File.Delete(item.TargetFsPath);
-        File.WriteAllText(item.TargetFsPath, item.Content, BepInExConfigDocument.Encoding);
+        File.WriteAllText(item.TargetFsPath, item.Content, FileOps.Utf8NoBom);
     }
 
     private static bool IsCanonicalConfigFile(string virtualPath) =>

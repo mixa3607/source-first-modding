@@ -46,8 +46,6 @@ internal sealed class UnityShaderExtractService(
     IUnityShaderHlslAnnotator hlslAnnotator,
     ILogger<UnityShaderExtractService> logger)
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private readonly IRepoManager _repoManager = repoManager;
     private readonly ISerializationService _serializer = serializer;
     private readonly IUnityShaderDumpParser _dumpParser = dumpParser;
@@ -80,7 +78,7 @@ internal sealed class UnityShaderExtractService(
 
         foreach (var (name, jsonPath, fallback) in shaderRows)
         {
-            var fullJsonPath = Path.Combine(primaryRoot, jsonPath.Replace('/', Path.DirectorySeparatorChar));
+            var fullJsonPath = PathSafety.ResolveWithin(primaryRoot, jsonPath);
             if (!File.Exists(fullJsonPath))
                 throw new FileNotFoundException($"Shader JSON dump not found: '{fullJsonPath}'.", fullJsonPath);
 
@@ -103,7 +101,7 @@ internal sealed class UnityShaderExtractService(
             }
 
             var metaJson = _serializer.Serialize(parsed.Meta);
-            await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, Utf8NoBom,
+            await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, FileOps.Utf8NoBom,
                 cancellationToken);
 
             var p0Ps = parsed.Meta.Passes.Count > 0
@@ -133,7 +131,7 @@ internal sealed class UnityShaderExtractService(
                 var hlsl = await File.ReadAllTextAsync(hlslPath, Encoding.UTF8, cancellationToken);
                 var annotated = _hlslAnnotator.AnnotateHlsl(hlsl, parameters);
                 var annotatedPath = _decompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".annotated.hlsl");
-                await File.WriteAllTextAsync(annotatedPath, annotated, Utf8NoBom, cancellationToken);
+                await File.WriteAllTextAsync(annotatedPath, annotated, FileOps.Utf8NoBom, cancellationToken);
                 annotatedCount++;
             }
         }
@@ -167,7 +165,7 @@ internal sealed class UnityShaderExtractService(
 
         try
         {
-            var repoRoot = _repoManager.GetRepoRoot(Directory.GetCurrentDirectory());
+            var repoRoot = _repoManager.GetRepoRoot();
             var candidate = Path.Combine(repoRoot, "vendor", "3dmigoto", "install", "cmd_Decompiler.exe");
             return File.Exists(candidate) ? candidate : null;
         }

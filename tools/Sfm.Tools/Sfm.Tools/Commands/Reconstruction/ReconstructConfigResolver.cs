@@ -14,8 +14,8 @@ internal sealed class ReconstructConfigResolver(IRepoConfigService configService
     {
         var raw = !string.IsNullOrWhiteSpace(overrideValue)
             ? overrideValue.Trim()
-            : config.TrySelect("game.scriptingBackend", out var node) && node is not null
-                ? (config.Bind<string?>("game.scriptingBackend") ?? "il2cpp").Trim()
+            : config.TryBind<string>("game.scriptingBackend", out var configured)
+                ? configured!.Trim()
                 : "il2cpp";
         return raw.ToLowerInvariant() switch
         {
@@ -27,19 +27,11 @@ internal sealed class ReconstructConfigResolver(IRepoConfigService configService
 
     public string ResolveManagedDir(ResolvedConfig config, string repoRoot)
     {
-        if (config.TrySelect("datasets.managedDir", out var node) && node is not null)
-        {
-            var configured = config.Bind<string>("datasets.managedDir");
-            if (!string.IsNullOrWhiteSpace(configured))
-                return config.ResolvePath(configured);
-        }
+        if (config.TryBind<string>("datasets.managedDir", out var configured) && !string.IsNullOrWhiteSpace(configured))
+            return config.ResolvePath(configured);
 
-        if (config.TrySelect("game.dataDir", out var dataNode) && dataNode is not null)
-        {
-            var dataDir = config.Bind<string>("game.dataDir");
-            if (!string.IsNullOrWhiteSpace(dataDir))
-                return Path.Combine(repoRoot, "original", "files", dataDir, "Managed");
-        }
+        if (config.TryBind<string>("game.dataDir", out var dataDir) && !string.IsNullOrWhiteSpace(dataDir))
+            return Path.Combine(repoRoot, "original", "files", dataDir, "Managed");
 
         throw new ConfigUsageException(
             "Mono backend requires 'datasets.managedDir' or 'game.dataDir' in game.yaml (or --managed-dir).");
@@ -47,12 +39,8 @@ internal sealed class ReconstructConfigResolver(IRepoConfigService configService
 
     public string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)
     {
-        if (config.TrySelect(key, out var node) && node is not null)
-        {
-            var configured = config.Bind<string>(key);
-            if (!string.IsNullOrWhiteSpace(configured))
-                return config.ResolvePath(configured);
-        }
+        if (config.TryBind<string>(key, out var configured) && !string.IsNullOrWhiteSpace(configured))
+            return config.ResolvePath(configured);
 
         return defaultPath;
     }
@@ -89,10 +77,8 @@ internal sealed class ReconstructConfigResolver(IRepoConfigService configService
     public IReadOnlyDictionary<string, HashSet<string>> LoadIcfAliases(ResolvedConfig config)
     {
         var map = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        if (!config.TrySelect("reconstruct.icfAliases", out var node) || node is null)
+        if (!config.TryBind<List<IcfAliasRule>>("reconstruct.icfAliases", out var rules) || rules is null)
             return map;
-
-        var rules = config.Bind<List<IcfAliasRule>>("reconstruct.icfAliases");
         foreach (var rule in rules)
         {
             if (string.IsNullOrWhiteSpace(rule.Native) || rule.Aliases is null || rule.Aliases.Count == 0)
@@ -125,13 +111,12 @@ internal sealed class ReconstructConfigResolver(IRepoConfigService configService
     public IReadOnlySet<string> LoadUserAssemblies(ResolvedConfig config, string targetAssembly)
     {
         var set = new HashSet<string>(StringComparer.Ordinal) { targetAssembly, };
-        if (!config.TrySelect("reconstruct.userAssemblies", out var node) || node is null)
+        if (!config.TryBind<List<string>>("reconstruct.userAssemblies", out var configured) || configured is null)
         {
             set.Add("Assembly-CSharp");
             return set;
         }
 
-        var configured = config.Bind<List<string>>("reconstruct.userAssemblies");
         foreach (var name in configured)
         {
             if (string.IsNullOrWhiteSpace(name))

@@ -402,7 +402,7 @@ internal sealed class PolishService(
                     if (!PathSafety.IsWithinRoot(rootDir, full))
                         throw new InvalidDataException($"Plan file escapes plans directory: '{full}'.");
 
-                    var rel = Path.GetRelativePath(rootDir, full).Replace('\\', '/');
+                    var rel = PathSafety.GetRelativeUnixPath(rootDir, full);
                     files.Add((rel, full));
                 }
             }
@@ -413,11 +413,6 @@ internal sealed class PolishService(
         return files;
     }
 
-    private static void WriteTextFile(string destinationPath, string content)
-    {
-        var dir = Path.GetDirectoryName(destinationPath);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-        File.WriteAllText(destinationPath, content, RunExportHelper.Utf8NoBom);
-    }
+    private static void WriteTextFile(string destinationPath, string content) =>
+        FileOps.WriteAllTextUtf8(destinationPath, content);
 }

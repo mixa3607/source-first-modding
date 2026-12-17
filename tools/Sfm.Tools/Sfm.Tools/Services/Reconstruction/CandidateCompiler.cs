@@ -219,19 +219,8 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
         return refs;
     }
 
-    private static void WriteReference(ModuleDefinition module, string path)
-    {
-        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            module.Write(temporaryPath);
-            File.Move(temporaryPath, path, overwrite: true);
-        }
-        finally
-        {
-            File.Delete(temporaryPath);
-        }
-    }
+    private static void WriteReference(ModuleDefinition module, string path) =>
+        FileOps.WriteAtomic(path, module.Write);
 
     private static void ShadowTargetType(ModuleDefinition module, string fullType, string targetImage)
     {

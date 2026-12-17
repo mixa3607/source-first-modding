@@ -47,9 +47,9 @@ internal sealed class ReconstructionExporter(
         var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
         var manifestEntries = new List<ManifestEntry>(latestByType.Count);
 
-        var attrPath = Path.GetFullPath(Path.Combine(overridesDir, ReconstructionAttributeStamper.AttributeFileName));
-        PathSafety.EnsureNoSymlinks(overridesDir, attrPath);
-        File.WriteAllText(attrPath, ReconstructionAttributeStamper.AttributeSource + "\n", RunExportHelper.Utf8NoBom);
+        var attrPath = PathSafety.ResolveWithin(
+            overridesDir, ReconstructionAttributeStamper.AttributeFileName, checkSymlinks: true);
+        FileOps.WriteAllTextUtf8(attrPath, ReconstructionAttributeStamper.AttributeSource + "\n");
         writtenFiles.Add(attrPath);
 
         foreach (var candidate in latestByType.Values.OrderBy(c => c.FullType, StringComparer.Ordinal))
@@ -59,13 +59,8 @@ internal sealed class ReconstructionExporter(
             var stamped = ReconstructionAttributeStamper.StampAttribute(
                 source, candidate.FullType, candidate.Model, candidate.RunId, candidate.Notes.Count);
 
-            var destPath = Path.GetFullPath(Path.Combine(overridesDir, relativePath));
-            if (!PathSafety.IsWithinRoot(overridesDir, destPath))
-                throw new InvalidDataException($"Resolved destination escapes overrides directory: '{destPath}'.");
-            PathSafety.EnsureNoSymlinks(overridesDir, destPath);
-
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-            File.WriteAllText(destPath, stamped, RunExportHelper.Utf8NoBom);
+            var destPath = PathSafety.ResolveWithin(overridesDir, relativePath, checkSymlinks: true);
+            FileOps.WriteAllTextUtf8(destPath, stamped);
             writtenFiles.Add(destPath);
 
             manifestEntries.Add(new ManifestEntry(
@@ -81,12 +76,8 @@ internal sealed class ReconstructionExporter(
         var manifest = new ManifestDocument(1, assembly, manifestEntries.Count, manifestEntries);
         var manifestsDir = Path.Combine(fullOutputDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
-        var manifestPath = Path.Combine(manifestsDir, $"{assembly}.json");
-        PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
-        File.WriteAllText(
-            manifestPath,
-            _serializer.Serialize(manifest) + "\n",
-            RunExportHelper.Utf8NoBom);
+        var manifestPath = PathSafety.ResolveWithin(manifestsDir, $"{assembly}.json", checkSymlinks: true);
+        FileOps.WriteAllTextUtf8(manifestPath, _serializer.Serialize(manifest) + "\n");
 
         _logger.LogInformation(
             "Exported {Count} reconstructed classes to {OverridesDir} (removed {Stale} stale files)",
@@ -160,10 +151,8 @@ internal sealed class ReconstructionExporter(
 
     private static string ResolveRelativePath(string baselineDir, string fullType)
     {
-        var relative = TypeNameHelper.StripGenericArgs(fullType).Replace('.', Path.DirectorySeparatorChar) + ".cs";
-        var fullBaseline = Path.GetFullPath(Path.Combine(baselineDir, relative));
-        if (!PathSafety.IsWithinRoot(baselineDir, fullBaseline))
-            throw new InvalidDataException($"Type '{fullType}' resolves outside baseline directory.");
+        var relative = TypeNameHelper.StripGenericArgs(fullType).Replace('.', '/') + ".cs";
+        var fullBaseline = PathSafety.ResolveWithin(baselineDir, relative);
         if (!File.Exists(fullBaseline))
             throw new FileNotFoundException($"Baseline C# file not found for type '{fullType}': '{relative}'.", fullBaseline);
         return relative;

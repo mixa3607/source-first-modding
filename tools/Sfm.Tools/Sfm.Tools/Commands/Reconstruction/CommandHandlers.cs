@@ -32,7 +32,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.DirectoryName!);
+            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.FullName);
             var facts = nativeFacts is not null
                 ? _serializer.Deserialize<NativeFacts?>(
                     _files.ReadString(nativeFacts.FullName), SerializationFormat.Json)
@@ -99,7 +99,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? Environment.CurrentDirectory);
+            var repoRoot = _repos.GetRepoRoot(root?.FullName);
             var resolvedRuns = runsDir?.FullName ?? Path.Combine(repoRoot, "tools", "deno", "class-reconstruct", "runs");
             var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
 
@@ -125,7 +125,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? project?.DirectoryName ?? Environment.CurrentDirectory);
+            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? project?.FullName);
             var report = _triage.Triage(
                 repoRoot,
                 assembly,

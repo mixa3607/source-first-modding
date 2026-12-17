@@ -117,6 +117,19 @@ public sealed class ResolvedConfig
         return bound ?? throw new ConfigQueryException($"Configuration section '{sectionSelector ?? "."}' deserialized to null.");
     }
 
+    public bool TryBind<T>(string sectionSelector, out T? value)
+    {
+        var parsed = ConfigSelector.Parse(sectionSelector);
+        if (!parsed.TrySelect(Root, out var target) || target is null)
+        {
+            value = default;
+            return false;
+        }
+
+        value = target.Deserialize<T>(BindOptions);
+        return value is not null;
+    }
+
     public string ResolvePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -146,23 +159,9 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
 
     public string FindRepoRoot(string? startPath = null)
     {
-        var probe = string.IsNullOrWhiteSpace(startPath)
-            ? Directory.GetCurrentDirectory()
-            : Path.GetFullPath(startPath);
-
-        if (File.Exists(probe))
-        {
-            probe = Path.GetDirectoryName(probe) ?? probe;
-        }
-
-        if (!Directory.Exists(probe))
-        {
-            throw new ConfigUsageException($"Directory does not exist: '{probe}'.");
-        }
-
         try
         {
-            return _repoManager.GetRepoRoot(probe);
+            return _repoManager.GetRepoRoot(startPath);
         }
         catch (Exception ex)
         {
@@ -304,13 +303,10 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
         }
     }
 
-    private static string TryMakeRepoRelative(string repoRoot, string fullPath)
-    {
-        var rel = Path.GetRelativePath(repoRoot, fullPath);
-        return !rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel)
-            ? rel.Replace('\\', '/')
+    private static string TryMakeRepoRelative(string repoRoot, string fullPath) =>
+        PathSafety.TryGetRelativeUnixPath(repoRoot, fullPath, out var rel, allowEqual: true)
+            ? rel
             : fullPath;
-    }
 
     private readonly record struct LayerSpec(
         string Label,

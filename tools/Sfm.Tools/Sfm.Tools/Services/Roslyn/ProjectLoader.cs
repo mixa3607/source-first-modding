@@ -65,14 +65,13 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger) : IProjectLoade
 
         var references = RoslynReferenceLoader.LoadBclAndPatchedReferences(hintDllPaths);
 
-        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var csFiles = RoslynReferenceLoader.EnumerateCSharpFiles(projectDir);
         var parsed = new SyntaxTree[csFiles.Count];
         Parallel.For(0, csFiles.Count, i =>
         {
             var filePath = csFiles[i];
             var text = File.ReadAllText(filePath, Encoding.UTF8);
-            parsed[i] = CSharpSyntaxTree.ParseText(text, parseOptions, path: filePath, encoding: utf8NoBom);
+            parsed[i] = CSharpSyntaxTree.ParseText(text, parseOptions, path: filePath, encoding: FileOps.Utf8NoBom);
         });
 
         var treesByPath = new Dictionary<string, SyntaxTree>(csFiles.Count, StringComparer.Ordinal);

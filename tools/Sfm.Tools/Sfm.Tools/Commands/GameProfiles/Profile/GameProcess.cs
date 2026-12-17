@@ -33,8 +33,8 @@ internal sealed class GameProcess
             return null;
         }
 
-        var executable = WslInterop.ToWindowsPath(exePath).Replace("'", "''");
-        var psProcessName = processName.Replace("'", "''");
+        var executable = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(exePath));
+        var psProcessName = WslInterop.EscapePowerShellSingleQuoted(processName);
         var script = $$"""
                        $exe = '{{executable}}'
                        Get-Process -Name '{{psProcessName}}' -ErrorAction SilentlyContinue |
@@ -71,8 +71,8 @@ internal sealed class GameProcess
             return null;
         }
 
-        var executable = WslInterop.ToWindowsPath(exePath).Replace("'", "''");
-        var psProcessName = processName.Replace("'", "''");
+        var executable = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(exePath));
+        var psProcessName = WslInterop.EscapePowerShellSingleQuoted(processName);
         var script = $$"""
                        $exe = '{{executable}}'
                        $processes = @(Get-Process -Name '{{psProcessName}}' -ErrorAction SilentlyContinue |
@@ -97,10 +97,10 @@ internal sealed class GameProcess
     public int RunGameFromDir(string workDir, string exeName)
     {
         var (_, executableName) = NormalizeExeName(exeName);
-        var psExecutableName = executableName.Replace("'", "''");
+        var psExecutableName = WslInterop.EscapePowerShellSingleQuoted(executableName);
         var script = $"""
                       $env:SEE_MASK_NOZONECHECKS = '1'
-                      $directory = '{WslInterop.ToWindowsPath(workDir).Replace("'", "''")}'
+                      $directory = '{WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(workDir))}'
                       $exe = Join-Path $directory '{psExecutableName}'
                       $game = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
                       $game.Id

@@ -40,13 +40,8 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
             if (hasEdits)
             {
                 var relPlan = item.RelativePath + ".json";
-                var destPath = PathSafety.ResolveWithin(plansDir, relPlan);
-                PathSafety.EnsureNoSymlinks(plansDir, destPath);
-                Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                File.WriteAllText(
-                    destPath,
-                    _serializer.Serialize(plan) + "\n",
-                    RunExportHelper.Utf8NoBom);
+                var destPath = PathSafety.ResolveWithin(plansDir, relPlan, checkSymlinks: true);
+                FileOps.WriteAllTextUtf8(destPath, _serializer.Serialize(plan) + "\n");
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
                 plansWritten++;
@@ -77,12 +72,8 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
         var manifestsDir = Path.Combine(fullOutputDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
-        var manifestPath = Path.Combine(manifestsDir, $"{assembly}.json");
-        PathSafety.EnsureNoSymlinks(manifestsDir, manifestPath);
-        File.WriteAllText(
-            manifestPath,
-            _serializer.Serialize(manifest) + "\n",
-            RunExportHelper.Utf8NoBom);
+        var manifestPath = PathSafety.ResolveWithin(manifestsDir, $"{assembly}.json", checkSymlinks: true);
+        FileOps.WriteAllTextUtf8(manifestPath, _serializer.Serialize(manifest) + "\n");
 
         _logger.LogInformation(
             "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans, {Stale} stale removed) to {PlansDir}",
@@ -150,13 +141,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
     private static string NormalizeRelativeCsPath(string rawPath)
     {
-        var normalized = rawPath.Trim().Replace('\\', '/');
-        if (normalized.StartsWith('/') || Path.IsPathRooted(normalized) ||
-            normalized.Split('/').Any(part => part is "" or "." or ".."))
-        {
-            throw new InvalidDataException($"Invalid relative C# path in polish summary: '{rawPath}'.");
-        }
-
+        var normalized = PathSafety.NormalizeRelativePath(rawPath);
         if (!normalized.EndsWith(".cs", StringComparison.Ordinal))
             throw new InvalidDataException($"Polish summary entry is not a .cs file: '{rawPath}'.");
 

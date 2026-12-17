@@ -2,16 +2,26 @@ namespace Sfm.Tools.Services;
 
 public interface IRepoManager
 {
-    string GetRepoRoot(string nestedPath);
+    string GetRepoRoot(string? startPath = null);
 }
 
 public class RepoManager : IRepoManager
 {
     public const string RepoRootMarkerFile = "game.yaml";
 
-    public string GetRepoRoot(string nestedPath)
+    public string GetRepoRoot(string? startPath = null)
     {
-        var dir = new DirectoryInfo(nestedPath);
+        var probe = string.IsNullOrWhiteSpace(startPath)
+            ? Directory.GetCurrentDirectory()
+            : Path.GetFullPath(startPath);
+
+        if (File.Exists(probe))
+            probe = Path.GetDirectoryName(probe) ?? probe;
+
+        if (!Directory.Exists(probe))
+            throw new DirectoryNotFoundException($"Directory does not exist: '{probe}'.");
+
+        var dir = new DirectoryInfo(probe);
 
         while (dir != null)
         {

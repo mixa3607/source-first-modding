@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Commands.GameProfiles.Handlers;
 using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
+using Sfm.Tools.Services;
 
 namespace Sfm.Tools.Commands.GameProfiles.Profile;
 
@@ -163,7 +164,7 @@ internal sealed class ProfileFiles(
         string virtualPath,
         string output)
     {
-        if (ProfilePaths.Within(source, output) || ProfilePaths.Within(output, source))
+        if (PathSafety.PathsOverlap(source, output))
         {
             throw new IOException($"Source overlaps output: {source}");
         }

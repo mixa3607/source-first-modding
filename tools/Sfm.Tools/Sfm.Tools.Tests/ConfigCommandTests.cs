@@ -210,6 +210,25 @@ public sealed class ConfigCommandTests : IDisposable
         Assert.Equal(2, dupRes.ExitCode);
     }
 
+    [Fact]
+    public async Task DefaultsInDoubleDotPrefixedDirectoryStayRepoRelative()
+    {
+        WriteFile("game.yaml", "game:\n  name: Test\n");
+        WriteFile("..notes/defaults.yaml", "custom:\n  value: 42\n");
+
+        var defaultsPath = Path.Combine(_tempRoot, "..notes", "defaults.yaml");
+        var res = await RunToolAsync(
+            "config", "get", "custom.value",
+            "--defaults", defaultsPath,
+            "--explain",
+            "--format", "json",
+            "--repo-root", _tempRoot);
+        Assert.Equal(0, res.ExitCode);
+
+        var doc = JsonNode.Parse(res.StandardOutput)!.AsObject();
+        Assert.Equal("..notes/defaults.yaml", doc["source"]!.GetValue<string>());
+    }
+
     private void WriteFile(string relativePath, string content)
     {
         var fullPath = Path.Combine(_tempRoot, relativePath);

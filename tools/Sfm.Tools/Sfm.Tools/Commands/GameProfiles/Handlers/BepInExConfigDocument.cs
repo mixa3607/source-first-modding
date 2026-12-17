@@ -1,12 +1,9 @@
-using System.Text;
-
 namespace Sfm.Tools.Commands.GameProfiles.Handlers;
 
 internal readonly record struct BepInExConfigKey(string Section, string Key);
 
 internal sealed class BepInExConfigDocument
 {
-    public static readonly Encoding Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly char[] InvalidConfigChars = ['=', '\n', '\r', '\t', '\\', '"', '\'', '[', ']',];
 
     private readonly List<string> _lines;

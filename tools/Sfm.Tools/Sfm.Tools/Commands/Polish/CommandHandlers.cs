@@ -106,7 +106,7 @@ internal sealed class CommandHandlers(
             var resolvedOutput = outputDir?.FullName;
             if (resolvedRuns is null || resolvedOutput is null)
             {
-                var repoRoot = _repos.GetRepoRoot(root?.FullName ?? Environment.CurrentDirectory);
+                var repoRoot = _repos.GetRepoRoot(root?.FullName);
                 resolvedRuns ??= Path.Combine(repoRoot, "tools", "deno", "class-polish", "runs");
                 resolvedOutput ??= Path.Combine(repoRoot, "extracted", "polished-cs");
             }

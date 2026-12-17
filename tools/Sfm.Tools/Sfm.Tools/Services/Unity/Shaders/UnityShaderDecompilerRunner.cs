@@ -16,8 +16,6 @@ public interface IUnityShaderDecompilerRunner
 
 internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public Task<(int Ok, int Failed)> DecompileBatchAsync(
         string decompilerExe,
         IReadOnlyList<string> dxbcFiles,
@@ -61,7 +59,7 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
                     await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(src, ".3dmigoto.hlsl"), text,
-                        Utf8NoBom, cancellationToken);
+                        FileOps.Utf8NoBom, cancellationToken);
                     ok++;
                 }
                 else
@@ -103,7 +101,7 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
                 cancellationToken);
             var winStaging = await WslInterop.ToWindowsPathAsync(stagingDir, cancellationToken);
 
-            var psLines = new List<string> { $"$exe = '{EscapePsSingleQuoted(winExe)}'" };
+            var psLines = new List<string> { $"$exe = '{WslInterop.EscapePowerShellSingleQuoted(winExe)}'" };
             var mapping = new List<(string OrigPath, string TmpBin)>(dxbcFiles.Count);
 
             for (var i = 0; i < dxbcFiles.Count; i++)
@@ -111,12 +109,12 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
                 var fileName = $"s_{i:D4}.bin";
                 var tmpBin = Path.Combine(stagingDir, fileName);
                 File.Copy(dxbcFiles[i], tmpBin, overwrite: true);
-                psLines.Add($"& $exe -D '{EscapePsSingleQuoted($"{winStaging}\\{fileName}")}' *> $null");
+                psLines.Add($"& $exe -D '{WslInterop.EscapePowerShellSingleQuoted($"{winStaging}\\{fileName}")}' *> $null");
                 mapping.Add((dxbcFiles[i], tmpBin));
             }
 
             var psFile = Path.Combine(stagingDir, "run.ps1");
-            await File.WriteAllTextAsync(psFile, string.Join("\r\n", psLines) + "\r\n", WslInterop.Utf8Bom,
+            await File.WriteAllTextAsync(psFile, string.Join("\r\n", psLines) + "\r\n", FileOps.Utf8Bom,
                 cancellationToken);
             var winPs = await WslInterop.ToWindowsPathAsync(psFile, cancellationToken);
 
@@ -135,7 +133,7 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
                     await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(origPath, ".3dmigoto.hlsl"), text,
-                        Utf8NoBom, cancellationToken);
+                        FileOps.Utf8NoBom, cancellationToken);
                     ok++;
                 }
                 else
@@ -151,9 +149,6 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
             TryDeleteDirectory(stagingDir);
         }
     }
-
-    private static string EscapePsSingleQuoted(string value) =>
-        value.Replace("'", "''", StringComparison.Ordinal);
 
     private static void TryDeleteDirectory(string path)
     {

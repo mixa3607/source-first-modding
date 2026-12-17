@@ -1,11 +1,9 @@
-using System.Text;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Services;
 
 internal static class RunExportHelper
 {
-    public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     public static IEnumerable<(string RunPath, TSummary Summary)> EnumerateMatchingRuns<TSummary>(
         string runsDir,
@@ -45,21 +43,7 @@ internal static class RunExportHelper
 
         if (!string.IsNullOrWhiteSpace(reportedDirectory))
         {
-            var trimmed = reportedDirectory.Trim();
-            if (Path.IsPathRooted(trimmed))
-            {
-                throw new InvalidDataException(
-                    $"Task directory '{reportedDirectory}' for '{taskLabel}' must be relative to '{fullRunPath}'.");
-            }
-
-            var combined = Path.GetFullPath(Path.Combine(fullRunPath, trimmed));
-            if (!PathSafety.IsWithinRoot(fullRunPath, combined))
-            {
-                throw new InvalidDataException(
-                    $"Task directory '{reportedDirectory}' for '{taskLabel}' escapes run directory '{fullRunPath}'.");
-            }
-
-            PathSafety.EnsureNoSymlinks(fullRunPath, combined);
+            var combined = PathSafety.ResolveWithin(fullRunPath, reportedDirectory, checkSymlinks: true);
             if (Directory.Exists(combined))
                 return combined;
         }
@@ -95,12 +79,7 @@ internal static class RunExportHelper
             removed++;
         }
 
-        foreach (var dir in Directory.EnumerateDirectories(fullRoot, "*", SearchOption.AllDirectories)
-                     .OrderByDescending(d => d.Length))
-        {
-            if (!Directory.EnumerateFileSystemEntries(dir).Any())
-                Directory.Delete(dir);
-        }
+        FileOps.PruneEmptyDirectories(fullRoot);
 
         return removed;
     }

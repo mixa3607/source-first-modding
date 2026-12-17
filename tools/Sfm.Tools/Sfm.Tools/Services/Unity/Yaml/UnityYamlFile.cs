@@ -9,9 +9,6 @@ namespace Sfm.Tools.Services.Unity.Yaml;
 /// </summary>
 public sealed class UnityYamlFile
 {
-    public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly UTF8Encoding Utf8WithBom = new(encoderShouldEmitUTF8Identifier: true);
-
     private readonly List<UnityYamlDocument> _documents;
     private bool _structureDirty;
 
@@ -291,7 +288,7 @@ public sealed class UnityYamlFile
     public void Save(string filePath, bool forceReemit = false)
     {
         var content = ToYamlString(forceReemit);
-        File.WriteAllText(filePath, content, HasBom ? Utf8WithBom : Utf8NoBom);
+        File.WriteAllText(filePath, content, HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom);
 
         foreach (var doc in _documents)
             doc.CommitRenderedState(NewLine);

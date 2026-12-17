@@ -6,16 +6,7 @@ internal static class ProfilePaths
 {
     private const string VirtualRoot = "/__virtual__";
 
-    public static void CheckDirectories(string path)
-    {
-        for (var dir = new DirectoryInfo(path); dir != null; dir = dir.Parent)
-        {
-            if (dir.LinkTarget != null)
-            {
-                throw new IOException($"Output or source directory is a symbolic link: {dir.FullName}");
-            }
-        }
-    }
+    public static void CheckDirectories(string path) => PathSafety.EnsureNoSymlinksToFsRoot(path);
 
     public static string ResolvePath(string root, string path)
     {
