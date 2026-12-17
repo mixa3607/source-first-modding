@@ -405,7 +405,7 @@ async function runTasks(context: {
   providerAbort: ProviderAbortHandle;
 }): Promise<TaskResult[]> {
   const { options, prepared, slots, serverTasks, providerAbort } = context;
-  const results = new Array<TaskResult>(prepared.length);
+  const results: TaskResult[] = [];
   await runWithSlots(slots.length, prepared, async (task, slotIndex) => {
     if (providerAbort.signal.aborted) {
       results[task.index] = notRunResult(task, providerAbort.reason);
@@ -682,7 +682,7 @@ async function writeSummary(
   const aborted = Boolean(options.signal?.aborted) || providerAborted;
   const summary: BatchSummary = {
     schemaVersion: 1,
-    scriptingBackend: options.game.scriptingBackend ?? "il2cpp",
+    scriptingBackend: options.game.scriptingBackend,
     batchId,
     assembly: options.assembly?.trim() || "Assembly-CSharp",
     batchDirectory,

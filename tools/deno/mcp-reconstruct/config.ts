@@ -97,7 +97,7 @@ export async function loadConfig(
     workspaceRoot,
     workRoot: mcpReconstruct.workRoot ?? join(repoRoot, "tools", "deno", "mcp-reconstruct"),
     tasks,
-    hexraysHelpers: mcpReconstruct.hexraysHelpers as HexRaysHelpers,
+    hexraysHelpers: mcpReconstruct.hexraysHelpers,
     layout,
   };
 }

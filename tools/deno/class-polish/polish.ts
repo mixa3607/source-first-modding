@@ -279,7 +279,7 @@ export async function runPolishBatch(
     logger.warn(`Aborting remaining polish tasks: ${reason}`);
   });
 
-  const results = new Array<PolishTaskResult>(targets.length);
+  const results: PolishTaskResult[] = [];
   const taskCtx: PolishTaskContext = {
     config,
     hostEnv,
@@ -339,8 +339,9 @@ async function runPolishTask(
 ): Promise<PolishTaskResult> {
   const { config, providerAbort, verifySemaphore, redactionSecrets } = ctx;
   const signal = providerAbort.signal;
+  const isAborted = () => signal.aborted;
   const fallbackType = basename(task.relativePath, ".cs");
-  if (signal.aborted) {
+  if (isAborted()) {
     return buildNotRunResult(task.index, task.relativePath, fallbackType, task.id, providerAbort.reason);
   }
 
@@ -371,7 +372,7 @@ async function runPolishTask(
       relativePath: task.relativePath,
       primaryType: fallbackType,
       directory: task.id,
-      status: signal?.aborted ? "not-run" : "infra-failed",
+      status: isAborted() ? "not-run" : "infra-failed",
       finishedAt: new Date().toISOString(),
       durationMs,
       uninformativeCandidates: 0,
@@ -383,7 +384,7 @@ async function runPolishTask(
       attempts: [],
       checkedInstructions: 0,
       error: `Roslyn inspect/setup failed: ${message}`,
-      worker: emptyWorkerSummary({ aborted: Boolean(signal?.aborted) }),
+      worker: emptyWorkerSummary({ aborted: isAborted() }),
     };
   }
 
@@ -450,7 +451,7 @@ async function runPolishTask(
   // as infra-failed (an untouched empty plan would otherwise falsely appear to pass IL verification).
   let finalResult: ApplyResult | undefined;
   const shouldVerify = planSaved && outcome.started && !outcome.aborted && !outcome.timedOut &&
-    !outcome.fatalProviderError && outcome.exitCode === 0 && !signal?.aborted;
+    !outcome.fatalProviderError && outcome.exitCode === 0 && !isAborted();
   if (shouldVerify) {
     const finalPolishedPath = join(outputDir, "Polished.cs");
     try {
@@ -469,7 +470,7 @@ async function runPolishTask(
       );
       await writeNewText(join(outputDir, "verify.json"), JSON.stringify(finalResult, null, 2) + "\n");
     } catch (error) {
-      if (!signal?.aborted) {
+      if (!isAborted()) {
         recordInfraError("Final IL verification error", error);
       }
     }
@@ -492,7 +493,7 @@ async function runPolishTask(
 
   const durationMs = Date.now() - taskStart;
   const rejectedAttempts = attempts.filter((a) => !a.passed).length;
-  const abortedOutcome = signal.aborted && !finalResult && !outcome.fatalProviderError
+  const abortedOutcome = isAborted() && !finalResult && !outcome.fatalProviderError
     ? { ...outcome, aborted: true }
     : outcome;
   const { status, error: errorMsg } = classifyPolishTask(abortedOutcome, finalResult, infraError);

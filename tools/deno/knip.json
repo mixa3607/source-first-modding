@@ -1,0 +1,23 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "mcp-bridge/cli.ts!",
+    "mcp-reconstruct/cli.ts!",
+    "class-reconstruct/cli.ts!",
+    "class-polish/cli.ts!",
+    "docs-check/cli.ts!"
+  ],
+  "project": [
+    "{lib,mcp-bridge,mcp-reconstruct,class-reconstruct,class-polish,docs-check}/**/*.ts!",
+    "!**/test/**"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "exclude": [
+    "dependencies",
+    "devDependencies",
+    "optionalPeerDependencies",
+    "unlisted",
+    "unresolved",
+    "binaries"
+  ]
+}

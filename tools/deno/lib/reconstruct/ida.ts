@@ -116,7 +116,7 @@ export async function openIdaSession(
     });
     await run("def run(db): return True", z.literal(true), 15);
   } catch (error) {
-    throw new Error(`Could not open the reconstruction IDA session at ${url}: ${error}`, { cause: error });
+    throw new Error(`Could not open the reconstruction IDA session at ${url}: ${String(error)}`, { cause: error });
   }
 
   function run<T>(code: string, schema: z.ZodType<T>, seconds: number): Promise<T> {

@@ -61,7 +61,7 @@ function issuePriority(code: string): number {
 function summarizeIssues(entry: RecoveryFlaggedMethod): { summary: string; bestPriority: number } {
   const counts = new Map<string, number>();
   for (const issue of entry.issues ?? []) {
-    if (!issue?.code) continue;
+    if (!issue.code) continue;
     counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
   }
   if (entry.hasNativeEhHandler && !counts.has("NativeExceptionHandler")) {

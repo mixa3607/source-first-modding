@@ -66,7 +66,7 @@ export async function runBridge(config: BridgeConfig, logger: Logger, signal?: A
   try {
     catalog = await refreshCatalog(config);
   } catch (error) {
-    logger.warn(`Game catalog refresh failed; using ${config.cachePath}: ${error}`);
+    logger.warn(`Game catalog refresh failed; using ${config.cachePath}: ${String(error)}`);
     catalog = ListToolsResultSchema.parse(JSON.parse(await Deno.readTextFile(config.cachePath)));
   }
 

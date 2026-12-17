@@ -70,7 +70,7 @@ Deno.test("cache survives outages; reconnects work; lost mutation responses are 
     }
     return Response.json({ jsonrpc: "2.0", id: message.id, result });
   });
-  const { port } = fixture.addr as Deno.NetAddr;
+  const { port } = fixture.addr;
   const upstreamUrl = `http://127.0.0.1:${port}/mcp`;
   const commonFlags = [
     "--set",

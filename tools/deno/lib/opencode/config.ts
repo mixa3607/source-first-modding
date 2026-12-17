@@ -36,7 +36,6 @@ export const openCodeSectionSchema = z.strictObject({
 
 export type ProviderConfig = z.infer<typeof providerSchema>;
 export type ProvidersMap = z.infer<typeof providersMapSchema>;
-export type OpenCodeSection = z.infer<typeof openCodeSectionSchema>;
 
 export interface ModelSelection {
   providerId: string;

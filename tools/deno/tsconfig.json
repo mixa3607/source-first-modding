@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    ".audit/deno-types.d.ts",
+    "audit.ts",
+    "lib/**/*.ts",
+    "mcp-bridge/**/*.ts",
+    "mcp-reconstruct/**/*.ts",
+    "class-reconstruct/**/*.ts",
+    "class-polish/**/*.ts",
+    "docs-check/**/*.ts"
+  ]
+}

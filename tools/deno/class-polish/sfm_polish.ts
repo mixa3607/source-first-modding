@@ -102,15 +102,8 @@ const applyResultSchema = z.object({
   elapsedMs: z.number(),
 });
 
-export type ScanFileEntry = z.infer<typeof scanFileEntrySchema>;
 export type ScanResult = z.infer<typeof scanResultSchema>;
-export type SymbolCandidate = z.infer<typeof symbolCandidateSchema>;
-export type NeighborTypeInfo = z.infer<typeof neighborTypeInfoSchema>;
-export type IncomingNeighborInfo = z.infer<typeof incomingNeighborInfoSchema>;
-export type MemberSummaryTarget = z.infer<typeof memberSummaryTargetSchema>;
 export type InspectResult = z.infer<typeof inspectResultSchema>;
-export type AppliedRenameInfo = z.infer<typeof appliedRenameInfoSchema>;
-export type IlDiffEntry = z.infer<typeof ilDiffEntrySchema>;
 export type ApplyResult = z.infer<typeof applyResultSchema>;
 
 export async function scanProject(

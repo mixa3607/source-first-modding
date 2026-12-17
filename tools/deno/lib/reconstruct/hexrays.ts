@@ -231,7 +231,7 @@ function buildHelperCallPattern(name: string | null): RegExp | null {
  */
 function stripDeclarationPreamble(lines: string[]): string[] {
   const isDecl = (line: string): boolean => {
-    const m = /^ {2}([^;]+);\s*\/\/\s*([A-Za-z0-9_:\s[\]+\-]+)$/.exec(line);
+    const m = /^ {2}([^;]+);\s*\/\/\s*([A-Za-z0-9_:\s[\]+-]+)$/.exec(line);
     if (!m) return false;
     const stmt = m[1];
     if (!/[\s*]/.test(stmt.trim())) return false;

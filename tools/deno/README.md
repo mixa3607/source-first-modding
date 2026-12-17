@@ -22,5 +22,6 @@ deno task check
 deno task test
 deno task docs-check
 deno task lint
+deno task audit
 deno task fmt:check
 ```

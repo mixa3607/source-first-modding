@@ -41,7 +41,9 @@ export function splitLookupQuery(kind: LookupKind, query: string): string[] {
       return query.includes("<") ? [query] : query.split(/[,;|]/);
     case "cs":
       return [query];
-    default:
+    case "enum":
+    case "string":
+    case "asset":
       return query.split(/[;|]/);
   }
 }

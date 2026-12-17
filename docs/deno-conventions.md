@@ -61,3 +61,20 @@ Configure `@std/log` through [`runCli`](../tools/deno/lib/cli.ts) at the entry
 point (never at module top level) and route diagnostics to `stderr`. Keep
 machine-readable `stdout`, CLI usage, and argument errors separate from
 diagnostic logs. Handle `SIGINT`/`SIGTERM` with `withSignalAbort`.
+
+## Static analysis
+
+After completing changes in [`tools/deno/`](../tools/deno/README.md), run the
+workspace audit from `tools/deno/` alongside the standard Deno checks:
+
+```sh
+deno task audit
+```
+
+This runs type-aware Oxlint rules (including unnecessary conditions, casts, and
+exhaustive switches) and Knip in production mode (catching unused production
+files, exports, and types even when still referenced by tests). Resolve all
+reported warnings and errors before committing; avoid comment suppressions when
+a clean fix exists. When adding a new CLI package to the workspace, register its
+entry point in [`tools/deno/knip.json`](../tools/deno/knip.json) and include its
+directory in [`tools/deno/tsconfig.json`](../tools/deno/tsconfig.json).

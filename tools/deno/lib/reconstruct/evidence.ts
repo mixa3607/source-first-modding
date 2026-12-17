@@ -5,8 +5,6 @@ import { createIl2CppIndex } from "./il2cpp.ts";
 import { loadRecoveryReport } from "./recovery_report.ts";
 import { createUnityIndex } from "./unity.ts";
 
-export type Evidence = ReturnType<typeof openEvidence>;
-
 export interface MetadataLookupSource {
   summarizeType(fullType: string): string[];
   lookupEnum(query: string): string | Promise<string>;
@@ -27,11 +25,11 @@ export function createEvidence(options: {
   const missingUnityMessage = options.missingUnityMessage ?? "Unity asset index is not configured for this session.";
 
   const lookups: Record<LookupKind, (query: string) => string | Promise<string>> = {
-    enum: metadata.lookupEnum,
-    type: metadata.lookupType,
-    field: metadata.lookupField,
-    cs: source.lookup,
-    string: metadata.lookupString,
+    enum: (query: string) => metadata.lookupEnum(query),
+    type: (query: string) => metadata.lookupType(query),
+    field: (query: string) => metadata.lookupField(query),
+    cs: (query: string) => source.lookup(query),
+    string: (query: string) => metadata.lookupString(query),
     asset: (query: string) => unity ? unity.lookup(query) : missingUnityMessage,
   };
 

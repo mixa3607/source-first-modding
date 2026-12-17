@@ -300,16 +300,15 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
   const stdoutLines: string[] = [];
   const stderr = toText(child.stderr);
   const startedAtMs = Date.now();
-  let timedOut = false;
-  let aborted = false;
+  const state = { timedOut: false, aborted: false };
   let fatalProviderError: string | undefined;
   const killer = createProcessTerminator(child);
   const timeout = setTimeout(() => {
-    timedOut = true;
+    state.timedOut = true;
     killer.stop();
   }, options.timeoutMs);
   const abort = () => {
-    aborted = true;
+    state.aborted = true;
     killer.stop();
   };
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -337,17 +336,17 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
     return {
       started: true,
       exitCode: status.code,
-      timedOut,
-      aborted,
+      timedOut: state.timedOut,
+      aborted: state.aborted,
       ...(fatalProviderError ? { fatalProviderError } : {}),
       stdout: redactSecrets(rawStdout, secrets),
       stderr: redactSecrets(rawStderr, secrets),
-      ...(status.code === 0 && !timedOut && !aborted && !fatalProviderError ? {} : {
+      ...(status.code === 0 && !state.timedOut && !state.aborted && !fatalProviderError ? {} : {
         error: redactSecrets(
           fatalProviderError ??
-            (timedOut
+            (state.timedOut
               ? `OpenCode timed out after ${formatTimeout(options.timeoutMs)}`
-              : aborted
+              : state.aborted
               ? "OpenCode was stopped"
               : `OpenCode exited with status ${status.code}`),
           secrets,
@@ -359,8 +358,8 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
     return {
       started: true,
       exitCode: null,
-      timedOut,
-      aborted,
+      timedOut: state.timedOut,
+      aborted: state.aborted,
       stdout: "",
       stderr: "",
       error: redactSecrets(String(error), secrets),
