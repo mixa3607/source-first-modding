@@ -57,14 +57,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
 
     public MonoTypeFacts Extract(string managedDir, string assembly, string fullType)
     {
-        var dllPath = Path.Combine(managedDir, $"{assembly}.dll");
-        if (!File.Exists(dllPath))
-            throw new FileNotFoundException($"Missing Mono assembly '{assembly}.dll' under '{managedDir}'.", dllPath);
-
-        var module = _moduleLoader.Load(dllPath);
-        var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var targetType = _moduleLoader.FindType(module, metadataName)
-            ?? throw new InvalidDataException($"Type '{fullType}' not found in '{dllPath}'.");
+        var targetType = _moduleLoader.LoadRequiredType(managedDir, assembly, fullType);
 
         var methodSizes = new Dictionary<string, long>(StringComparer.Ordinal);
         var allNoopCandidates = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -350,9 +343,5 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
         return seenRet;
     }
 
-    private static bool HasCompilerGeneratedAttribute(IHasCustomAttribute target) =>
-        target.CustomAttributes.Any(ca => string.Equals(
-            ca.Constructor?.DeclaringType?.FullName,
-            "System.Runtime.CompilerServices.CompilerGeneratedAttribute",
-            StringComparison.Ordinal));
+    private static bool HasCompilerGeneratedAttribute(IHasCustomAttribute target) => target.IsCompilerGenerated();
 }

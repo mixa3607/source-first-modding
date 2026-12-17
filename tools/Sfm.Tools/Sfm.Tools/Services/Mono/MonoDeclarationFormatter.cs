@@ -3,6 +3,7 @@ using System.Text;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mono;
 
@@ -155,11 +156,11 @@ public static class MonoDeclarationFormatter
             ByReferenceTypeSignature byRef => $"ref {FormatTypeSignature(byRef.BaseType)}",
             PointerTypeSignature ptr => $"{FormatTypeSignature(ptr.BaseType)}*",
             GenericInstanceTypeSignature git =>
-                $"{FormatShortType(StripArity(git.GenericType.FullName))}<{string.Join(", ", git.TypeArguments.Select(FormatTypeSignature))}>",
+                $"{FormatShortType(TypeNameHelper.StripGenericArity(git.GenericType.FullName))}<{string.Join(", ", git.TypeArguments.Select(FormatTypeSignature))}>",
             GenericParameterSignature gp => string.IsNullOrEmpty(gp.Name)
                 ? (gp.ParameterType == GenericParameterType.Method ? $"!!{gp.Index}" : $"!{gp.Index}")
                 : gp.Name,
-            TypeDefOrRefSignature tdor => FormatShortType(StripArity(tdor.FullName)),
+            TypeDefOrRefSignature tdor => FormatShortType(TypeNameHelper.StripGenericArity(tdor.FullName)),
             _ => FormatShortType(sig.FullName),
         };
     }
@@ -176,12 +177,6 @@ public static class MonoDeclarationFormatter
 
     private static string FormatShortType(string fullName) =>
         fullName.Replace('/', '.').Replace('+', '.');
-
-    private static string StripArity(string name)
-    {
-        var tick = name.IndexOf('`');
-        return tick >= 0 ? name[..tick] : name;
-    }
 
     private static string DecodeConstant(Constant constant)
     {

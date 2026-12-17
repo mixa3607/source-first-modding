@@ -172,12 +172,7 @@ internal sealed class CandidateVerifier(
 
     private bool TargetTypeUsesUnsafe(string refDir, string assembly, string fullType)
     {
-        var dllPath = Path.Combine(refDir, $"{assembly}.dll");
-        if (!File.Exists(dllPath))
-            return false;
-
-        var module = _moduleLoader.Load(dllPath);
-        var refType = _moduleLoader.FindType(module, TypeNameHelper.ToMetadataName(fullType));
+        var refType = _moduleLoader.TryLoadType(refDir, assembly, fullType);
         return refType is not null && ReferenceModuleLoader.TypeTreeUsesUnsafe(refType);
     }
 

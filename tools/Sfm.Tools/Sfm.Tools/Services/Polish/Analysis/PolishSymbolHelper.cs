@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 
@@ -140,15 +141,8 @@ public static class PolishSymbolHelper
         return cur;
     }
 
-    public static string FormatNestedTypeName(INamedTypeSymbol? type)
-    {
-        if (type is null)
-            return "";
-        var parts = new Stack<string>();
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
-            parts.Push(cur.Name);
-        return string.Join('.', parts);
-    }
+    public static string FormatNestedTypeName(INamedTypeSymbol? type) =>
+        type is null ? "" : RoslynSymbolHelper.FormatNestedTypeName(type);
 
     public static bool IsNonPrivateCallable(IMethodSymbol method)
     {

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -5,12 +6,126 @@ namespace Sfm.Tools.Services.Roslyn;
 
 public static class RoslynSymbolHelper
 {
+    public static string FormatDotFullName(INamedTypeSymbol type)
+    {
+        var joined = FormatNestedTypeName(type);
+        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() : "";
+        return string.IsNullOrEmpty(ns) ? joined : $"{ns}.{joined}";
+    }
+
+    public static string FormatNestedTypeName(INamedTypeSymbol type)
+    {
+        var parts = new Stack<string>();
+        for (var cur = type; cur is not null; cur = cur.ContainingType)
+            parts.Push(cur.Name);
+        return string.Join('.', parts);
+    }
+
+    public static string FormatMetadataFullName(INamedTypeSymbol type)
+    {
+        if (type.ContainingType is not null)
+            return $"{FormatMetadataFullName(type.ContainingType)}+{type.MetadataName}";
+        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() : "";
+        return string.IsNullOrEmpty(ns) ? type.MetadataName : $"{ns}.{type.MetadataName}";
+    }
+
+    public static INamedTypeSymbol GetTopLevelType(INamedTypeSymbol type)
+    {
+        var top = type;
+        while (top.ContainingType is not null)
+            top = top.ContainingType;
+        return top;
+    }
+
+    public static IFieldSymbol? FindBackingField(INamedTypeSymbol containingType, IPropertySymbol property) =>
+        containingType.GetMembers()
+            .OfType<IFieldSymbol>()
+            .FirstOrDefault(f =>
+                f.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property));
+
+    public static bool HasDllImportAttribute(IMethodSymbol method) =>
+        method.GetAttributes().Any(attr => string.Equals(
+            attr.AttributeClass?.ToDisplayString(),
+            "System.Runtime.InteropServices.DllImportAttribute",
+            StringComparison.Ordinal));
+
+    public static bool IsInternalCallMethod(IMethodSymbol method)
+    {
+        foreach (var attr in method.GetAttributes())
+        {
+            if (!string.Equals(
+                    attr.AttributeClass?.ToDisplayString(),
+                    "System.Runtime.CompilerServices.MethodImplAttribute",
+                    StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (attr.ConstructorArguments.Length == 0)
+                continue;
+
+            var rawOptions = attr.ConstructorArguments[0].Value switch
+            {
+                int i => i,
+                short s => s,
+                _ => 0,
+            };
+            if ((rawOptions & (int)MethodImplOptions.InternalCall) != 0)
+                return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsInaccessibleExternalCall(
+        CSharpCompilation compilation,
+        INamedTypeSymbol? targetSymbol,
+        string targetFullType,
+        string typePart,
+        string methodPart,
+        string assembly,
+        string candidateAssemblyName,
+        out List<INamedTypeSymbol> resolvedSymbols)
+    {
+        resolvedSymbols = [];
+        if (string.Equals(typePart, targetFullType, StringComparison.Ordinal) ||
+            typePart.StartsWith(targetFullType + ".", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        resolvedSymbols = ResolveTypeSymbols(compilation, typePart);
+        var external = resolvedSymbols
+            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(s.ContainingAssembly?.Name, candidateAssemblyName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (external.Count > 0 && external.Count == resolvedSymbols.Count)
+        {
+            return !external.Any(ext =>
+                IsPubliclyAccessibleType(ext) &&
+                HasAccessibleMethod(ext, targetSymbol, methodPart));
+        }
+
+        return false;
+    }
+
+    public static bool IsInaccessibleExternalCall(
+        CSharpCompilation compilation,
+        INamedTypeSymbol? targetSymbol,
+        string targetFullType,
+        string typePart,
+        string methodPart,
+        string assembly,
+        string candidateAssemblyName) =>
+        IsInaccessibleExternalCall(
+            compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, candidateAssemblyName, out _);
+
     public static string NormalizeShadowedTypeFull(
         INamedTypeSymbol type,
         string shadowedFullName,
         string strippedTarget)
     {
-        var raw = RoslynReferenceLoader.FormatDotFullName(type);
+        var raw = FormatDotFullName(type);
         if (!string.IsNullOrEmpty(shadowedFullName))
         {
             if (string.Equals(raw, shadowedFullName, StringComparison.Ordinal))

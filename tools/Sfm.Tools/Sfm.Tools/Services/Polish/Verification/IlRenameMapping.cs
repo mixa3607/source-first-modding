@@ -391,8 +391,5 @@ internal sealed class IlRenameMapping
         string.Equals(candidateFullName, enclosingFullName, StringComparison.Ordinal) ||
         candidateFullName.StartsWith($"{enclosingFullName}+", StringComparison.Ordinal);
 
-    private static bool IsCompilerGenerated(IHasCustomAttribute target) =>
-        target.CustomAttributes.Any(ca =>
-            string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal));
+    private static bool IsCompilerGenerated(IHasCustomAttribute target) => target.IsCompilerGenerated();
 }

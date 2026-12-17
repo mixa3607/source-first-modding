@@ -17,16 +17,24 @@ public static class SyntaxTriviaHelper
         return "\n";
     }
 
-    public static string GetIndent(SyntaxToken token)
-    {
-        var last = token.LeadingTrivia.LastOrDefault(t => t.IsKind(SyntaxKind.WhitespaceTrivia));
-        return last.ToFullString();
-    }
+    public static string GetLineIndent(SyntaxToken token) => GetLineIndent(token.LeadingTrivia);
 
-    public static string GetTrailingIndent(SyntaxTriviaList leading) =>
-        leading.Count > 0 && leading[^1].IsKind(SyntaxKind.WhitespaceTrivia)
-            ? leading[^1].ToFullString()
-            : "";
+    public static string GetLineIndent(SyntaxTriviaList leading)
+    {
+        var lineStart = 0;
+        for (var i = leading.Count - 1; i >= 0; i--)
+        {
+            if (leading[i].IsKind(SyntaxKind.EndOfLineTrivia))
+            {
+                lineStart = i + 1;
+                break;
+            }
+        }
+
+        return lineStart < leading.Count && leading[lineStart].IsKind(SyntaxKind.WhitespaceTrivia)
+            ? leading[lineStart].ToFullString()
+            : string.Empty;
+    }
 
     public static T TrimLeadingBlankLines<T>(T node) where T : SyntaxNode
     {

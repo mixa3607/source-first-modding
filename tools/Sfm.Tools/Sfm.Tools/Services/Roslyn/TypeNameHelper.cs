@@ -84,6 +84,38 @@ public static partial class TypeNameHelper
         return false;
     }
 
+    public static bool HasHexEscapedFormatChars(string? text) =>
+        !string.IsNullOrEmpty(text) && HexEscapedFormatIdentifierRegex().IsMatch(text);
+
+    public static bool IsCompilerGeneratedName(string? name) =>
+        !string.IsNullOrEmpty(name) &&
+        (name.Contains('<', StringComparison.Ordinal) ||
+         name.Contains('>', StringComparison.Ordinal) ||
+         name.StartsWith('$') ||
+         name.StartsWith("CS$<>", StringComparison.Ordinal) ||
+         name.StartsWith("_003C", StringComparison.Ordinal));
+
+    public static string StripGenericArity(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !name.Contains('`'))
+            return name;
+
+        var sep = name.IndexOfAny(['+', '/']);
+        if (sep < 0)
+        {
+            var tick = name.IndexOf('`');
+            return tick >= 0 ? name[..tick] : name;
+        }
+
+        return GenericAritySuffixRegex().Replace(name, string.Empty);
+    }
+
+    public static string GetShortName(string fullName)
+    {
+        var lastDot = fullName.LastIndexOf('.');
+        return lastDot >= 0 ? fullName[(lastDot + 1)..] : fullName;
+    }
+
     public static bool IsValidCSharpIdentifier(string? name) =>
         !string.IsNullOrEmpty(name) &&
         !HasInvisibleFormatChars(name) &&
@@ -151,4 +183,10 @@ public static partial class TypeNameHelper
 
     [GeneratedRegex("^<([^>]+)>k__BackingField$")]
     private static partial Regex BackingFieldRegex();
+
+    [GeneratedRegex(@"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}", RegexOptions.CultureInvariant)]
+    private static partial Regex HexEscapedFormatIdentifierRegex();
+
+    [GeneratedRegex(@"`\d+", RegexOptions.CultureInvariant)]
+    private static partial Regex GenericAritySuffixRegex();
 }

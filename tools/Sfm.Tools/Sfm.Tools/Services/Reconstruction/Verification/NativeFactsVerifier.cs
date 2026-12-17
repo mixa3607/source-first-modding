@@ -115,7 +115,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
 
         void AddMethodKey(IMethodSymbol m, bool isBaseCall = false)
         {
-            var tName = RoslynReferenceLoader.FormatDotFullName(m.ContainingType);
+            var tName = RoslynSymbolHelper.FormatDotFullName(m.ContainingType);
             var isTarget = false;
             if (string.Equals(tName, shadowedFullName, StringComparison.Ordinal))
             {
@@ -149,7 +149,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
             {
                 for (var ov = m.OverriddenMethod; ov is not null; ov = ov.OverriddenMethod)
                 {
-                    var ovType = RoslynReferenceLoader.FormatDotFullName(ov.ContainingType);
+                    var ovType = RoslynSymbolHelper.FormatDotFullName(ov.ContainingType);
                     if (string.IsNullOrEmpty(ovType) || string.IsNullOrEmpty(ov.Name))
                         continue;
                     referencedCallees.Add($"{ovType}.{ov.Name}");
@@ -273,21 +273,11 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
             return false;
         }
 
-        // External assembly types (e.g. UnityEngine.*, TMPro.*, mscorlib): if the type itself is non-public
-        // or exposes no accessible overload of methodPart, valid C# cannot call it directly —
-        // it only appeared in native code via C++ inlining.
-        var resolvedSymbols = RoslynSymbolHelper.ResolveTypeSymbols(compilation, typePart);
-        var externalSymbols = resolvedSymbols
-            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(s.ContainingAssembly?.Name, CandidateCompiler.CandidateAssemblyName, StringComparison.Ordinal))
-            .ToList();
-        if (externalSymbols.Count > 0 && externalSymbols.Count == resolvedSymbols.Count)
+        if (RoslynSymbolHelper.IsInaccessibleExternalCall(
+                compilation, targetSymbol, targetFullType, typePart, methodPart, assembly,
+                CandidateCompiler.CandidateAssemblyName, out var resolvedSymbols))
         {
-            var anyCallable = externalSymbols.Any(extSymbol =>
-                RoslynSymbolHelper.IsPubliclyAccessibleType(extSymbol) &&
-                RoslynSymbolHelper.HasAccessibleMethod(extSymbol, targetSymbol, methodPart));
-            if (!anyCallable)
-                return true;
+            return true;
         }
 
         var typeRows = index.ResolveTypes(typePart);

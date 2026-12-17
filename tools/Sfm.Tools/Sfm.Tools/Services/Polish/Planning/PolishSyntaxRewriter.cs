@@ -64,7 +64,7 @@ internal static class PolishSyntaxRewriter
     private static SyntaxNode ApplyXmlDocComment(SyntaxNode node, string summary, string newline)
     {
         var leading = node.GetLeadingTrivia();
-        var indent = SyntaxTriviaHelper.GetTrailingIndent(leading);
+        var indent = SyntaxTriviaHelper.GetLineIndent(leading);
 
         var kept = new List<SyntaxTrivia>();
         for (var i = 0; i < leading.Count; i++)

@@ -10,6 +10,10 @@ public interface IReferenceModuleLoader
     ModuleDefinition Load(string dllPath);
 
     TypeDefinition? FindType(ModuleDefinition module, string metadataName);
+
+    TypeDefinition? TryLoadType(string dir, string assembly, string fullType);
+
+    TypeDefinition LoadRequiredType(string dir, string assembly, string fullType);
 }
 
 public sealed class ReferenceModuleLoader : IReferenceModuleLoader
@@ -51,6 +55,27 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
         return current;
     }
 
+    public TypeDefinition? TryLoadType(string dir, string assembly, string fullType)
+    {
+        var dllPath = Path.Combine(dir, $"{assembly}.dll");
+        if (!File.Exists(dllPath))
+            return null;
+
+        var module = Load(dllPath);
+        return FindType(module, TypeNameHelper.ToMetadataName(fullType));
+    }
+
+    public TypeDefinition LoadRequiredType(string dir, string assembly, string fullType)
+    {
+        var dllPath = Path.Combine(dir, $"{assembly}.dll");
+        if (!File.Exists(dllPath))
+            throw new FileNotFoundException($"Missing assembly '{assembly}.dll' under '{dir}'.", dllPath);
+
+        var module = Load(dllPath);
+        return FindType(module, TypeNameHelper.ToMetadataName(fullType))
+               ?? throw new InvalidDataException($"Type '{fullType}' not found in '{dllPath}'.");
+    }
+
     public static string FormatDotFullName(ITypeDescriptor? type)
     {
         if (type is null)
@@ -67,15 +92,15 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
                 PointerTypeSignature ptr => FormatDotFullName(ptr.BaseType) + "*",
                 PinnedTypeSignature pin => FormatDotFullName(pin.BaseType),
                 CustomModifierTypeSignature mod => FormatDotFullName(mod.BaseType),
-                _ => StripArity(type.FullName),
+                _ => TypeNameHelper.StripGenericArity(type.FullName),
             };
         }
 
         if (type.DeclaringType is not null)
-            return $"{FormatDotFullName(type.DeclaringType)}.{StripArity(type.Name ?? "")}";
+            return $"{FormatDotFullName(type.DeclaringType)}.{TypeNameHelper.StripGenericArity(type.Name ?? "")}";
 
         var ns = type.Namespace;
-        var name = StripArity(type.Name ?? "");
+        var name = TypeNameHelper.StripGenericArity(type.Name ?? "");
         return string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}";
     }
 
@@ -99,11 +124,8 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
         {
             if (SignatureUsesPointer(f.Signature?.FieldType))
                 return true;
-            if (f.CustomAttributes.Any(ca => string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                    "System.Runtime.CompilerServices.FixedBufferAttribute", StringComparison.Ordinal)))
-            {
+            if (f.HasCustomAttribute("System.Runtime.CompilerServices.FixedBufferAttribute"))
                 return true;
-            }
         }
 
         foreach (var m in type.Methods)
@@ -166,11 +188,5 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
         }
 
         return false;
-    }
-
-    private static string StripArity(string name)
-    {
-        var tick = name.IndexOf('`');
-        return tick >= 0 ? name[..tick] : name;
     }
 }

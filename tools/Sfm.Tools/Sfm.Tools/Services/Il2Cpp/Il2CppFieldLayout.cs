@@ -186,7 +186,7 @@ public sealed class Il2CppFieldLayout
         // On Windows x64 ABI, structs of size > 8 (or non-power-of-two, e.g. Vector3 = 12B) use hidden retstr in RCX.
         if (returnType is INamedTypeSymbol nts)
         {
-            if (KnownStructSizeByFullName(RoslynReferenceLoader.FormatDotFullName(nts)) is { } ksz)
+            if (KnownStructSizeByFullName(RoslynSymbolHelper.FormatDotFullName(nts)) is { } ksz)
                 return ksz is not (1 or 2 or 4 or 8);
 
             var instFields = nts.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).ToList();
@@ -227,7 +227,7 @@ public sealed class Il2CppFieldLayout
         if (PrimitiveSize(type.SpecialType) is { } ps)
             return (ps, ps);
 
-        if (type is INamedTypeSymbol nts && KnownStructSizeByFullName(RoslynReferenceLoader.FormatDotFullName(nts)) is { } ksz)
+        if (type is INamedTypeSymbol nts && KnownStructSizeByFullName(RoslynSymbolHelper.FormatDotFullName(nts)) is { } ksz)
             return (ksz, Math.Min(ksz, 8));
 
         return (8, 8);
@@ -343,7 +343,7 @@ public sealed class Il2CppFieldLayout
             if (PrimitiveSize(roslynType.SpecialType) is { } ps) return ps;
             if (roslynType is INamedTypeSymbol nts)
             {
-                var full = RoslynReferenceLoader.FormatDotFullName(nts);
+                var full = RoslynSymbolHelper.FormatDotFullName(nts);
                 if (KnownStructSizeByFullName(full) is { } ks) return ks;
                 if (nts.TypeKind == TypeKind.Struct && _index.FindType(full, null) is { } rec)
                     return ComputeStructSize(rec.Id, full, 0);

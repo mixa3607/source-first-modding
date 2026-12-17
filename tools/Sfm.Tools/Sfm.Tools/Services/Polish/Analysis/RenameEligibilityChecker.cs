@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 
@@ -25,7 +26,7 @@ public static class RenameEligibilityChecker
 
     public static bool IsValidTargetIdentifier(string name, out string error)
     {
-        if (!SyntaxFacts.IsValidIdentifier(name))
+        if (!TypeNameHelper.IsValidCSharpIdentifier(name))
         {
             error = "not a valid C# identifier";
             return false;
@@ -136,19 +137,10 @@ public static class RenameEligibilityChecker
                 return FormatMemberReason("virtual, override, extern, or interface implementation method", symbol, line);
             }
 
-            foreach (var attr in method.GetAttributes())
-            {
-                var fullName = attr.AttributeClass?.ToDisplayString();
-                if (string.Equals(fullName, "System.Runtime.InteropServices.DllImportAttribute", StringComparison.Ordinal))
-                    return FormatMemberReason("extern [DllImport] method", symbol, line);
-                if (string.Equals(fullName, "System.Runtime.CompilerServices.MethodImplAttribute", StringComparison.Ordinal) &&
-                    attr.ConstructorArguments.Length > 0 &&
-                    attr.ConstructorArguments[0].Value is int options &&
-                    (options & 4096) != 0)
-                {
-                    return FormatMemberReason("InternalCall method", symbol, line);
-                }
-            }
+            if (RoslynSymbolHelper.HasDllImportAttribute(method))
+                return FormatMemberReason("extern [DllImport] method", symbol, line);
+            if (RoslynSymbolHelper.IsInternalCallMethod(method))
+                return FormatMemberReason("InternalCall method", symbol, line);
         }
 
         if (stringLiterals.Contains(symbol.Name))

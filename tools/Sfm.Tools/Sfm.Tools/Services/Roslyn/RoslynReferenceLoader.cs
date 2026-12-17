@@ -99,24 +99,6 @@ internal static class RoslynReferenceLoader
     public static List<string> EnumerateCSharpFiles(string rootDir) =>
         FileOps.EnumerateFilesDeterministic(rootDir, CSharpExtensions, skipDotDirs: true, skipBuildDirs: true);
 
-    public static string FormatDotFullName(INamedTypeSymbol type)
-    {
-        var parts = new Stack<string>();
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
-            parts.Push(cur.Name);
-        var joined = string.Join('.', parts);
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() : "";
-        return string.IsNullOrEmpty(ns) ? joined : $"{ns}.{joined}";
-    }
-
-    public static string FormatMetadataFullName(INamedTypeSymbol type)
-    {
-        if (type.ContainingType is not null)
-            return $"{FormatMetadataFullName(type.ContainingType)}+{type.MetadataName}";
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false, } cns ? cns.ToDisplayString() : "";
-        return string.IsNullOrEmpty(ns) ? type.MetadataName : $"{ns}.{type.MetadataName}";
-    }
-
     private static string? FindDotnetRoot(string startDir)
     {
         var current = new DirectoryInfo(startDir);

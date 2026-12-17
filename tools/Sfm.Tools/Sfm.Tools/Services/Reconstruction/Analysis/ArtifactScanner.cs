@@ -71,10 +71,6 @@ public sealed class ArtifactScanner : IArtifactScanner
         @"\b(?:Cpp2IL\w*|NoteDecompilerIssue\w*|Decompil\w*|ILSpy|Unsafe\w*|Unmanaged\w*|IL_[0-9A-Fa-f]{4,})\b|DisabledLoad\s*:",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex HexEscapedFormatIdentifierRegex = new(
-        @"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}",
-        RegexOptions.Compiled);
-
     private static readonly (string Name, Regex Pattern)[] TriageSilentRules =
     [
         ("DiscardedOut", new Regex(@"\bout\s+[A-Za-z0-9_.<>]+\s+_\b", RegexOptions.Compiled)),
@@ -216,7 +212,7 @@ public sealed class ArtifactScanner : IArtifactScanner
 
             if (token.IsKind(SyntaxKind.IdentifierToken) &&
                 (TypeNameHelper.HasInvisibleFormatChars(token.ValueText) ||
-                 HexEscapedFormatIdentifierRegex.IsMatch(token.ValueText)))
+                 TypeNameHelper.HasHexEscapedFormatChars(token.ValueText)))
             {
                 var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 issues.Add(new ArtifactIssue(lineNum, "ObfuscatedIdentifier",
@@ -413,28 +409,9 @@ public sealed class ArtifactScanner : IArtifactScanner
         return stmts is [] or [ReturnStatementSyntax { Expression: null, },];
     }
 
-    private static bool HasBackedExternAttribute(IMethodSymbol? symbol)
-    {
-        if (symbol is null)
-            return false;
-
-        foreach (var attr in symbol.GetAttributes())
-        {
-            var fullName = attr.AttributeClass?.ToDisplayString();
-            if (string.Equals(fullName, "System.Runtime.InteropServices.DllImportAttribute", StringComparison.Ordinal))
-                return true;
-
-            if (string.Equals(fullName, "System.Runtime.CompilerServices.MethodImplAttribute", StringComparison.Ordinal)
-                && attr.ConstructorArguments.Length > 0
-                && attr.ConstructorArguments[0].Value is int options
-                && (options & 4096) != 0) // MethodImplOptions.InternalCall == 0x1000
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool HasBackedExternAttribute(IMethodSymbol? symbol) =>
+        symbol is not null &&
+        (RoslynSymbolHelper.HasDllImportAttribute(symbol) || RoslynSymbolHelper.IsInternalCallMethod(symbol));
 
     private static bool IsTrivialStubBody(
         MethodDeclarationSyntax method,

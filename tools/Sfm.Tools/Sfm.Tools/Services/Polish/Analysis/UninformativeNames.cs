@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 
@@ -48,19 +48,13 @@ public static partial class UninformativeNames
         if (ConfusableObfuscatedRegex().IsMatch(name))
             return true;
 
-        if (HexEscapedFormatIdentifierRegex().IsMatch(name))
+        if (TypeNameHelper.HasHexEscapedFormatChars(name))
             return true;
 
         if (ObfuscatedPrefixDigitsRegex().IsMatch(name))
             return true;
 
-        foreach (var ch in name)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
-                return true;
-        }
-
-        return false;
+        return TypeNameHelper.HasInvisibleFormatChars(name);
     }
 
     [GeneratedRegex(@"^(?:[A-Za-z]_?\d+|P_\d+|A_\d+|_\d+)$", RegexOptions.CultureInvariant)]
@@ -68,9 +62,6 @@ public static partial class UninformativeNames
 
     [GeneratedRegex(@"^(?:[OQDCS0]{6,}|[Il1]{6,})$", RegexOptions.CultureInvariant)]
     private static partial Regex ConfusableObfuscatedRegex();
-
-    [GeneratedRegex(@"(?:_20(?:0[B-Fb-f]|2[A-Ea-e]|6[0-9A-Fa-f])){3,}", RegexOptions.CultureInvariant)]
-    private static partial Regex HexEscapedFormatIdentifierRegex();
 
     [GeneratedRegex(@"^[A-Za-z_]\d{4,}$", RegexOptions.CultureInvariant)]
     private static partial Regex ObfuscatedPrefixDigitsRegex();

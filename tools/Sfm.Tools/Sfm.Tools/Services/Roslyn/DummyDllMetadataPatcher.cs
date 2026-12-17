@@ -88,10 +88,7 @@ internal static class DummyDllMetadataPatcher
             if (indexerProp?.Name is null)
                 continue;
 
-            var hasDefaultMember = type.CustomAttributes
-                .Any(ca => string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                    "System.Reflection.DefaultMemberAttribute", StringComparison.Ordinal));
-            if (hasDefaultMember)
+            if (type.HasCustomAttribute("System.Reflection.DefaultMemberAttribute"))
                 continue;
 
             defaultMemberCtor ??= ResolveDefaultMemberCtor(module);
@@ -181,9 +178,7 @@ internal static class DummyDllMetadataPatcher
 
     private static bool RestoreMissingExtensionAttributes(ModuleDefinition module)
     {
-        var enumerableType = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, "System.Linq", StringComparison.Ordinal) &&
-            string.Equals(t.Name, "Enumerable", StringComparison.Ordinal));
+        var enumerableType = module.FindTopLevelType("System.Linq", "Enumerable");
         if (enumerableType is null)
             return false;
 
@@ -200,18 +195,15 @@ internal static class DummyDllMetadataPatcher
             return extCtor;
         }
 
-        static bool HasExtensionAttr(IHasCustomAttribute target) =>
-            target.CustomAttributes.Any(ca =>
-                string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                    "System.Runtime.CompilerServices.ExtensionAttribute", StringComparison.Ordinal));
+        const string extensionAttrName = "System.Runtime.CompilerServices.ExtensionAttribute";
 
-        if (module.Assembly is not null && !HasExtensionAttr(module.Assembly))
+        if (module.Assembly is not null && !module.Assembly.HasCustomAttribute(extensionAttrName))
         {
             module.Assembly.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
             modified = true;
         }
 
-        if (!HasExtensionAttr(enumerableType))
+        if (!enumerableType.HasCustomAttribute(extensionAttrName))
         {
             enumerableType.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
             modified = true;
@@ -223,7 +215,7 @@ internal static class DummyDllMetadataPatcher
                 continue;
             if (method.Name?.Value is "Empty" or "Range" or "Repeat" or ".cctor")
                 continue;
-            if (HasExtensionAttr(method))
+            if (method.HasCustomAttribute(extensionAttrName))
                 continue;
 
             method.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
@@ -238,19 +230,11 @@ internal static class DummyDllMetadataPatcher
         if (!string.Equals(module.Assembly?.Name, "UnityEngine.CoreModule", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        if (module.TopLevelTypes.Any(t =>
-                string.Equals(t.Namespace, "UnityEngine", StringComparison.Ordinal) &&
-                string.Equals(t.Name, "Projector", StringComparison.Ordinal)))
-        {
+        if (module.FindTopLevelType("UnityEngine", "Projector") is not null)
             return false;
-        }
 
-        var baseType = module.TopLevelTypes.FirstOrDefault(t =>
-                           string.Equals(t.Namespace, "UnityEngine", StringComparison.Ordinal) &&
-                           string.Equals(t.Name, "Behaviour", StringComparison.Ordinal))
-                       ?? module.TopLevelTypes.FirstOrDefault(t =>
-                           string.Equals(t.Namespace, "UnityEngine", StringComparison.Ordinal) &&
-                           string.Equals(t.Name, "Object", StringComparison.Ordinal));
+        var baseType = module.FindTopLevelType("UnityEngine", "Behaviour")
+                       ?? module.FindTopLevelType("UnityEngine", "Object");
         var projector = new TypeDefinition(
             "UnityEngine",
             "Projector",
@@ -265,15 +249,11 @@ internal static class DummyDllMetadataPatcher
         if (!string.Equals(module.Assembly?.Name, "mscorlib", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var actionType = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, "System", StringComparison.Ordinal) &&
-            string.Equals(t.Name, "Action", StringComparison.Ordinal));
+        var actionType = module.FindTopLevelType("System", "Action");
         if (actionType is null)
             return false;
 
-        var notifyCompletion = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-            string.Equals(t.Name, "INotifyCompletion", StringComparison.Ordinal));
+        var notifyCompletion = module.FindTopLevelType("System.Runtime.CompilerServices", "INotifyCompletion");
 
         var modified = false;
         if (notifyCompletion is null)
@@ -294,9 +274,7 @@ internal static class DummyDllMetadataPatcher
             modified = true;
         }
 
-        var criticalNotify = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-            string.Equals(t.Name, "ICriticalNotifyCompletion", StringComparison.Ordinal));
+        var criticalNotify = module.FindTopLevelType("System.Runtime.CompilerServices", "ICriticalNotifyCompletion");
         if (criticalNotify is not null &&
             !criticalNotify.Interfaces.Any(i =>
                 string.Equals(i.Interface?.FullName, "System.Runtime.CompilerServices.INotifyCompletion",
@@ -336,14 +314,10 @@ internal static class DummyDllMetadataPatcher
         var modified = false;
         var factory = module.CorLibTypeFactory;
 
-        var optionsType = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
-            string.Equals(t.Name, "MethodImplOptions", StringComparison.Ordinal));
+        var optionsType = module.FindTopLevelType(ns, "MethodImplOptions");
         if (optionsType is null)
         {
-            var enumBase = module.TopLevelTypes.FirstOrDefault(t =>
-                string.Equals(t.Namespace, "System", StringComparison.Ordinal) &&
-                string.Equals(t.Name, "Enum", StringComparison.Ordinal));
+            var enumBase = module.FindTopLevelType("System", "Enum");
             if (enumBase is null)
                 return false;
 
@@ -386,14 +360,10 @@ internal static class DummyDllMetadataPatcher
             modified = true;
         }
 
-        var attrType = module.TopLevelTypes.FirstOrDefault(t =>
-            string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
-            string.Equals(t.Name, "MethodImplAttribute", StringComparison.Ordinal));
+        var attrType = module.FindTopLevelType(ns, "MethodImplAttribute");
         if (attrType is null)
         {
-            var attributeBase = module.TopLevelTypes.FirstOrDefault(t =>
-                string.Equals(t.Namespace, "System", StringComparison.Ordinal) &&
-                string.Equals(t.Name, "Attribute", StringComparison.Ordinal));
+            var attributeBase = module.FindTopLevelType("System", "Attribute");
             if (attributeBase is null)
                 return modified;
 
@@ -432,16 +402,13 @@ internal static class DummyDllMetadataPatcher
 
     private static ICustomAttributeType ResolveDefaultMemberCtor(ModuleDefinition module)
     {
-        foreach (var t in module.TopLevelTypes)
+        var defaultMemberType = module.FindTopLevelType("System.Reflection", "DefaultMemberAttribute");
+        if (defaultMemberType is not null)
         {
-            if (string.Equals(t.Namespace, "System.Reflection", StringComparison.Ordinal)
-                && string.Equals(t.Name, "DefaultMemberAttribute", StringComparison.Ordinal))
+            foreach (var m in defaultMemberType.Methods)
             {
-                foreach (var m in t.Methods)
-                {
-                    if (string.Equals(m.Name, ".ctor", StringComparison.Ordinal) && m.Parameters.Count == 1)
-                        return m;
-                }
+                if (string.Equals(m.Name, ".ctor", StringComparison.Ordinal) && m.Parameters.Count == 1)
+                    return m;
             }
         }
 

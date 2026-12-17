@@ -38,9 +38,9 @@ public static class ReconstructionAttributeStamper
         var targetDecl = FindTargetTypeDeclaration(root, fullType)
                          ?? throw new InvalidDataException($"Target type declaration '{fullType}' not found in Candidate.cs.");
 
-        var newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var newline = SyntaxTriviaHelper.DetectEndOfLine(root);
         var leadingTrivia = targetDecl.GetLeadingTrivia();
-        var indent = ExtractIndent(leadingTrivia);
+        var indent = SyntaxTriviaHelper.GetLineIndent(leadingTrivia);
 
         var attrText =
             $"[Sfm.Reconstruction(Model = {SymbolDisplay.FormatLiteral(model, quote: true)}, Run = {SymbolDisplay.FormatLiteral(runId, quote: true)}, Notes = {notesCount})]";
@@ -128,18 +128,5 @@ public static class ReconstructionAttributeStamper
         }
 
         return null;
-    }
-
-    private static string ExtractIndent(SyntaxTriviaList trivia)
-    {
-        for (var i = trivia.Count - 1; i >= 0; i--)
-        {
-            if (trivia[i].IsKind(SyntaxKind.WhitespaceTrivia))
-                return trivia[i].ToFullString();
-            if (trivia[i].IsKind(SyntaxKind.EndOfLineTrivia))
-                return string.Empty;
-        }
-
-        return string.Empty;
     }
 }

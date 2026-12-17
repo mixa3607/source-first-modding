@@ -537,28 +537,9 @@ internal sealed class MonoFactsVerifier
         string targetFullType,
         string typePart,
         string methodPart,
-        string assembly)
-    {
-        if (string.Equals(typePart, targetFullType, StringComparison.Ordinal) ||
-            typePart.StartsWith(targetFullType + ".", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var resolved = RoslynSymbolHelper.ResolveTypeSymbols(compilation, typePart);
-        var external = resolved
-            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(s.ContainingAssembly?.Name, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        if (external.Count > 0 && external.Count == resolved.Count)
-        {
-            return !external.Any(ext =>
-                RoslynSymbolHelper.IsPubliclyAccessibleType(ext) &&
-                RoslynSymbolHelper.HasAccessibleMethod(ext, targetSymbol, methodPart));
-        }
-
-        return false;
-    }
+        string assembly) =>
+        RoslynSymbolHelper.IsInaccessibleExternalCall(
+            compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, CandidateCompiler.CandidateAssemblyName);
 
     private static bool HasFieldAccessInCalledOwnMethods(
         CSharpFactsBag methodBag,

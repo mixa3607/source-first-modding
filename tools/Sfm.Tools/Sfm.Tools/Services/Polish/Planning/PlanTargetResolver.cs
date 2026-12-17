@@ -201,7 +201,7 @@ internal static class PlanTargetResolver
 
         return string.Equals(PolishSymbolHelper.FormatNestedTypeName(type), requested, StringComparison.Ordinal) ||
                string.Equals(type.Name, requested, StringComparison.Ordinal) ||
-               string.Equals(RoslynReferenceLoader.FormatDotFullName(type), requested, StringComparison.Ordinal);
+               string.Equals(RoslynSymbolHelper.FormatDotFullName(type), requested, StringComparison.Ordinal);
     }
 
     private static bool MatchesParameterTypes(

@@ -37,7 +37,7 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
             var paramList = typeDecl.ParameterList!;
             var paramNames = paramList.Parameters.Select(p => p.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
             var eol = SyntaxTriviaHelper.DetectEndOfLine(typeDecl);
-            var memberIndent = SyntaxTriviaHelper.GetIndent(typeDecl.OpenBraceToken) + "\t";
+            var memberIndent = SyntaxTriviaHelper.GetLineIndent(typeDecl.OpenBraceToken) + "\t";
 
             var assignments = new List<StatementSyntax>();
             var newMembers = new List<MemberDeclarationSyntax>();

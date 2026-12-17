@@ -51,7 +51,7 @@ internal static class UnityKnownConstants
         if (m.ContainingType is null)
             return;
 
-        var tFull = RoslynReferenceLoader.FormatDotFullName(m.ContainingType);
+        var tFull = RoslynSymbolHelper.FormatDotFullName(m.ContainingType);
         if ((tFull == "UnityEngine.Mathf" && m.Name is "Lerp" or "LerpUnclamped" or "InverseLerp") ||
             (tFull == "UnityEngine.Random" && m.Name == "Range"))
         {
@@ -69,7 +69,7 @@ internal static class UnityKnownConstants
     public static void RecordCtorConstants(IMethodSymbol ctor, CSharpFactsBag target)
     {
         if (ctor.ContainingType is { } ct &&
-            RoslynReferenceLoader.FormatDotFullName(ct) == "UnityEngine.Bounds")
+            RoslynSymbolHelper.FormatDotFullName(ct) == "UnityEngine.Bounds")
         {
             target.AddFloat(0.5f);
             target.AddFloat(2f);
@@ -81,7 +81,7 @@ internal static class UnityKnownConstants
         if (m.ContainingType is null)
             return;
 
-        var tFull = RoslynReferenceLoader.FormatDotFullName(m.ContainingType);
+        var tFull = RoslynSymbolHelper.FormatDotFullName(m.ContainingType);
         if (tFull == "UnityEngine.Mathf")
         {
             switch (m.Name)

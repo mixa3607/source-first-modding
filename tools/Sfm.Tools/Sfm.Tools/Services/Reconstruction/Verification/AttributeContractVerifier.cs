@@ -50,13 +50,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         List<string> mismatches)
     {
         var serializedBackingProps = new HashSet<string>(StringComparer.Ordinal);
-        var dllPath = Path.Combine(refDir, $"{assembly}.dll");
-        if (!File.Exists(dllPath))
-            return serializedBackingProps;
-
-        var module = _moduleLoader.Load(dllPath);
-        var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var refType = _moduleLoader.FindType(module, metadataName);
+        var refType = _moduleLoader.TryLoadType(refDir, assembly, fullType);
         if (refType is null)
             return serializedBackingProps;
 
@@ -120,9 +114,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
                 {
                     foreach (var p in props)
                     {
-                        candBacking = candType.GetMembers()
-                            .OfType<IFieldSymbol>()
-                            .FirstOrDefault(f => f.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, p));
+                        candBacking = RoslynSymbolHelper.FindBackingField(candType, p);
                         if (candBacking is not null)
                             break;
                     }
@@ -472,14 +464,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
 
         if (symbol is INamedTypeSymbol named)
         {
-            var stack = new Stack<string>();
-            for (var cur = named; cur is not null; cur = cur.ContainingType)
-                stack.Push(cur.MetadataName);
-            var nested = string.Join('+', stack);
-            var ns = named.ContainingNamespace is { IsGlobalNamespace: false, }
-                ? named.ContainingNamespace.ToDisplayString()
-                : "";
-            var full = string.IsNullOrEmpty(ns) ? nested : $"{ns}.{nested}";
+            var full = RoslynSymbolHelper.FormatMetadataFullName(named);
             if (named.IsGenericType && !named.IsUnboundGenericType && named.TypeArguments.Length > 0 &&
                 !named.TypeArguments.All(t => t.TypeKind == TypeKind.TypeParameter))
             {
@@ -517,7 +502,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
     private static IMethodSymbol? MatchMethod(List<IMethodSymbol> candMethods, MethodDefinition refMethod)
     {
         var mname = refMethod.Name?.Value ?? "";
-        var simpleRefName = mname.Contains('.') ? mname[(mname.LastIndexOf('.') + 1)..] : mname;
+        var simpleRefName = TypeNameHelper.GetShortName(mname);
         var paramCount = refMethod.Parameters.Count;
         var candidates = candMethods.Where(m =>
             (string.Equals(m.Name, mname, StringComparison.Ordinal) ||
@@ -572,24 +557,17 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         });
 
     private static bool HasExtensionAttribute(MethodDefinition m) =>
-        m.CustomAttributes.Any(ca =>
-            string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                "System.Runtime.CompilerServices.ExtensionAttribute", StringComparison.Ordinal));
+        m.HasCustomAttribute("System.Runtime.CompilerServices.ExtensionAttribute");
 
     private static bool HasParamArrayAttribute(ParameterDefinition p) =>
-        p.CustomAttributes.Any(ca =>
-            string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                "System.ParamArrayAttribute", StringComparison.Ordinal));
+        p.HasCustomAttribute("System.ParamArrayAttribute");
 
     private static bool HasNonSerialized(IFieldSymbol f) =>
         f.GetAttributes().Any(a =>
             string.Equals(FormatRoslynType(a.AttributeClass), "System.NonSerializedAttribute", StringComparison.Ordinal));
 
     private static bool IsCompilerGeneratedName(string name) =>
-        name.Contains('<', StringComparison.Ordinal) ||
-        name.Contains('>', StringComparison.Ordinal) ||
-        name.StartsWith('$') ||
-        name.StartsWith("_003C", StringComparison.Ordinal);
+        TypeNameHelper.IsCompilerGeneratedName(name);
 
     private sealed record CanonicalAttribute(string TypeFullName, string[] CtorArgs, string[] NamedArgs)
     {

@@ -37,14 +37,8 @@ public sealed class MonoIlDisassembler(IReferenceModuleLoader moduleLoader) : IM
         int instructionOffset,
         int instructionLimit)
     {
-        var dllPath = Path.Combine(managedDir, $"{assembly}.dll");
-        if (!File.Exists(dllPath))
-            throw new FileNotFoundException($"Missing Mono assembly '{assembly}.dll' under '{managedDir}'.", dllPath);
-
-        var module = _moduleLoader.Load(dllPath);
-        var metadataName = TypeNameHelper.ToMetadataName(fullType);
-        var targetType = _moduleLoader.FindType(module, metadataName)
-            ?? throw new InvalidDataException($"Type '{fullType}' not found in '{dllPath}'.");
+        var targetType = _moduleLoader.LoadRequiredType(managedDir, assembly, fullType);
+        var module = targetType.DeclaringModule!;
 
         var targetMethods = CollectAllMethods(targetType);
         var limit = targets.Count > 1 ? 2 : 4;

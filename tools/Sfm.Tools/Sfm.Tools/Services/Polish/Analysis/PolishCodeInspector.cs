@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
@@ -25,7 +26,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
 {
     private static readonly HashSet<string> SkippedGeneratedFiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        "SfmReconstructionAttribute.cs",
+        ReconstructionAttributeStamper.AttributeFileName,
         "UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs",
         "Cpp2ILInjected/Cpp2ILHelpers.cs",
         "Properties/AssemblyInfo.cs",
@@ -59,7 +60,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
         {
             if (model.GetDeclaredSymbol(typeDecl) is { } typeSymbol)
             {
-                types.Add(RoslynReferenceLoader.FormatDotFullName(typeSymbol));
+                types.Add(RoslynSymbolHelper.FormatDotFullName(typeSymbol));
                 if (typeSymbol.ContainingType is null)
                     topLevelSymbols.Add(typeSymbol.OriginalDefinition);
             }
@@ -120,7 +121,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                 .OfType<BaseTypeDeclarationSyntax>()
                 .Select(d => model.GetDeclaredSymbol(d))
                 .OfType<INamedTypeSymbol>()
-                .Select(RoslynReferenceLoader.FormatDotFullName)
+                .Select(RoslynSymbolHelper.FormatDotFullName)
                 .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(fullPath);
 
             var uninfLocals = 0;
@@ -393,9 +394,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
             if (!SymbolEqualityComparer.Default.Equals(def.ContainingAssembly, assemblySymbol))
                 return;
 
-            var top = def;
-            while (top.ContainingType is not null)
-                top = top.ContainingType;
+            var top = RoslynSymbolHelper.GetTopLevelType(def);
 
             foreach (var loc in top.Locations)
             {
@@ -407,7 +406,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                 if (IsGeneratedSupportFile(relPath))
                     continue;
 
-                var fullType = RoslynReferenceLoader.FormatDotFullName(top);
+                var fullType = RoslynSymbolHelper.FormatDotFullName(top);
                 if (!seen.ContainsKey(fullType))
                     seen[fullType] = new NeighborTypeInfo(fullType, relPath, fullPath);
             }
@@ -477,8 +476,8 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                     continue;
 
                 var typeSym = sym as INamedTypeSymbol ?? sym.ContainingType;
-                while (typeSym?.ContainingType is not null)
-                    typeSym = typeSym.ContainingType;
+                if (typeSym is not null)
+                    typeSym = RoslynSymbolHelper.GetTopLevelType(typeSym);
 
                 if (typeSym is not null && targetTopLevelTypes.Contains(typeSym.OriginalDefinition))
                     refCount++;
@@ -492,7 +491,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                 .Select(d => otherModel.GetDeclaredSymbol(d))
                 .OfType<INamedTypeSymbol>()
                 .Where(t => t.ContainingType is null)
-                .Select(RoslynReferenceLoader.FormatDotFullName)
+                .Select(RoslynSymbolHelper.FormatDotFullName)
                 .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(otherPath);
 
             incoming.Add(new IncomingNeighborInfo(primaryType, relPath, otherPath, refCount));

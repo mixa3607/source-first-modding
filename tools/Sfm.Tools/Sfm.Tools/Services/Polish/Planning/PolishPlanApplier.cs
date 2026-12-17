@@ -43,7 +43,7 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
         foreach (var typeDecl in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
         {
             if (model.GetDeclaredSymbol(typeDecl) is { } ts)
-                output.TargetTypeFullNames.Add(RoslynReferenceLoader.FormatMetadataFullName(ts));
+                output.TargetTypeFullNames.Add(RoslynSymbolHelper.FormatMetadataFullName(ts));
         }
 
         var declarations = PolishSymbolHelper.EnumerateLocalAndParameterDeclarations(root, model)
@@ -270,7 +270,7 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
 
             var containingType = decl.Symbol.ContainingType;
             var containingTypeFull = containingType is not null
-                ? RoslynReferenceLoader.FormatMetadataFullName(containingType)
+                ? RoslynSymbolHelper.FormatMetadataFullName(containingType)
                 : "";
 
             int? paramOrdinal = null;
@@ -278,7 +278,7 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
             {
                 paramOrdinal = p.Ordinal;
                 var ownerType = pm.ContainingType is not null
-                    ? RoslynReferenceLoader.FormatMetadataFullName(pm.ContainingType)
+                    ? RoslynSymbolHelper.FormatMetadataFullName(pm.ContainingType)
                     : containingTypeFull;
                 output.AuthorizedParameterRenames.Add(new AuthorizedParameterRename(
                     ContainingTypeFullName: ownerType,

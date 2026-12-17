@@ -23,16 +23,10 @@ internal sealed class LoweredAssemblyVerifier : ILoweredAssemblyVerifier
         if (!Directory.Exists(fullDummyDir))
             throw new DirectoryNotFoundException($"DummyDll directory not found: '{fullDummyDir}'.");
 
-        var dummySkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            assemblyName + ".dll",
-            "mscorlib.dll",
-            "netstandard.dll",
-            "System.dll",
-        };
+        var targetDll = assemblyName + ".dll";
         var dummyDlls = Directory.EnumerateFiles(fullDummyDir, "*.dll")
             .OrderBy(p => p, StringComparer.Ordinal)
-            .Where(dll => !dummySkip.Contains(Path.GetFileName(dll)));
+            .Where(dll => !string.Equals(Path.GetFileName(dll), targetDll, StringComparison.OrdinalIgnoreCase));
         var refs = RoslynReferenceLoader.LoadBclAndPatchedReferences(dummyDlls);
 
         var compilation = CSharpCompilation.Create(

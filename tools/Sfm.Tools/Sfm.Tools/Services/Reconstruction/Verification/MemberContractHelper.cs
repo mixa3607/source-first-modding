@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
 
@@ -103,8 +104,7 @@ internal static class MemberContractHelper
             if (prop.SetMethod is not { DeclaredAccessibility: Accessibility.Private, })
                 continue;
             // Auto-property check: compiler-generated backing field exists on targetSymbol
-            var backingField = targetSymbol.GetMembers().OfType<IFieldSymbol>()
-                .FirstOrDefault(f => f.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
+            var backingField = RoslynSymbolHelper.FindBackingField(targetSymbol, prop);
             if (backingField is null)
                 continue;
 
