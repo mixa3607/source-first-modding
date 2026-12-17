@@ -102,13 +102,14 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
 
     public static HashSet<string> CollectObservedExceptions(
         IReadOnlyList<NativeMethodFacts>? nativeMethods,
-        IReadOnlyList<ExtraMethodFacts>? extraTargetMethods = null)
+        IReadOnlyList<NativeMethodFacts>? extraTargetMethods = null)
     {
         var observed = new HashSet<string>(StringComparer.Ordinal);
+        var allMethods = (nativeMethods ?? []).Concat(extraTargetMethods ?? []);
 
-        void Collect(IEnumerable<string> callees)
+        foreach (var method in allMethods)
         {
-            foreach (var callee in callees)
+            foreach (var callee in method.Callees)
             {
                 if (!Il2CppNameHelper.TryParseNativeMethodName(callee, out var typeSegment, out _))
                     continue;
@@ -117,18 +118,6 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
                 if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
                     observed.Add(simpleName);
             }
-        }
-
-        if (nativeMethods is not null)
-        {
-            foreach (var method in nativeMethods)
-                Collect(method.Callees);
-        }
-
-        if (extraTargetMethods is not null)
-        {
-            foreach (var method in extraTargetMethods)
-                Collect(method.Callees);
         }
 
         return observed;
@@ -183,12 +172,12 @@ public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.M
         List<NativeFloatConst?>? FloatConstants = null,
         int CatchCount = 0);
 
-    public static List<ExtraMethodFacts> Validate(ExtraNativeFacts? facts)
+    public static List<NativeMethodFacts> Validate(ExtraNativeFacts? facts)
     {
         if (facts is null || facts.SchemaVersion is not (1 or 2) || facts.Methods is null)
             throw new InvalidDataException("Expected extra native facts (schema version 1 or 2).");
 
-        var methods = new List<ExtraMethodFacts>();
+        var methods = new List<NativeMethodFacts>();
         foreach (var method in facts.Methods)
         {
             if (method is null || method.Address <= 0 ||
@@ -201,7 +190,7 @@ public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.M
             if (method.Size <= 0)
                 continue;
 
-            methods.Add(new ExtraMethodFacts(
+            methods.Add(new NativeMethodFacts(
                 method.Address,
                 method.Name,
                 NativeFacts.ReadEvidence(method.Callees),
@@ -217,16 +206,6 @@ public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.M
 }
 
 public sealed record NativeMethodFacts(
-    long Address,
-    string Name,
-    string[] Callees,
-    string[] Strings,
-    string Arg0Type,
-    NativeFieldAccess[] FieldAccesses,
-    NativeFloatConst[] FloatConstants,
-    int CatchCount = 0);
-
-public sealed record ExtraMethodFacts(
     long Address,
     string Name,
     string[] Callees,

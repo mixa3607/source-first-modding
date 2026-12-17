@@ -25,6 +25,7 @@ internal static class CommandRegistration
             .AddSingleton<CandidateCompiler>()
             .AddSingleton<IArtifactScanner, ArtifactScanner>()
             .AddSingleton<AttributeContractVerifier>()
+            .AddSingleton<MemberContractVerifier>()
             .AddSingleton<Il2CppContractVerifier>()
             .AddSingleton<SemanticFactVerifier>()
             .AddSingleton<NativeFactsVerifier>()

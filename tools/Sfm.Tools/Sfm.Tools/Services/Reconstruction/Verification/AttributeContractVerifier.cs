@@ -360,23 +360,9 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
 
         return element switch
         {
-            null => "null",
-            bool b => b ? "true" : "false",
-            char c => ((int)c).ToString(CultureInfo.InvariantCulture),
-            sbyte v => v.ToString(CultureInfo.InvariantCulture),
-            byte v => v.ToString(CultureInfo.InvariantCulture),
-            short v => v.ToString(CultureInfo.InvariantCulture),
-            ushort v => v.ToString(CultureInfo.InvariantCulture),
-            int v => v.ToString(CultureInfo.InvariantCulture),
-            uint v => v.ToString(CultureInfo.InvariantCulture),
-            long v => v.ToString(CultureInfo.InvariantCulture),
-            ulong v => v.ToString(CultureInfo.InvariantCulture),
-            float f => f.ToString("R", CultureInfo.InvariantCulture),
-            double d => d.ToString("R", CultureInfo.InvariantCulture),
             Utf8String s => QuoteString(s.Value),
-            string s => QuoteString(s),
             TypeSignature ts => "typeof(" + FormatAsmResolverType(ts) + ")",
-            _ => element.ToString() ?? "",
+            _ => FormatPrimitiveValue(element),
         };
     }
 
@@ -391,7 +377,11 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         if (tc.Kind == TypedConstantKind.Type)
             return "typeof(" + FormatRoslynType(tc.Value as ITypeSymbol) + ")";
 
-        return tc.Value switch
+        return FormatPrimitiveValue(tc.Value);
+    }
+
+    private static string FormatPrimitiveValue(object? value) =>
+        value switch
         {
             null => "null",
             bool b => b ? "true" : "false",
@@ -407,9 +397,8 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
             float f => f.ToString("R", CultureInfo.InvariantCulture),
             double d => d.ToString("R", CultureInfo.InvariantCulture),
             string s => QuoteString(s),
-            _ => tc.Value.ToString() ?? "",
+            _ => value.ToString() ?? "",
         };
-    }
 
     private static string FormatAsmResolverType(TypeSignature? ts)
     {

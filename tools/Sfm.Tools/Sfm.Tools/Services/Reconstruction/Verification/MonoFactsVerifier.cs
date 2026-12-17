@@ -29,32 +29,19 @@ internal sealed class MonoFactsVerifier
 
         var referencedCallees = new HashSet<string>(StringComparer.Ordinal);
         var stringLiterals = new HashSet<string>(StringComparer.Ordinal);
-        CollectCandidateCalleesAndStrings(
-            root, model, shadowedFullName, strippedFullType, referencedCallees, stringLiterals);
+        CandidateCalleeCollector.Collect(
+            root,
+            model,
+            shadowedFullName,
+            strippedFullType,
+            referencedCallees,
+            stringLiterals,
+            walkAllOverridesAndInterfaces: true);
 
-        // Build candidate type tree and auto-property / event lookup sets
+        // Build candidate type tree and auto-property / event lookup index
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         RoslynSymbolHelper.CollectTypeTree(targetSymbol, shadowedFullName, strippedFullType, ownTypeTree);
-
-        var autoPropGetters = new HashSet<(string TypeFull, string Name)>();
-        var autoPropSetters = new HashSet<(string TypeFull, string Name)>();
-        var events = new HashSet<(string TypeFull, string Name)>();
-        foreach (var (tFull, sym) in ownTypeTree)
-        {
-            foreach (var prop in sym.GetMembers().OfType<IPropertySymbol>())
-            {
-                var hasBacking = sym.GetMembers().OfType<IFieldSymbol>()
-                    .Any(f => f.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
-                if (hasBacking)
-                {
-                    if (prop.GetMethod is not null) autoPropGetters.Add((tFull, prop.Name));
-                    if (prop.SetMethod is not null) autoPropSetters.Add((tFull, prop.Name));
-                }
-            }
-
-            foreach (var ev in sym.GetMembers().OfType<IEventSymbol>())
-                events.Add((tFull, ev.Name));
-        }
+        var memberAccessors = OwnMemberAccessorIndex.Build(ownTypeTree);
 
         // Class-wide C# facts via CSharpFactExtractor
         var classWideCs = new CSharpFactsBag();
@@ -62,15 +49,15 @@ internal sealed class MonoFactsVerifier
             root, model, compilation, shadowedFullName, strippedFullType, classWideCs, null,
             includeUnityKnownConstants: false);
 
-        // Per-method C# facts cache for own methods
-        var perMethodCache = BuildPerMethodCsFacts(
-            root, model, compilation, ownTypeTree, shadowedFullName, strippedFullType);
+        // Per-method C# facts cache with BFS inlining (depth 3) and constructor field/property initializers
+        var methodFactsCache = new PerMethodCSharpFactsCache(
+            compilation, syntaxTree, model, shadowedFullName, strippedFullType, includeUnityKnownConstants: false);
 
         var checkedCallees = new HashSet<string>(StringComparer.Ordinal);
         var checkedStrings = new HashSet<string>(StringComparer.Ordinal);
         var reportedMismatches = new HashSet<string>(StringComparer.Ordinal);
         var reportedWarnings = new HashSet<string>(StringComparer.Ordinal);
-        var matchedCandidateKeys = new HashSet<(string DeclaringFullType, string MethodName, int ParamCount)>();
+        var matchedCandidateSymbols = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         var unmatchedObfuscatedFieldReads = new HashSet<(string DeclaringTypeFull, string LogicalName)>();
         var hasUnmatchedObfuscatedMethods = false;
 
@@ -82,7 +69,7 @@ internal sealed class MonoFactsVerifier
                 if (callee.IsPrivateScopeOrObfuscatedHelper)
                     continue;
 
-                if (NormalizeCilCallee(callee.TypeFull, callee.MethodName) is not { } normalized)
+                if (CalleeNormalizer.TryNormalize(callee.TypeFull, callee.MethodName, requireValidCSharpNames: true) is not { } normalized)
                     continue;
 
                 if (!checkedCallees.Add(normalized.FullKey))
@@ -90,8 +77,10 @@ internal sealed class MonoFactsVerifier
 
                 if (!referencedCallees.Contains(normalized.FullKey) &&
                     !referencedCallees.Contains(normalized.ShortKey) &&
-                    !IsInaccessibleExternalCall(compilation, targetSymbol, strippedFullType,
-                        normalized.TypePart, normalized.MethodPart, assembly))
+                    !RoslynSymbolHelper.IsInaccessibleExternalCall(
+                        compilation, targetSymbol, strippedFullType,
+                        normalized.TypePart, normalized.MethodPart, assembly,
+                        CandidateCompiler.CandidateAssemblyName))
                 {
                     mismatches.Add($"Missing CIL call '{normalized.FullKey}' (observed in {method.DeclaringFullType}.{method.MethodName}).");
                 }
@@ -111,16 +100,22 @@ internal sealed class MonoFactsVerifier
             }
 
             // 3. Own-type field writes (hard gate) and reads (warning, plus hard gate for obfuscated helpers)
-            var methodKey = (method.DeclaringFullType, method.MethodName, method.ParamCount);
-            var canCheckPerMethod = !method.IsCompilerGeneratedOwner &&
-                                    !method.IsCompilerGeneratedMethod &&
-                                    perMethodCache.TryGetValue(methodKey, out var perMethodCs);
-            if (canCheckPerMethod)
-                matchedCandidateKeys.Add(methodKey);
-            perMethodCs = canCheckPerMethod
-                ? perMethodCache[methodKey]
-                : null;
+            CSharpFactsBag? perMethodCs = null;
+            if (!method.IsCompilerGeneratedOwner &&
+                !method.IsCompilerGeneratedMethod &&
+                ownTypeTree.TryGetValue(method.DeclaringFullType, out var declSym))
+            {
+                perMethodCs = methodFactsCache.GetMethodWithInlining(
+                    declSym,
+                    method.MethodName,
+                    method.ParamCount,
+                    out var matchedSymbols,
+                    allowOverloadFallback: false);
+                foreach (var sym in matchedSymbols)
+                    matchedCandidateSymbols.Add(sym);
+            }
 
+            var canCheckPerMethod = perMethodCs is not null;
             var isUnmatchedObfuscatedMethod = !canCheckPerMethod &&
                                               !method.IsCompilerGeneratedOwner &&
                                               !method.IsCompilerGeneratedMethod &&
@@ -135,22 +130,16 @@ internal sealed class MonoFactsVerifier
 
                 if (fa.IsWrite)
                 {
-                    var satisfiedByAutoAccessor =
-                        (fa.IsBackingField && method.MethodName == $"set_{fa.LogicalName}" &&
-                         autoPropSetters.Contains((fa.DeclaringTypeFull, fa.LogicalName))) ||
-                        ((method.MethodName == $"add_{fa.LogicalName}" || method.MethodName == $"remove_{fa.LogicalName}") &&
-                         events.Contains((fa.DeclaringTypeFull, fa.LogicalName)));
+                    var satisfiedByAutoAccessor = memberAccessors.IsWriteSatisfiedByAutoAccessor(
+                        method.MethodName, fa.LogicalName, fa.IsBackingField, fa.DeclaringTypeFull);
 
-                    var isCtor = method.MethodName is ".ctor" or ".cctor";
-                    var writtenInMethod = !canCheckPerMethod || isCtor
-                        ? classWideCs.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName))
-                        : perMethodCs!.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName)) ||
-                          HasFieldAccessInCalledOwnMethods(perMethodCs, perMethodCache, shadowedFullName, strippedFullType,
-                              fa.DeclaringTypeFull, fa.LogicalName, isWrite: true);
+                    var writtenInMethod = canCheckPerMethod
+                        ? perMethodCs!.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName))
+                        : classWideCs.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName));
 
                     if (!satisfiedByAutoAccessor && !writtenInMethod)
                     {
-                        var key = canCheckPerMethod && !isCtor
+                        var key = canCheckPerMethod
                             ? $"write:{method.DeclaringFullType}.{method.MethodName}:{fa.DeclaringTypeFull}.{fa.LogicalName}"
                             : $"write:class:{fa.DeclaringTypeFull}.{fa.LogicalName}";
                         if (reportedMismatches.Add(key))
@@ -171,16 +160,10 @@ internal sealed class MonoFactsVerifier
 
                 if (fa.IsRead && canCheckPerMethod)
                 {
-                    var satisfiedByAutoAccessor =
-                        (fa.IsBackingField && method.MethodName == $"get_{fa.LogicalName}" &&
-                         autoPropGetters.Contains((fa.DeclaringTypeFull, fa.LogicalName))) ||
-                        ((method.MethodName == $"add_{fa.LogicalName}" || method.MethodName == $"remove_{fa.LogicalName}") &&
-                         events.Contains((fa.DeclaringTypeFull, fa.LogicalName)));
+                    var satisfiedByAutoAccessor = memberAccessors.IsReadSatisfiedByAutoAccessor(
+                        method.MethodName, fa.LogicalName, fa.IsBackingField, fa.DeclaringTypeFull);
 
-                    var readInMethod = perMethodCs!.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName)) ||
-                        HasFieldAccessInCalledOwnMethods(perMethodCs, perMethodCache, shadowedFullName, strippedFullType,
-                            fa.DeclaringTypeFull, fa.LogicalName, isWrite: false);
-
+                    var readInMethod = perMethodCs!.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName));
                     if (!satisfiedByAutoAccessor && !readInMethod)
                     {
                         var warnKey = $"read:{method.DeclaringFullType}.{method.MethodName}:{fa.DeclaringTypeFull}.{fa.LogicalName}";
@@ -239,8 +222,8 @@ internal sealed class MonoFactsVerifier
                 ownTypeTree,
                 shadowedFullName,
                 strippedFullType,
-                perMethodCache,
-                matchedCandidateKeys,
+                methodFactsCache,
+                matchedCandidateSymbols,
                 classWideCs,
                 unmatchedObfuscatedFieldReads,
                 reportedMismatches,
@@ -256,8 +239,8 @@ internal sealed class MonoFactsVerifier
         Dictionary<string, INamedTypeSymbol> ownTypeTree,
         string shadowedFullName,
         string strippedFullType,
-        Dictionary<(string DeclaringFullType, string MethodName, int ParamCount), CSharpFactsBag> perMethodCache,
-        HashSet<(string DeclaringFullType, string MethodName, int ParamCount)> matchedCandidateKeys,
+        PerMethodCSharpFactsCache methodFactsCache,
+        HashSet<IMethodSymbol> matchedCandidateSymbols,
         CSharpFactsBag classWideCs,
         HashSet<(string DeclaringTypeFull, string LogicalName)> unmatchedObfuscatedFieldReads,
         HashSet<string> reportedMismatches,
@@ -265,15 +248,23 @@ internal sealed class MonoFactsVerifier
     {
         var unmatchedCandidateReads = new HashSet<(string DeclaringTypeFull, string LogicalName)>();
         var hasUnmatchedCandidateMethods = false;
-        foreach (var (key, bag) in perMethodCache)
+        foreach (var sym in ownTypeTree.Values)
         {
-            if (matchedCandidateKeys.Contains(key))
-                continue;
-            if (key.MethodName is ".ctor" or ".cctor")
-                continue;
+            foreach (var candidateMethod in sym.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (candidateMethod.IsImplicitlyDeclared ||
+                    candidateMethod.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
+                {
+                    continue;
+                }
 
-            hasUnmatchedCandidateMethods = true;
-            unmatchedCandidateReads.UnionWith(bag.FieldReads);
+                var orig = candidateMethod.OriginalDefinition;
+                if (matchedCandidateSymbols.Contains(orig))
+                    continue;
+
+                hasUnmatchedCandidateMethods = true;
+                unmatchedCandidateReads.UnionWith(methodFactsCache.GetSingleMethodFacts(orig).FieldReads);
+            }
         }
 
         var effectiveReads = hasUnmatchedCandidateMethods ? unmatchedCandidateReads : classWideCs.FieldReads;
@@ -302,12 +293,10 @@ internal sealed class MonoFactsVerifier
                 continue;
             if (methodSym.DeclaredAccessibility != Accessibility.Private)
                 continue;
-
-            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
-            var key = (declFull, methodSym.Name, methodSym.Parameters.Length);
-            if (matchedCandidateKeys.Contains(key))
+            if (matchedCandidateSymbols.Contains(methodSym.OriginalDefinition))
                 continue;
 
+            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
             var bodyRoot = (SyntaxNode?)methodDecl.Body ?? methodDecl.ExpressionBody!;
             var usedParams = new HashSet<IParameterSymbol>(SymbolEqualityComparer.Default);
             foreach (var id in bodyRoot.DescendantNodes().OfType<IdentifierNameSyntax>())
@@ -332,235 +321,5 @@ internal sealed class MonoFactsVerifier
                 }
             }
         }
-    }
-
-    private static void CollectCandidateCalleesAndStrings(
-        SyntaxNode root,
-        SemanticModel model,
-        string shadowedFullName,
-        string strippedFullType,
-        HashSet<string> referencedCallees,
-        HashSet<string> stringLiterals)
-    {
-        void AddMethodKey(IMethodSymbol m)
-        {
-            void RecordOne(IMethodSymbol sym)
-            {
-                var tName = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym.ContainingType, shadowedFullName, strippedFullType);
-                var mName = sym.Name;
-                if (string.IsNullOrEmpty(tName) || string.IsNullOrEmpty(mName))
-                    return;
-
-                referencedCallees.Add($"{tName}.{mName}");
-                var shortType = tName.Contains('.') ? tName[(tName.LastIndexOf('.') + 1)..] : tName;
-                referencedCallees.Add($"{shortType}.{mName}");
-            }
-
-            RecordOne(m);
-
-            // CIL callvirt targets the declaring base virtual slot or interface slot, while Roslyn binds
-            // to the most derived override on the static receiver type.
-            for (var ov = m.OverriddenMethod; ov is not null; ov = ov.OverriddenMethod)
-                RecordOne(ov);
-
-            foreach (var ifaceImpl in m.ExplicitInterfaceImplementations)
-                RecordOne(ifaceImpl);
-        }
-
-        void AddSymbol(ISymbol sym)
-        {
-            switch (sym)
-            {
-                case IMethodSymbol m:
-                    AddMethodKey(m);
-                    break;
-                case IPropertySymbol p:
-                    if (p.GetMethod is not null) AddMethodKey(p.GetMethod);
-                    if (p.SetMethod is not null) AddMethodKey(p.SetMethod);
-                    break;
-                case IEventSymbol ev:
-                    if (ev.AddMethod is not null) AddMethodKey(ev.AddMethod);
-                    if (ev.RemoveMethod is not null) AddMethodKey(ev.RemoveMethod);
-                    break;
-            }
-        }
-
-        void AddSymbolInfo(SymbolInfo info)
-        {
-            if (info.Symbol is not null)
-            {
-                AddSymbol(info.Symbol);
-                return;
-            }
-
-            foreach (var cand in info.CandidateSymbols)
-                AddSymbol(cand);
-        }
-
-        foreach (var node in root.DescendantNodes())
-        {
-            switch (node)
-            {
-                case InvocationExpressionSyntax inv:
-                    AddSymbolInfo(model.GetSymbolInfo(inv));
-                    break;
-                case ObjectCreationExpressionSyntax objCreate:
-                    AddSymbolInfo(model.GetSymbolInfo(objCreate));
-                    break;
-                case ImplicitObjectCreationExpressionSyntax implicitCreate:
-                    AddSymbolInfo(model.GetSymbolInfo(implicitCreate));
-                    break;
-                case ElementAccessExpressionSyntax elemAccess:
-                    AddSymbolInfo(model.GetSymbolInfo(elemAccess));
-                    break;
-                case ElementBindingExpressionSyntax elemBinding:
-                    AddSymbolInfo(model.GetSymbolInfo(elemBinding));
-                    break;
-                case ForEachStatementSyntax forEach:
-                    var feInfo = model.GetForEachStatementInfo(forEach);
-                    if (feInfo.GetEnumeratorMethod is not null) AddMethodKey(feInfo.GetEnumeratorMethod);
-                    if (feInfo.MoveNextMethod is not null) AddMethodKey(feInfo.MoveNextMethod);
-                    if (feInfo.CurrentProperty is { GetMethod: { } currentGetter, }) AddMethodKey(currentGetter);
-                    if (feInfo.DisposeMethod is not null) AddMethodKey(feInfo.DisposeMethod);
-                    break;
-                case MemberAccessExpressionSyntax member:
-                    AddSymbolInfo(model.GetSymbolInfo(member));
-                    break;
-                case IdentifierNameSyntax ident:
-                    AddSymbolInfo(model.GetSymbolInfo(ident));
-                    break;
-            }
-        }
-
-        CSharpFactExtractor.CollectStringLiterals(root, model, stringLiterals);
-    }
-
-    private static Dictionary<(string DeclaringFullType, string MethodName, int ParamCount), CSharpFactsBag>
-        BuildPerMethodCsFacts(
-            SyntaxNode root,
-            SemanticModel model,
-            CSharpCompilation compilation,
-            Dictionary<string, INamedTypeSymbol> ownTypeTree,
-            string shadowedFullName,
-            string strippedFullType)
-    {
-        var map = new Dictionary<(string, string, int), CSharpFactsBag>();
-        var ownSymbols = new HashSet<INamedTypeSymbol>(ownTypeTree.Values, SymbolEqualityComparer.Default);
-
-        void Record(IMethodSymbol methodSym, SyntaxNode bodyNode)
-        {
-            if (!ownSymbols.Contains(methodSym.ContainingType))
-                return;
-
-            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
-            var key = (declFull, methodSym.Name, methodSym.Parameters.Length);
-            if (!map.TryGetValue(key, out var bag))
-            {
-                bag = new CSharpFactsBag();
-                map[key] = bag;
-            }
-
-            CSharpFactExtractor.CollectFromNode(bodyNode, model, compilation, shadowedFullName, strippedFullType, bag, null,
-                includeUnityKnownConstants: false);
-        }
-
-        foreach (var node in root.DescendantNodes())
-        {
-            switch (node)
-            {
-                case BaseMethodDeclarationSyntax m when model.GetDeclaredSymbol(m) is { } sym:
-                    Record(sym, m);
-                    break;
-                case AccessorDeclarationSyntax acc when model.GetDeclaredSymbol(acc) is { } sym:
-                    Record(sym, acc);
-                    break;
-                case PropertyDeclarationSyntax { ExpressionBody: not null, } prop
-                    when model.GetDeclaredSymbol(prop) is { GetMethod: { } getter, }:
-                    Record(getter, prop.ExpressionBody);
-                    break;
-                case IndexerDeclarationSyntax { ExpressionBody: not null, } idx
-                    when model.GetDeclaredSymbol(idx) is { GetMethod: { } getter, }:
-                    Record(getter, idx.ExpressionBody);
-                    break;
-            }
-        }
-
-        return map;
-    }
-
-    private static (string FullKey, string ShortKey, string TypePart, string MethodPart)?
-        NormalizeCilCallee(string typePart, string methodPart)
-    {
-        if (string.IsNullOrEmpty(typePart) ||
-            string.IsNullOrEmpty(methodPart) ||
-            typePart.StartsWith('<') ||
-            typePart.Contains(".<", StringComparison.Ordinal) ||
-            methodPart.StartsWith('<') ||
-            typePart.EndsWith('.') ||
-            methodPart is ".ctor" or ".cctor" ||
-            methodPart.StartsWith("op_", StringComparison.Ordinal) ||
-            methodPart.StartsWith("Internal_", StringComparison.Ordinal) ||
-            typePart.StartsWith("System.", StringComparison.Ordinal) ||
-            typePart.StartsWith("Mono.", StringComparison.Ordinal) ||
-            typePart.StartsWith("UnityEngine.Bindings.", StringComparison.Ordinal) ||
-            typePart.StartsWith("UnityEngine.Scripting.", StringComparison.Ordinal) ||
-            typePart.StartsWith("__", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        if (typePart.StartsWith("UnityEngine.", StringComparison.Ordinal))
-        {
-            if (methodPart.EndsWith("_Injected", StringComparison.Ordinal))
-                return null;
-            if ((methodPart.StartsWith("get_", StringComparison.Ordinal) ||
-                 methodPart.StartsWith("set_", StringComparison.Ordinal)) &&
-                methodPart is "get_transform" or "get_gameObject" or "get_enabled" or "get_Instance")
-            {
-                return null;
-            }
-        }
-
-        var shortType = typePart.Contains('.') ? typePart[(typePart.LastIndexOf('.') + 1)..] : typePart;
-        if (!TypeNameHelper.IsValidCSharpIdentifier(shortType) ||
-            !TypeNameHelper.IsValidCSharpMethodName(methodPart))
-        {
-            return null;
-        }
-
-        return ($"{typePart}.{methodPart}", $"{shortType}.{methodPart}", typePart, methodPart);
-    }
-
-    private static bool IsInaccessibleExternalCall(
-        CSharpCompilation compilation,
-        INamedTypeSymbol targetSymbol,
-        string targetFullType,
-        string typePart,
-        string methodPart,
-        string assembly) =>
-        RoslynSymbolHelper.IsInaccessibleExternalCall(
-            compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, CandidateCompiler.CandidateAssemblyName);
-
-    private static bool HasFieldAccessInCalledOwnMethods(
-        CSharpFactsBag methodBag,
-        Dictionary<(string DeclaringFullType, string MethodName, int ParamCount), CSharpFactsBag> perMethodCache,
-        string shadowedFullName,
-        string strippedFullType,
-        string declaringTypeFull,
-        string logicalName,
-        bool isWrite)
-    {
-        foreach (var called in methodBag.CalledOwnMethods)
-        {
-            var decl = RoslynSymbolHelper.NormalizeShadowedTypeFull(called.ContainingType, shadowedFullName, strippedFullType);
-            if (perMethodCache.TryGetValue((decl, called.Name, called.Parameters.Length), out var calleeBag))
-            {
-                var set = isWrite ? calleeBag.FieldWrites : calleeBag.FieldReads;
-                if (set.Contains((declaringTypeFull, logicalName)))
-                    return true;
-            }
-        }
-
-        return false;
     }
 }

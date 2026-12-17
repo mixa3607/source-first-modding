@@ -6,9 +6,9 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal sealed class MonoContractVerifier(AttributeContractVerifier attributeVerifier)
+internal sealed class MonoContractVerifier(MemberContractVerifier contractVerifier)
 {
-    private readonly AttributeContractVerifier _attributeVerifier = attributeVerifier;
+    private readonly MemberContractVerifier _contractVerifier = contractVerifier;
 
     public List<string> Verify(
         string managedDir,
@@ -18,16 +18,7 @@ internal sealed class MonoContractVerifier(AttributeContractVerifier attributeVe
         SyntaxTree syntaxTree,
         string assembly = "Assembly-CSharp")
     {
-        var mismatches = new List<string>();
-        var symbol = compilation.Assembly.GetTypeByMetadataName(TypeNameHelper.ToMetadataName(fullType));
-        if (symbol is null)
-        {
-            mismatches.Add($"Type '{fullType}' not found in candidate compilation (check namespace and class name).");
-            return mismatches;
-        }
-
-        var members = MemberContractHelper.IndexCandidateMembers(symbol);
-
+        var fields = new List<ExpectedFieldContract>();
         foreach (var field in refType.Fields)
         {
             var fname = field.Name?.Value ?? "";
@@ -38,29 +29,19 @@ internal sealed class MonoContractVerifier(AttributeContractVerifier attributeVe
             {
                 if (!TypeNameHelper.IsValidCSharpIdentifier(propName))
                     continue;
-                if (!members.PropertiesByName.ContainsKey(propName) && !members.FieldsByName.ContainsKey(fname))
-                    mismatches.Add($"Missing property '{propName}' (backing field '{fname}').");
             }
-            else if (!fname.StartsWith("<", StringComparison.Ordinal) &&
-                     !fname.StartsWith("$", StringComparison.Ordinal) &&
+            else if (!fname.StartsWith('<') &&
+                     !fname.StartsWith('$') &&
                      !fname.StartsWith("CS$<>", StringComparison.Ordinal) &&
-                     !(refType.IsEnum && string.Equals(fname, "value__", StringComparison.Ordinal)))
+                     !TypeNameHelper.IsValidCSharpIdentifier(fname))
             {
-                if (!TypeNameHelper.IsValidCSharpIdentifier(fname))
-                    continue;
-                if (!members.FieldsByName.ContainsKey(fname) && !members.EventsByName.ContainsKey(fname))
-                    mismatches.Add($"Missing field '{fname}' ({field.Signature?.FieldType} {fname}).");
+                continue;
             }
+
+            fields.Add(new ExpectedFieldContract(fname, $"{field.Signature?.FieldType} {fname}"));
         }
 
-        // Verify all non-compiler-generated custom attributes (plus [Serializable] / [NonSerialized])
-        // against the reference Mono assembly metadata, including auto-property [field: ...] attributes.
-        var serializedBackingProps = _attributeVerifier.Verify(
-            managedDir, assembly, fullType, symbol, mismatches);
-
-        // Detect private-setter auto-properties that are read inside Candidate.cs without ever being assigned.
-        MemberContractHelper.VerifyPrivateSetterAssignments(symbol, compilation, syntaxTree, serializedBackingProps, mismatches);
-
+        var methods = new List<ExpectedMethodContract>();
         foreach (var method in refType.Methods)
         {
             // Skip PrivateScope (obfuscator proxy thunks like ConfuserEx $PST06000...) and non-C#-identifier names.
@@ -68,24 +49,13 @@ internal sealed class MonoContractVerifier(AttributeContractVerifier attributeVe
                 continue;
 
             var mName = method.Name?.Value ?? "";
-            if (string.IsNullOrEmpty(mName) || mName == ".cctor")
-                continue;
-            if (!TypeNameHelper.IsValidCSharpMethodName(mName))
+            if (string.IsNullOrEmpty(mName) || !TypeNameHelper.IsValidCSharpMethodName(mName))
                 continue;
 
-            var lastDot = mName.LastIndexOf('.');
-            var memberName = lastDot >= 0 ? mName[(lastDot + 1)..] : mName;
-            if (memberName.Contains('<') || memberName.Contains('>'))
-                continue;
-
-            var paramCount = method.Parameters.Count;
-            if (!members.Methods.Contains((mName, paramCount)) &&
-                !(lastDot > 0 && members.Methods.Contains((memberName, paramCount))))
-            {
-                mismatches.Add($"Missing method '{mName}' with {paramCount} parameter(s) ({method.Signature}).");
-            }
+            methods.Add(new ExpectedMethodContract(mName, method.Parameters.Count, method.Signature?.ToString() ?? ""));
         }
 
-        return mismatches;
+        var expected = new ExpectedMemberContract(fields, methods, refType.IsEnum);
+        return _contractVerifier.Verify(expected, fullType, compilation, syntaxTree, managedDir, assembly);
     }
 }

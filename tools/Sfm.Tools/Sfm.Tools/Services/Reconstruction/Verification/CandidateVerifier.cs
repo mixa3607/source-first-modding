@@ -107,7 +107,7 @@ internal sealed class CandidateVerifier(
             options.Assembly,
             allowUnsafe: allowUnsafe);
 
-        List<ExtraMethodFacts>? extraTargetMethods = null;
+        List<NativeMethodFacts>? extraTargetMethods = null;
         if (validatedExtra is not null)
         {
             var genericTargetVas = index.GetAllGenericMethodVas(options.FullType);
@@ -178,25 +178,8 @@ internal sealed class CandidateVerifier(
 
     private static bool NativeFactsUseUnsafe(
         IReadOnlyList<NativeMethodFacts> methods,
-        IReadOnlyList<ExtraMethodFacts>? extraFacts)
-    {
-        foreach (var method in methods)
-        {
-            if (HasUnsafeCallee(method.Callees))
-                return true;
-        }
-
-        if (extraFacts is not null)
-        {
-            foreach (var extra in extraFacts)
-            {
-                if (HasUnsafeCallee(extra.Callees))
-                    return true;
-            }
-        }
-
-        return false;
-    }
+        IReadOnlyList<NativeMethodFacts>? extraFacts) =>
+        methods.Concat(extraFacts ?? []).Any(m => HasUnsafeCallee(m.Callees));
 
     private static bool HasUnsafeCallee(IReadOnlyList<string> callees)
     {

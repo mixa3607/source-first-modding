@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction.Analysis;
 using Sfm.Tools.Services.Roslyn;
@@ -17,7 +16,7 @@ internal sealed class InlinedFactsBag
     public HashSet<(string OwnerMangled, int Offset)> OtherWriteOffsets { get; } = [];
     public bool HasCatch { get; set; }
 
-    public void AddFrom(ExtraMethodFacts extra, IReadOnlyDictionary<string, INamedTypeSymbol> ownMangledInst)
+    public void AddFrom(NativeMethodFacts extra, IReadOnlyDictionary<string, INamedTypeSymbol> ownMangledInst)
     {
         if (extra.CatchCount > 0)
             HasCatch = true;
@@ -67,8 +66,6 @@ internal sealed class SemanticVerificationContext
     public required Il2CppIndex Index { get; init; }
     public required Il2CppFieldLayout Layout { get; init; }
     public required CSharpCompilation Compilation { get; init; }
-    public required SyntaxTree SyntaxTree { get; init; }
-    public required SemanticModel Model { get; init; }
     public required string Assembly { get; init; }
     public required IReadOnlySet<string>? UserAssemblies { get; init; }
     public required string ShadowedFullName { get; init; }
@@ -76,20 +73,18 @@ internal sealed class SemanticVerificationContext
     public required Dictionary<string, INamedTypeSymbol> OwnTypeTree { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnMangledInst { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnMangledStatic { get; init; }
-    public required HashSet<(string TypeFull, string Name)> AutoPropGetters { get; init; }
-    public required HashSet<(string TypeFull, string Name)> AutoPropSetters { get; init; }
-    public required HashSet<(string TypeFull, string Name)> Events { get; init; }
+    public required OwnMemberAccessorIndex MemberAccessors { get; init; }
+    public required PerMethodCSharpFactsCache MethodFactsCache { get; init; }
     public required HashSet<string> BaseUserTypeFullNames { get; init; }
     public required CSharpFactsBag ClassWideCs { get; init; }
     public required InlinedFactsBag ClassWideInlined { get; init; }
-    public required IReadOnlyList<ExtraMethodFacts>? ExtraCalleeFacts { get; init; }
+    public required IReadOnlyList<NativeMethodFacts>? ExtraCalleeFacts { get; init; }
     public required List<string> Mismatches { get; init; }
     public required List<string> Warnings { get; init; }
 
     public HashSet<string> ReportedMismatches { get; } = new(StringComparer.Ordinal);
     public HashSet<string> ReportedWarnings { get; } = new(StringComparer.Ordinal);
 
-    private readonly Dictionary<IMethodSymbol, CSharpFactsBag> _methodFactsCache = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, List<Il2CppFieldSlot>> _instLayoutCache = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, List<Il2CppFieldSlot>> _staticLayoutCache = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<(string FullType, string MethodName), HashSet<long>> _externalMethodVaCache = new();
@@ -135,60 +130,8 @@ internal sealed class SemanticVerificationContext
         INamedTypeSymbol declSym,
         string methodName,
         int? paramCount,
-        out List<IMethodSymbol> matchedSymbols)
-    {
-        matchedSymbols = [];
-        foreach (var m in declSym.GetMembers().OfType<IMethodSymbol>())
-        {
-            var mName = m.Name;
-            if (m.MethodKind == MethodKind.ExplicitInterfaceImplementation)
-            {
-                var dot = mName.LastIndexOf('.');
-                if (dot >= 0) mName = mName[(dot + 1)..];
-            }
-
-            if (mName != methodName) continue;
-            if (paramCount is { } pc && m.Parameters.Length != pc) continue;
-            matchedSymbols.Add(m.OriginalDefinition);
-        }
-
-        if (matchedSymbols.Count == 0 && paramCount is not null)
-        {
-            foreach (var m in declSym.GetMembers().OfType<IMethodSymbol>())
-            {
-                if (m.Name == methodName) matchedSymbols.Add(m.OriginalDefinition);
-            }
-        }
-
-        if (matchedSymbols.Count == 0)
-            return null;
-
-        var combined = new CSharpFactsBag();
-        var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-        var queue = new Queue<(IMethodSymbol Sym, int Depth)>();
-        foreach (var m in matchedSymbols)
-        {
-            if (visited.Add(m))
-                queue.Enqueue((m, 0));
-        }
-
-        while (queue.Count > 0)
-        {
-            var (cur, depth) = queue.Dequeue();
-            var mf = GetSingleMethodFacts(cur);
-            combined.MergeFrom(mf);
-
-            if (depth >= 3) continue;
-            foreach (var callee in mf.CalledOwnMethods)
-            {
-                var orig = callee.OriginalDefinition;
-                if (visited.Add(orig))
-                    queue.Enqueue((orig, depth + 1));
-            }
-        }
-
-        return combined;
-    }
+        out List<IMethodSymbol> matchedSymbols) =>
+        MethodFactsCache.GetMethodWithInlining(declSym, methodName, paramCount, out matchedSymbols);
 
     public InlinedFactsBag GetInlinedFactsForMethod(CSharpFactsBag? perMethodCs, bool isCtor)
     {
@@ -279,7 +222,7 @@ internal sealed class SemanticVerificationContext
     }
 
     private static bool MatchesAllowedCallee(
-        ExtraMethodFacts extra,
+        NativeMethodFacts extra,
         HashSet<long> allowedVas,
         HashSet<(string TypeFull, string MethodName)> allowedKeys)
     {
@@ -292,67 +235,15 @@ internal sealed class SemanticVerificationContext
         if (allowedKeys.Contains((decl, mName)))
             return true;
 
-        var shortDecl = decl.Contains('.') ? decl[(decl.LastIndexOf('.') + 1)..] : decl;
+        var shortDecl = TypeNameHelper.GetShortName(decl);
         foreach (var (calledType, calledMethod) in allowedKeys)
         {
             if (!string.Equals(calledMethod, mName, StringComparison.Ordinal))
                 continue;
-            var calledShort = calledType.Contains('.')
-                ? calledType[(calledType.LastIndexOf('.') + 1)..]
-                : calledType;
-            if (string.Equals(calledShort, shortDecl, StringComparison.Ordinal))
+            if (string.Equals(TypeNameHelper.GetShortName(calledType), shortDecl, StringComparison.Ordinal))
                 return true;
         }
 
         return false;
-    }
-
-    private CSharpFactsBag GetSingleMethodFacts(IMethodSymbol m)
-    {
-        var orig = m.OriginalDefinition;
-        if (_methodFactsCache.TryGetValue(orig, out var cached))
-            return cached;
-
-        var bag = new CSharpFactsBag();
-        _methodFactsCache[orig] = bag;
-
-        foreach (var declRef in orig.DeclaringSyntaxReferences)
-        {
-            var node = declRef.GetSyntax();
-            if (node.SyntaxTree != SyntaxTree) continue;
-            CSharpFactExtractor.CollectFromNode(node, Model, Compilation, ShadowedFullName, StrippedTarget, bag, null);
-        }
-
-        // Constructors also execute field/property initializers declared on their containing type
-        if (orig.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor &&
-            orig.ContainingType is { } ct)
-        {
-            var wantStatic = orig.MethodKind == MethodKind.StaticConstructor;
-            foreach (var declRef in ct.DeclaringSyntaxReferences)
-            {
-                if (declRef.GetSyntax() is not TypeDeclarationSyntax tds || tds.SyntaxTree != SyntaxTree)
-                    continue;
-                foreach (var member in tds.Members)
-                {
-                    if (member is BaseFieldDeclarationSyntax fds &&
-                        fds.Modifiers.Any(SyntaxKind.StaticKeyword) == wantStatic)
-                    {
-                        foreach (var v in fds.Declaration.Variables)
-                        {
-                            if (v.Initializer is not null)
-                                CSharpFactExtractor.CollectFromNode(v.Initializer, Model, Compilation, ShadowedFullName, StrippedTarget, bag, null);
-                        }
-                    }
-                    else if (member is PropertyDeclarationSyntax pds &&
-                             pds.Initializer is not null &&
-                             pds.Modifiers.Any(SyntaxKind.StaticKeyword) == wantStatic)
-                    {
-                        CSharpFactExtractor.CollectFromNode(pds.Initializer, Model, Compilation, ShadowedFullName, StrippedTarget, bag, null);
-                    }
-                }
-            }
-        }
-
-        return bag;
     }
 }

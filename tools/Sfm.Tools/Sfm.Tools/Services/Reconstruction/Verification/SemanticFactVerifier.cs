@@ -15,7 +15,7 @@ internal sealed class SemanticFactVerifier
         IReadOnlyList<NativeMethodFacts> methods,
         CSharpCompilation compilation,
         SyntaxTree syntaxTree,
-        IReadOnlyList<ExtraMethodFacts>? extraCalleeFacts,
+        IReadOnlyList<NativeMethodFacts>? extraCalleeFacts,
         HashSet<(string FullType, string MethodName, int ParamCount)> calledExternalMethods,
         List<string> mismatches,
         List<string> warnings,
@@ -82,7 +82,7 @@ internal sealed class SemanticFactVerifier
         INamedTypeSymbol targetSymbol,
         CSharpCompilation compilation,
         SyntaxTree syntaxTree,
-        IReadOnlyList<ExtraMethodFacts>? extraCalleeFacts,
+        IReadOnlyList<NativeMethodFacts>? extraCalleeFacts,
         HashSet<(string FullType, string MethodName, int ParamCount)> calledExternalMethods,
         List<string> mismatches,
         List<string> warnings,
@@ -120,25 +120,7 @@ internal sealed class SemanticFactVerifier
                 calledExternalMethods.Add((btFull, ".ctor", ctor.OriginalDefinition.Parameters.Length));
         }
 
-        var autoPropGetters = new HashSet<(string TypeFull, string Name)>();
-        var autoPropSetters = new HashSet<(string TypeFull, string Name)>();
-        var events = new HashSet<(string TypeFull, string Name)>();
-        foreach (var (tFull, sym) in ownTypeTree)
-        {
-            foreach (var prop in sym.GetMembers().OfType<IPropertySymbol>())
-            {
-                var hasBacking = sym.GetMembers().OfType<IFieldSymbol>()
-                    .Any(f => f.IsImplicitlyDeclared && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
-                if (hasBacking)
-                {
-                    if (prop.GetMethod is not null) autoPropGetters.Add((tFull, prop.Name));
-                    if (prop.SetMethod is not null) autoPropSetters.Add((tFull, prop.Name));
-                }
-            }
-
-            foreach (var ev in sym.GetMembers().OfType<IEventSymbol>())
-                events.Add((tFull, ev.Name));
-        }
+        var memberAccessors = OwnMemberAccessorIndex.Build(ownTypeTree);
 
         var model = compilation.GetSemanticModel(syntaxTree);
         var root = syntaxTree.GetRoot();
@@ -153,13 +135,14 @@ internal sealed class SemanticFactVerifier
                 classWideInlined.AddFrom(extra, ownMangledInst);
         }
 
+        var methodFactsCache = new PerMethodCSharpFactsCache(
+            compilation, syntaxTree, model, shadowedFullName, strippedTarget, includeUnityKnownConstants: true);
+
         return new SemanticVerificationContext
         {
             Index = index,
             Layout = layout,
             Compilation = compilation,
-            SyntaxTree = syntaxTree,
-            Model = model,
             Assembly = assembly,
             UserAssemblies = userAssemblies,
             ShadowedFullName = shadowedFullName,
@@ -167,9 +150,8 @@ internal sealed class SemanticFactVerifier
             OwnTypeTree = ownTypeTree,
             OwnMangledInst = ownMangledInst,
             OwnMangledStatic = ownMangledStatic,
-            AutoPropGetters = autoPropGetters,
-            AutoPropSetters = autoPropSetters,
-            Events = events,
+            MemberAccessors = memberAccessors,
+            MethodFactsCache = methodFactsCache,
             BaseUserTypeFullNames = baseUserTypes,
             ClassWideCs = classWideCs,
             ClassWideInlined = classWideInlined,
@@ -355,13 +337,8 @@ internal sealed class SemanticFactVerifier
         CSharpFactsBag? perMethodCs,
         InlinedFactsBag inlined)
     {
-        var satisfiedByAutoAccessor =
-            (field.IsBackingField && binding.MethodName == $"set_{field.LogicalName}" &&
-             (ctx.AutoPropSetters.Contains((ownerFull, field.LogicalName)) ||
-              ctx.AutoPropSetters.Contains((field.DeclaringFullType, field.LogicalName)))) ||
-            ((binding.MethodName == $"add_{field.LogicalName}" || binding.MethodName == $"remove_{field.LogicalName}") &&
-             (ctx.Events.Contains((ownerFull, field.LogicalName)) ||
-              ctx.Events.Contains((field.DeclaringFullType, field.LogicalName))));
+        var satisfiedByAutoAccessor = ctx.MemberAccessors.IsWriteSatisfiedByAutoAccessor(
+            binding.MethodName, field.LogicalName, field.IsBackingField, ownerFull, field.DeclaringFullType);
 
         if (satisfiedByAutoAccessor || IsFieldOffsetInlined(field, fa, inlined.Arg0WriteOffsets, inlined.OwnWriteOffsets))
             return;
@@ -393,13 +370,8 @@ internal sealed class SemanticFactVerifier
         CSharpFactsBag perMethodCs,
         InlinedFactsBag inlined)
     {
-        var satisfiedByAutoAccessor =
-            (field.IsBackingField && binding.MethodName == $"get_{field.LogicalName}" &&
-             (ctx.AutoPropGetters.Contains((ownerFull, field.LogicalName)) ||
-              ctx.AutoPropGetters.Contains((field.DeclaringFullType, field.LogicalName)))) ||
-            ((binding.MethodName == $"add_{field.LogicalName}" || binding.MethodName == $"remove_{field.LogicalName}") &&
-             (ctx.Events.Contains((ownerFull, field.LogicalName)) ||
-              ctx.Events.Contains((field.DeclaringFullType, field.LogicalName))));
+        var satisfiedByAutoAccessor = ctx.MemberAccessors.IsReadSatisfiedByAutoAccessor(
+            binding.MethodName, field.LogicalName, field.IsBackingField, ownerFull, field.DeclaringFullType);
 
         if (satisfiedByAutoAccessor ||
             HasField(perMethodCs.FieldReads, ownerFull, field) ||

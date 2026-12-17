@@ -28,11 +28,27 @@ public interface IArtifactScanner
 
 public sealed class ArtifactScanner : IArtifactScanner
 {
+    public static class Rules
+    {
+        public const string NoteDecompilerIssue = "NoteDecompilerIssue";
+        public const string IlSpyError = "ILSpyError";
+        public const string MissingMethodThrow = "MissingMethodThrow";
+        public const string DecompilationFailed = "DecompilationFailed";
+        public const string NullReceiverCall = "NullReceiverCall";
+        public const string UnmanagedMemoryLoad = "UnmanagedMemoryLoad";
+        public const string UnsafeArtifact = "UnsafeArtifact";
+        public const string NullInitDeref = "NullInitDeref";
+        public const string DiscardedOut = "DiscardedOut";
+        public const string PtrDerefCast = "PtrDerefCast";
+        public const string ConstCondBranch = "ConstCondBranch";
+        public const string EmptyIf = "EmptyIf";
+    }
+
     private static readonly (string Name, Regex Pattern)[] LineRules =
     [
         ("Cpp2ILInjected", new Regex(@"\b(?:Cpp2ILInjected|Cpp2ILHelpers)\w*", RegexOptions.Compiled)),
-        ("NoteDecompilerIssue", new Regex(@"\bNoteDecompilerIssue\w*", RegexOptions.Compiled)),
-        ("ILSpyError",
+        (Rules.NoteDecompilerIssue, new Regex(@"\bNoteDecompilerIssue\w*", RegexOptions.Compiled)),
+        (Rules.IlSpyError,
             new Regex("Error decompiling|ILSpy could not decompile|Abort transformation to avoid stack overflow",
                 RegexOptions.Compiled)),
         ("ILLabel",
@@ -41,13 +57,13 @@ public sealed class ArtifactScanner : IArtifactScanner
         ("FindEntry", new Regex(@"\.FindEntry\s*\(", RegexOptions.Compiled)),
         ("MangledCompilerName", new Regex(@"_003[CE]|_002[1E]|_007C|\bCS_0024", RegexOptions.Compiled)),
         ("DeadNullThrow", new Regex(@"throw\s+new\s+NullReferenceException\s*\(", RegexOptions.Compiled)),
-        ("MissingMethodThrow", new Regex(@"\bnew\s+MissingMethodException\s*\(", RegexOptions.Compiled)),
-        ("DecompilationFailed",
+        (Rules.MissingMethodThrow, new Regex(@"\bnew\s+MissingMethodException\s*\(", RegexOptions.Compiled)),
+        (Rules.DecompilationFailed,
             new Regex(@"\bnew\s+(?:System\.)?Exception\s*\(\s*""Decompilation failed:", RegexOptions.Compiled)),
-        ("NullReceiverCall", new Regex(@"\(\([^)\n]+\)null\)\.", RegexOptions.Compiled)),
-        ("UnmanagedMemoryLoad",
+        (Rules.NullReceiverCall, new Regex(@"\(\([^)\n]+\)null\)\.", RegexOptions.Compiled)),
+        (Rules.UnmanagedMemoryLoad,
             new Regex(@"Unmanaged memory (?:load|store)", RegexOptions.Compiled)),
-        ("UnsafeArtifact", new Regex(@"\bUnsafe\.As\s*<", RegexOptions.Compiled)),
+        (Rules.UnsafeArtifact, new Regex(@"\bUnsafe\.As\s*<", RegexOptions.Compiled)),
         ("SimdZeroArtifact", new Regex(@"(?<![0-9.])0f\s*\*|\*\s*0f(?![0-9A-Za-z_])", RegexOptions.Compiled)),
         ("BackingFieldArtifact", new Regex(@"__BackingField\b", RegexOptions.Compiled)),
         ("PropertyAccessorArtifact", new Regex(@"\.(?:get|set)_Item\s*\(", RegexOptions.Compiled)),
@@ -73,12 +89,12 @@ public sealed class ArtifactScanner : IArtifactScanner
 
     private static readonly (string Name, Regex Pattern)[] TriageSilentRules =
     [
-        ("DiscardedOut", new Regex(@"\bout\s+[A-Za-z0-9_.<>]+\s+_\b", RegexOptions.Compiled)),
-        ("PtrDerefCast", new Regex(@"\*\([^)\n]+\*\)\(&", RegexOptions.Compiled)),
-        ("ConstCondBranch",
+        (Rules.DiscardedOut, new Regex(@"\bout\s+[A-Za-z0-9_.<>]+\s+_\b", RegexOptions.Compiled)),
+        (Rules.PtrDerefCast, new Regex(@"\*\([^)\n]+\*\)\(&", RegexOptions.Compiled)),
+        (Rules.ConstCondBranch,
             new Regex(@"\bif\s*\(\s*(?:true|false|\(nint\)0\s*[!=]=\s*0|0\s*[!=<>]=\s*0)\s*\)",
                 RegexOptions.Compiled)),
-        ("EmptyIf", new Regex(@"\bif\s*\([^\n]+\)\s*\{\s*\}(?!\s*else\b)", RegexOptions.Compiled)),
+        (Rules.EmptyIf, new Regex(@"\bif\s*\([^\n]+\)\s*\{\s*\}(?!\s*else\b)", RegexOptions.Compiled)),
     ];
 
     private static readonly Regex NullLocalDeclarationRegex = new(
@@ -134,7 +150,7 @@ public sealed class ArtifactScanner : IArtifactScanner
                             break;
                         if (Regex.IsMatch(later, $@"\b{varName}\."))
                         {
-                            Increment("NullInitDeref");
+                            Increment(Rules.NullInitDeref);
                             break;
                         }
                     }

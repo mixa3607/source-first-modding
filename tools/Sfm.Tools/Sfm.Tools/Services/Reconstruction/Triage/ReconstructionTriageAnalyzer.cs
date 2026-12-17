@@ -23,16 +23,16 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
 
     private static readonly HashSet<string> CriticalArtifactRules = new(StringComparer.Ordinal)
     {
-        "ILSpyError",
-        "DecompilationFailed",
-        "NoteDecompilerIssue",
-        "UnmanagedMemoryLoad",
-        "NullInitDeref",
-        "NullReceiverCall",
-        "DiscardedOut",
-        "PtrDerefCast",
-        "UnsafeArtifact",
-        "MissingMethodThrow",
+        ArtifactScanner.Rules.IlSpyError,
+        ArtifactScanner.Rules.DecompilationFailed,
+        ArtifactScanner.Rules.NoteDecompilerIssue,
+        ArtifactScanner.Rules.UnmanagedMemoryLoad,
+        ArtifactScanner.Rules.NullInitDeref,
+        ArtifactScanner.Rules.NullReceiverCall,
+        ArtifactScanner.Rules.DiscardedOut,
+        ArtifactScanner.Rules.PtrDerefCast,
+        ArtifactScanner.Rules.UnsafeArtifact,
+        ArtifactScanner.Rules.MissingMethodThrow,
     };
 
     private static readonly HashSet<string> AccessibilityCascadeCompileCodes = new(StringComparer.Ordinal)
@@ -43,14 +43,8 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
 
     private static readonly HashSet<string> SilentCSharpArtifactRules = new(StringComparer.Ordinal)
     {
-        "NullInitDeref",
-        "NullReceiverCall",
-        "DiscardedOut",
-        "PtrDerefCast",
-        "UnsafeArtifact",
-        "ConstCondBranch",
-        "EmptyIf",
-        "MissingMethodThrow",
+        ArtifactScanner.Rules.ConstCondBranch,
+        ArtifactScanner.Rules.EmptyIf,
     };
 
     private readonly IArtifactScanner _artifactScanner = artifactScanner;
@@ -92,8 +86,8 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
                 continue;
 
             totalFiles++;
-            var relPath = Path.GetRelativePath(loaded.ProjectDir, fullPath).Replace('\\', '/');
-            var declaredTypes = ExtractTopLevelTypes(tree);
+            var relPath = PathSafety.GetRelativeUnixPath(loaded.ProjectDir, fullPath);
+            var (declaredTypes, primarySyntaxKind) = ExtractTopLevelTypeInfo(tree);
             var primaryType = declaredTypes.Count > 0
                 ? declaredTypes[0]
                 : DeriveTypeNameFromPath(relPath);
@@ -126,7 +120,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
             }
 
             // Cpp2IL recovery-report.json aggregation across all top-level types declared in this file
-            TriageRecoveryInfo? recoveryInfo = null;
+            Cpp2IlRecoveryTypeInfo? recoveryInfo = null;
             if (recoveryByMetadataType is not null)
             {
                 var flagged = 0;
@@ -152,7 +146,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
 
                 if (flagged > 0 || exceptions > 0 || imbalances > 0 || nativeEh > 0 || mergedIssues.Count > 0)
                 {
-                    recoveryInfo = new TriageRecoveryInfo(
+                    recoveryInfo = new Cpp2IlRecoveryTypeInfo(
                         flagged,
                         exceptions,
                         imbalances,
@@ -194,7 +188,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
             }
             else if (declaredTypes.Count > 0)
             {
-                kind = ExtractPrimaryTypeKind(tree);
+                kind = primarySyntaxKind;
                 reconstructable = !string.Equals(kind, "enum", StringComparison.OrdinalIgnoreCase) &&
                                   !string.Equals(kind, "interface", StringComparison.OrdinalIgnoreCase);
             }
@@ -369,7 +363,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
         int tier,
         Dictionary<string, int> compileErrorCodes,
         Dictionary<string, int> artifacts,
-        TriageRecoveryInfo? recovery)
+        Cpp2IlRecoveryTypeInfo? recovery)
     {
         var hardCompileErrors = 0;
         var cascadeCompileErrors = 0;
@@ -468,9 +462,10 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
         return byPath;
     }
 
-    private static List<string> ExtractTopLevelTypes(SyntaxTree tree)
+    private static (List<string> Types, string? PrimaryKind) ExtractTopLevelTypeInfo(SyntaxTree tree)
     {
         var types = new List<string>();
+        string? primaryKind = null;
         var root = tree.GetRoot();
         foreach (var node in root.DescendantNodes())
         {
@@ -478,6 +473,17 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
                 continue;
             if (node.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
                 continue;
+
+            primaryKind ??= node switch
+            {
+                ClassDeclarationSyntax => "class",
+                StructDeclarationSyntax => "struct",
+                RecordDeclarationSyntax => "record",
+                EnumDeclarationSyntax => "enum",
+                InterfaceDeclarationSyntax => "interface",
+                DelegateDeclarationSyntax => "delegate",
+                _ => null,
+            };
 
             var name = node switch
             {
@@ -504,31 +510,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
             types.Add(full);
         }
 
-        return types;
-    }
-
-    private static string? ExtractPrimaryTypeKind(SyntaxTree tree)
-    {
-        foreach (var node in tree.GetRoot().DescendantNodes())
-        {
-            if (node is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
-                continue;
-            if (node.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
-                continue;
-
-            return node switch
-            {
-                ClassDeclarationSyntax => "class",
-                StructDeclarationSyntax => "struct",
-                RecordDeclarationSyntax => "record",
-                EnumDeclarationSyntax => "enum",
-                InterfaceDeclarationSyntax => "interface",
-                DelegateDeclarationSyntax => "delegate",
-                _ => null,
-            };
-        }
-
-        return null;
+        return (types, primaryKind);
     }
 
     private static string DeriveTypeNameFromPath(string relativePath)

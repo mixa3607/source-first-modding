@@ -1,9 +1,7 @@
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Il2Cpp;
-using Sfm.Tools.Services.Reconstruction.Analysis;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
@@ -21,7 +19,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         CSharpCompilation compilation,
         SyntaxTree syntaxTree,
         HashSet<long> targetAddresses,
-        IReadOnlyList<ExtraMethodFacts>? extraCalleeFacts = null,
+        IReadOnlyList<NativeMethodFacts>? extraCalleeFacts = null,
         string assembly = "Assembly-CSharp",
         IReadOnlyDictionary<string, HashSet<string>>? icfAliases = null,
         IReadOnlySet<string>? userAssemblies = null)
@@ -40,125 +38,15 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         var stringLiterals = new HashSet<string>(StringComparer.Ordinal);
         var calledExternalMethods = new HashSet<(string FullType, string MethodName, int ParamCount)>();
 
-        foreach (var node in root.DescendantNodes())
-        {
-            switch (node)
-            {
-                case InvocationExpressionSyntax inv:
-                    var isBaseCall = inv.Expression is MemberAccessExpressionSyntax
-                    {
-                        Expression: BaseExpressionSyntax,
-                    };
-                    AddSymbolInfo(model.GetSymbolInfo(inv), isBaseCall);
-                    break;
-                case ObjectCreationExpressionSyntax objCreate:
-                    AddSymbolInfo(model.GetSymbolInfo(objCreate));
-                    break;
-                case ImplicitObjectCreationExpressionSyntax implicitCreate:
-                    AddSymbolInfo(model.GetSymbolInfo(implicitCreate));
-                    break;
-                case ElementAccessExpressionSyntax elemAccess:
-                    AddSymbolInfo(model.GetSymbolInfo(elemAccess));
-                    break;
-                case ElementBindingExpressionSyntax elemBinding:
-                    AddSymbolInfo(model.GetSymbolInfo(elemBinding));
-                    break;
-                case ForEachStatementSyntax forEach:
-                    var feInfo = model.GetForEachStatementInfo(forEach);
-                    if (feInfo.GetEnumeratorMethod is not null) AddMethodKey(feInfo.GetEnumeratorMethod);
-                    if (feInfo.MoveNextMethod is not null) AddMethodKey(feInfo.MoveNextMethod);
-                    if (feInfo.CurrentProperty is { GetMethod: { } currentGetter, }) AddMethodKey(currentGetter);
-                    if (feInfo.DisposeMethod is not null) AddMethodKey(feInfo.DisposeMethod);
-                    break;
-                case MemberAccessExpressionSyntax member:
-                    AddSymbolInfo(model.GetSymbolInfo(member));
-                    break;
-                case IdentifierNameSyntax ident:
-                    AddSymbolInfo(model.GetSymbolInfo(ident));
-                    break;
-            }
-        }
-
-        CSharpFactExtractor.CollectStringLiterals(root, model, stringLiterals);
-
-        void AddSymbolInfo(SymbolInfo info, bool isBaseCall = false)
-        {
-            if (info.Symbol is not null)
-            {
-                AddSymbol(info.Symbol, isBaseCall);
-                return;
-            }
-
-            // When target class is shadowed, external methods taking the target type fail overload resolution (CS1503)
-            // and appear in CandidateSymbols instead of Symbol.
-            foreach (var cand in info.CandidateSymbols)
-                AddSymbol(cand, isBaseCall);
-        }
-
-        void AddSymbol(ISymbol sym, bool isBaseCall = false)
-        {
-            switch (sym)
-            {
-                case IMethodSymbol m:
-                    AddMethodKey(m, isBaseCall);
-                    break;
-                case IPropertySymbol p:
-                    if (p.GetMethod is not null) AddMethodKey(p.GetMethod, isBaseCall);
-                    if (p.SetMethod is not null) AddMethodKey(p.SetMethod, isBaseCall);
-                    break;
-                case IEventSymbol ev:
-                    if (ev.AddMethod is not null) AddMethodKey(ev.AddMethod, isBaseCall);
-                    if (ev.RemoveMethod is not null) AddMethodKey(ev.RemoveMethod, isBaseCall);
-                    break;
-            }
-        }
-
-        void AddMethodKey(IMethodSymbol m, bool isBaseCall = false)
-        {
-            var tName = RoslynSymbolHelper.FormatDotFullName(m.ContainingType);
-            var isTarget = false;
-            if (string.Equals(tName, shadowedFullName, StringComparison.Ordinal))
-            {
-                tName = strippedFullType;
-                isTarget = true;
-            }
-            else if (tName.StartsWith(shadowedFullName + ".", StringComparison.Ordinal))
-            {
-                tName = strippedFullType + tName[shadowedFullName.Length..];
-                isTarget = true;
-            }
-            else if (string.Equals(tName, strippedFullType, StringComparison.Ordinal) ||
-                     tName.StartsWith(strippedFullType + ".", StringComparison.Ordinal))
-            {
-                isTarget = true;
-            }
-
-            var mName = m.Name;
-            referencedCallees.Add($"{tName}.{mName}");
-            // Also index without namespace in case IL2CPP / C# nested prefix differs
-            var shortType = tName.Contains('.') ? tName[(tName.LastIndexOf('.') + 1)..] : tName;
-            referencedCallees.Add($"{shortType}.{mName}");
-
-            if (!isTarget && !string.IsNullOrEmpty(tName) && !string.IsNullOrEmpty(mName))
-                calledExternalMethods.Add((tName, mName, m.OriginalDefinition.Parameters.Length));
-
-            // For base.Foo() calls, walk the overridden method chain so IL2CPP-inlined base overrides
-            // (e.g. Image.OnEnable -> MaskableGraphic.OnEnable -> Graphic.OnEnable) are recognized
-            // as called and expanded in pass 2.
-            if (isBaseCall && !isTarget)
-            {
-                for (var ov = m.OverriddenMethod; ov is not null; ov = ov.OverriddenMethod)
-                {
-                    var ovType = RoslynSymbolHelper.FormatDotFullName(ov.ContainingType);
-                    if (string.IsNullOrEmpty(ovType) || string.IsNullOrEmpty(ov.Name))
-                        continue;
-                    referencedCallees.Add($"{ovType}.{ov.Name}");
-                    var ovShort = ovType.Contains('.') ? ovType[(ovType.LastIndexOf('.') + 1)..] : ovType;
-                    referencedCallees.Add($"{ovShort}.{ov.Name}");
-                    calledExternalMethods.Add((ovType, ov.Name, ov.OriginalDefinition.Parameters.Length));
-                }
-            }
-        }
+        CandidateCalleeCollector.Collect(
+            root,
+            model,
+            shadowedFullName,
+            strippedFullType,
+            referencedCallees,
+            stringLiterals,
+            walkAllOverridesAndInterfaces: false,
+            calledExternalMethods);
 
         var inlinedCallees = new HashSet<string>(StringComparer.Ordinal);
         var inlinedStrings = new HashSet<string>(StringComparer.Ordinal);
@@ -168,7 +56,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
             {
                 foreach (var rawCallee in extra.Callees)
                 {
-                    if (NormalizeNativeCallee(rawCallee) is { } norm)
+                    if (CalleeNormalizer.TryNormalizeNative(rawCallee) is { } norm)
                     {
                         inlinedCallees.Add(norm.FullKey);
                         inlinedCallees.Add(norm.ShortKey);
@@ -199,7 +87,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
 
             foreach (var rawCallee in method.Callees)
             {
-                if (NormalizeNativeCallee(rawCallee) is not { } normalized)
+                if (CalleeNormalizer.TryNormalizeNative(rawCallee) is not { } normalized)
                     continue;
                 if (!checkedCallees.Add(normalized.FullKey))
                     continue;
@@ -391,59 +279,5 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         }
 
         return vas;
-    }
-
-    private static (string FullKey, string ShortKey, string TypePart, string MethodPart)?
-        NormalizeNativeCallee(string raw)
-    {
-        if (raw.StartsWith('?')) return null;
-        var sep = raw.IndexOf("$$", StringComparison.Ordinal);
-        if (sep <= 0) return null;
-
-        // Skip compiler-generated local functions, lambdas, closures, and iterator/async state machines
-        // before StripGenerics truncates names starting with '<' to empty strings.
-        var rawType = raw[..sep];
-        var rawMethod = raw[(sep + 2)..];
-        if (rawMethod.StartsWith('<') ||
-            rawType.StartsWith('<') ||
-            rawType.Contains(".<", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        if (!Il2CppNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart))
-            return null;
-
-        // Skip runtime/BCL/operator/compiler-folded internals that have no 1:1 C# call syntax
-        if (string.IsNullOrEmpty(typePart) ||
-            string.IsNullOrEmpty(methodPart) ||
-            typePart.EndsWith('.') ||
-            methodPart is ".ctor" or ".cctor" ||
-            methodPart.StartsWith("op_", StringComparison.Ordinal) ||
-            methodPart.StartsWith("Internal_", StringComparison.Ordinal) ||
-            typePart.StartsWith("System.", StringComparison.Ordinal) ||
-            typePart.StartsWith("Mono.", StringComparison.Ordinal) ||
-            typePart.StartsWith("UnityEngine.Bindings.", StringComparison.Ordinal) ||
-            typePart.StartsWith("UnityEngine.Scripting.", StringComparison.Ordinal) ||
-            typePart.StartsWith("__", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        // Skip UnityEngine property/transform getters and *_Injected icall wrappers
-        if (typePart.StartsWith("UnityEngine.", StringComparison.Ordinal))
-        {
-            if (methodPart.EndsWith("_Injected", StringComparison.Ordinal))
-                return null;
-            if ((methodPart.StartsWith("get_", StringComparison.Ordinal) ||
-                 methodPart.StartsWith("set_", StringComparison.Ordinal)) &&
-                methodPart is "get_transform" or "get_gameObject" or "get_enabled" or "get_Instance")
-            {
-                return null;
-            }
-        }
-
-        var shortType = typePart.Contains('.') ? typePart[(typePart.LastIndexOf('.') + 1)..] : typePart;
-        return ($"{typePart}.{methodPart}", $"{shortType}.{methodPart}", typePart, methodPart);
     }
 }

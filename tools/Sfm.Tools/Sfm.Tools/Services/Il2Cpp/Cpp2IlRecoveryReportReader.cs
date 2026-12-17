@@ -1,7 +1,9 @@
 using System.Text.Json;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Il2Cpp;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record Cpp2IlRecoveryTypeInfo(
     int FlaggedMethods,
     int DecompilerExceptions,

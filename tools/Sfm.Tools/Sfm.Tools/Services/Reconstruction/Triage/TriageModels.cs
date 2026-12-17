@@ -5,14 +5,6 @@ using Sfm.Tools.Services.Roslyn;
 namespace Sfm.Tools.Services.Reconstruction.Triage;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record TriageRecoveryInfo(
-    int FlaggedMethods,
-    int DecompilerExceptions,
-    int StackImbalances,
-    int NativeEhHandlers,
-    Dictionary<string, int> Issues);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageTypeEntry(
     string FullType,
     string RelativePath,
@@ -24,7 +16,7 @@ public sealed record TriageTypeEntry(
     int CompileErrorCount,
     Dictionary<string, int> CompileErrorCodes,
     Dictionary<string, int> Artifacts,
-    TriageRecoveryInfo? RecoveryReport);
+    Cpp2IlRecoveryTypeInfo? RecoveryReport);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageRecommendedTypes(
