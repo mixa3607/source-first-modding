@@ -1,6 +1,6 @@
-using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
+using Sfm.Tools.Services.GameProfiles.Manifest;
 
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 public sealed class Layer
 {

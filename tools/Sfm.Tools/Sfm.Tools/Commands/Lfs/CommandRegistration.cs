@@ -9,9 +9,7 @@ public static class CommandRegistration
     public static void Register(Command parentCommand, IServiceCollection services)
     {
         services
-            .AddTransient<CommandHandlers>()
-            .AddSingleton<LfsArchiveService>()
-            ;
+            .AddTransient<CommandHandlers>();
 
         var command = parentCommand.AddCommand("lfs", "LFS archive pack, unpack, and diff commands");
         RegisterDiff(command, services);

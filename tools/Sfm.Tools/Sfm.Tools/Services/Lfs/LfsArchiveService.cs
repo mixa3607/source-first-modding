@@ -2,10 +2,9 @@ using System.Formats.Tar;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
 
-namespace Sfm.Tools.Commands.Lfs;
+namespace Sfm.Tools.Services.Lfs;
 
 public sealed class LfsArchiveService
 {

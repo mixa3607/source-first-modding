@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
+using Sfm.Tools.Services.Lfs;
 using Sfm.Tools.Services.Serialization;
 using Sfm.Tools.Utils.CommandLine;
 

@@ -1,4 +1,4 @@
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 public sealed class Profile
 {

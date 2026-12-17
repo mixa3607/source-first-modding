@@ -1,4 +1,4 @@
-namespace Sfm.Tools.Commands.GameProfiles.Handlers;
+namespace Sfm.Tools.Services.GameProfiles.Handlers;
 
 internal readonly record struct BepInExConfigKey(string Section, string Key);
 

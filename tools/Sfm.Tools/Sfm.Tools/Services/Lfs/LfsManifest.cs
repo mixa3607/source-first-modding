@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace Sfm.Tools.Commands.Lfs;
+namespace Sfm.Tools.Services.Lfs;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class LfsManifest

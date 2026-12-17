@@ -1,10 +1,9 @@
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.GameProfiles.Handlers;
-using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
-using Sfm.Tools.Services;
+using Sfm.Tools.Services.GameProfiles.Handlers;
+using Sfm.Tools.Services.GameProfiles.Manifest;
 using Sfm.Tools.Services.Serialization;
 
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 internal sealed class ProfileLoader
 {

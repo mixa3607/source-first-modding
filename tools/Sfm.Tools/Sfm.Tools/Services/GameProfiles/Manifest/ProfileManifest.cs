@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
+namespace Sfm.Tools.Services.GameProfiles.Manifest;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ProfileManifest

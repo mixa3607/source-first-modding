@@ -1,5 +1,5 @@
 using JetBrains.Annotations;
-using Sfm.Tools.Commands.GameProfiles.Profile;
+using Sfm.Tools.Services.GameProfiles;
 
 namespace Sfm.Tools.Commands.GameProfiles;
 

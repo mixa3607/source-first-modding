@@ -1,11 +1,5 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using Sfm.Tools.Services.Il2Cpp;
-using Sfm.Tools.Services.Mono;
-using Sfm.Tools.Services.Reconstruction;
-using Sfm.Tools.Services.Reconstruction.Analysis;
-using Sfm.Tools.Services.Reconstruction.Triage;
-using Sfm.Tools.Services.Reconstruction.Verification;
 using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Reconstruction;
@@ -19,23 +13,7 @@ internal static class CommandRegistration
             .AddSingleton<ReconstructConfigResolver>()
             .AddSingleton<ReconstructionCheckService>()
             .AddSingleton<ReconstructionExporter>()
-            .AddSingleton<ReconstructionTriageService>()
-            .AddSingleton<IMonoMetadataIndexBuilder, MonoMetadataIndexBuilder>()
-            .AddSingleton<IMonoIlDisassembler, MonoIlDisassembler>()
-            .AddSingleton<IMonoCilFactExtractor, MonoCilFactExtractor>()
-            .AddSingleton<IGameAssemblyPeInspector, GameAssemblyPeInspector>()
-            .AddSingleton<CandidateCompiler>()
-            .AddSingleton<IArtifactScanner, ArtifactScanner>()
-            .AddSingleton<AttributeContractVerifier>()
-            .AddSingleton<MemberContractVerifier>()
-            .AddSingleton<Il2CppContractVerifier>()
-            .AddSingleton<SemanticFactVerifier>()
-            .AddSingleton<NativeFactsVerifier>()
-            .AddSingleton<MonoContractVerifier>()
-            .AddSingleton<MonoFactsVerifier>()
-            .AddSingleton<ICandidateVerifier, CandidateVerifier>()
-            .AddSingleton<IReconstructionTriageAnalyzer, ReconstructionTriageAnalyzer>()
-            ;
+            .AddSingleton<ReconstructionTriageService>();
 
         var command = parentCommand.AddCommand("reconstruct", "Class reconstruction commands (IL2CPP and Mono)");
         RegisterCheck(command, services);

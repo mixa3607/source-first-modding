@@ -1,6 +1,4 @@
-using Sfm.Tools.Services;
-
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 internal static class ProfilePaths
 {

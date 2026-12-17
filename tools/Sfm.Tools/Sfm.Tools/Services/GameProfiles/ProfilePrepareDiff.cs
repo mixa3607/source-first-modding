@@ -1,6 +1,6 @@
 using JetBrains.Annotations;
 
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ProfilePrepareDiff(

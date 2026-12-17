@@ -1,8 +1,7 @@
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Commands.GameProfiles.Profile;
-using Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
+using Sfm.Tools.Services.GameProfiles.Manifest;
 
-namespace Sfm.Tools.Commands.GameProfiles.Handlers;
+namespace Sfm.Tools.Services.GameProfiles.Handlers;
 
 internal sealed class FileEntryHandler(ILogger<FileEntryHandler> logger) : IEntryHandler
 {

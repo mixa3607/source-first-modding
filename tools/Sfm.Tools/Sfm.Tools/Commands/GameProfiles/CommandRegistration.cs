@@ -1,7 +1,5 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using Sfm.Tools.Commands.GameProfiles.Handlers;
-using Sfm.Tools.Commands.GameProfiles.Profile;
 using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.GameProfiles;
@@ -11,13 +9,7 @@ public static class CommandRegistration
     public static void Register(Command parentCommand, IServiceCollection services)
     {
         services
-            .AddTransient<CommandHandlers>()
-            .AddSingleton<ProfileLoader>()
-            .AddSingleton<IEntryHandler, BepInExConfigHandler>()
-            .AddSingleton<IEntryHandler, FileEntryHandler>()
-            .AddSingleton<ProfileFiles>()
-            .AddSingleton<GameProcess>()
-            ;
+            .AddTransient<CommandHandlers>();
 
         var command = parentCommand.AddCommand("profile", "SFM game profile commands");
         RegisterProfileCommand(command, services, "sync", "sync game profile files",

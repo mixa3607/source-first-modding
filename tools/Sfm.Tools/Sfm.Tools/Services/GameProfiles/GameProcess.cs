@@ -1,7 +1,6 @@
 using System.Globalization;
-using Sfm.Tools.Services;
 
-namespace Sfm.Tools.Commands.GameProfiles.Profile;
+namespace Sfm.Tools.Services.GameProfiles;
 
 internal sealed class GameProcess
 {
