@@ -4,11 +4,21 @@ using CliWrap.Buffered;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public static class UnityShaderDecompilerRunner
+public interface IUnityShaderDecompilerRunner
+{
+    Task<(int Ok, int Failed)> DecompileBatchAsync(
+        string decompilerExe,
+        IReadOnlyList<string> dxbcFiles,
+        CancellationToken cancellationToken);
+
+    string ReplaceDxbcSuffix(string dxbcPath, string newSuffix);
+}
+
+internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public static Task<(int Ok, int Failed)> DecompileBatchAsync(
+    public Task<(int Ok, int Failed)> DecompileBatchAsync(
         string decompilerExe,
         IReadOnlyList<string> dxbcFiles,
         CancellationToken cancellationToken) =>
@@ -16,7 +26,10 @@ public static class UnityShaderDecompilerRunner
             ? DecompileWindowsAsync(decompilerExe, dxbcFiles, cancellationToken)
             : DecompileViaWslAsync(decompilerExe, dxbcFiles, cancellationToken);
 
-    public static string ReplaceDxbcSuffix(string dxbcPath, string newSuffix) =>
+    public string ReplaceDxbcSuffix(string dxbcPath, string newSuffix) =>
+        ReplaceDxbcSuffixCore(dxbcPath, newSuffix);
+
+    private static string ReplaceDxbcSuffixCore(string dxbcPath, string newSuffix) =>
         dxbcPath.EndsWith(".dxbc", StringComparison.OrdinalIgnoreCase)
             ? dxbcPath[..^".dxbc".Length] + newSuffix
             : dxbcPath + newSuffix;
@@ -47,7 +60,7 @@ public static class UnityShaderDecompilerRunner
                 if (File.Exists(tmpHlsl) && new FileInfo(tmpHlsl).Length > 0)
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
-                    await File.WriteAllTextAsync(ReplaceDxbcSuffix(src, ".3dmigoto.hlsl"), text,
+                    await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(src, ".3dmigoto.hlsl"), text,
                         Utf8NoBom, cancellationToken);
                     ok++;
                 }
@@ -121,7 +134,7 @@ public static class UnityShaderDecompilerRunner
                 if (File.Exists(tmpHlsl) && new FileInfo(tmpHlsl).Length > 0)
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
-                    await File.WriteAllTextAsync(ReplaceDxbcSuffix(origPath, ".3dmigoto.hlsl"), text,
+                    await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(origPath, ".3dmigoto.hlsl"), text,
                         Utf8NoBom, cancellationToken);
                     ok++;
                 }

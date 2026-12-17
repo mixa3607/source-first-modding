@@ -10,7 +10,12 @@ public sealed record UnityLogParseResult(
     int TotalWarnings,
     List<UnityLogError> ErrorsByCode);
 
-public static partial class UnityCompileLogParser
+public interface IUnityCompileLogParser
+{
+    UnityLogParseResult Parse(string logPath);
+}
+
+internal sealed partial class UnityCompileLogParser : IUnityCompileLogParser
 {
     [GeneratedRegex(@"error\s+(CS\d+):\s*(.*)$")]
     private static partial Regex CompilerErrorRegex();
@@ -18,7 +23,7 @@ public static partial class UnityCompileLogParser
     [GeneratedRegex(@"warning\s+CS\d+:")]
     private static partial Regex CompilerWarningRegex();
 
-    public static UnityLogParseResult Parse(string logPath)
+    public UnityLogParseResult Parse(string logPath)
     {
         if (!File.Exists(logPath))
             throw new FileNotFoundException($"Unity log file not found: '{logPath}'.", logPath);

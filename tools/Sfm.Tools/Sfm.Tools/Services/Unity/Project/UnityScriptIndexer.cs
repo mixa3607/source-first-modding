@@ -3,12 +3,23 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Project;
 
 public sealed record IndexedScript(string Guid, string FilePath, bool StemMatchesType);
 
-public sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
+public interface IUnityScriptIndexer
+{
+    Dictionary<string, string> CollectTargetDllGuids(
+        IReadOnlyList<string> dllMetaPaths,
+        IReadOnlyList<string> dllMetaDirs,
+        IReadOnlyList<string> excludeDlls);
+
+    void IndexCSharpFile(string filePath, string guid, Dictionary<long, IndexedScript> scriptByFileId);
+}
+
+internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger) : IUnityScriptIndexer
 {
     private readonly ILogger<UnityScriptIndexer> _logger = logger;
 
@@ -42,7 +53,7 @@ public sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
             if (excluded.Contains(dllName))
                 return;
 
-            var guid = UnityMetaFile.TryReadGuid(fullMeta)
+            var guid = UnityMetaFileHelper.TryReadGuid(fullMeta)
                        ?? throw new InvalidDataException($"Could not read 'guid:' from '{fullMeta}'.");
 
             dllNameByGuid[guid] = dllName;

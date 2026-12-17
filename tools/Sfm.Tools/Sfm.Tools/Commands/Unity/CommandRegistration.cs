@@ -1,6 +1,5 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -11,7 +10,6 @@ internal static class CommandRegistration
     {
         services
             .AddTransient<CommandHandlers>()
-            .AddSingleton<UnityScriptIndexer>()
             .AddSingleton<UnityRebindService>()
             .AddSingleton<UnityShaderExtractService>()
             .AddSingleton<UnitySerializeRefFixService>()

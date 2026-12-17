@@ -14,9 +14,14 @@ public readonly record struct SerializeRefConvertStats(
 /// Converts Unity 2021.2+ <c>RefIds</c>/<c>rid</c> blocks inside <c>references: version: 1</c>
 /// YAML documents into Unity 2020.3 native 8-hex-digit keys.
 /// </summary>
-public static class UnitySerializeRefConverter
+public interface IUnitySerializeRefConverter
 {
-    public static SerializeRefConvertStats Convert(UnityYamlFile yaml)
+    SerializeRefConvertStats Convert(UnityYamlFile yaml);
+}
+
+internal sealed class UnitySerializeRefConverter : IUnitySerializeRefConverter
+{
+    public SerializeRefConvertStats Convert(UnityYamlFile yaml)
     {
         ArgumentNullException.ThrowIfNull(yaml);
 

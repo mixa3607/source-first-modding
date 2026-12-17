@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Project;
 
@@ -6,7 +7,29 @@ public sealed record DummyShaderDedupPlan(
     Dictionary<string, string> GuidRemaps,
     List<string> DuplicateShaderFiles);
 
-public static partial class UnityAssetIndexer
+public interface IUnityAssetIndexer
+{
+    string? TryReadShaderName(string shaderFilePath);
+
+    void IndexShaderFile(
+        string filePath,
+        IReadOnlyList<string> excludedShaderDirs,
+        Dictionary<string, string> shaderByName);
+
+    void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem);
+
+    Dictionary<string, string> BuildDummyShaderGuidMap(
+        IReadOnlyList<string> dummyShaderDirs,
+        Dictionary<string, string> shaderByName);
+
+    Dictionary<string, string> BuildDummyComputeGuidMap(
+        IReadOnlyList<string> dummyComputeDirs,
+        Dictionary<string, string> computeByStem);
+
+    DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir);
+}
+
+internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
 {
     [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex ShaderNameRegex();
@@ -14,14 +37,14 @@ public static partial class UnityAssetIndexer
     [GeneratedRegex(@"_\d+$")]
     private static partial Regex NumericSuffixRegex();
 
-    public static string? TryReadShaderName(string shaderFilePath)
+    public string? TryReadShaderName(string shaderFilePath)
     {
         var text = File.ReadAllText(shaderFilePath);
         var m = ShaderNameRegex().Match(text);
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    public static void IndexShaderFile(
+    public void IndexShaderFile(
         string filePath,
         IReadOnlyList<string> excludedShaderDirs,
         Dictionary<string, string> shaderByName)
@@ -29,7 +52,7 @@ public static partial class UnityAssetIndexer
         if (IsInsideAnyDir(filePath, excludedShaderDirs))
             return;
 
-        var guid = UnityMetaFile.TryReadGuid(filePath + ".meta");
+        var guid = UnityMetaFileHelper.TryReadGuid(filePath + ".meta");
         if (guid is null)
             return;
 
@@ -42,9 +65,9 @@ public static partial class UnityAssetIndexer
             shaderByName.TryAdd(m.Groups[1].Value, guid);
     }
 
-    public static void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)
+    public void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)
     {
-        var guid = UnityMetaFile.TryReadGuid(filePath + ".meta");
+        var guid = UnityMetaFileHelper.TryReadGuid(filePath + ".meta");
         if (guid is null)
             return;
 
@@ -52,7 +75,7 @@ public static partial class UnityAssetIndexer
         computeByStem.TryAdd(stem, guid);
     }
 
-    public static Dictionary<string, string> BuildDummyShaderGuidMap(
+    public Dictionary<string, string> BuildDummyShaderGuidMap(
         IReadOnlyList<string> dummyShaderDirs,
         Dictionary<string, string> shaderByName)
     {
@@ -69,7 +92,7 @@ public static partial class UnityAssetIndexer
                 if (shaderName is null || !shaderByName.TryGetValue(shaderName, out var realGuid))
                     continue;
 
-                if (UnityMetaFile.TryReadGuid(shaderFile + ".meta") is { } oldGuid &&
+                if (UnityMetaFileHelper.TryReadGuid(shaderFile + ".meta") is { } oldGuid &&
                     !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
                 {
                     shaderGuidMap[oldGuid] = realGuid;
@@ -80,7 +103,7 @@ public static partial class UnityAssetIndexer
         return shaderGuidMap;
     }
 
-    public static Dictionary<string, string> BuildDummyComputeGuidMap(
+    public Dictionary<string, string> BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
         Dictionary<string, string> computeByStem)
     {
@@ -97,7 +120,7 @@ public static partial class UnityAssetIndexer
                 if (!computeByStem.TryGetValue(stem, out var realGuid))
                     continue;
 
-                if (UnityMetaFile.TryReadGuid(assetFile + ".meta") is { } oldGuid &&
+                if (UnityMetaFileHelper.TryReadGuid(assetFile + ".meta") is { } oldGuid &&
                     !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
                 {
                     computeGuidMap[oldGuid] = realGuid;
@@ -108,7 +131,7 @@ public static partial class UnityAssetIndexer
         return computeGuidMap;
     }
 
-    public static DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir)
+    public DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir)
     {
         var byName = new Dictionary<string, List<(string FullPath, string RelPath, string Guid)>>(StringComparer.Ordinal);
 
@@ -123,7 +146,7 @@ public static partial class UnityAssetIndexer
             if (!m.Success)
                 continue;
 
-            var guid = UnityMetaFile.TryReadGuid(shaderFile + ".meta");
+            var guid = UnityMetaFileHelper.TryReadGuid(shaderFile + ".meta");
             if (guid is null)
                 continue;
 

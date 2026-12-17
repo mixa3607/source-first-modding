@@ -38,12 +38,18 @@ internal sealed record UnityShaderExtractResult(
 internal sealed class UnityShaderExtractService(
     IRepoManager repoManager,
     ISerializationService serializer,
+    IUnityShaderDumpParser dumpParser,
+    IUnityShaderDecompilerRunner decompilerRunner,
+    IUnityShaderHlslAnnotator hlslAnnotator,
     ILogger<UnityShaderExtractService> logger)
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly IRepoManager _repoManager = repoManager;
     private readonly ISerializationService _serializer = serializer;
+    private readonly IUnityShaderDumpParser _dumpParser = dumpParser;
+    private readonly IUnityShaderDecompilerRunner _decompilerRunner = decompilerRunner;
+    private readonly IUnityShaderHlslAnnotator _hlslAnnotator = hlslAnnotator;
     private readonly ILogger<UnityShaderExtractService> _logger = logger;
 
     public async Task<UnityShaderExtractResult> ExtractAsync(
@@ -78,11 +84,11 @@ internal sealed class UnityShaderExtractService(
             using var doc = JsonDocument.Parse(
                 await File.ReadAllTextAsync(fullJsonPath, Encoding.UTF8, cancellationToken));
 
-            var parsed = UnityShaderDumpParser.Parse(doc.RootElement, name, fallback);
+            var parsed = _dumpParser.Parse(doc.RootElement, name, fallback);
             parseErrors += parsed.ParseErrors;
             vsWithCbs += parsed.VsWithConstantBuffers;
 
-            var slug = UnityShaderDumpParser.MakeSlug(name);
+            var slug = _dumpParser.MakeSlug(name);
             var shaderDir = Path.Combine(outDir, slug);
             Directory.CreateDirectory(shaderDir);
 
@@ -110,20 +116,20 @@ internal sealed class UnityShaderExtractService(
 
         if (decompilerPath is not null && dxbcTasks.Count > 0)
         {
-            (decompiledOk, decompiledFail) = await UnityShaderDecompilerRunner.DecompileBatchAsync(
+            (decompiledOk, decompiledFail) = await _decompilerRunner.DecompileBatchAsync(
                 decompilerPath,
                 dxbcTasks.Select(t => t.DxbcPath).ToList(),
                 cancellationToken);
 
             foreach (var (dxbcPath, parameters) in dxbcTasks)
             {
-                var hlslPath = UnityShaderDecompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".3dmigoto.hlsl");
+                var hlslPath = _decompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".3dmigoto.hlsl");
                 if (!File.Exists(hlslPath))
                     continue;
 
                 var hlsl = await File.ReadAllTextAsync(hlslPath, Encoding.UTF8, cancellationToken);
-                var annotated = UnityShaderHlslAnnotator.AnnotateHlsl(hlsl, parameters);
-                var annotatedPath = UnityShaderDecompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".annotated.hlsl");
+                var annotated = _hlslAnnotator.AnnotateHlsl(hlsl, parameters);
+                var annotatedPath = _decompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".annotated.hlsl");
                 await File.WriteAllTextAsync(annotatedPath, annotated, Utf8NoBom, cancellationToken);
                 annotatedCount++;
             }

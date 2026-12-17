@@ -1,22 +1,44 @@
 using System.Text;
-using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Project;
 
-public static class UnityProjectFiles
+public interface IUnityProjectFiles
 {
-    public static readonly IReadOnlySet<string> AllYamlExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    IReadOnlySet<string> AllYamlExtensions { get; }
+
+    IReadOnlySet<string> SerializeRefExtensions { get; }
+
+    List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions);
+
+    IEnumerable<string> EnumerateSourceAssets(string rootDir);
+
+    bool IsSkippableNonScriptAsset(string fullPath);
+
+    void WriteFileSafely(string projectDir, string fullPath, string content);
+
+    void DeleteFileSafely(string projectDir, string fullPath);
+}
+
+internal sealed class UnityProjectFiles : IUnityProjectFiles
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    private static readonly HashSet<string> AllYamlExtensionSet = new(StringComparer.OrdinalIgnoreCase)
     {
         ".unity", ".prefab", ".asset", ".controller", ".mat", ".anim", ".overrideController", ".playable", ".signal",
         ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture",
     };
 
-    public static readonly IReadOnlySet<string> SerializeRefExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> SerializeRefExtensionSet = new(StringComparer.OrdinalIgnoreCase)
     {
         ".asset", ".prefab", ".unity",
     };
 
-    public static List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions)
+    public IReadOnlySet<string> AllYamlExtensions => AllYamlExtensionSet;
+
+    public IReadOnlySet<string> SerializeRefExtensions => SerializeRefExtensionSet;
+
+    public List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions)
     {
         var files = new List<string>();
         var stack = new Stack<string>();
@@ -44,7 +66,7 @@ public static class UnityProjectFiles
         return files;
     }
 
-    public static IEnumerable<string> EnumerateSourceAssets(string rootDir)
+    public IEnumerable<string> EnumerateSourceAssets(string rootDir)
     {
         var stack = new Stack<string>();
         stack.Push(rootDir);
@@ -80,7 +102,7 @@ public static class UnityProjectFiles
 
     // Skip binary .asset blobs and heavy pure-geometry/baked Unity YAML assets
     // (Mesh, TerrainData, NavMeshData, OcclusionCullingData, LightProbes, LightingDataAsset).
-    public static bool IsSkippableNonScriptAsset(string fullPath)
+    public bool IsSkippableNonScriptAsset(string fullPath)
     {
         if (!Path.GetExtension(fullPath).Equals(".asset", StringComparison.OrdinalIgnoreCase))
             return false;
@@ -108,15 +130,15 @@ public static class UnityProjectFiles
                header.Contains("--- !u!1120 ", StringComparison.Ordinal);
     }
 
-    public static void WriteFileSafely(string projectDir, string fullPath, string content)
+    public void WriteFileSafely(string projectDir, string fullPath, string content)
     {
         var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
         PathSafety.ResolveWithin(projectDir, relPath);
         PathSafety.EnsureNoSymlinks(projectDir, fullPath);
-        File.WriteAllText(fullPath, content, UnityYamlFile.Utf8NoBom);
+        File.WriteAllText(fullPath, content, Utf8NoBom);
     }
 
-    public static void DeleteFileSafely(string projectDir, string fullPath)
+    public void DeleteFileSafely(string projectDir, string fullPath)
     {
         if (!File.Exists(fullPath) && !PathSafety.IsSymbolicLink(fullPath))
             return;

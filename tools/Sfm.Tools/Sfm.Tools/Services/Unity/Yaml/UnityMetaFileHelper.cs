@@ -1,9 +1,8 @@
 using System.Text.RegularExpressions;
-using Sfm.Tools.Services.Unity.Yaml;
 
-namespace Sfm.Tools.Services.Unity.Project;
+namespace Sfm.Tools.Services.Unity.Yaml;
 
-public static partial class UnityMetaFile
+public static partial class UnityMetaFileHelper
 {
     [GeneratedRegex(@"^[0-9a-f]{32}$")]
     private static partial Regex HexGuidRegex();

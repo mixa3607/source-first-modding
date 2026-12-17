@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public static class UnityShaderVariantSelector
+internal static class UnityShaderVariantSelector
 {
     private static readonly HashSet<string> StandardKeywords = new(StringComparer.Ordinal)
     {
@@ -50,17 +50,14 @@ public static class UnityShaderVariantSelector
     }
 
     public static List<string[]> AnalyzeCoOccurringKeywords(
-        JsonElement passElement,
+        IReadOnlyList<IReadOnlyList<ShaderSubProgramRef>> stageSubPrograms,
         Dictionary<int, string> keywordLookup)
     {
         var pairs = new HashSet<(string First, string Second)>();
 
-        foreach (var progKey in new[] { "m_ProgVertex", "m_ProgFragment" })
+        foreach (var subPrograms in stageSubPrograms)
         {
-            if (!passElement.TryGetProperty(progKey, out var prog))
-                continue;
-
-            foreach (var sp in UnityShaderBlobParser.GetSubPrograms(prog))
+            foreach (var sp in subPrograms)
             {
                 var kws = ResolveSubProgramKeywords(sp.Element, keywordLookup);
                 for (var i = 0; i < kws.Count; i++)

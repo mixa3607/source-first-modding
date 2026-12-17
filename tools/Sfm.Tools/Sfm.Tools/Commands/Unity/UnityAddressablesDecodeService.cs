@@ -32,11 +32,19 @@ internal sealed record UnityAddressablesDecodeResult(
 
 internal sealed class UnityAddressablesDecodeService(
     ISerializationService serializer,
+    IUnityProjectFiles projectFiles,
+    IAddressablesCatalogReader catalogReader,
+    IAddressablesCatalogResolver catalogResolver,
+    IAddressablesGuidRemapper guidRemapper,
     ILogger<UnityAddressablesDecodeService> logger)
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly ISerializationService _serializer = serializer;
+    private readonly IUnityProjectFiles _projectFiles = projectFiles;
+    private readonly IAddressablesCatalogReader _catalogReader = catalogReader;
+    private readonly IAddressablesCatalogResolver _catalogResolver = catalogResolver;
+    private readonly IAddressablesGuidRemapper _guidRemapper = guidRemapper;
     private readonly ILogger<UnityAddressablesDecodeService> _logger = logger;
 
     public UnityAddressablesDecodeResult Decode(UnityAddressablesDecodeOptions options)
@@ -51,8 +59,8 @@ internal sealed class UnityAddressablesDecodeService(
             throw new DirectoryNotFoundException($"Unity project Assets directory not found: '{assetsDir}'.");
 
         var outManifestPath = Path.GetFullPath(options.OutManifestPath);
-        var catalog = AddressablesCatalogReader.Read(catalogPath);
-        var resolution = AddressablesCatalogResolver.Resolve(catalog, projectDir, assetsDir);
+        var catalog = _catalogReader.Read(catalogPath);
+        var resolution = _catalogResolver.Resolve(catalog, projectDir, assetsDir);
 
         if (!options.DryRun)
         {
@@ -97,7 +105,7 @@ internal sealed class UnityAddressablesDecodeService(
             UnmatchedSamples: resolution.UnmatchedSamples);
     }
 
-    private static (int FilesModified, int GuidsRemapped) RemapYamlGuidStrings(
+    private (int FilesModified, int GuidsRemapped) RemapYamlGuidStrings(
         string projectDir,
         string assetsDir,
         IReadOnlyDictionary<string, string> catalogToNewGuid,
@@ -106,21 +114,21 @@ internal sealed class UnityAddressablesDecodeService(
         var filesModified = 0;
         var guidsRemapped = 0;
 
-        foreach (var fullPath in UnityProjectFiles.EnumerateYamlFiles(assetsDir, UnityProjectFiles.AllYamlExtensions))
+        foreach (var fullPath in _projectFiles.EnumerateYamlFiles(assetsDir, _projectFiles.AllYamlExtensions))
         {
-            if (UnityProjectFiles.IsSkippableNonScriptAsset(fullPath))
+            if (_projectFiles.IsSkippableNonScriptAsset(fullPath))
                 continue;
 
             if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
                 continue;
 
-            guidsRemapped += AddressablesGuidRemapper.RemapFile(yaml, catalogToNewGuid);
+            guidsRemapped += _guidRemapper.RemapFile(yaml, catalogToNewGuid);
             if (!yaml.IsModified)
                 continue;
 
             filesModified++;
             if (!dryRun)
-                UnityProjectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
+                _projectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
         }
 
         return (filesModified, guidsRemapped);

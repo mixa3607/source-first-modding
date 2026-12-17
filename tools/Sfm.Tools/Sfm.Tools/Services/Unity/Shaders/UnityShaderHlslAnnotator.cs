@@ -2,7 +2,12 @@ using System.Text.RegularExpressions;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public static partial class UnityShaderHlslAnnotator
+public interface IUnityShaderHlslAnnotator
+{
+    string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters);
+}
+
+internal sealed partial class UnityShaderHlslAnnotator : IUnityShaderHlslAnnotator
 {
     private const string CompNames = "xyzw";
 
@@ -15,7 +20,7 @@ public static partial class UnityShaderHlslAnnotator
     [GeneratedRegex(@"\bt(\d+)\.(?:Sample|Load|Gather)")]
     private static partial Regex TextureSampleRegex();
 
-    public static string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters)
+    public string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters)
     {
         var (cbMap, texMap, cbNames) = BuildSymbolTables(parameters);
 

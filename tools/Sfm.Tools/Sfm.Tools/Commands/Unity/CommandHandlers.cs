@@ -8,6 +8,7 @@ namespace Sfm.Tools.Commands.Unity;
 internal sealed class CommandHandlers(
     ICommandFileManager files,
     ISerializationService serializer,
+    IUnityCompileLogParser compileLogParser,
     UnityRebindService rebindService,
     UnityShaderExtractService shaderExtractService,
     UnitySerializeRefFixService serializeRefFixService,
@@ -16,6 +17,7 @@ internal sealed class CommandHandlers(
 {
     private readonly ICommandFileManager _files = files;
     private readonly ISerializationService _serializer = serializer;
+    private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
     private readonly UnitySerializeRefFixService _serializeRefFixService = serializeRefFixService;
@@ -43,7 +45,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var result = UnityCompileLogParser.Parse(logFile.FullName);
+            var result = _compileLogParser.Parse(logFile.FullName);
             _files.Write(_serializer.Serialize(result), "-");
             return result.TotalErrors == 0 ? 0 : 1;
         }

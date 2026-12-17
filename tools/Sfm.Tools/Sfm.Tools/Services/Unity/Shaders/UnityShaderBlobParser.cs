@@ -5,9 +5,9 @@ using K4os.Compression.LZ4;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public readonly record struct ShaderSubProgramRef(JsonElement Element, int? ParameterBlobIndex);
+internal readonly record struct ShaderSubProgramRef(JsonElement Element, int? ParameterBlobIndex);
 
-public static class UnityShaderBlobParser
+internal static class UnityShaderBlobParser
 {
     private const uint Unity2021SubProgramVersion = 202012090;
     private const int D3D11PlatformId = 4;

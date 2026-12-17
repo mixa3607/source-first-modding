@@ -7,9 +7,14 @@ namespace Sfm.Tools.Services.Unity.Addressables;
 /// Remaps Addressables and Localization string GUID fields (<c>m_AssetGUID</c>, <c>_guid</c>,
 /// <c>m_TableCollectionName</c>, <c>m_TableCollectionNameGuidString</c>) inside Unity YAML documents.
 /// </summary>
-public static class AddressablesGuidRemapper
+public interface IAddressablesGuidRemapper
 {
-    public static int RemapFile(UnityYamlFile yaml, IReadOnlyDictionary<string, string> catalogToNewGuid)
+    int RemapFile(UnityYamlFile yaml, IReadOnlyDictionary<string, string> catalogToNewGuid);
+}
+
+internal sealed class AddressablesGuidRemapper : IAddressablesGuidRemapper
+{
+    public int RemapFile(UnityYamlFile yaml, IReadOnlyDictionary<string, string> catalogToNewGuid)
     {
         ArgumentNullException.ThrowIfNull(yaml);
         ArgumentNullException.ThrowIfNull(catalogToNewGuid);

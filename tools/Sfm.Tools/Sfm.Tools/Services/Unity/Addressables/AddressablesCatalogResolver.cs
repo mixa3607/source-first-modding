@@ -1,15 +1,23 @@
-using Sfm.Tools.Services.Unity.Project;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Addressables;
 
-public static class AddressablesCatalogResolver
+public interface IAddressablesCatalogResolver
+{
+    AddressablesCatalogResolution Resolve(
+        AddressablesCatalogData catalog,
+        string projectDir,
+        string assetsDir);
+}
+
+internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
 {
     private const string BundledAssetProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
     private const string SceneProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
 
-    public static AddressablesCatalogResolution Resolve(
+    public AddressablesCatalogResolution Resolve(
         AddressablesCatalogData catalog,
         string projectDir,
         string assetsDir)
@@ -52,8 +60,8 @@ public static class AddressablesCatalogResolver
             if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var group = AddressablesCatalogReader.ResolveGroupName(entry.DependencyKeyIndex, catalog);
-            var bundleId = AddressablesCatalogReader.ResolveBundleId(entry.DependencyKeyIndex, catalog);
+            var group = catalog.ResolveGroupName(entry.DependencyKeyIndex);
+            var bundleId = catalog.ResolveBundleId(entry.DependencyKeyIndex);
             if (!string.IsNullOrEmpty(bundleId))
             {
                 if (!bundlesByGroup.TryGetValue(group, out var bundles))
@@ -105,7 +113,7 @@ public static class AddressablesCatalogResolver
                     }
 
                     var baseKey = StripSubAsset(ks);
-                    if (UnityMetaFile.IsValidGuid(baseKey) ||
+                    if (UnityMetaFileHelper.IsValidGuid(baseKey) ||
                         string.Equals(baseKey, acc.Address, StringComparison.Ordinal) ||
                         string.Equals(baseKey, basePrimaryKey, StringComparison.Ordinal))
                     {
@@ -163,13 +171,13 @@ public static class AddressablesCatalogResolver
             return;
 
         var metaPath = Path.Combine(projectDir, matchedAssetPath.Replace('/', Path.DirectorySeparatorChar) + ".meta");
-        var newGuid = UnityMetaFile.TryReadGuid(metaPath);
+        var newGuid = UnityMetaFileHelper.TryReadGuid(metaPath);
         if (newGuid is null)
             return;
 
         foreach (var k in keys)
         {
-            if (k is string oldGuid && UnityMetaFile.IsValidGuid(oldGuid) &&
+            if (k is string oldGuid && UnityMetaFileHelper.IsValidGuid(oldGuid) &&
                 !string.Equals(oldGuid, newGuid, StringComparison.Ordinal))
             {
                 catalogToNewGuid[oldGuid] = newGuid;

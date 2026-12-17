@@ -15,11 +15,56 @@ public sealed record AddressablesCatalogData(
     string[] ProviderIds,
     List<(object Key, int[] Entries)> Buckets,
     List<AddressablesCatalogEntry> Entries,
-    Dictionary<int, List<object>> KeysByEntryIndex);
-
-public static class AddressablesCatalogReader
+    Dictionary<int, List<object>> KeysByEntryIndex)
 {
-    public static AddressablesCatalogData Read(string catalogPath)
+    public string? ResolveBundleId(int depKeyIndex)
+    {
+        if (depKeyIndex < 0 || depKeyIndex >= Buckets.Count)
+            return null;
+
+        var depEntries = Buckets[depKeyIndex].Entries;
+        if (depEntries.Length == 0)
+            return null;
+
+        var entryIndex = depEntries[0];
+        if (entryIndex < 0 || entryIndex >= Entries.Count)
+            return null;
+
+        var internalIdIndex = Entries[entryIndex].InternalIdIndex;
+        if (internalIdIndex < 0 || internalIdIndex >= InternalIds.Length)
+            return null;
+
+        return InternalIds[internalIdIndex];
+    }
+
+    public string ResolveGroupName(int depKeyIndex)
+    {
+        var bundleId = ResolveBundleId(depKeyIndex);
+        if (string.IsNullOrEmpty(bundleId))
+            return "Default Local Group";
+
+        var markerIdx = -1;
+        foreach (var marker in new[] { "_assets_", "_scenes_" })
+        {
+            var idx = bundleId.IndexOf(marker, StringComparison.Ordinal);
+            if (idx > 0 && (markerIdx < 0 || idx < markerIdx))
+                markerIdx = idx;
+        }
+
+        var prefix = markerIdx > 0 ? bundleId[..markerIdx] : Path.GetFileNameWithoutExtension(bundleId);
+        var sepIdx = prefix.LastIndexOfAny(['\\', '/']);
+        return sepIdx >= 0 ? prefix[(sepIdx + 1)..] : prefix;
+    }
+}
+
+public interface IAddressablesCatalogReader
+{
+    AddressablesCatalogData Read(string catalogPath);
+}
+
+internal sealed class AddressablesCatalogReader : IAddressablesCatalogReader
+{
+    public AddressablesCatalogData Read(string catalogPath)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(catalogPath, Encoding.UTF8));
         var root = doc.RootElement;
@@ -53,45 +98,6 @@ public static class AddressablesCatalogReader
         }
 
         return new AddressablesCatalogData(internalIds, providerIds, buckets, entries, keysByEntryIndex);
-    }
-
-    public static string? ResolveBundleId(int depKeyIndex, AddressablesCatalogData catalog)
-    {
-        if (depKeyIndex < 0 || depKeyIndex >= catalog.Buckets.Count)
-            return null;
-
-        var depEntries = catalog.Buckets[depKeyIndex].Entries;
-        if (depEntries.Length == 0)
-            return null;
-
-        var entryIndex = depEntries[0];
-        if (entryIndex < 0 || entryIndex >= catalog.Entries.Count)
-            return null;
-
-        var internalIdIndex = catalog.Entries[entryIndex].InternalIdIndex;
-        if (internalIdIndex < 0 || internalIdIndex >= catalog.InternalIds.Length)
-            return null;
-
-        return catalog.InternalIds[internalIdIndex];
-    }
-
-    public static string ResolveGroupName(int depKeyIndex, AddressablesCatalogData catalog)
-    {
-        var bundleId = ResolveBundleId(depKeyIndex, catalog);
-        if (string.IsNullOrEmpty(bundleId))
-            return "Default Local Group";
-
-        var markerIdx = -1;
-        foreach (var marker in new[] { "_assets_", "_scenes_" })
-        {
-            var idx = bundleId.IndexOf(marker, StringComparison.Ordinal);
-            if (idx > 0 && (markerIdx < 0 || idx < markerIdx))
-                markerIdx = idx;
-        }
-
-        var prefix = markerIdx > 0 ? bundleId[..markerIdx] : Path.GetFileNameWithoutExtension(bundleId);
-        var sepIdx = prefix.LastIndexOfAny(['\\', '/']);
-        return sepIdx >= 0 ? prefix[(sepIdx + 1)..] : prefix;
     }
 
     private static string ExpandInternalIdPrefix(string id, string[] prefixes)
