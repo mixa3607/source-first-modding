@@ -195,3 +195,43 @@ Deno.test("getMethodAddresses resolves closed script_methods for non-generic typ
     await fixture.cleanup();
   }
 });
+
+Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates exact qualified types, and shortMethodName keeps generic interface methods", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    {
+      using db = new DatabaseSync(fixture.layout.unityDatabase);
+      db.exec(`
+        INSERT INTO v_monobehaviours VALUES
+          ('Assets/Prefabs/Door.prefab', 'DoorRoot/Secondary', 'Game.World.DoorController', 'MonoBehaviour:\n  openSpeed: 5\n'),
+          ('Assets/Prefabs/Door.prefab', 'DoorRoot/OpenButton', 'UnityEngine.UI.Button', 'MonoBehaviour:\n  m_MethodName: OpenDoor\n');
+      `);
+    }
+    {
+      using db = new DatabaseSync(fixture.layout.il2cppDatabase);
+      db.exec(`
+        INSERT INTO types VALUES
+          (6, 104, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorControllerModule', 'public class DoorControllerModule', 80),
+          (7, 105, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController.<Run>d__1', 'private sealed class DoorController.<Run>d__1 : IEnumerator<object>', 90);
+        INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
+          (7, 9000, '0x2328', 2328, 6442459944, '0x180002328', NULL, 'private object System.Collections.Generic.IEnumerator<System.Object>.get_Current()', 95);
+      `);
+    }
+
+    using evidence = openEvidence(fixture.layout);
+
+    // 1. Prefab [Button] list appears once per container_path even with multiple component occurrences
+    const summary = evidence.summarize("Game.World.DoorController").join("\n");
+    assertEquals(summary.match(/\[Button\] DoorRoot\/OpenButton -> OpenDoor\(\)/g)?.length, 1);
+
+    // 2. Explicit generic interface implementation preserves method name after '<...>'
+    assertMatch(summary, /\[0x2328\] System\.Collections\.Generic\.IEnumerator<System\.Object>\.get_Current/);
+
+    // 3. Qualified exact lookup does not pull unrelated substring matches, and duplicate queries are deduplicated
+    const qualified = await evidence.lookup("type", ["Game.World.DoorController", "Game.World.DoorController"]);
+    assertEquals(qualified.match(/^Game\.World\.DoorController:/gm)?.length, 1);
+    assertEquals(qualified.includes("DoorControllerModule"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});

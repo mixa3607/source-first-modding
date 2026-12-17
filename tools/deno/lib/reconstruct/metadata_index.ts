@@ -28,7 +28,8 @@ export function shortMethodName(declaration: string): string {
   if (open <= 0) return declaration;
   const prefix = declaration.slice(0, open).trim();
   const name = prefix.slice(prefix.lastIndexOf(" ") + 1);
-  const generic = name.indexOf("<");
+  const lastDot = name.lastIndexOf(".");
+  const generic = name.indexOf("<", lastDot + 1);
   return generic > 0 ? name.slice(0, generic) : name;
 }
 
@@ -215,8 +216,10 @@ export function createSharedMetadataQueries<
       return dialect.fallbackToSourceOnMiss ? await source.lookup(query) : `No type found matching '${query}'.`;
     }
 
+    const exactQualified = name.includes(".") ? rows.filter((row) => qualify(row) === name) : [];
+    const selected = exactQualified.length > 0 ? exactQualified : rows.slice(0, 3);
     const blocks: string[] = [];
-    for (const row of rows.slice(0, 3)) {
+    for (const row of selected) {
       const file = await source.findTypeSource(row.namespace, row.name);
       const fields = selectTypeFields.all(row.id) as TField[];
       const methods = selectTypeMethods.all(row.id) as TMethod[];

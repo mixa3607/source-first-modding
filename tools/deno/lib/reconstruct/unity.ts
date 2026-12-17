@@ -34,10 +34,13 @@ export function createUnityIndex(database: DatabaseSync) {
     if (components.length === 0) return [];
 
     const lines = ["\n## Unity Prefab/Scene Bindings (compact):"];
+    const seenButtonContainers = new Set<string>();
     for (const component of components) {
       lines.push(`- ${component.container_path} @ ${component.hierarchy_path}`);
       lines.push(...summarizeFields(component.yaml_body, 30));
 
+      if (seenButtonContainers.has(component.container_path)) continue;
+      seenButtonContainers.add(component.container_path);
       for (
         const button of findComponents.all(component.container_path, buttonType) as Pick<
           ComponentRow,

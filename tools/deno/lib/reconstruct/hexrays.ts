@@ -172,7 +172,7 @@ export function resolveHexRaysHelpers(
   };
 }
 
-const gcWriteBarrierVarGuard = /^if\s*\(\s*v\d+\s*!=\s*0\s*\)$/i;
+const gcWriteBarrierVarGuard = /^if\s*\(\s*(?:!v\d+|v\d+\s*(?:!=|==)\s*0)\s*\)$/i;
 const gcBarrierAllowedCalls = new Set(["while", "_m_prefetchw", "_InterlockedCompareExchange64"]);
 
 function buildGcWriteBarrierGlobalGuard(globals: readonly number[]): RegExp | null {

@@ -49,8 +49,15 @@ export function createEvidence(options: {
         .filter(Boolean);
       if (expanded.length === 0) return "ERROR: Provide a non-empty query or queries array.";
 
+      const seen = new Set<string>();
       const results: string[] = [];
-      for (const query of expanded.slice(0, 12)) results.push(await lookups[kind](query));
+      for (const query of expanded.slice(0, 12)) {
+        const result = await lookups[kind](query);
+        if (!seen.has(result)) {
+          seen.add(result);
+          results.push(result);
+        }
+      }
       return results.join("\n\n");
     },
     [Symbol.dispose]() {

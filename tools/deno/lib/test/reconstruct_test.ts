@@ -124,6 +124,16 @@ Deno.test("cleanHexRays preserves real if (vN != 0) logic containing write barri
     "      v14 = *v13;",
     "    } while ( v14 != _InterlockedCompareExchange64(v13, v14 | 1, v14) );",
     "  }",
+    "  if ( !v9 )",
+    "  {",
+    "    v15 = ((unsigned __int64)a1 >> 18) & 0x7FFF;",
+    "    v16 = ((unsigned __int64)a1 >> 12) & 0x3F;",
+    "    v17 = &qword_1815E5780[v15];",
+    "    _m_prefetchw(v17);",
+    "    do",
+    "      v18 = *v17;",
+    "    while ( v18 != _InterlockedCompareExchange64(v17, *v17 | (1LL << v16), *v17) );",
+    "  }",
     "}",
   ].join("\n");
 
@@ -131,6 +141,8 @@ Deno.test("cleanHexRays preserves real if (vN != 0) logic containing write barri
   assertStringIncludes(cleaned, "if ( v5 != 0 )");
   assertStringIncludes(cleaned, "*(_QWORD *)(v5 + 24) = a1;");
   assertFalse(cleaned.includes("if ( v12 != 0 )"));
+  assertFalse(cleaned.includes("if ( !v9 )"));
+  assertFalse(cleaned.includes("qword_1815E5780"));
   assertFalse(cleaned.includes("_m_prefetchw"));
   assertFalse(cleaned.includes("_InterlockedCompareExchange64"));
 });
