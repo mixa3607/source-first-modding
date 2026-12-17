@@ -37,12 +37,8 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
     [GeneratedRegex(@"_\d+$")]
     private static partial Regex NumericSuffixRegex();
 
-    public string? TryReadShaderName(string shaderFilePath)
-    {
-        var text = File.ReadAllText(shaderFilePath);
-        var m = ShaderNameRegex().Match(text);
-        return m.Success ? m.Groups[1].Value : null;
-    }
+    public string? TryReadShaderName(string shaderFilePath) =>
+        TryInspectShader(shaderFilePath, out var shaderName, out _) ? shaderName : null;
 
     public void IndexShaderFile(
         string filePath,
@@ -56,13 +52,8 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         if (guid is null)
             return;
 
-        var text = File.ReadAllText(filePath);
-        if (text.Contains("DummyShader", StringComparison.Ordinal))
-            return;
-
-        var m = ShaderNameRegex().Match(text);
-        if (m.Success)
-            shaderByName.TryAdd(m.Groups[1].Value, guid);
+        if (TryInspectShader(filePath, out var shaderName, out var isDummy) && !isDummy)
+            shaderByName.TryAdd(shaderName, guid);
     }
 
     public void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)
@@ -77,59 +68,13 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
 
     public Dictionary<string, string> BuildDummyShaderGuidMap(
         IReadOnlyList<string> dummyShaderDirs,
-        Dictionary<string, string> shaderByName)
-    {
-        var shaderGuidMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var rawDir in dummyShaderDirs)
-        {
-            var dir = Path.GetFullPath(rawDir);
-            if (!Directory.Exists(dir))
-                throw new DirectoryNotFoundException($"Dummy shader directory not found: '{dir}'.");
-
-            foreach (var shaderFile in Directory.EnumerateFiles(dir, "*.shader", SearchOption.AllDirectories))
-            {
-                var shaderName = TryReadShaderName(shaderFile);
-                if (shaderName is null || !shaderByName.TryGetValue(shaderName, out var realGuid))
-                    continue;
-
-                if (UnityMetaFileHelper.TryReadGuid(shaderFile + ".meta") is { } oldGuid &&
-                    !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
-                {
-                    shaderGuidMap[oldGuid] = realGuid;
-                }
-            }
-        }
-
-        return shaderGuidMap;
-    }
+        Dictionary<string, string> shaderByName) =>
+        BuildDummyGuidMap(dummyShaderDirs, "shader", "*.shader", TryReadShaderName, shaderByName);
 
     public Dictionary<string, string> BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
-        Dictionary<string, string> computeByStem)
-    {
-        var computeGuidMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var rawDir in dummyComputeDirs)
-        {
-            var dir = Path.GetFullPath(rawDir);
-            if (!Directory.Exists(dir))
-                throw new DirectoryNotFoundException($"Dummy compute directory not found: '{dir}'.");
-
-            foreach (var assetFile in Directory.EnumerateFiles(dir, "*.asset", SearchOption.AllDirectories))
-            {
-                var stem = Path.GetFileNameWithoutExtension(assetFile);
-                if (!computeByStem.TryGetValue(stem, out var realGuid))
-                    continue;
-
-                if (UnityMetaFileHelper.TryReadGuid(assetFile + ".meta") is { } oldGuid &&
-                    !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
-                {
-                    computeGuidMap[oldGuid] = realGuid;
-                }
-            }
-        }
-
-        return computeGuidMap;
-    }
+        Dictionary<string, string> computeByStem) =>
+        BuildDummyGuidMap(dummyComputeDirs, "compute", "*.asset", Path.GetFileNameWithoutExtension, computeByStem);
 
     public DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir)
     {
@@ -138,20 +83,14 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         foreach (var shaderFile in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
                      .OrderBy(p => p, StringComparer.Ordinal))
         {
-            var text = File.ReadAllText(shaderFile);
-            if (!text.Contains("DummyShader", StringComparison.Ordinal))
-                continue;
-
-            var m = ShaderNameRegex().Match(text);
-            if (!m.Success)
+            if (!TryInspectShader(shaderFile, out var name, out var isDummy) || !isDummy)
                 continue;
 
             var guid = UnityMetaFileHelper.TryReadGuid(shaderFile + ".meta");
             if (guid is null)
                 continue;
 
-            var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, shaderFile));
-            var name = m.Groups[1].Value;
+            var relPath = PathSafety.GetRelativeUnixPath(projectDir, shaderFile);
             if (!byName.TryGetValue(name, out var list))
             {
                 list = [];
@@ -187,6 +126,53 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         }
 
         return new DummyShaderDedupPlan(guidRemaps, duplicatesToDelete);
+    }
+
+    private static Dictionary<string, string> BuildDummyGuidMap(
+        IReadOnlyList<string> dummyDirs,
+        string kindLabel,
+        string pattern,
+        Func<string, string?> keySelector,
+        IReadOnlyDictionary<string, string> targetByKey)
+    {
+        var guidMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var rawDir in dummyDirs)
+        {
+            var dir = Path.GetFullPath(rawDir);
+            if (!Directory.Exists(dir))
+                throw new DirectoryNotFoundException($"Dummy {kindLabel} directory not found: '{dir}'.");
+
+            foreach (var file in Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories)
+                         .OrderBy(p => p, StringComparer.Ordinal))
+            {
+                var key = keySelector(file);
+                if (key is null || !targetByKey.TryGetValue(key, out var realGuid))
+                    continue;
+
+                if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } oldGuid &&
+                    !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
+                {
+                    guidMap[oldGuid] = realGuid;
+                }
+            }
+        }
+
+        return guidMap;
+    }
+
+    private static bool TryInspectShader(string filePath, out string shaderName, out bool isDummy)
+    {
+        var text = File.ReadAllText(filePath);
+        isDummy = text.Contains("DummyShader", StringComparison.Ordinal);
+        var match = ShaderNameRegex().Match(text);
+        if (match.Success)
+        {
+            shaderName = match.Groups[1].Value;
+            return true;
+        }
+
+        shaderName = string.Empty;
+        return false;
     }
 
     private static bool IsInsideAnyDir(string filePath, IReadOnlyList<string> dirs)

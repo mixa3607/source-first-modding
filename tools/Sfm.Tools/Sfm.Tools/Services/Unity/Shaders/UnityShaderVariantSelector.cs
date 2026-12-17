@@ -2,6 +2,10 @@ using System.Text.Json;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
+internal readonly record struct ResolvedShaderSubProgram(
+    ShaderSubProgramRef SubProgram,
+    List<string> Keywords);
+
 internal static class UnityShaderVariantSelector
 {
     private static readonly HashSet<string> StandardKeywords = new(StringComparer.Ordinal)
@@ -28,6 +32,13 @@ internal static class UnityShaderVariantSelector
         "_FORWARD_PLUS",
     ];
 
+    private static readonly string[] KeywordIndexFields =
+    [
+        "m_GlobalKeywordIndices",
+        "m_LocalKeywordIndices",
+        "m_KeywordIndices",
+    ];
+
     public static Dictionary<int, string> ReadKeywordLookup(
         JsonElement parsedForm,
         Dictionary<int, string> invNameIndices)
@@ -49,17 +60,26 @@ internal static class UnityShaderVariantSelector
         return invNameIndices;
     }
 
-    public static List<string[]> AnalyzeCoOccurringKeywords(
-        IReadOnlyList<IReadOnlyList<ShaderSubProgramRef>> stageSubPrograms,
+    public static List<ResolvedShaderSubProgram> ResolveKeywords(
+        IReadOnlyList<ShaderSubProgramRef> subPrograms,
         Dictionary<int, string> keywordLookup)
+    {
+        var result = new List<ResolvedShaderSubProgram>(subPrograms.Count);
+        foreach (var sp in subPrograms)
+            result.Add(new ResolvedShaderSubProgram(sp, ResolveSubProgramKeywords(sp.Element, keywordLookup)));
+        return result;
+    }
+
+    public static List<string[]> AnalyzeCoOccurringKeywords(
+        IReadOnlyList<IReadOnlyList<ResolvedShaderSubProgram>> stageSubPrograms)
     {
         var pairs = new HashSet<(string First, string Second)>();
 
         foreach (var subPrograms in stageSubPrograms)
         {
-            foreach (var sp in subPrograms)
+            foreach (var item in subPrograms)
             {
-                var kws = ResolveSubProgramKeywords(sp.Element, keywordLookup);
+                var kws = item.Keywords;
                 for (var i = 0; i < kws.Count; i++)
                 {
                     for (var j = i + 1; j < kws.Count; j++)
@@ -76,8 +96,7 @@ internal static class UnityShaderVariantSelector
     }
 
     public static List<(string Tag, ShaderSubProgramRef SubProgram)> PickVariants(
-        IReadOnlyList<ShaderSubProgramRef> subPrograms,
-        Dictionary<int, string> invNameIndices,
+        IReadOnlyList<ResolvedShaderSubProgram> subPrograms,
         int passIndex)
     {
         var picked = new List<(string Tag, ShaderSubProgramRef SubProgram)>();
@@ -97,9 +116,8 @@ internal static class UnityShaderVariantSelector
         var byFeature = new Dictionary<string, (string[] Feats, int TotalCount, ShaderSubProgramRef SubProgram)>(
             StringComparer.Ordinal);
 
-        foreach (var sp in subPrograms)
+        foreach (var (sp, kws) in subPrograms)
         {
-            var kws = ResolveSubProgramKeywords(sp.Element, invNameIndices);
             var feats = kws.Where(k => !StandardKeywords.Contains(k)).ToArray();
             var key = string.Join('\0', feats);
             if (!byFeature.TryGetValue(key, out var prev) || kws.Count < prev.TotalCount)
@@ -120,9 +138,8 @@ internal static class UnityShaderVariantSelector
             foreach (var targetKw in Pass0KeyBranches)
             {
                 (int Penalty, ShaderSubProgramRef SubProgram)? best = null;
-                foreach (var sp in subPrograms)
+                foreach (var (sp, kws) in subPrograms)
                 {
-                    var kws = ResolveSubProgramKeywords(sp.Element, invNameIndices);
                     if (!kws.Contains(targetKw))
                         continue;
 
@@ -146,7 +163,7 @@ internal static class UnityShaderVariantSelector
         Dictionary<int, string> invNameIndices)
     {
         var set = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var field in new[] { "m_GlobalKeywordIndices", "m_LocalKeywordIndices", "m_KeywordIndices" })
+        foreach (var field in KeywordIndexFields)
         {
             if (!subProgram.TryGetProperty(field, out var arr) || arr.ValueKind != JsonValueKind.Array)
                 continue;

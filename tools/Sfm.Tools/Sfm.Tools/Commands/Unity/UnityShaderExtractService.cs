@@ -124,13 +124,15 @@ internal sealed class UnityShaderExtractService(
 
             foreach (var (dxbcPath, parameters) in dxbcTasks)
             {
-                var hlslPath = _decompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".3dmigoto.hlsl");
+                var hlslPath = UnityShaderFileNames.ReplaceDxbcSuffix(
+                    dxbcPath, UnityShaderFileNames.DecompiledHlslSuffix);
                 if (!File.Exists(hlslPath))
                     continue;
 
                 var hlsl = await File.ReadAllTextAsync(hlslPath, Encoding.UTF8, cancellationToken);
                 var annotated = _hlslAnnotator.AnnotateHlsl(hlsl, parameters);
-                var annotatedPath = _decompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".annotated.hlsl");
+                var annotatedPath = UnityShaderFileNames.ReplaceDxbcSuffix(
+                    dxbcPath, UnityShaderFileNames.AnnotatedHlslSuffix);
                 await File.WriteAllTextAsync(annotatedPath, annotated, FileOps.Utf8NoBom, cancellationToken);
                 annotatedCount++;
             }

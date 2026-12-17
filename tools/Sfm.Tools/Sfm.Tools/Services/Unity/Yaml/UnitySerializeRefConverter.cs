@@ -32,11 +32,27 @@ internal sealed class UnitySerializeRefConverter : IUnitySerializeRefConverter
 
         foreach (var doc in yaml.Documents)
         {
-            if (doc.RawBody is null || !doc.RawBody.Contains("RefIds:", StringComparison.Ordinal))
+            if (!doc.RawBodyMayContain("RefIds:"))
                 continue;
 
             var docChanged = false;
-            VisitNode(doc.Root, ref docChanged, ref blocksConverted, ref emptyRemoved, ref entriesConverted);
+            doc.Root.VisitMappingEntries((keyNode, valueNode) =>
+            {
+                if (keyNode is YamlScalarNode { Value: "references" } &&
+                    valueNode is YamlMappingNode refsMapping &&
+                    TryConvertReferencesBlock(
+                        refsMapping,
+                        ref blocksConverted,
+                        ref emptyRemoved,
+                        ref entriesConverted))
+                {
+                    docChanged = true;
+                    return false;
+                }
+
+                return true;
+            });
+
             if (docChanged)
             {
                 doc.MarkDirty();
@@ -45,42 +61,6 @@ internal sealed class UnitySerializeRefConverter : IUnitySerializeRefConverter
         }
 
         return new SerializeRefConvertStats(changed, blocksConverted, emptyRemoved, entriesConverted);
-    }
-
-    private static void VisitNode(
-        YamlNode node,
-        ref bool docChanged,
-        ref int blocksConverted,
-        ref int emptyRemoved,
-        ref int entriesConverted)
-    {
-        switch (node)
-        {
-            case YamlMappingNode mapping:
-                foreach (var (keyNode, valueNode) in mapping.Children)
-                {
-                    if (keyNode is YamlScalarNode { Value: "references" } &&
-                        valueNode is YamlMappingNode refsMapping &&
-                        TryConvertReferencesBlock(
-                            refsMapping,
-                            ref blocksConverted,
-                            ref emptyRemoved,
-                            ref entriesConverted))
-                    {
-                        docChanged = true;
-                        continue;
-                    }
-
-                    VisitNode(valueNode, ref docChanged, ref blocksConverted, ref emptyRemoved, ref entriesConverted);
-                }
-
-                break;
-
-            case YamlSequenceNode sequence:
-                foreach (var child in sequence.Children)
-                    VisitNode(child, ref docChanged, ref blocksConverted, ref emptyRemoved, ref entriesConverted);
-                break;
-        }
     }
 
     private static bool TryConvertReferencesBlock(

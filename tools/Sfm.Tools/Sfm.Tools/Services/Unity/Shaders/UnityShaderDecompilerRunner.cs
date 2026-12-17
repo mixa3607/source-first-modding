@@ -10,8 +10,6 @@ public interface IUnityShaderDecompilerRunner
         string decompilerExe,
         IReadOnlyList<string> dxbcFiles,
         CancellationToken cancellationToken);
-
-    string ReplaceDxbcSuffix(string dxbcPath, string newSuffix);
 }
 
 internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
@@ -23,14 +21,6 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
         OperatingSystem.IsWindows()
             ? DecompileWindowsAsync(decompilerExe, dxbcFiles, cancellationToken)
             : DecompileViaWslAsync(decompilerExe, dxbcFiles, cancellationToken);
-
-    public string ReplaceDxbcSuffix(string dxbcPath, string newSuffix) =>
-        ReplaceDxbcSuffixCore(dxbcPath, newSuffix);
-
-    private static string ReplaceDxbcSuffixCore(string dxbcPath, string newSuffix) =>
-        dxbcPath.EndsWith(".dxbc", StringComparison.OrdinalIgnoreCase)
-            ? dxbcPath[..^".dxbc".Length] + newSuffix
-            : dxbcPath + newSuffix;
 
     private static async Task<(int Ok, int Failed)> DecompileWindowsAsync(
         string decompilerExe,
@@ -54,18 +44,10 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
                     .WithValidation(CommandResultValidation.None)
                     .ExecuteBufferedAsync(cancellationToken);
 
-                var tmpHlsl = Path.ChangeExtension(tmpIn, ".hlsl");
-                if (File.Exists(tmpHlsl) && new FileInfo(tmpHlsl).Length > 0)
-                {
-                    var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
-                    await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(src, ".3dmigoto.hlsl"), text,
-                        FileOps.Utf8NoBom, cancellationToken);
+                if (await TryCollectDecompiledHlslAsync(src, tmpIn, cancellationToken))
                     ok++;
-                }
                 else
-                {
                     fail++;
-                }
             }
 
             return (ok, fail);
@@ -128,18 +110,10 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
             var fail = 0;
             foreach (var (origPath, tmpBin) in mapping)
             {
-                var tmpHlsl = Path.ChangeExtension(tmpBin, ".hlsl");
-                if (File.Exists(tmpHlsl) && new FileInfo(tmpHlsl).Length > 0)
-                {
-                    var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
-                    await File.WriteAllTextAsync(ReplaceDxbcSuffixCore(origPath, ".3dmigoto.hlsl"), text,
-                        FileOps.Utf8NoBom, cancellationToken);
+                if (await TryCollectDecompiledHlslAsync(origPath, tmpBin, cancellationToken))
                     ok++;
-                }
                 else
-                {
                     fail++;
-                }
             }
 
             return (ok, fail);
@@ -148,6 +122,21 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
         {
             TryDeleteDirectory(stagingDir);
         }
+    }
+
+    private static async Task<bool> TryCollectDecompiledHlslAsync(
+        string origDxbcPath,
+        string tmpBinPath,
+        CancellationToken cancellationToken)
+    {
+        var tmpHlsl = Path.ChangeExtension(tmpBinPath, ".hlsl");
+        if (!File.Exists(tmpHlsl) || new FileInfo(tmpHlsl).Length == 0)
+            return false;
+
+        var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
+        var outputPath = UnityShaderFileNames.ReplaceDxbcSuffix(origDxbcPath, UnityShaderFileNames.DecompiledHlslSuffix);
+        await File.WriteAllTextAsync(outputPath, text, FileOps.Utf8NoBom, cancellationToken);
+        return true;
     }
 
     private static void TryDeleteDirectory(string path)

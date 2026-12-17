@@ -58,10 +58,7 @@ internal sealed class UnityRebindService(
 
     public UnityRebindResult Rebind(UnityRebindOptions options)
     {
-        var projectDir = Path.GetFullPath(options.ProjectDir);
-        var assetsDir = Path.Combine(projectDir, "Assets");
-        if (!Directory.Exists(assetsDir))
-            throw new DirectoryNotFoundException($"Unity project Assets directory not found: '{assetsDir}'.");
+        var (projectDir, assetsDir) = _projectFiles.ResolveProjectDirs(options.ProjectDir);
 
         var doShaders = options.RemapShaders || options.DummyShaderDirs.Count > 0;
         var doComputes = options.RemapComputes || options.DummyComputeDirs.Count > 0;
@@ -132,8 +129,6 @@ internal sealed class UnityRebindService(
         }
 
         // 4. Scan and rewrite YAML assets in <project>/Assets and <project>/ProjectSettings
-        var filesScanned = 0;
-        var filesModified = 0;
         var scriptsRemapped = 0;
         var scriptsUnresolved = 0;
         var shadersRemapped = 0;
@@ -141,83 +136,71 @@ internal sealed class UnityRebindService(
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
-        var yamlFiles = _projectFiles.EnumerateYamlFiles(assetsDir, _projectFiles.AllYamlExtensions);
         var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
-        if (Directory.Exists(projectSettingsDir))
-        {
-            yamlFiles.AddRange(_projectFiles.EnumerateYamlFiles(projectSettingsDir, _projectFiles.AllYamlExtensions));
-        }
-
-        foreach (var fullPath in yamlFiles)
-        {
-            if (_projectFiles.IsSkippableNonScriptAsset(fullPath))
-                continue;
-
-            if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
-                continue;
-
-            filesScanned++;
-            var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
-
-            foreach (var doc in yaml.Documents)
+        var batchStats = _projectFiles.ProcessYamlFiles(
+            projectDir,
+            [assetsDir, projectSettingsDir],
+            _projectFiles.AllYamlExtensions,
+            options.DryRun,
+            (fullPath, yaml) =>
             {
-                if (doc.RawBody is null || !doc.RawBody.Contains("guid:", StringComparison.Ordinal))
-                    continue;
+                var relPath = PathSafety.GetRelativeUnixPath(projectDir, fullPath);
 
-                var docChanged = false;
-                foreach (var match in doc.FindObjectRefs())
+                foreach (var doc in yaml.Documents)
                 {
-                    if (match.Reference.Guid is not { } guid)
+                    if (!doc.RawBodyMayContain("guid:"))
                         continue;
 
-                    var fid = match.Reference.FileId;
-
-                    if (dllNameByGuid.TryGetValue(guid, out var dllName))
+                    var docChanged = false;
+                    foreach (var match in doc.FindObjectRefs())
                     {
-                        if (scriptByFileId.TryGetValue(fid, out var script))
+                        if (match.Reference.Guid is not { } guid)
+                            continue;
+
+                        var fid = match.Reference.FileId;
+
+                        if (dllNameByGuid.TryGetValue(guid, out var dllName))
                         {
-                            scriptsRemapped++;
-                            remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
-                            new UnityObjectRef(UnityMonoScriptId.ScriptFileId, script.Guid, 3).WriteTo(match.Node);
+                            if (scriptByFileId.TryGetValue(fid, out var script))
+                            {
+                                scriptsRemapped++;
+                                remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
+                                new UnityObjectRef(UnityMonoScriptId.ScriptFileId, script.Guid, 3).WriteTo(match.Node);
+                                docChanged = true;
+                            }
+                            else
+                            {
+                                scriptsUnresolved++;
+                                if (unresolvedSamples.Count < 50)
+                                    unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, fid));
+                            }
+
+                            continue;
+                        }
+
+                        if (shaderGuidMap.TryGetValue(guid, out var nextShader))
+                        {
+                            shadersRemapped++;
+                            new UnityObjectRef(fid, nextShader, 3).WriteTo(match.Node);
+                            docChanged = true;
+                            continue;
+                        }
+
+                        if (computeGuidMap.TryGetValue(guid, out var nextCompute))
+                        {
+                            computesRemapped++;
+                            new UnityObjectRef(fid, nextCompute, 3).WriteTo(match.Node);
                             docChanged = true;
                         }
-                        else
-                        {
-                            scriptsUnresolved++;
-                            if (unresolvedSamples.Count < 50)
-                                unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, fid));
-                        }
-
-                        continue;
                     }
 
-                    if (shaderGuidMap.TryGetValue(guid, out var nextShader))
-                    {
-                        shadersRemapped++;
-                        new UnityObjectRef(fid, nextShader, 3).WriteTo(match.Node);
-                        docChanged = true;
-                        continue;
-                    }
-
-                    if (computeGuidMap.TryGetValue(guid, out var nextCompute))
-                    {
-                        computesRemapped++;
-                        new UnityObjectRef(fid, nextCompute, 3).WriteTo(match.Node);
-                        docChanged = true;
-                    }
+                    if (docChanged)
+                        doc.MarkDirty();
                 }
+            });
 
-                if (docChanged)
-                    doc.MarkDirty();
-            }
-
-            if (!yaml.IsModified)
-                continue;
-
-            filesModified++;
-            if (!options.DryRun)
-                _projectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
-        }
+        var filesScanned = batchStats.FilesScanned;
+        var filesModified = batchStats.FilesModified;
 
         // 5. Delete duplicate dummy .shader and .shader.meta files when applying
         if (!options.DryRun)

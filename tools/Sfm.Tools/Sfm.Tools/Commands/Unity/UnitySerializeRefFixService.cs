@@ -28,39 +28,30 @@ internal sealed class UnitySerializeRefFixService(
 
     public UnitySerializeRefFixResult Fix(UnitySerializeRefFixOptions options)
     {
-        var projectDir = Path.GetFullPath(options.ProjectDir);
-        var assetsDir = Path.Combine(projectDir, "Assets");
-        if (!Directory.Exists(assetsDir))
-            throw new DirectoryNotFoundException($"Unity project Assets directory not found: '{assetsDir}'.");
+        var (projectDir, assetsDir) = _projectFiles.ResolveProjectDirs(options.ProjectDir);
 
-        var filesScanned = 0;
-        var filesModified = 0;
         var blocksConverted = 0;
         var emptyRemoved = 0;
         var entriesConverted = 0;
 
-        foreach (var fullPath in _projectFiles.EnumerateYamlFiles(
-                     assetsDir, _projectFiles.SerializeRefExtensions))
-        {
-            if (_projectFiles.IsSkippableNonScriptAsset(fullPath))
-                continue;
+        var batchStats = _projectFiles.ProcessYamlFiles(
+            projectDir,
+            [assetsDir],
+            _projectFiles.SerializeRefExtensions,
+            options.DryRun,
+            (_, yaml) =>
+            {
+                var stats = _serializeRefConverter.Convert(yaml);
+                if (!stats.Changed)
+                    return;
 
-            filesScanned++;
-            if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
-                continue;
+                blocksConverted += stats.BlocksConverted;
+                emptyRemoved += stats.EmptyRefIdsRemoved;
+                entriesConverted += stats.EntriesConverted;
+            });
 
-            var stats = _serializeRefConverter.Convert(yaml);
-            if (!stats.Changed)
-                continue;
-
-            filesModified++;
-            blocksConverted += stats.BlocksConverted;
-            emptyRemoved += stats.EmptyRefIdsRemoved;
-            entriesConverted += stats.EntriesConverted;
-
-            if (!options.DryRun)
-                _projectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
-        }
+        var filesScanned = batchStats.FilesScanned;
+        var filesModified = batchStats.FilesModified;
 
         _logger.LogInformation(
             "Unity fix-serialize-refs ({Mode}) on '{Project}': scanned={Scanned}, modified={Modified}, blocks={Blocks}, entries={Entries}, emptyRemoved={Empty}",

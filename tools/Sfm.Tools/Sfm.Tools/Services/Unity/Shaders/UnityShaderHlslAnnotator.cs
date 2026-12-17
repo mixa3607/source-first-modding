@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
@@ -57,23 +58,23 @@ internal sealed partial class UnityShaderHlslAnnotator : IUnityShaderHlslAnnotat
 
             foreach (Match m in TextureSampleRegex().Matches(line))
             {
-                var ts = int.Parse(m.Groups[1].Value);
+                var ts = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
                 if (texMap.TryGetValue(ts, out var texName))
                     AddNote($"t{ts}={texName}");
             }
 
             foreach (Match m in CbStaticRegex().Matches(line))
             {
-                var slot = int.Parse(m.Groups[1].Value);
-                var reg = int.Parse(m.Groups[2].Value);
+                var slot = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                var reg = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
                 if (cbMap.TryGetValue((slot, reg), out var entries))
                     AddNote($"cb{slot}[{reg}]={string.Join(',', entries)}");
             }
 
             foreach (Match m in CbDynamicRegex().Matches(line))
             {
-                var slot = int.Parse(m.Groups[1].Value);
-                var baseReg = int.Parse(m.Groups[2].Value);
+                var slot = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                var baseReg = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
                 if (cbMap.TryGetValue((slot, baseReg), out var entries))
                     AddNote($"cb{slot}[+{baseReg}]={string.Join(',', entries)}");
             }

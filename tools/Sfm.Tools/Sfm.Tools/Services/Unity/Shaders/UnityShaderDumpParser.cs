@@ -40,10 +40,11 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                 var keywordLookup = UnityShaderVariantSelector.ReadKeywordLookup(parsedForm, invNameIndices);
                 var vsProg = passEl.GetProperty("m_ProgVertex");
                 var psProg = passEl.GetProperty("m_ProgFragment");
-                var vsSubProgs = UnityShaderBlobParser.GetSubPrograms(vsProg);
-                var psSubProgs = UnityShaderBlobParser.GetSubPrograms(psProg);
-                var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords(
-                    [vsSubProgs, psSubProgs], keywordLookup);
+                var vsSubProgs = UnityShaderVariantSelector.ResolveKeywords(
+                    UnityShaderBlobParser.GetSubPrograms(vsProg), keywordLookup);
+                var psSubProgs = UnityShaderVariantSelector.ResolveKeywords(
+                    UnityShaderBlobParser.GetSubPrograms(psProg), keywordLookup);
+                var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords([vsSubProgs, psSubProgs]);
                 var variants = new List<ShaderVariantMeta>();
                 var vpCount = vsSubProgs.Count;
                 var fpCount = psSubProgs.Count;
@@ -55,7 +56,7 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                          })
                 {
                     JsonElement? commonParams = prog.TryGetProperty("m_CommonParameters", out var cp) ? cp : null;
-                    var picked = UnityShaderVariantSelector.PickVariants(subProgs, keywordLookup, passIndex);
+                    var picked = UnityShaderVariantSelector.PickVariants(subProgs, passIndex);
 
                     foreach (var (tag, sp) in picked)
                     {
@@ -84,7 +85,7 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                         if (stage == "vs" && entry.Params.ConstantBuffers.Count > 0)
                             vsWithCbs++;
 
-                        var fname = $"p{passIndex}_{stage}_{tag}.dxbc";
+                        var fname = $"p{passIndex}_{stage}_{tag}{UnityShaderFileNames.DxbcSuffix}";
                         if (entry.Dxbc.Length > 0)
                             dxbcVariants.Add(new ExtractedDxbcVariant(fname, entry.Dxbc, entry.Params));
 
@@ -98,7 +99,7 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                             LocalKeywords: entry.LocalKeywords,
                             DxbcFile: entry.Dxbc.Length > 0 ? fname : "",
                             HlslFile: entry.Dxbc.Length > 0
-                                ? fname.Replace(".dxbc", ".annotated.hlsl", StringComparison.Ordinal)
+                                ? UnityShaderFileNames.ReplaceDxbcSuffix(fname, UnityShaderFileNames.AnnotatedHlslSuffix)
                                 : "",
                             DxbcBytes: entry.Dxbc.Length,
                             Params: entry.Params));

@@ -1125,7 +1125,9 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
 
         var res = await RunUnityCliAsync(_temp, "fix-serialize-refs", "--project", projectDir);
         Assert.Equal(0, res.ExitCode);
-        var updated = await File.ReadAllTextAsync(bomAsset, TestContext.Current.CancellationToken);
+        var updatedBytes = await File.ReadAllBytesAsync(bomAsset, TestContext.Current.CancellationToken);
+        Assert.True(updatedBytes.Length >= 3 && updatedBytes[0] == 0xEF && updatedBytes[1] == 0xBB && updatedBytes[2] == 0xBF);
+        var updated = Encoding.UTF8.GetString(updatedBytes, 3, updatedBytes.Length - 3);
         Assert.Contains("000003e8:", updated);
     }
 

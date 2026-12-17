@@ -23,73 +23,47 @@ internal sealed class AddressablesGuidRemapper : IAddressablesGuidRemapper
 
         foreach (var doc in yaml.Documents)
         {
-            if (doc.RawBody is null || !ContainsAddressableGuidField(doc.RawBody))
+            if (!doc.RawBodyMayContain("m_AssetGUID", "_guid", "m_TableCollectionName"))
                 continue;
 
             var docChanged = false;
-            RemapGuidScalars(doc.Root, catalogToNewGuid, ref docChanged, ref guidsRemapped);
+            doc.Root.VisitMappingEntries((keyNode, valueNode) =>
+            {
+                if (keyNode is YamlScalarNode { Value: { } key } && valueNode is YamlScalarNode { Value: { } val } scalar)
+                {
+                    if (key is "m_AssetGUID" or "_guid" or "m_TableCollectionNameGuidString")
+                    {
+                        if (catalogToNewGuid.TryGetValue(val, out var newGuid))
+                        {
+                            scalar.Value = newGuid;
+                            docChanged = true;
+                            guidsRemapped++;
+                        }
+
+                        return false;
+                    }
+
+                    if (key == "m_TableCollectionName" && val.StartsWith("GUID:", StringComparison.Ordinal))
+                    {
+                        var oldGuid = val[5..];
+                        if (catalogToNewGuid.TryGetValue(oldGuid, out var newGuid))
+                        {
+                            scalar.Value = "GUID:" + newGuid;
+                            docChanged = true;
+                            guidsRemapped++;
+                        }
+
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+
             if (docChanged)
                 doc.MarkDirty();
         }
 
         return guidsRemapped;
-    }
-
-    private static bool ContainsAddressableGuidField(string rawBody)
-    {
-        return rawBody.Contains("m_AssetGUID", StringComparison.Ordinal) ||
-               rawBody.Contains("_guid", StringComparison.Ordinal) ||
-               rawBody.Contains("m_TableCollectionName", StringComparison.Ordinal);
-    }
-
-    private static void RemapGuidScalars(
-        YamlNode node,
-        IReadOnlyDictionary<string, string> catalogToNewGuid,
-        ref bool docChanged,
-        ref int guidsRemapped)
-    {
-        switch (node)
-        {
-            case YamlMappingNode mapping:
-                foreach (var (keyNode, valueNode) in mapping.Children)
-                {
-                    if (keyNode is YamlScalarNode { Value: { } key } && valueNode is YamlScalarNode { Value: { } val } scalar)
-                    {
-                        if (key is "m_AssetGUID" or "_guid" or "m_TableCollectionNameGuidString")
-                        {
-                            if (catalogToNewGuid.TryGetValue(val, out var newGuid))
-                            {
-                                scalar.Value = newGuid;
-                                docChanged = true;
-                                guidsRemapped++;
-                            }
-
-                            continue;
-                        }
-
-                        if (key == "m_TableCollectionName" && val.StartsWith("GUID:", StringComparison.Ordinal))
-                        {
-                            var oldGuid = val[5..];
-                            if (catalogToNewGuid.TryGetValue(oldGuid, out var newGuid))
-                            {
-                                scalar.Value = "GUID:" + newGuid;
-                                docChanged = true;
-                                guidsRemapped++;
-                            }
-
-                            continue;
-                        }
-                    }
-
-                    RemapGuidScalars(valueNode, catalogToNewGuid, ref docChanged, ref guidsRemapped);
-                }
-
-                break;
-
-            case YamlSequenceNode sequence:
-                foreach (var child in sequence.Children)
-                    RemapGuidScalars(child, catalogToNewGuid, ref docChanged, ref guidsRemapped);
-                break;
-        }
     }
 }

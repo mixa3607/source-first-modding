@@ -208,12 +208,7 @@ internal static class UnityShaderBlobParser
 
             if (version >= Unity2021SubProgramVersion)
             {
-                var kwCount = (int)reader.ReadU32();
-                if (kwCount < 0)
-                    throw new InvalidDataException($"Negative keyword count ({kwCount}) in ShaderSubProgram.");
-                var keywords = new List<string>(kwCount);
-                for (var i = 0; i < kwCount; i++)
-                    keywords.Add(reader.ReadAlignedString());
+                var keywords = ReadAlignedStringList(ref reader, "keyword");
 
                 var code2021 = reader.ReadAlignedBytes();
                 var dxbc2021 = ExtractDxbcBytes(code2021);
@@ -228,19 +223,8 @@ internal static class UnityShaderBlobParser
                 return new ShaderSubProgramEntry(keywords, [], dxbc2021, parameters2021);
             }
 
-            var gkwCount = (int)reader.ReadU32();
-            if (gkwCount < 0)
-                throw new InvalidDataException($"Negative global keyword count ({gkwCount}) in ShaderSubProgram.");
-            var globalKeywords = new List<string>(gkwCount);
-            for (var i = 0; i < gkwCount; i++)
-                globalKeywords.Add(reader.ReadAlignedString());
-
-            var lkwCount = (int)reader.ReadU32();
-            if (lkwCount < 0)
-                throw new InvalidDataException($"Negative local keyword count ({lkwCount}) in ShaderSubProgram.");
-            var localKeywords = new List<string>(lkwCount);
-            for (var i = 0; i < lkwCount; i++)
-                localKeywords.Add(reader.ReadAlignedString());
+            var globalKeywords = ReadAlignedStringList(ref reader, "global keyword");
+            var localKeywords = ReadAlignedStringList(ref reader, "local keyword");
 
             var code = reader.ReadAlignedBytes();
             var dxbc = ExtractDxbcBytes(code);
@@ -256,6 +240,17 @@ internal static class UnityShaderBlobParser
                 [],
                 new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
         }
+    }
+
+    private static List<string> ReadAlignedStringList(ref BlobReader reader, string kindLabel)
+    {
+        var count = (int)reader.ReadU32();
+        if (count < 0)
+            throw new InvalidDataException($"Negative {kindLabel} count ({count}) in ShaderSubProgram.");
+        var items = new List<string>(count);
+        for (var i = 0; i < count; i++)
+            items.Add(reader.ReadAlignedString());
+        return items;
     }
 
     private static void ParseChannelsTail(ReadOnlySpan<byte> chunk, int startPos, ShaderSubProgramParams result)

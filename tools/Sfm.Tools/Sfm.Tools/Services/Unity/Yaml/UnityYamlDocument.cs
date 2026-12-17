@@ -129,42 +129,56 @@ public sealed class UnityYamlDocument
     /// For standard Unity object documents (<c>MonoBehaviour:\n  ...</c>), returns the single top-level type name
     /// (e.g. <c>MonoBehaviour</c>, <c>GameObject</c>, <c>Material</c>). Returns <c>null</c> for flat documents like <c>.meta</c>.
     /// </summary>
-    public string? RootTypeName
-    {
-        get
-        {
-            if (!HasHeader)
-                return null;
-
-            var root = Root;
-            if (root.Children.Count != 1)
-                return null;
-
-            var first = root.Children.First();
-            return first.Key is YamlScalarNode scalar && first.Value is YamlMappingNode
-                ? scalar.Value
-                : null;
-        }
-    }
+    public string? RootTypeName => TryGetSingleRootEntry(out var typeName, out _) ? typeName : null;
 
     /// <summary>
     /// For standard Unity object documents (<c>MonoBehaviour:\n  ...</c>), returns the inner mapping under
     /// <see cref="RootTypeName"/>. Returns <c>null</c> if the document does not have a single top-level object mapping.
     /// </summary>
-    public YamlMappingNode? Body
+    public YamlMappingNode? Body => TryGetSingleRootEntry(out _, out var body) ? body : null;
+
+    /// <summary>
+    /// Fast pre-filter against <see cref="RawBody"/> before lazily parsing <see cref="Root"/>.
+    /// Returns <see langword="true"/> when the document has no raw text (programmatic) or has already been modified.
+    /// </summary>
+    public bool RawBodyMayContain(params ReadOnlySpan<string> needles)
     {
-        get
+        if (RawBody is null || IsDirty)
+            return true;
+
+        foreach (var needle in needles)
         {
-            if (!HasHeader)
-                return null;
-
-            var root = Root;
-            if (root.Children.Count != 1)
-                return null;
-
-            var first = root.Children.First();
-            return first.Key is YamlScalarNode && first.Value is YamlMappingNode body ? body : null;
+            if (RawBody.Contains(needle, StringComparison.Ordinal))
+                return true;
         }
+
+        return false;
+    }
+
+    private bool TryGetSingleRootEntry(out string? typeName, out YamlMappingNode? body)
+    {
+        if (!HasHeader)
+        {
+            typeName = null;
+            body = null;
+            return false;
+        }
+
+        var root = Root;
+        if (root.Children.Count == 1)
+        {
+            var first = root.Children.First();
+            if (first.Key is YamlScalarNode scalar && first.Value is YamlMappingNode mapping)
+            {
+                typeName = scalar.Value;
+                body = mapping;
+                return true;
+            }
+        }
+
+        typeName = null;
+        body = null;
+        return false;
     }
 
     /// <summary>

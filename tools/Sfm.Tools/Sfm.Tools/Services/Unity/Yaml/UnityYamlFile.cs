@@ -70,10 +70,84 @@ public sealed class UnityYamlFile
         using (var fs = File.OpenRead(filePath))
             read = fs.Read(buf);
 
-        var span = buf[..read];
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-            span = span[3..];
+        return IsYamlTextHeader(buf[..read]);
+    }
 
+    public static UnityYamlFile Load(string filePath)
+    {
+        var bytes = File.ReadAllBytes(filePath);
+        return ParseUtf8Bytes(bytes);
+    }
+
+    public static bool TryLoad(
+        string filePath,
+        out UnityYamlFile? file,
+        Func<string, bool>? skipHeaderPredicate = null)
+    {
+        if (!File.Exists(filePath))
+        {
+            file = null;
+            return false;
+        }
+
+        using var fs = File.OpenRead(filePath);
+        var headerBuf = new byte[256];
+        var headerRead = fs.Read(headerBuf, 0, headerBuf.Length);
+        var headerSpan = headerBuf.AsSpan(0, headerRead);
+        var probeLen = Math.Min(headerRead, 64);
+
+        if (!IsYamlTextHeader(headerSpan[..probeLen]))
+        {
+            file = null;
+            return false;
+        }
+
+        if (skipHeaderPredicate is not null)
+        {
+            var trimmed = StripUtf8Bom(headerSpan);
+            var asciiHeader = Encoding.ASCII.GetString(trimmed);
+            if (skipHeaderPredicate(asciiHeader))
+            {
+                file = null;
+                return false;
+            }
+        }
+
+        byte[] allBytes;
+        if (headerRead < headerBuf.Length)
+        {
+            allBytes = headerRead == headerBuf.Length ? headerBuf : headerBuf[..headerRead];
+        }
+        else
+        {
+            using var ms = new MemoryStream((int)Math.Min(Math.Max(fs.Length, headerRead), int.MaxValue));
+            ms.Write(headerBuf, 0, headerRead);
+            fs.CopyTo(ms);
+            allBytes = ms.ToArray();
+        }
+
+        file = ParseUtf8Bytes(allBytes);
+        return true;
+    }
+
+    private static UnityYamlFile ParseUtf8Bytes(byte[] bytes)
+    {
+        var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        var text = hasBom
+            ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
+            : Encoding.UTF8.GetString(bytes);
+
+        return Parse(text, hasBom);
+    }
+
+    private static ReadOnlySpan<byte> StripUtf8Bom(ReadOnlySpan<byte> span) =>
+        span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF
+            ? span[3..]
+            : span;
+
+    private static bool IsYamlTextHeader(ReadOnlySpan<byte> rawHeader)
+    {
+        var span = StripUtf8Bom(rawHeader);
         if (span.Length == 0)
             return true;
 
@@ -96,29 +170,6 @@ public sealed class UnityYamlFile
                 return false;
         }
 
-        return true;
-    }
-
-    public static UnityYamlFile Load(string filePath)
-    {
-        var bytes = File.ReadAllBytes(filePath);
-        var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-        var text = hasBom
-            ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
-            : Encoding.UTF8.GetString(bytes);
-
-        return Parse(text, hasBom);
-    }
-
-    public static bool TryLoad(string filePath, out UnityYamlFile? file)
-    {
-        if (!IsYamlTextFile(filePath))
-        {
-            file = null;
-            return false;
-        }
-
-        file = Load(filePath);
         return true;
     }
 

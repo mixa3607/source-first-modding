@@ -4,7 +4,6 @@ using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
 using Sfm.Tools.Services.Unity.Addressables;
 using Sfm.Tools.Services.Unity.Project;
-using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -53,10 +52,7 @@ internal sealed class UnityAddressablesDecodeService(
         if (!File.Exists(catalogPath))
             throw new FileNotFoundException($"Addressables catalog.json not found: '{catalogPath}'.", catalogPath);
 
-        var projectDir = Path.GetFullPath(options.ProjectDir);
-        var assetsDir = Path.Combine(projectDir, "Assets");
-        if (!Directory.Exists(assetsDir))
-            throw new DirectoryNotFoundException($"Unity project Assets directory not found: '{assetsDir}'.");
+        var (projectDir, assetsDir) = _projectFiles.ResolveProjectDirs(options.ProjectDir);
 
         var outManifestPath = Path.GetFullPath(options.OutManifestPath);
         var catalog = _catalogReader.Read(catalogPath);
@@ -106,26 +102,14 @@ internal sealed class UnityAddressablesDecodeService(
         IReadOnlyDictionary<string, string> catalogToNewGuid,
         bool dryRun)
     {
-        var filesModified = 0;
         var guidsRemapped = 0;
+        var batchStats = _projectFiles.ProcessYamlFiles(
+            projectDir,
+            [assetsDir],
+            _projectFiles.AllYamlExtensions,
+            dryRun,
+            (_, yaml) => guidsRemapped += _guidRemapper.RemapFile(yaml, catalogToNewGuid));
 
-        foreach (var fullPath in _projectFiles.EnumerateYamlFiles(assetsDir, _projectFiles.AllYamlExtensions))
-        {
-            if (_projectFiles.IsSkippableNonScriptAsset(fullPath))
-                continue;
-
-            if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
-                continue;
-
-            guidsRemapped += _guidRemapper.RemapFile(yaml, catalogToNewGuid);
-            if (!yaml.IsModified)
-                continue;
-
-            filesModified++;
-            if (!dryRun)
-                _projectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
-        }
-
-        return (filesModified, guidsRemapped);
+        return (batchStats.FilesModified, guidsRemapped);
     }
 }
