@@ -17,8 +17,6 @@ namespace Sfm.Tools.Services.Unity.Plugins;
 
 public interface IUnityPluginFetcher
 {
-    UnityPluginsManifest ParseManifest(string yamlText, string sourceLabel);
-
     Task<UnityPluginFetchResult> FetchAsync(
         string manifestPath,
         string installRoot,
@@ -60,7 +58,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
     public void Dispose() => _httpClient.Dispose();
 
-    public UnityPluginsManifest ParseManifest(string yamlText, string sourceLabel)
+    internal UnityPluginsManifest ParseManifest(string yamlText, string sourceLabel)
     {
         UnityPluginsManifest manifest;
         try

@@ -27,14 +27,6 @@ public interface IIlEquivalenceVerifier
         IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
 
     List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation);
-
-    IlVerificationResult VerifyCompilations(
-        CSharpCompilation beforeCompilation,
-        CSharpCompilation afterCompilation,
-        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
-        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
 }
 
 internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
@@ -95,7 +87,7 @@ internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
         return compileErrors;
     }
 
-    public IlVerificationResult VerifyCompilations(
+    private static IlVerificationResult VerifyCompilations(
         CSharpCompilation beforeCompilation,
         CSharpCompilation afterCompilation,
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,

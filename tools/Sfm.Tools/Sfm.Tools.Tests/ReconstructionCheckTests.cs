@@ -16,7 +16,6 @@ public sealed class SyntheticReconstructFixture : IDisposable
     public const long MaybeIntCtorVa = 0x180010780L;
     public const long OptBoxOrVa = 0x180010800L;
     public const long DoorOpenVa = 0x180010200L;
-    public const long SplineLengthVa = 0x180010300L;
     public const long HighImageBaseVa = 0x195010000L;
 
     public const long ShimsFindOneVa = 0x180020100L;

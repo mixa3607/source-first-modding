@@ -9,8 +9,6 @@ public sealed record DummyShaderDedupPlan(
 
 public interface IUnityAssetIndexer
 {
-    string? TryReadShaderName(string shaderFilePath);
-
     void IndexShaderFile(
         string filePath,
         IReadOnlyList<string> excludedShaderDirs,
@@ -37,7 +35,7 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
     [GeneratedRegex(@"_\d+$")]
     private static partial Regex NumericSuffixRegex();
 
-    public string? TryReadShaderName(string shaderFilePath) =>
+    private static string? TryReadShaderName(string shaderFilePath) =>
         TryInspectShader(shaderFilePath, out var shaderName, out _) ? shaderName : null;
 
     public void IndexShaderFile(

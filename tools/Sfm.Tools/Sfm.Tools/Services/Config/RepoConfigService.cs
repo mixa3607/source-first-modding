@@ -60,11 +60,6 @@ public sealed class ResolvedConfig
         Layers = layers;
     }
 
-    public bool TrySelect(string selector, out JsonNode? value)
-    {
-        return TrySelect(ConfigSelector.Parse(selector), out value);
-    }
-
     public bool TrySelect(ConfigSelector selector, out JsonNode? value)
     {
         return selector.TrySelect(Root, out value);

@@ -20,14 +20,6 @@ public class CommandFileManager : ICommandFileManager
         return reader.ReadToEnd();
     }
 
-    public byte[] ReadBytes(string input)
-    {
-        using var stream = GetReadingStream(input);
-        using var memStream = new MemoryStream();
-        stream.CopyTo(memStream);
-        return memStream.ToArray();
-    }
-
     public void Write(string dataString, string output, bool overrideOutput = false, Encoding? encoding = null)
     {
         encoding ??= Encoding.UTF8;
@@ -35,7 +27,7 @@ public class CommandFileManager : ICommandFileManager
         Write(dataBytes, output, overrideOutput);
     }
 
-    public void Write(ReadOnlySpan<byte> dataBytes, string output, bool overrideOutput)
+    private void Write(ReadOnlySpan<byte> dataBytes, string output, bool overrideOutput)
     {
         if (string.Equals(output, "-", StringComparison.Ordinal))
         {

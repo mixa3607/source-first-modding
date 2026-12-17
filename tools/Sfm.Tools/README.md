@@ -49,5 +49,5 @@ New subcommands and passes should reuse the existing single-owner primitives rat
 - **Repo & config:** `IRepoManager.GetRepoRoot(startPath?)` and `ResolvedConfig.TryBind<T>`.
 - **WSL / PowerShell:** `WslInterop` (`RunPowerShell*`, `ToWindowsPath*`, `EscapePowerShellSingleQuoted`).
 - **Roslyn & AsmResolver:** `RoslynSymbolHelper`, `TypeNameHelper`, `SyntaxTriviaHelper`, `AsmResolverExtensions`, and `IReferenceModuleLoader.TryLoadType`/`LoadRequiredType`.
-- **Unity YAML batch rewrites:** `IUnityProjectFiles` (`ResolveProjectDirs`, `ProcessYamlFiles`, `WriteYamlSafely` preserving BOM) and `UnityYamlDocument.RawBodyMayContain`.
+- **Unity YAML batch rewrites:** `IUnityProjectFiles` (`ResolveProjectDirs`, `ProcessYamlFiles` preserving BOM) and `UnityYamlDocument.RawBodyMayContain`.
 - **CLI handlers & run exports:** `CommandExecution`, `CommandExtensions`, and `RunExportHelper`.

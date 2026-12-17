@@ -21,8 +21,6 @@ public interface IUnityProjectFiles
         bool dryRun,
         Action<string, UnityYamlFile> visitor);
 
-    void WriteYamlSafely(string projectDir, string fullPath, UnityYamlFile yaml);
-
     void DeleteFileSafely(string projectDir, string fullPath);
 }
 
@@ -100,7 +98,7 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         return new YamlBatchStats(filesScanned, filesModified);
     }
 
-    public void WriteYamlSafely(string projectDir, string fullPath, UnityYamlFile yaml)
+    private static void WriteYamlSafely(string projectDir, string fullPath, UnityYamlFile yaml)
     {
         ValidateProjectPath(projectDir, fullPath);
         var content = yaml.ToYamlString();

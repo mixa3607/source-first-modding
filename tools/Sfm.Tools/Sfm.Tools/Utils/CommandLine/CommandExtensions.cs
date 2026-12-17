@@ -46,20 +46,10 @@ public static class CommandExtensions
             return option;
         }
 
-        public Option<T> AddOption<T>(string name, params string[] aliases)
-        {
-            return command.AddOption(new Option<T>(name, aliases));
-        }
-
         public Argument<T> AddArgument<T>(Argument<T> option)
         {
             command.Add(option);
             return option;
-        }
-
-        public Argument<T> AddArgument<T>(string name)
-        {
-            return command.AddArgument(new Argument<T>(name));
         }
 
         public Option<string> AddOutputOption() =>

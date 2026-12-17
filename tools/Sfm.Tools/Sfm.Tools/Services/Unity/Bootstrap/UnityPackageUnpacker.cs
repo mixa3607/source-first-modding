@@ -16,12 +16,6 @@ public sealed record UnpackUnityPackageResult(
 
 public interface IUnityPackageUnpacker
 {
-    UnpackUnityPackageResult UnpackUnityPackage(
-        string unitypackagePath,
-        string targetDir,
-        string includePrefix,
-        bool dryRun);
-
     List<UnpackUnityPackageResult> UnpackConfiguredResources(ResolvedUnityBootstrapConfig config);
 }
 
@@ -39,7 +33,7 @@ public sealed class UnityPackageUnpacker(
         public byte[]? Meta;
     }
 
-    public UnpackUnityPackageResult UnpackUnityPackage(
+    internal UnpackUnityPackageResult UnpackUnityPackage(
         string unitypackagePath,
         string targetDir,
         string includePrefix,

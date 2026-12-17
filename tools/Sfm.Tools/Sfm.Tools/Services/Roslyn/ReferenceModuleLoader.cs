@@ -9,8 +9,6 @@ public interface IReferenceModuleLoader
 {
     ModuleDefinition Load(string dllPath);
 
-    TypeDefinition? FindType(ModuleDefinition module, string metadataName);
-
     TypeDefinition? TryLoadType(string dir, string assembly, string fullType);
 
     TypeDefinition LoadRequiredType(string dir, string assembly, string fullType);
@@ -27,7 +25,7 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
         return _cache.GetOrAdd((fullPath, ticks), static key => ModuleDefinition.FromFile(key.Path));
     }
 
-    public TypeDefinition? FindType(ModuleDefinition module, string metadataName)
+    private static TypeDefinition? FindType(ModuleDefinition module, string metadataName)
     {
         var parts = metadataName.Split('+');
         TypeDefinition? current = null;
