@@ -75,7 +75,7 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                         catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException)
                         {
                             entry = new ShaderSubProgramEntry(
-                                0, 0, [], [], [],
+                                [], [], [],
                                 new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
                         }
 

@@ -1,9 +1,12 @@
 using System.Text.RegularExpressions;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Unity;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityLogError(string Code, int Count, List<string> Samples);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityLogParseResult(
     string LogPath,
     int TotalErrors,

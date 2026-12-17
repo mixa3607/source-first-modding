@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Polish;
@@ -182,8 +183,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
         string Model,
         string PlanPath);
 
-    // ReSharper disable ClassNeverInstantiated.Local
-    // ReSharper disable UnusedAutoPropertyAccessor.Local
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class PolishRunSummaryJson
     {
         public string? BatchId { get; set; }
@@ -194,6 +194,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
         public List<PolishRunTaskJson>? Tasks { get; set; }
     }
 
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class PolishRunTaskJson
     {
         public int Index { get; set; }
@@ -203,11 +204,9 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
         public string? Status { get; set; }
         public string? FinishedAt { get; set; }
     }
-    // ReSharper restore UnusedAutoPropertyAccessor.Local
-    // ReSharper restore ClassNeverInstantiated.Local
 }
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record PolishManifestEntry(
     string RelativePath,
     string PrimaryType,
@@ -218,6 +217,7 @@ internal sealed record PolishManifestEntry(
     string Run,
     string VerifiedAt);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record PolishManifestDocument(
     int SchemaVersion,
     string Assembly,
@@ -225,6 +225,7 @@ internal sealed record PolishManifestDocument(
     int WithEditsCount,
     List<PolishManifestEntry> Files);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record PolishExportSummary(
     int ExportedCount,
     int PlansWritten,
@@ -232,4 +233,3 @@ internal sealed record PolishExportSummary(
     int RemovedStaleFiles,
     string PlansDirectory,
     string ManifestPath);
-// ReSharper restore NotAccessedPositionalProperty.Global

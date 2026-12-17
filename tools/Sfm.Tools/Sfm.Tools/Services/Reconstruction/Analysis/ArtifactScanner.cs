@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -6,7 +7,7 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Analysis;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ArtifactIssue(int Line, string Rule, string Message);
 
 public interface IArtifactScanner

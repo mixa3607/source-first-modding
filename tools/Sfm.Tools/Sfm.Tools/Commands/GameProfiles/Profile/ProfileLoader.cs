@@ -30,7 +30,7 @@ internal sealed class ProfileLoader
         _logger.LogInformation("Read profile");
         var manifestPath = Path.Combine(profileDirPath, "profile.yaml");
         var yaml = _files.ReadString(manifestPath);
-        var manifest = _serializer.Deserialize<ProfileManifest>(yaml, SerializationFormat.Auto);
+        var manifest = _serializer.Deserialize<ProfileManifest>(yaml);
 
         var layers = new List<Layer>(manifest.Layers.Count);
         foreach (var entry in manifest.Layers)
@@ -97,7 +97,7 @@ internal sealed class ProfileLoader
         }
 
         var yaml = _files.ReadString(layerFilePath);
-        var external = _serializer.Deserialize<LayerManifest>(yaml, SerializationFormat.Auto);
+        var external = _serializer.Deserialize<LayerManifest>(yaml);
 
         var layer = new Layer
         {

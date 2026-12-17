@@ -1,8 +1,9 @@
+using JetBrains.Annotations;
 using Sfm.Tools.Services.Polish.Verification;
 
 namespace Sfm.Tools.Services.Polish.Planning;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record AppliedRenameInfo(
     string ContainingTypeFullName,
     string MethodName,
@@ -13,7 +14,6 @@ public sealed record AppliedRenameInfo(
     int DeclarationLine,
     int TokenCount,
     int? ParameterOrdinal);
-// ReSharper restore NotAccessedPositionalProperty.Global
 
 public sealed class PlanApplicationOutput
 {

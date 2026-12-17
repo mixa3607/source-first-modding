@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderBufferField(
     string Name,
     int Offset,
@@ -13,6 +15,7 @@ public sealed record ShaderBufferField(
     int ArraySize,
     int Type);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderMatrixField(
     string Name,
     int Offset,
@@ -21,22 +24,27 @@ public sealed record ShaderMatrixField(
     int Cols,
     int ArraySize);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderConstantBuffer(
     string Name,
     int Size,
     List<ShaderBufferField> Fields,
     List<ShaderMatrixField> Matrices);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderTextureBinding(
     string Name,
     int TSlot,
     int SSlot,
     int Dim);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderCbBinding(string Name, int CbSlot);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderSlotBinding(string Name, int Slot);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ShaderSubProgramParams
 {
     public List<int[]> Channels { get; } = [];
@@ -54,13 +62,12 @@ public sealed class ShaderSubProgramParams
 }
 
 public sealed record ShaderSubProgramEntry(
-    uint Version,
-    uint ProgramType,
     List<string> GlobalKeywords,
     List<string> LocalKeywords,
     byte[] Dxbc,
     ShaderSubProgramParams Params);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderPropertyMeta(
     string Name,
     string Desc,
@@ -69,6 +76,7 @@ public sealed record ShaderPropertyMeta(
     List<double> Def,
     JsonElement? DefTex);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderVariantMeta(
     string Stage,
     string Tag,
@@ -80,6 +88,7 @@ public sealed record ShaderVariantMeta(
     int DxbcBytes,
     ShaderSubProgramParams Params);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderPassMeta(
     int Index,
     string Name,
@@ -96,6 +105,7 @@ public sealed record ShaderPassMeta(
     int FpCount,
     List<ShaderVariantMeta> Variants);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderExtractMeta(
     string Name,
     string Fallback,

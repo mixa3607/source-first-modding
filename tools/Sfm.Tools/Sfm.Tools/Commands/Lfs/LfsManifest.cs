@@ -1,10 +1,14 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Tools.Commands.Lfs;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class LfsManifest
 {
     public List<LfsArchiveEntry> Archives { get; set; } = [];
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class LfsArchiveEntry
 {
     public string Name { get; set; } = "";

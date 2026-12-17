@@ -196,13 +196,11 @@ internal static class UnityShaderBlobParser
         JsonElement? commonParameters = null,
         Dictionary<int, string>? invNameIndices = null)
     {
-        uint version = 0;
-        uint programType = 0;
         try
         {
             var reader = new BlobReader(chunk);
-            version = reader.ReadU32();
-            programType = reader.ReadU32();
+            var version = reader.ReadU32();
+            _ = reader.ReadU32(); // programType
             _ = reader.ReadU32(); // statsAlu
             _ = reader.ReadU32(); // statsTex
             _ = reader.ReadU32(); // statsFlow
@@ -227,7 +225,7 @@ internal static class UnityShaderBlobParser
                 if (!paramBlob.IsEmpty)
                     MergeParameterBlob2021(paramBlob, parameters2021);
 
-                return new ShaderSubProgramEntry(version, programType, keywords, [], dxbc2021, parameters2021);
+                return new ShaderSubProgramEntry(keywords, [], dxbc2021, parameters2021);
             }
 
             var gkwCount = (int)reader.ReadU32();
@@ -248,13 +246,11 @@ internal static class UnityShaderBlobParser
             var dxbc = ExtractDxbcBytes(code);
             var parameters = ParseParamsTail(chunk, reader.Position);
 
-            return new ShaderSubProgramEntry(version, programType, globalKeywords, localKeywords, dxbc, parameters);
+            return new ShaderSubProgramEntry(globalKeywords, localKeywords, dxbc, parameters);
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidDataException or OverflowException or IndexOutOfRangeException)
         {
             return new ShaderSubProgramEntry(
-                version,
-                programType,
                 [],
                 [],
                 [],

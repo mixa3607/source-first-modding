@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Unity.Project;
@@ -19,12 +20,14 @@ internal sealed record UnityRebindOptions(
     bool DedupDummyShaders,
     bool DryRun);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityRebindUnresolvedSample(
     string File,
     string DllName,
     string DllGuid,
     long FileId);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityRebindResult(
     string ProjectDir,
     bool DryRun,

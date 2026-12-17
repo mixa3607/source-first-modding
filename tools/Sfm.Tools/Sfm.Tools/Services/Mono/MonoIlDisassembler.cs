@@ -4,11 +4,12 @@ using System.Text.Json;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
+using JetBrains.Annotations;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mono;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record MonoIlReport(string Text);
 
 public interface IMonoIlDisassembler

@@ -1,4 +1,5 @@
 using System.Text;
+using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Serialization;
 using Sfm.Tools.Services.Unity.Addressables;
@@ -14,6 +15,7 @@ internal sealed record UnityAddressablesDecodeOptions(
     bool RemapGuids,
     bool DryRun);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityAddressablesDecodeResult(
     string CatalogPath,
     string ProjectDir,

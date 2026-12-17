@@ -50,7 +50,7 @@ internal sealed class FileEntryHandler(ILogger<FileEntryHandler> logger) : IEntr
         foreach (var (virtualPath, fsPath) in files)
         {
             FileStamp? stamp = desiredPaths.Contains(virtualPath) ? ReadStamp(fsPath) : null;
-            result[virtualPath] = new Actual(this, virtualPath, fsPath, stamp);
+            result[virtualPath] = new Actual(stamp);
         }
 
         return result;
@@ -109,12 +109,7 @@ internal sealed class FileEntryHandler(ILogger<FileEntryHandler> logger) : IEntr
         string SourceFsPath)
         : DesiredEntry(Handler, VirtualPath, TargetFsPath, Layer, Operation);
 
-    private sealed record Actual(
-        IEntryHandler Handler,
-        string VirtualPath,
-        string FsPath,
-        FileStamp? Stamp)
-        : ActualEntry(Handler, VirtualPath, FsPath);
+    private sealed record Actual(FileStamp? Stamp) : ActualEntry;
 
     private sealed record PlanItem(
         IEntryHandler Handler,

@@ -16,7 +16,6 @@ public sealed record MonoFieldAccessFact(
     string DeclaringTypeFull,
     string LogicalName,
     bool IsBackingField,
-    bool IsStatic,
     bool IsWrite,
     bool IsRead);
 
@@ -29,11 +28,8 @@ public sealed record MonoMethodFacts(
     string DeclaringFullType,
     string MethodName,
     int ParamCount,
-    bool IsStatic,
     bool IsCompilerGeneratedOwner,
     bool IsCompilerGeneratedMethod,
-    int IlByteSize,
-    bool IsPureNoop,
     IReadOnlyList<MonoCalleeFact> Callees,
     IReadOnlyList<string> Strings,
     IReadOnlyList<MonoFieldAccessFact> FieldAccesses,
@@ -129,16 +125,16 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
                 targetUsesUnsafe = true;
 
             var body = method.CilMethodBody;
-            var ilSize = ComputeIlByteSize(body);
-            var isPureNoop = IsPureNoopBody(method, body);
 
             if (isOuterType && !isCompilerGenMethod)
             {
+                var ilSize = ComputeIlByteSize(body);
                 var key = $"{name}/{paramCount}";
                 methodSizes[key] = methodSizes.TryGetValue(key, out var prev) ? Math.Min(prev, ilSize) : ilSize;
 
                 if (name is not (".ctor" or ".cctor"))
                 {
+                    var isPureNoop = IsPureNoopBody(method, body);
                     allNoopCandidates[key] = allNoopCandidates.TryGetValue(key, out var prevNoop)
                         ? (prevNoop && isPureNoop)
                         : isPureNoop;
@@ -149,8 +145,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
                 }
             }
 
-            var facts = ExtractMethodFacts(method, body, declaringFull, ilSize, isPureNoop,
-                isCompilerGenOwner, isCompilerGenMethod);
+            var facts = ExtractMethodFacts(method, body, declaringFull, isCompilerGenOwner, isCompilerGenMethod);
             methods.Add(facts);
             observedExceptions.UnionWith(facts.ObservedExceptions);
         }
@@ -181,8 +176,6 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
         MethodDefinition method,
         CilMethodBody body,
         string declaringFull,
-        int ilSize,
-        bool isPureNoop,
         bool isCompilerGenOwner,
         bool isCompilerGenMethod)
     {
@@ -216,10 +209,9 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
                 case CilCode.Ldsflda:
                     if (ins.Operand is IFieldDescriptor readField)
                     {
-                        var isStatic = ins.OpCode.Code is CilCode.Ldsfld or CilCode.Ldsflda;
                         // Taking a field's address (ldflda/ldsflda) is commonly emitted just to read struct
                         // members (e.g. vec.x) or invoke non-mutating struct methods; only stfld/stsfld is a guaranteed write.
-                        RecordFieldAccess(readField, isStatic, isWrite: false, isRead: true, fieldAccesses);
+                        RecordFieldAccess(readField, isWrite: false, isRead: true, fieldAccesses);
                     }
 
                     break;
@@ -227,10 +219,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
                 case CilCode.Stfld:
                 case CilCode.Stsfld:
                     if (ins.Operand is IFieldDescriptor writeField)
-                    {
-                        var isStatic = ins.OpCode.Code == CilCode.Stsfld;
-                        RecordFieldAccess(writeField, isStatic, isWrite: true, isRead: false, fieldAccesses);
-                    }
+                        RecordFieldAccess(writeField, isWrite: true, isRead: false, fieldAccesses);
 
                     break;
 
@@ -254,11 +243,8 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
             DeclaringFullType: declaringFull,
             MethodName: method.Name?.Value ?? "",
             ParamCount: method.Parameters.Count,
-            IsStatic: method.IsStatic,
             IsCompilerGeneratedOwner: isCompilerGenOwner,
             IsCompilerGeneratedMethod: isCompilerGenMethod,
-            IlByteSize: ilSize,
-            IsPureNoop: isPureNoop,
             Callees: callees,
             Strings: strings,
             FieldAccesses: fieldAccesses,
@@ -278,8 +264,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
         {
             if (unwrappedField is not null)
             {
-                var isStatic = !(unwrappedField.Signature?.HasThis ?? true);
-                RecordFieldAccess(unwrappedField, isStatic, isWrite: fieldIsWrite, isRead: !fieldIsWrite, fieldAccesses);
+                RecordFieldAccess(unwrappedField, isWrite: fieldIsWrite, isRead: !fieldIsWrite, fieldAccesses);
                 return;
             }
 
@@ -307,7 +292,6 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
 
     private static void RecordFieldAccess(
         IFieldDescriptor fieldDesc,
-        bool isStatic,
         bool isWrite,
         bool isRead,
         List<MonoFieldAccessFact> fieldAccesses)
@@ -322,7 +306,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
 
         if (TypeNameHelper.TryExtractBackingPropertyName(rawName, out var propName))
         {
-            fieldAccesses.Add(new MonoFieldAccessFact(declType, propName, IsBackingField: true, isStatic, isWrite, isRead));
+            fieldAccesses.Add(new MonoFieldAccessFact(declType, propName, IsBackingField: true, isWrite, isRead));
             return;
         }
 
@@ -331,7 +315,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
         if (!TypeNameHelper.IsValidCSharpIdentifier(rawName))
             return;
 
-        fieldAccesses.Add(new MonoFieldAccessFact(declType, rawName, IsBackingField: false, isStatic, isWrite, isRead));
+        fieldAccesses.Add(new MonoFieldAccessFact(declType, rawName, IsBackingField: false, isWrite, isRead));
     }
 
     private static int ComputeIlByteSize(CilMethodBody body)

@@ -39,10 +39,7 @@ internal abstract record DesiredEntry(
     Layer Layer,
     Operation Operation);
 
-internal abstract record ActualEntry(
-    IEntryHandler Handler,
-    string VirtualPath,
-    string FsPath);
+internal abstract record ActualEntry;
 
 internal abstract record PlannedChange(
     IEntryHandler Handler,

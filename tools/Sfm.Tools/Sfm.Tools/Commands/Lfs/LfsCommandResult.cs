@@ -1,11 +1,15 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Tools.Commands.Lfs;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class LfsCommandResult
 {
     public required string Command { get; init; }
     public required List<LfsArchiveResult> Archives { get; init; }
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class LfsArchiveResult
 {
     public required string Name { get; init; }

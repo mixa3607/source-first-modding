@@ -1,6 +1,7 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Tools.Services.Polish.Verification;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
 public sealed record AuthorizedParameterRename(
     string ContainingTypeFullName,
     string MethodName,
@@ -22,6 +23,7 @@ public sealed record AuthorizedPrivateMemberRename(
     int? ParameterCount,
     int? GenericArity);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record IlDiffEntry(
     string TypeName,
     string? MemberName,
@@ -37,4 +39,3 @@ public sealed record IlVerificationResult(
     int CheckedTypes,
     int CheckedMethods,
     int CheckedInstructions);
-// ReSharper restore NotAccessedPositionalProperty.Global

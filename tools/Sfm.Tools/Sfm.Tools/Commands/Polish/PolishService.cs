@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,7 @@ using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed class ApplyResult
 {
     [JsonPropertyName("passed")]
@@ -52,10 +54,10 @@ internal sealed class ApplyResult
     public long ElapsedMs { get; set; }
 }
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BatchFileError(string RelativePath, List<string> Errors);
-// ReSharper restore NotAccessedPositionalProperty.Global
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed class BatchApplyResult
 {
     [JsonPropertyName("passed")]

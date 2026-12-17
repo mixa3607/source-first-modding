@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Services.Unity.Yaml;
@@ -6,6 +7,7 @@ namespace Sfm.Tools.Commands.Unity;
 
 internal sealed record UnitySerializeRefFixOptions(string ProjectDir, bool DryRun);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnitySerializeRefFixResult(
     string ProjectDir,
     bool DryRun,

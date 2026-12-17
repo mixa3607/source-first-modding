@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
@@ -15,6 +16,7 @@ internal sealed record UnityShaderExtractOptions(
     IReadOnlyList<string> NamePrefixes,
     string? DecompilerPath);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityShaderExtractSummary(
     string Name,
     string Slug,
@@ -23,6 +25,7 @@ internal sealed record UnityShaderExtractSummary(
     int VariantsCount,
     List<string> Pass0PsVariants);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityShaderExtractResult(
     string OutDir,
     int ShadersExtracted,

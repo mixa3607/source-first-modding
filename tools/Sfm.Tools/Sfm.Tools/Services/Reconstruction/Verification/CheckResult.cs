@@ -1,11 +1,11 @@
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction.Analysis;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-// The report properties are read by the JSON serializer and its external consumers.
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record CheckResult(
     List<ArtifactIssue> Artifacts,
     List<string> CompileErrors,
@@ -22,6 +22,7 @@ public sealed record CheckResult(
                           SemanticMismatches.Count == 0;
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record IcfAliasRule(
     string Native,
     IReadOnlyList<string> Aliases,

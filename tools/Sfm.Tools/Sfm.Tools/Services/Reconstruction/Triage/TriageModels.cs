@@ -1,9 +1,10 @@
+using JetBrains.Annotations;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Triage;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageRecoveryInfo(
     int FlaggedMethods,
     int DecompilerExceptions,
@@ -11,6 +12,7 @@ public sealed record TriageRecoveryInfo(
     int NativeEhHandlers,
     Dictionary<string, int> Issues);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageTypeEntry(
     string FullType,
     string RelativePath,
@@ -24,10 +26,12 @@ public sealed record TriageTypeEntry(
     Dictionary<string, int> Artifacts,
     TriageRecoveryInfo? RecoveryReport);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageRecommendedTypes(
     List<string> Tier1,
     List<string> Tier2);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageSummary(
     int TotalFiles,
     int ReconstructableTypes,
@@ -42,6 +46,7 @@ public sealed record TriageSummary(
     Dictionary<string, int> ArtifactsByRule,
     Dictionary<string, int> RecoveryIssuesByCode);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record TriageReport(
     string Assembly,
     string Backend,

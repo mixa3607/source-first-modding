@@ -1,10 +1,14 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Tools.Commands.GameProfiles.Profile.Manifest;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ProfileManifest
 {
     public required List<ProfileLayerManifest> Layers { get; set; }
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ProfileLayerManifest
 {
     public string? From { get; set; }

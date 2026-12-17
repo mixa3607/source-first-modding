@@ -1,12 +1,13 @@
 using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
+using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mono;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record MonoIndexBuildSummary(
     string OutputPath,
     int AssembliesIndexed,

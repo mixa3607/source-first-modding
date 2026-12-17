@@ -1,8 +1,9 @@
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record SymbolCandidate(
     string Type,
     string Method,
@@ -15,17 +16,20 @@ public sealed record SymbolCandidate(
     bool RenameAllowed,
     string? DisallowReason);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record NeighborTypeInfo(
     string FullType,
     string RelativePath,
     string AbsolutePath);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record IncomingNeighborInfo(
     string FullType,
     string RelativePath,
     string AbsolutePath,
     int ReferenceCount);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record MemberSummaryTarget(
     string Target,
     string Type,
@@ -34,6 +38,7 @@ public sealed record MemberSummaryTarget(
     int Line,
     bool HasDocComment);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class InspectResult
 {
     [JsonPropertyName("targetFile")]
@@ -61,6 +66,7 @@ public sealed class InspectResult
     public List<IncomingNeighborInfo> IncomingNeighbors { get; set; } = [];
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ScanFileEntry(
     string RelativePath,
     string AbsolutePath,
@@ -72,6 +78,7 @@ public sealed record ScanFileEntry(
     int TotalUninformative,
     Dictionary<string, int> SampleCounts);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ScanResult
 {
     [JsonPropertyName("totalFiles")]
@@ -86,4 +93,3 @@ public sealed class ScanResult
     [JsonPropertyName("entries")]
     public List<ScanFileEntry> Entries { get; set; } = [];
 }
-// ReSharper restore NotAccessedPositionalProperty.Global

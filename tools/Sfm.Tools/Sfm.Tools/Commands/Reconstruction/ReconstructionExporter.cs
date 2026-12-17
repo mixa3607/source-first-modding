@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Reconstruction;
@@ -176,8 +177,7 @@ internal sealed class ReconstructionExporter(
         string CandidatePath,
         List<ManifestNote> Notes);
 
-    // ReSharper disable ClassNeverInstantiated.Local
-    // ReSharper disable UnusedAutoPropertyAccessor.Local
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class RunSummaryJson
     {
         public string? BatchId { get; set; }
@@ -188,6 +188,7 @@ internal sealed class ReconstructionExporter(
         public List<RunTaskJson>? Tasks { get; set; }
     }
 
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class RunTaskJson
     {
         public int Index { get; set; }
@@ -197,19 +198,19 @@ internal sealed class ReconstructionExporter(
         public List<RunNoteJson>? Notes { get; set; }
     }
 
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class RunNoteJson
     {
         public string? Category { get; set; }
         public string? Kind { get; set; }
         public string? Message { get; set; }
     }
-    // ReSharper restore UnusedAutoPropertyAccessor.Local
-    // ReSharper restore ClassNeverInstantiated.Local
 }
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record ManifestNote(string Category, string Message);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record ManifestEntry(
     string FullType,
     string Path,
@@ -218,12 +219,14 @@ internal sealed record ManifestEntry(
     string VerifiedAt,
     List<ManifestNote> Notes);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record ManifestDocument(
     int SchemaVersion,
     string Assembly,
     int Count,
     List<ManifestEntry> Classes);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record ExportSummary(
     int ExportedCount,
     int ClassesWithNotes,

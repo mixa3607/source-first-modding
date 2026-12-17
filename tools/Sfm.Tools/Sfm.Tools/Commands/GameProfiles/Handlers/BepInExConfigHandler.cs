@@ -93,7 +93,7 @@ internal sealed class BepInExConfigHandler(ILogger<BepInExConfigHandler> logger)
             var doc = desiredPaths.Contains(virtualPath)
                 ? BepInExConfigDocument.Parse(File.ReadAllText(fsPath, BepInExConfigDocument.Encoding))
                 : null;
-            result[virtualPath] = new Actual(this, virtualPath, fsPath, doc);
+            result[virtualPath] = new Actual(doc);
         }
 
         return result;
@@ -155,12 +155,7 @@ internal sealed class BepInExConfigHandler(ILogger<BepInExConfigHandler> logger)
         List<KeyValuePair<BepInExConfigKey, string>> OrderedSettings)
         : DesiredEntry(Handler, VirtualPath, TargetFsPath, Layer, Operation);
 
-    private sealed record Actual(
-        IEntryHandler Handler,
-        string VirtualPath,
-        string FsPath,
-        BepInExConfigDocument? Document)
-        : ActualEntry(Handler, VirtualPath, FsPath);
+    private sealed record Actual(BepInExConfigDocument? Document) : ActualEntry;
 
     private sealed record PlanItem(
         IEntryHandler Handler,

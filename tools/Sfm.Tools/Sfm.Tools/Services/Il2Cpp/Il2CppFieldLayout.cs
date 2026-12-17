@@ -13,7 +13,6 @@ public sealed record Il2CppFieldSlot(
     bool CanWrite,
     int Offset,
     int Size,
-    bool IsStatic,
     string DeclaringFullType)
 {
     public int EndOffset => Offset + Size;
@@ -133,7 +132,7 @@ public sealed class Il2CppFieldLayout
             }
         }
 
-        return FinalizeLayout(rawEntries, sym, isStatic: false);
+        return FinalizeLayout(rawEntries, sym);
     }
 
     public List<Il2CppFieldSlot> BuildStaticLayout(INamedTypeSymbol sym, string shadowedFullName, string strippedTarget)
@@ -159,7 +158,7 @@ public sealed class Il2CppFieldLayout
             })
             .ToList();
 
-        return FinalizeLayout(rawEntries, sym, isStatic: true);
+        return FinalizeLayout(rawEntries, sym);
     }
 
     public static List<Il2CppFieldSlot> ResolveOverlappingFields(
@@ -239,8 +238,7 @@ public sealed class Il2CppFieldLayout
 
     private List<Il2CppFieldSlot> FinalizeLayout(
         List<(RawFieldRow Raw, string DeclaringFull, string Image, IFieldSymbol? RoslynField, INamedTypeSymbol DeclaringSym)> entries,
-        INamedTypeSymbol ownerSym,
-        bool isStatic)
+        INamedTypeSymbol ownerSym)
     {
         entries.Sort((a, b) => a.Raw.Offset.CompareTo(b.Raw.Offset));
         var result = new List<Il2CppFieldSlot>(entries.Count);
@@ -314,7 +312,6 @@ public sealed class Il2CppFieldLayout
                 canWrite,
                 rf.Offset,
                 estSize,
-                isStatic,
                 declFull));
         }
 

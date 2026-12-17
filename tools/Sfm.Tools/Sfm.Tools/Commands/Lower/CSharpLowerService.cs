@@ -1,4 +1,5 @@
 using System.Text;
+using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
@@ -8,6 +9,7 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Lower;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record LowerResult(
     bool Passed,
     string TargetLanguageVersion,

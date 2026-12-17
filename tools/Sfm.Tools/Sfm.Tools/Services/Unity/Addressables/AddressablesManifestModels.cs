@@ -1,16 +1,21 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Tools.Services.Unity.Addressables;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityAddressablesEntry(
     string Group,
     string AssetPath,
     string Address,
     List<string> Labels);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityAddressablesGroup(
     string Name,
     string BundleMode,
     int DistinctBundleCount);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityAddressablesManifest(
     string? LocalizationSettingsPath,
     List<UnityAddressablesEntry> Entries,

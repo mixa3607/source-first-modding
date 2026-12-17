@@ -1,8 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Polish;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class PolishPlan
 {
     [JsonPropertyName("renames")]
@@ -14,6 +16,7 @@ public sealed class PolishPlan
     public List<CommentEntry> Comments { get; set => field = value ?? []; } = [];
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class RenameEntry
 {
     [JsonPropertyName("type")]
@@ -38,6 +41,7 @@ public sealed class RenameEntry
     public int? Line { get; set; }
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class CommentEntry
 {
     [JsonPropertyName("target")]

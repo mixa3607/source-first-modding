@@ -38,12 +38,13 @@ Recording these conventions does not itself migrate existing implementations.
 ## Static analysis
 
 After completing changes in a repository-owned .NET solution, build it and run
-ReSharper inspection filtered to warnings and errors:
+ReSharper inspection with solution-wide analysis filtered to warnings and errors:
 
 ```sh
-jb inspectcode --no-swea --no-build --severity=WARNING --format=Text --output=- <solution.slnx>
+jb inspectcode --no-build --severity=WARNING --format=Text --output=- <solution.slnx>
 ```
 
-Resolve all reported warnings and errors before committing; avoid suppressions
-when a clean fix exists. Keep `--no-swea` because SWEA `.Global` checks produce
-false positives on serialized DTOs.
+Resolve all reported warnings and errors before committing; avoid comment
+suppressions when a clean fix exists. Annotate reflection-serialized DTOs and
+externally invoked types with `[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]`
+from `JetBrains.Annotations` instead of disabling SWEA or using `// ReSharper disable`.

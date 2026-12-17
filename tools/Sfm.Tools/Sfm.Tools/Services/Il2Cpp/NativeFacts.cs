@@ -1,12 +1,15 @@
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Il2Cpp;
 
-// ReSharper disable NotAccessedPositionalProperty.Global
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record NativeExclusion(long Address, string Name, string Reason);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record NativeCoverage(int ExpectedMethods, int CheckedMethods, List<NativeExclusion> Exclusions);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
 public sealed record NativeFieldAccess(
     [property: JsonPropertyName("ownerType")] string? OwnerType,
@@ -19,6 +22,7 @@ public sealed record NativeFieldAccess(
     [property: JsonPropertyName("tainted")] bool Tainted = false,
     [property: JsonPropertyName("isZeroWrite")] bool IsZeroWrite = false);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
 public sealed record NativeFloatConst(
     [property: JsonPropertyName("value")] double Value,
@@ -26,9 +30,11 @@ public sealed record NativeFloatConst(
     [property: JsonPropertyName("nbytes")] int NBytes,
     [property: JsonPropertyName("source")] string? Source);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
 public sealed record NativeFacts(int SchemaVersion, string? FullType, List<NativeFacts.Method?>? Methods)
 {
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     [method: JsonConstructor]
     public sealed record Method(
         long Address,
@@ -160,9 +166,11 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
     }
 }
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
 public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.Method?>? Methods)
 {
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     [method: JsonConstructor]
     public sealed record Method(
         long Address,
