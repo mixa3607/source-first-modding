@@ -23,7 +23,7 @@ public static class Il2CppBinaryInspector
 
         using var gaStream = File.OpenRead(gameAssemblyPath);
         using var pe = new PEReader(gaStream);
-        var peSections = pe.PEHeaders.SectionHeaders;
+        var peHeaders = pe.PEHeaders;
 
         foreach (var dm in index.GetDumpMethods(typeId, includeRanges: true))
         {
@@ -42,7 +42,7 @@ public static class Il2CppBinaryInspector
 
             if (dm.Rva is { } rva && parsed.Value.Name is not (".ctor" or ".cctor"))
             {
-                var isNoop = IsImmediateRetAtRva(gaStream, peSections, rva);
+                var isNoop = IsImmediateRetAtRva(gaStream, peHeaders, rva);
                 allNoopCandidates[key] = allNoopCandidates.TryGetValue(key, out var prevNoop)
                     ? (prevNoop && isNoop)
                     : isNoop;
@@ -69,23 +69,13 @@ public static class Il2CppBinaryInspector
         return new Il2CppMethodBinaryMetadata(sizes, pureNoops, nativeAddresses);
     }
 
-    private static bool IsImmediateRetAtRva(FileStream fs, IEnumerable<SectionHeader> sections, long rva)
+    private static bool IsImmediateRetAtRva(FileStream fs, PEHeaders headers, long rva)
     {
-        if (rva <= 0)
+        if (rva <= 0 || rva > uint.MaxValue)
             return false;
 
         Span<byte> instruction = stackalloc byte[3];
-        foreach (var s in sections)
-        {
-            if (rva >= s.VirtualAddress && rva < (long)s.VirtualAddress + s.SizeOfRawData)
-            {
-                fs.Position = s.PointerToRawData + (rva - s.VirtualAddress);
-                var available = (int)Math.Min(instruction.Length, s.VirtualAddress + (long)s.SizeOfRawData - rva);
-                var read = fs.ReadAtLeast(instruction[..available], available, false);
-                return instruction[..read] is [0xC3, ..,] or [0xF3, 0xC3, ..,] or [0xC2, 0x00, 0x00,];
-            }
-        }
-
-        return false;
+        var read = GameAssemblyPeInspector.ReadRvaInto(fs, headers, (uint)rva, instruction);
+        return instruction[..read] is [0xC3, ..,] or [0xF3, 0xC3, ..,] or [0xC2, 0x00, 0x00,];
     }
 }

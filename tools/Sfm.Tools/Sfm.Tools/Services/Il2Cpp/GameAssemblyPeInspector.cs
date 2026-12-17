@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection.PortableExecutable;
 using JetBrains.Annotations;
@@ -48,18 +47,18 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
 
         var imageBase = peHeader.ImageBase;
         var imageEnd = imageBase + (ulong)peHeader.SizeOfImage;
-        var sections = pe.PEHeaders.SectionHeaders;
+        var headers = pe.PEHeaders;
 
         var funclets = new Dictionary<string, List<CatchFuncletInfo>>(StringComparer.Ordinal);
         if (funcletAddresses.Count > 0)
         {
-            var pdata = ReadExceptionTable(stream, peHeader, sections);
+            var pdata = ReadExceptionTable(stream, headers, peHeader);
             foreach (var rawAddress in funcletAddresses)
             {
                 var va = ParseHexAddress(rawAddress, imageBase, imageEnd);
                 var key = FormatHex(va);
                 if (!funclets.ContainsKey(key))
-                    funclets[key] = FindCatchFunclets(stream, sections, pdata, imageBase, imageEnd, va);
+                    funclets[key] = FindCatchFunclets(stream, headers, pdata, imageBase, imageEnd, va);
             }
         }
 
@@ -71,26 +70,60 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
             var normalizedKind = string.IsNullOrWhiteSpace(kind) ? null : kind.ToLowerInvariant();
             var key = normalizedKind is null ? FormatHex(va) : $"{FormatHex(va)}:{normalizedKind}";
             if (!constants.ContainsKey(key))
-                constants[key] = DescribeConstant(stream, sections, imageBase, imageEnd, va, normalizedKind);
+                constants[key] = DescribeConstant(stream, headers, imageBase, imageEnd, va, normalizedKind);
         }
 
         return new PeInspectReport(imageBase, imageEnd, funclets, constants);
     }
 
+    internal static int ReadRvaInto(
+        FileStream stream,
+        PEHeaders headers,
+        uint rva,
+        Span<byte> destination,
+        bool requireReadOnly = false)
+    {
+        if (destination.IsEmpty || rva > int.MaxValue)
+            return 0;
+
+        var sectionIndex = headers.GetContainingSectionIndex((int)rva);
+        if (sectionIndex < 0)
+            return 0;
+
+        var section = headers.SectionHeaders[sectionIndex];
+        if (requireReadOnly && (section.SectionCharacteristics & SectionCharacteristics.MemWrite) != 0)
+            return 0;
+
+        var offset = rva - (uint)section.VirtualAddress;
+        if (offset >= (uint)section.VirtualSize || offset >= (uint)section.SizeOfRawData)
+            return 0;
+
+        var available = (int)Math.Min(section.VirtualSize - offset, section.SizeOfRawData - offset);
+        var toRead = Math.Min(destination.Length, available);
+        if (toRead <= 0)
+            return 0;
+
+        stream.Position = section.PointerToRawData + offset;
+        return stream.ReadAtLeast(destination[..toRead], toRead, throwOnEndOfStream: false);
+    }
+
     public static string DescribeTypedValue(ReadOnlySpan<byte> value, string? kind = null)
     {
+        if (value.IsEmpty)
+            throw new ArgumentException("Value buffer cannot be empty.", nameof(value));
+
         var normalizedKind = kind?.ToLowerInvariant();
         if (normalizedKind == "byte") return $"uint8({value[0]})";
-        if (normalizedKind == "word") return $"uint16({BinaryPrimitives.ReadUInt16LittleEndian(value)})";
+        if (normalizedKind == "word" && value.Length >= 2) return $"uint16({BinaryPrimitives.ReadUInt16LittleEndian(value)})";
 
-        if (normalizedKind == "flt")
+        if (normalizedKind == "flt" && value.Length >= 4)
         {
             var f = BinaryPrimitives.ReadSingleLittleEndian(value);
             if (float.IsFinite(f)) return $"float({FormatFloatLiteral(f)})";
             return $"uint32({FormatHex(BinaryPrimitives.ReadUInt32LittleEndian(value))})";
         }
 
-        if (normalizedKind == "dword")
+        if (normalizedKind == "dword" && value.Length >= 4)
         {
             var u32 = BinaryPrimitives.ReadUInt32LittleEndian(value);
             var i32 = BinaryPrimitives.ReadInt32LittleEndian(value);
@@ -100,14 +133,14 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
             return $"uint32({FormatHex(u32)})";
         }
 
-        if (normalizedKind == "dbl")
+        if (normalizedKind == "dbl" && value.Length >= 8)
         {
             var d = BinaryPrimitives.ReadDoubleLittleEndian(value);
             if (double.IsFinite(d)) return $"double({FormatDouble12(d)})";
             return $"uint64(0x{BinaryPrimitives.ReadUInt64LittleEndian(value):x})";
         }
 
-        if (normalizedKind == "qword")
+        if (normalizedKind == "qword" && value.Length >= 8)
         {
             var d = BinaryPrimitives.ReadDoubleLittleEndian(value);
             if (IsLikelyDouble(d)) return $"double({FormatDouble12(d)})";
@@ -188,83 +221,41 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
 
     private static string? DescribeConstant(
         FileStream stream,
-        ImmutableArray<SectionHeader> sections,
+        PEHeaders headers,
         ulong imageBase,
         ulong imageEnd,
         ulong address,
         string? normalizedKind)
     {
         if (address < imageBase || address >= imageEnd) return null;
-        var rva = address - imageBase;
+        var rva = (uint)(address - imageBase);
         var requested = ConstantWidth(normalizedKind);
         var exactWidth = normalizedKind is "byte" or "word" or "dword" or "flt" or "qword" or "dbl";
         Span<byte> buffer = stackalloc byte[16];
 
-        foreach (var section in sections)
-        {
-            if ((section.SectionCharacteristics & SectionCharacteristics.MemWrite) != 0)
-                continue;
+        var bytesRead = ReadRvaInto(stream, headers, rva, buffer[..requested], requireReadOnly: true);
+        if (bytesRead == 0 || (exactWidth && bytesRead < requested))
+            return null;
 
-            var sectionStart = (ulong)section.VirtualAddress;
-            if (rva < sectionStart) continue;
-            var offset = rva - sectionStart;
-            if (offset >= (ulong)section.VirtualSize || offset >= (ulong)section.SizeOfRawData)
-                continue;
-
-            var available = (int)Math.Min((ulong)section.VirtualSize - offset, (ulong)section.SizeOfRawData - offset);
-            if (exactWidth && available < requested) return null;
-
-            var toRead = Math.Min(requested, available);
-            var slice = buffer[..toRead];
-            stream.Position = section.PointerToRawData + (long)offset;
-            var bytesRead = stream.ReadAtLeast(slice, toRead, throwOnEndOfStream: false);
-            if (exactWidth && bytesRead < requested) return null;
-            if (bytesRead == 0) return null;
-
-            return DescribeTypedValue(slice[..bytesRead], normalizedKind);
-        }
-
-        return null;
+        return DescribeTypedValue(buffer[..bytesRead], normalizedKind);
     }
 
-    private static byte[] ReadExceptionTable(
-        FileStream stream,
-        PEHeader peHeader,
-        ImmutableArray<SectionHeader> sections)
+    private static byte[] ReadExceptionTable(FileStream stream, PEHeaders headers, PEHeader peHeader)
     {
         var dir = peHeader.ExceptionTableDirectory;
         if (dir.RelativeVirtualAddress <= 0 || dir.Size < 12)
             return [];
 
-        return ReadRvaBytes(stream, sections, (uint)dir.RelativeVirtualAddress, dir.Size) ?? [];
+        return ReadRvaBytes(stream, headers, (uint)dir.RelativeVirtualAddress, dir.Size) ?? [];
     }
 
-    private static byte[]? ReadRvaBytes(
-        FileStream stream,
-        ImmutableArray<SectionHeader> sections,
-        uint rva,
-        int maxBytes)
+    private static byte[]? ReadRvaBytes(FileStream stream, PEHeaders headers, uint rva, int maxBytes)
     {
         if (maxBytes <= 0) return null;
-        foreach (var section in sections)
-        {
-            var sectionStart = (uint)section.VirtualAddress;
-            if (rva < sectionStart) continue;
-            var offset = rva - sectionStart;
-            if (offset >= (uint)section.VirtualSize || offset >= (uint)section.SizeOfRawData)
-                continue;
-
-            var available = Math.Min(section.VirtualSize - offset, section.SizeOfRawData - offset);
-            var toRead = (int)Math.Min(maxBytes, available);
-            if (toRead <= 0) return null;
-
-            var buffer = new byte[toRead];
-            stream.Position = section.PointerToRawData + offset;
-            var bytesRead = stream.ReadAtLeast(buffer, toRead, throwOnEndOfStream: false);
-            return bytesRead == toRead ? buffer : buffer[..bytesRead];
-        }
-
-        return null;
+        var buffer = new byte[maxBytes];
+        var bytesRead = ReadRvaInto(stream, headers, rva, buffer);
+        if (bytesRead == 0) return null;
+        return bytesRead == maxBytes ? buffer : buffer[..bytesRead];
     }
 
     private readonly record struct RuntimeFunction(uint Begin, uint End, uint Unwind);
@@ -301,7 +292,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
 
     private static List<CatchFuncletInfo> FindCatchFunclets(
         FileStream stream,
-        ImmutableArray<SectionHeader> sections,
+        PEHeaders headers,
         byte[] pdata,
         ulong imageBase,
         ulong imageEnd,
@@ -313,7 +304,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
         if (rfNullable is null) return [];
         var rf = rfNullable.Value;
 
-        var unwindBytes = ReadRvaBytes(stream, sections, rf.Unwind, 528);
+        var unwindBytes = ReadRvaBytes(stream, headers, rf.Unwind, 528);
         if (unwindBytes is null || unwindBytes.Length < 4) return [];
 
         for (var chain = 0; chain < 8; chain++)
@@ -324,7 +315,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
             var parentOff = 4 + ((codes + 1) & ~1) * 2;
             if (parentOff + 12 > unwindBytes.Length) return [];
             var parentUnwindRva = BinaryPrimitives.ReadUInt32LittleEndian(unwindBytes.AsSpan(parentOff + 8));
-            unwindBytes = ReadRvaBytes(stream, sections, parentUnwindRva, 528);
+            unwindBytes = ReadRvaBytes(stream, headers, parentUnwindRva, 528);
             if (unwindBytes is null || unwindBytes.Length < 4) return [];
         }
 
@@ -337,7 +328,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
         var funcInfoRva = BinaryPrimitives.ReadUInt32LittleEndian(unwindBytes.AsSpan(handlerDataOff));
         if (funcInfoRva == 0) return [];
 
-        var fiBytes = ReadRvaBytes(stream, sections, funcInfoRva, 64);
+        var fiBytes = ReadRvaBytes(stream, headers, funcInfoRva, 64);
         if (fiBytes is null || fiBytes.Length < 4) return [];
 
         var funclets = new Dictionary<ulong, SortedSet<ulong>>();
@@ -376,7 +367,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
                 var nTryBlocks = BinaryPrimitives.ReadUInt32LittleEndian(fiBytes.AsSpan(12));
                 var dispTryBlockMap = BinaryPrimitives.ReadUInt32LittleEndian(fiBytes.AsSpan(16));
                 if (nTryBlocks == 0 || nTryBlocks > 256 || dispTryBlockMap == 0) return [];
-                var tbBytes = ReadRvaBytes(stream, sections, dispTryBlockMap, (int)(nTryBlocks * 20));
+                var tbBytes = ReadRvaBytes(stream, headers, dispTryBlockMap, (int)(nTryBlocks * 20));
                 if (tbBytes is null || tbBytes.Length < nTryBlocks * 20) return [];
 
                 for (var i = 0; i < nTryBlocks; i++)
@@ -385,7 +376,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
                     var nCatches = BinaryPrimitives.ReadInt32LittleEndian(tbBytes.AsSpan(tbOff + 12));
                     var dispHandlers = BinaryPrimitives.ReadUInt32LittleEndian(tbBytes.AsSpan(tbOff + 16));
                     if (nCatches <= 0 || nCatches > 64 || dispHandlers == 0) continue;
-                    var hBytes = ReadRvaBytes(stream, sections, dispHandlers, nCatches * 20);
+                    var hBytes = ReadRvaBytes(stream, headers, dispHandlers, nCatches * 20);
                     if (hBytes is null || hBytes.Length < nCatches * 20) continue;
                     for (var j = 0; j < nCatches; j++)
                     {
@@ -404,7 +395,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
                 var dispTryBlockMap = BinaryPrimitives.ReadUInt32LittleEndian(fiBytes.AsSpan(pos));
                 if (dispTryBlockMap == 0) return [];
 
-                var tbBytes = ReadRvaBytes(stream, sections, dispTryBlockMap, 8192);
+                var tbBytes = ReadRvaBytes(stream, headers, dispTryBlockMap, 8192);
                 if (tbBytes is null) return [];
                 var tbPos = 0;
                 var tryCount = ReadFh4Compressed(tbBytes, ref tbPos);
@@ -420,7 +411,7 @@ public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
                     tbPos += 4;
                     if (handlerMapRva == 0) continue;
 
-                    var hBytes = ReadRvaBytes(stream, sections, handlerMapRva, 4096);
+                    var hBytes = ReadRvaBytes(stream, headers, handlerMapRva, 4096);
                     if (hBytes is null) continue;
                     var hPos = 0;
                     var hCount = ReadFh4Compressed(hBytes, ref hPos);

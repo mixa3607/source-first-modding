@@ -2,69 +2,15 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CliWrap;
 using CliWrap.Buffered;
-using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Bootstrap;
 
 namespace Sfm.Tools.Commands.Unity;
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapRebindReport(
-    string Label,
-    int ExitCode,
-    object Summary);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapPrepareResult(
-    int PrimaryScriptsCopied,
-    int PrimaryScriptsSkipped,
-    List<string> LocalAssembliesInstalled,
-    List<string> ExternalPluginsReplaced,
-    int PackagesMerged,
-    List<string> PluginsRemoved,
-    bool UrpProjectSettingsCreated,
-    bool RgbmLightmapSettingsPatched,
-    int OggMetasQualityFixed,
-    int CaseCollisionsResolved,
-    List<CaseCollisionRemap> CaseCollisions,
-    bool SpritePackageAdded,
-    List<BootstrapRebindReport> LocalRebinds);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapResolvePackagesResult(
-    int UnityExitCode,
-    int PackageCacheEntries);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapRebindPhaseResult(
-    List<UnpackUnityPackageResult> UnpackedResources,
-    BootstrapRebindReport Report,
-    BootstrapRebindReport? RelaxedReport,
-    List<string> PluginsRemoved,
-    BootstrapRebindReport? SerializeRefFix);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapCompileLogReport(
-    int UnityExitCode,
-    int Errors,
-    int Warnings,
-    List<UnityLogError> SampleErrors);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record BootstrapSummary(
-    string TargetDir,
-    string Phase,
-    bool DryRun,
-    string? UnityExe,
-    BootstrapPrepareResult? Prepare,
-    BootstrapResolvePackagesResult? ResolvePackages,
-    BootstrapRebindPhaseResult? Rebind,
-    BootstrapCompileLogReport? VerifyCompile,
-    long DurationMs);
 
 internal sealed class UnityBootstrapService(
     IUnityBootstrapConfigLoader configLoader,
@@ -107,13 +53,6 @@ internal sealed class UnityBootstrapService(
             dryRunOverride,
             targetDirOverride);
 
-        return await RunWithConfigAsync(config, cancellationToken);
-    }
-
-    public async Task<BootstrapSummary> RunWithConfigAsync(
-        ResolvedUnityBootstrapConfig config,
-        CancellationToken cancellationToken)
-    {
         var sw = Stopwatch.StartNew();
         var needsUnityPhase = ShouldRun(config.Phase, UnityBootstrapPhase.ResolvePackages) ||
                               ShouldRun(config.Phase, UnityBootstrapPhase.Rebind) ||
@@ -126,11 +65,9 @@ internal sealed class UnityBootstrapService(
             {
                 unityExe = await DetectUnityExeAsync(config, cancellationToken);
             }
-            catch (Exception ex) when (config.DryRun)
+            catch (Exception ex) when (config.DryRun && ex is not OperationCanceledException)
             {
-                _logger.LogWarning(
-                    "Unity executable not found during dry-run; continuing without Unity.exe ({Message})",
-                    ex.Message);
+                _logger.LogWarning("Unity executable not found during dry-run; continuing without Unity.exe ({Message})", ex.Message);
             }
         }
 
@@ -158,7 +95,6 @@ internal sealed class UnityBootstrapService(
         if (ShouldRun(config.Phase, UnityBootstrapPhase.VerifyCompile))
             verifyCompile = await RunVerifyCompilePhaseAsync(config, unityExe, cancellationToken);
 
-        sw.Stop();
         return new BootstrapSummary(
             TargetDir: config.TargetDir,
             Phase: UnityBootstrapConfigLoader.FormatPhase(config.Phase),
@@ -171,33 +107,30 @@ internal sealed class UnityBootstrapService(
             DurationMs: sw.ElapsedMilliseconds);
     }
 
-    public static async Task<string> DetectUnityExeAsync(
+    private static bool ShouldRun(UnityBootstrapPhase selected, UnityBootstrapPhase target) =>
+        selected == UnityBootstrapPhase.All || selected == target;
+
+    private static async Task<string> DetectUnityExeAsync(
         ResolvedUnityBootstrapConfig config,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(config.UnityExe))
+        var raw = !string.IsNullOrWhiteSpace(config.UnityExe)
+            ? config.UnityExe
+            : Environment.GetEnvironmentVariable("UNITY_EXE")?.Trim();
+        if (string.IsNullOrEmpty(raw))
         {
-            var resolved = await ToWslPathIfWindowsAsync(config.UnityExe, cancellationToken);
-            if (!File.Exists(resolved))
-                throw new FileNotFoundException($"Configured unityProject.unityExe not found: '{resolved}'.", resolved);
-            return resolved;
+            throw new InvalidOperationException(
+                $"Unity {config.UnityVersion} executable is not configured. Set unityProject.unityExe in game.local.yaml or UNITY_EXE.");
         }
 
-        var envUnityExe = Environment.GetEnvironmentVariable("UNITY_EXE")?.Trim();
-        if (!string.IsNullOrEmpty(envUnityExe))
-        {
-            var resolved = await ToWslPathIfWindowsAsync(envUnityExe, cancellationToken);
-            if (!File.Exists(resolved))
-                throw new FileNotFoundException($"UNITY_EXE environment variable points to a missing file: '{resolved}'.", resolved);
-            return resolved;
-        }
+        var resolved = OperatingSystem.IsLinux() && UnityBootstrapConfigLoader.IsWindowsDrivePath(raw)
+            ? await WslInterop.ToWslPathAsync(raw, cancellationToken)
+            : raw;
+        if (!File.Exists(resolved))
+            throw new FileNotFoundException($"Unity executable not found: '{resolved}'.", resolved);
 
-        throw new InvalidOperationException(
-            $"Unity {config.UnityVersion} executable is not configured. Set unityProject.unityExe in game.local.yaml or UNITY_EXE.");
+        return resolved;
     }
-
-    private static bool ShouldRun(UnityBootstrapPhase selected, UnityBootstrapPhase target) =>
-        selected == UnityBootstrapPhase.All || selected == target;
 
     private async Task<BootstrapPrepareResult> RunPreparePhaseAsync(
         ResolvedUnityBootstrapConfig config,
@@ -216,11 +149,7 @@ internal sealed class UnityBootstrapService(
         foreach (var ext in config.ExternalPlugins)
         {
             if (!File.Exists(ext.Source))
-            {
-                throw new FileNotFoundException(
-                    $"External plugin source missing: '{ext.Source}'. Run ./vendor/unity-plugins/fetch.sh first.",
-                    ext.Source);
-            }
+                throw new FileNotFoundException($"External plugin source missing: '{ext.Source}'. Run ./vendor/unity-plugins/fetch.sh first.", ext.Source);
         }
 
         var excludeMatchers = UnityBootstrapGlob.CompileMatchers(config.ExcludeFiles);
@@ -248,110 +177,29 @@ internal sealed class UnityBootstrapService(
             config.DryRun);
         if (caseCollisionsResolved > 0)
         {
-            _logger.LogInformation(
-                "Disambiguated {Count} case-colliding Asset(s) with preserved .meta GUIDs",
-                caseCollisionsResolved);
-            foreach (var remap in assetsCasePlan.Remaps)
-            {
-                if (remap.InResources)
-                {
-                    _logger.LogWarning(
-                        "Case collision inside Resources/: {Src} -> {Dest} (verify Resources.Load path)",
-                        remap.SrcRel,
-                        remap.DestRel);
-                }
-            }
+            _logger.LogInformation("Disambiguated {Count} case-colliding Asset(s) with preserved .meta GUIDs", caseCollisionsResolved);
+            foreach (var remap in assetsCasePlan.Remaps.Where(r => r.InResources))
+                _logger.LogWarning("Case collision inside Resources/: {Src} -> {Dest} (verify Resources.Load path)", remap.SrcRel, remap.DestRel);
         }
 
         await SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], cancellationToken);
-        var unitySh = Path.Combine(config.TargetDir, "Tools", "unity.sh");
-        if (!config.DryRun && OperatingSystem.IsLinux() && File.Exists(unitySh))
-        {
-            try
-            {
-                File.SetUnixFileMode(
-                    unitySh,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            }
-            catch
-            {
-                // Best-effort chmod (NTFS/drvfs mounts may ignore POSIX mode bits).
-            }
-        }
+        EnsureUnityScriptExecutable(config.TargetDir, config.DryRun);
 
-        var urpProjectSettingsCreated = false;
-        if (config.UrpMaterialVersion is { } urpVer)
-        {
-            urpProjectSettingsCreated = _fixes.EnsureUrpProjectSettings(config.TargetDir, urpVer, config.DryRun);
-            if (urpProjectSettingsCreated)
-            {
-                _logger.LogInformation(
-                    "Wrote ProjectSettings/URPProjectSettings.asset (m_LastMaterialVersion: {Version})",
-                    urpVer);
-            }
-            else
-            {
-                _logger.LogInformation("ProjectSettings/URPProjectSettings.asset already present; preserving existing file.");
-            }
-        }
+        var urpCreated = config.UrpMaterialVersion is { } urpVer &&
+                         _fixes.EnsureUrpProjectSettings(config.TargetDir, urpVer, config.DryRun);
 
         var assetScan = _fixes.ScanAndFixAssetTree(config.TargetDir, config.DryRun, config.ExportedProjectDir);
         var rgbmResult = _fixes.PatchProjectSettingsForRgbmLightmaps(
-            config.TargetDir,
-            config.DryRun,
-            assetScan.RgbmDetected,
-            config.ExportedProjectDir);
-        if (rgbmResult.Patched)
-        {
-            _logger.LogInformation(
-                "Detected RGBM lightmaps; patched ProjectSettings/ProjectSettings.asset (Standalone lightmap encoding = Normal).");
-        }
-        else if (rgbmResult.RgbmDetected)
-        {
-            _logger.LogInformation(
-                "Detected RGBM lightmaps; ProjectSettings/ProjectSettings.asset already configures lightmap encoding.");
-        }
+            config.TargetDir, config.DryRun, assetScan.RgbmDetected, config.ExportedProjectDir);
 
         _logger.LogInformation("Updated quality: 0 -> 0.75 in {Count} .ogg.meta file(s)", assetScan.OggMetasQualityFixed);
 
-        var primaryScriptsCopied = 0;
-        var primaryScriptsSkipped = 0;
-        if (primarySrc is not null && config.PrimaryAssembly is not null)
-        {
-            var primaryDest = PathSafety.ResolveWithin(config.TargetDir, config.PrimaryAssemblyDest);
-            var primaryCasePlan = _caseCollisionPlanner.PlanRemaps(primarySrc, excludeMatchers);
-            var primaryRemapMap = primaryCasePlan.Remaps.ToDictionary(r => r.SrcRel, r => r.DestRel, StringComparer.Ordinal);
-            foreach (var srcFile in Directory.EnumerateFiles(primarySrc, "*", SearchOption.AllDirectories))
-            {
-                var rel = PathSafety.GetRelativeUnixPath(primarySrc, srcFile);
-                if (UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
-                {
-                    primaryScriptsSkipped++;
-                    continue;
-                }
-
-                var destRel = primaryRemapMap.GetValueOrDefault(rel, rel);
-                var destFile = Path.Combine(primaryDest, destRel.Replace('/', Path.DirectorySeparatorChar));
-                if (!config.DryRun)
-                    _caseCollisionPlanner.CopyFileIfChanged(srcFile, destFile);
-                primaryScriptsCopied++;
-            }
-
-            _logger.LogInformation(
-                "Overlayed {Assembly}: copied={Copied}, skipped={Skipped}",
-                config.PrimaryAssembly,
-                primaryScriptsCopied,
-                primaryScriptsSkipped);
-        }
-        else
-        {
-            _logger.LogInformation("No primaryAssembly configured; skipping primary assembly overlay.");
-        }
+        var (primaryCopied, primarySkipped) = primarySrc is not null
+            ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun, generateMetas: false)
+            : (0, 0);
 
         var localAssembliesInstalled = new List<string>(config.LocalAssemblies.Count);
-        var localRebinds = new List<BootstrapRebindReport>();
+        var localRebinds = new List<LocalAssemblyRebindReport>();
         foreach (var asm in config.LocalAssemblies)
         {
             var report = InstallLocalAssembly(config, asm, excludeMatchers);
@@ -363,78 +211,99 @@ internal sealed class UnityBootstrapService(
         var externalPluginsReplaced = new List<string>(config.ExternalPlugins.Count);
         foreach (var ext in config.ExternalPlugins)
         {
-            var destPath = PathSafety.ResolveWithin(config.TargetDir, ext.Dest);
+            var destPath = Path.Combine(config.TargetDir, ext.Dest.Replace('/', Path.DirectorySeparatorChar));
             var metaPath = $"{destPath}.meta";
-            var fallbackMeta = PathSafety.ResolveWithin(config.ExportedProjectDir, $"{ext.Dest}.meta");
+            var fallbackMeta = Path.Combine(config.ExportedProjectDir, $"{ext.Dest}.meta".Replace('/', Path.DirectorySeparatorChar));
             if (ext.PreserveMeta && !File.Exists(metaPath) && !(config.DryRun && File.Exists(fallbackMeta)))
                 throw new FileNotFoundException($"Expected existing meta file to preserve GUID: '{metaPath}'.", metaPath);
 
             if (!config.DryRun)
-            {
-                var parent = Path.GetDirectoryName(destPath);
-                if (!string.IsNullOrEmpty(parent))
-                    Directory.CreateDirectory(parent);
-                File.Copy(ext.Source, destPath, overwrite: true);
-            }
+                FileOps.CopyFileIfChanged(ext.Source, destPath);
 
             externalPluginsReplaced.Add(ext.Dest);
-            _logger.LogInformation("Replaced external plugin {Dest} from {Source}", ext.Dest, ext.Source);
         }
 
         IReadOnlyDictionary<string, string>? ensureIfMissing = assetScan.SpritesDetected
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [UnityProjectFixesService.SpritePackageName] = UnityProjectFixesService.SpritePackageVersion,
-            }
+            ? new Dictionary<string, string>(StringComparer.Ordinal) { [UnityProjectFixesService.SpritePackageName] = UnityProjectFixesService.SpritePackageVersion }
             : null;
         var manifestResult = _fixes.PatchManifestJson(
-            config.TargetDir,
-            config.ExportedProjectDir,
-            config.Packages,
-            config.DryRun,
-            ensureIfMissing);
-        var spritePackageAdded = manifestResult.AddedMissing.Contains(UnityProjectFixesService.SpritePackageName);
-        _logger.LogInformation(
-            "Patched Packages/manifest.json ({Configured} configured, {Updated} updated)",
-            manifestResult.Configured,
-            manifestResult.Updated);
-        if (spritePackageAdded)
-        {
-            _logger.LogInformation(
-                "Detected Sprite assets; added {Package}@{Version} to Packages/manifest.json",
-                UnityProjectFixesService.SpritePackageName,
-                UnityProjectFixesService.SpritePackageVersion);
-        }
+            config.TargetDir, config.ExportedProjectDir, config.Packages, config.DryRun, ensureIfMissing);
 
-        var pluginsRemoved = new List<string>();
-        foreach (var relDll in config.RemovePlugins)
-        {
-            if (_fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
-                pluginsRemoved.Add(relDll);
-        }
-
-        _logger.LogInformation("Removed {Count} zero-ref stub plugin(s)", pluginsRemoved.Count);
+        var pluginsRemoved = config.RemovePlugins
+            .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
+            .ToList();
 
         return new BootstrapPrepareResult(
-            PrimaryScriptsCopied: primaryScriptsCopied,
-            PrimaryScriptsSkipped: primaryScriptsSkipped,
+            PrimaryScriptsCopied: primaryCopied,
+            PrimaryScriptsSkipped: primarySkipped,
             LocalAssembliesInstalled: localAssembliesInstalled,
             ExternalPluginsReplaced: externalPluginsReplaced,
             PackagesMerged: manifestResult.Configured,
             PluginsRemoved: pluginsRemoved,
-            UrpProjectSettingsCreated: urpProjectSettingsCreated,
+            UrpProjectSettingsCreated: urpCreated,
             RgbmLightmapSettingsPatched: rgbmResult.Patched,
             OggMetasQualityFixed: assetScan.OggMetasQualityFixed,
             CaseCollisionsResolved: caseCollisionsResolved,
             CaseCollisions: assetsCasePlan.Remaps,
-            SpritePackageAdded: spritePackageAdded,
+            SpritePackageAdded: manifestResult.AddedMissing.Contains(UnityProjectFixesService.SpritePackageName),
             LocalRebinds: localRebinds);
     }
 
-    private BootstrapRebindReport? InstallLocalAssembly(
+    private (int Copied, int Skipped) OverlayScripts(
+        string srcDir,
+        string destRoot,
+        string projectRoot,
+        IReadOnlyList<Regex> excludeMatchers,
+        bool dryRun,
+        bool generateMetas)
+    {
+        var casePlan = _caseCollisionPlanner.PlanRemaps(srcDir, excludeMatchers);
+        var remapMap = casePlan.Remaps.ToDictionary(r => r.SrcRel, r => r.DestRel, StringComparer.Ordinal);
+        var copied = 0;
+        var skipped = 0;
+
+        foreach (var srcFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
+        {
+            var rel = PathSafety.GetRelativeUnixPath(srcDir, srcFile);
+            if (UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
+            {
+                skipped++;
+                continue;
+            }
+
+            var destRel = remapMap.GetValueOrDefault(rel, rel);
+            if (rel.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) &&
+                remapMap.TryGetValue(rel[..^5], out var mappedAsset))
+            {
+                destRel = $"{mappedAsset}.meta";
+            }
+
+            var destFile = Path.Combine(destRoot, destRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!dryRun)
+            {
+                var destParent = Path.GetDirectoryName(destFile);
+                if (!string.IsNullOrEmpty(destParent))
+                {
+                    Directory.CreateDirectory(destParent);
+                    if (generateMetas)
+                        _fixes.EnsureFolderMetaTree(projectRoot, destParent);
+                }
+
+                FileOps.CopyFileIfChanged(srcFile, destFile);
+                if (generateMetas && rel.EndsWith(".cs", StringComparison.Ordinal))
+                    _fixes.WriteCsMetaIfMissing(projectRoot, destFile);
+            }
+
+            copied++;
+        }
+
+        return (copied, skipped);
+    }
+
+    private LocalAssemblyRebindReport? InstallLocalAssembly(
         ResolvedUnityBootstrapConfig config,
         LocalAssemblySpec spec,
-        IReadOnlyList<System.Text.RegularExpressions.Regex> excludeMatchers)
+        IReadOnlyList<Regex> excludeMatchers)
     {
         var srcDir = spec.SourceDir is not null
             ? Path.GetFullPath(spec.SourceDir, config.RepoRoot)
@@ -442,53 +311,25 @@ internal sealed class UnityBootstrapService(
         if (!Directory.Exists(srcDir))
             throw new DirectoryNotFoundException($"Local assembly source directory not found for '{spec.Name}': '{srcDir}'.");
 
-        var destRoot = PathSafety.ResolveWithin(config.TargetDir, spec.DestDir);
+        var destRoot = Path.Combine(config.TargetDir, spec.DestDir.Replace('/', Path.DirectorySeparatorChar));
         _logger.LogInformation("Installing local assembly '{Name}' -> {DestDir}", spec.Name, spec.DestDir);
 
         if (!config.DryRun)
         {
             Directory.CreateDirectory(destRoot);
-            _fixes.EnsureFolderMetaTree(config.TargetDir, destRoot, dryRun: false);
+            _fixes.EnsureFolderMetaTree(config.TargetDir, destRoot);
         }
 
-        var localCasePlan = _caseCollisionPlanner.PlanRemaps(srcDir, excludeMatchers);
-        var localRemapMap = localCasePlan.Remaps.ToDictionary(r => r.SrcRel, r => r.DestRel, StringComparer.Ordinal);
-
-        var copied = 0;
-        foreach (var srcFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
-        {
-            var rel = PathSafety.GetRelativeUnixPath(srcDir, srcFile);
-            if (UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
-                continue;
-
-            var destRel = localRemapMap.GetValueOrDefault(rel, rel);
-            var destFile = Path.Combine(destRoot, destRel.Replace('/', Path.DirectorySeparatorChar));
-            if (!config.DryRun)
-            {
-                var destParent = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrEmpty(destParent))
-                {
-                    Directory.CreateDirectory(destParent);
-                    _fixes.EnsureFolderMetaTree(config.TargetDir, destParent, dryRun: false);
-                }
-
-                _caseCollisionPlanner.CopyFileIfChanged(srcFile, destFile);
-                if (rel.EndsWith(".cs", StringComparison.Ordinal))
-                    _fixes.WriteCsMetaIfMissing(config.TargetDir, destFile);
-            }
-
-            copied++;
-        }
+        OverlayScripts(srcDir, destRoot, config.TargetDir, excludeMatchers, config.DryRun, generateMetas: true);
 
         var asmdefPath = Path.Combine(destRoot, $"{spec.Name}.asmdef");
-        var sourceProvidesAsmdef = File.Exists(Path.Combine(srcDir, $"{spec.Name}.asmdef"));
-        if (!sourceProvidesAsmdef && !config.DryRun)
+        if (!File.Exists(Path.Combine(srcDir, $"{spec.Name}.asmdef")) && !config.DryRun)
         {
             var asmdefObj = new
             {
                 name = spec.Name,
                 rootNamespace = "",
-                references = spec.References,
+                references = spec.References ?? [],
                 includePlatforms = Array.Empty<string>(),
                 excludePlatforms = Array.Empty<string>(),
                 allowUnsafeCode = spec.AllowUnsafeCode,
@@ -505,50 +346,22 @@ internal sealed class UnityBootstrapService(
         if (!config.DryRun)
             _fixes.WriteAsmdefMetaIfMissing(config.TargetDir, asmdefPath);
 
-        _logger.LogInformation(
-            "  Copied {Count} file(s) and {Action} {Name}.asmdef",
-            copied,
-            sourceProvidesAsmdef ? "preserved" : "wrote",
-            spec.Name);
-
         if (spec.StubDll is null) return null;
-        var stubMeta = PathSafety.ResolveWithin(config.TargetDir, $"{spec.StubDll}.meta");
-        if (!File.Exists(stubMeta))
-        {
-            _logger.LogInformation("  Stub {StubDll}.meta already absent; skipping local rebind.", spec.StubDll);
+        var stubMeta = Path.Combine(config.TargetDir, $"{spec.StubDll}.meta".Replace('/', Path.DirectorySeparatorChar));
+        if (!File.Exists(stubMeta) || (config.DryRun && !Directory.Exists(destRoot)))
             return null;
-        }
 
-        var rebindResult = _rebindService.Rebind(new UnityRebindOptions(
-            ProjectDir: config.TargetDir,
-            DllMetaPaths: [stubMeta],
-            DllMetaDirs: [],
-            ExcludeDlls: [],
-            SourceDirs: [destRoot],
-            UnityDataDir: null,
-            RemapShaders: false,
-            DummyShaderDirs: [],
-            RemapComputes: false,
-            DummyComputeDirs: [],
-            DedupDummyShaders: false,
-            DryRun: config.DryRun));
+        var rebindResult = _rebindService.Rebind(CreateRebindOptions(
+            config.TargetDir,
+            config.DryRun,
+            dllMetaPaths: [stubMeta],
+            sourceDirs: [destRoot]));
 
-        var failOnUnresolved = !spec.AllowUnresolved;
-        var exitCode = failOnUnresolved && rebindResult.ScriptsUnresolved > 0 ? 1 : 0;
-        if (exitCode != 0)
-        {
-            throw new InvalidOperationException(
-                $"Local assembly rebind failed for '{spec.Name}' ({rebindResult.ScriptsUnresolved} unresolved reference(s)).");
-        }
+        if (!spec.AllowUnresolved && rebindResult.ScriptsUnresolved > 0)
+            throw new InvalidOperationException($"Local assembly rebind failed for '{spec.Name}' ({rebindResult.ScriptsUnresolved} unresolved reference(s)).");
 
         _fixes.RemovePluginAndMeta(config.TargetDir, spec.StubDll, config.DryRun);
-        _logger.LogInformation(
-            "  Rebound and removed stub {StubDll}: remapped={Remapped}, unresolved={Unresolved}",
-            spec.StubDll,
-            rebindResult.ScriptsRemapped,
-            rebindResult.ScriptsUnresolved);
-
-        return new BootstrapRebindReport($"local:{spec.Name}", exitCode, rebindResult);
+        return new LocalAssemblyRebindReport(spec.Name, rebindResult);
     }
 
     private async Task<BootstrapResolvePackagesResult> RunResolvePackagesPhaseAsync(
@@ -558,10 +371,6 @@ internal sealed class UnityBootstrapService(
     {
         _logger.LogInformation("=== Phase 2: resolve-packages (Unity batchmode compile #1) ===");
         var unityExitCode = await RunUnityCompileAsync(config.TargetDir, config.DryRun, unityExe, cancellationToken);
-        _logger.LogInformation(
-            "Unity compile #1 exited with code {ExitCode} (stub DLLs may remain until Phase 3).",
-            unityExitCode);
-
         AssertNoUpmResolutionErrors(config.TargetDir, config.DryRun);
 
         var cacheDir = Path.Combine(config.TargetDir, "Library", "PackageCache");
@@ -578,149 +387,70 @@ internal sealed class UnityBootstrapService(
         return new BootstrapResolvePackagesResult(unityExitCode, packageCacheEntries);
     }
 
-    private BootstrapRebindPhaseResult RunRebindPhase(
-        ResolvedUnityBootstrapConfig config,
-        string? unityDataDir)
+    private BootstrapRebindPhaseResult RunRebindPhase(ResolvedUnityBootstrapConfig config, string? unityDataDir)
     {
         _logger.LogInformation("=== Phase 3: rebind (package resources + UPM plugins + shaders) ===");
-        var unpackedResources = _packageUnpacker.UnpackConfiguredResources(config, _logger);
+        var unpackedResources = _packageUnpacker.UnpackConfiguredResources(config);
 
-        var resolvedUnityData = !string.IsNullOrEmpty(unityDataDir) && Directory.Exists(unityDataDir)
-            ? unityDataDir
-            : null;
+        if (config.DryRun && !Directory.Exists(Path.Combine(config.TargetDir, "Assets")))
+        {
+            _logger.LogInformation("Skipping rebind scan in dry-run (target Assets/ not yet synced).");
+            return new BootstrapRebindPhaseResult(unpackedResources, null, null, [], null);
+        }
 
+        var resolvedUnityData = !string.IsNullOrEmpty(unityDataDir) && Directory.Exists(unityDataDir) ? unityDataDir : null;
         var strictMetas = new List<string>();
         var relaxedMetas = new List<string>();
         var activeDlls = new List<string>();
+
         foreach (var plugin in config.RebindPlugins)
         {
-            var metaPath = PathSafety.ResolveWithin(config.TargetDir, $"{plugin.Dll}.meta");
-            if (File.Exists(metaPath))
-            {
-                activeDlls.Add(plugin.Dll);
-                if (plugin.AllowUnresolved) relaxedMetas.Add(metaPath);
-                else strictMetas.Add(metaPath);
-            }
-            else
-            {
-                _logger.LogInformation("  Skipping absent plugin meta: {Dll}.meta", plugin.Dll);
-            }
+            var metaPath = Path.Combine(config.TargetDir, $"{plugin.Dll}.meta".Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(metaPath)) continue;
+            activeDlls.Add(plugin.Dll);
+            (plugin.AllowUnresolved ? relaxedMetas : strictMetas).Add(metaPath);
         }
 
-        var dummyShaderDirs = new List<string>();
-        if (config.RemapShaders)
-        {
-            foreach (var dir in config.DummyShaderDirs)
-            {
-                var fullDir = PathSafety.ResolveWithin(config.TargetDir, dir);
-                if (Directory.Exists(fullDir))
-                    dummyShaderDirs.Add(fullDir);
-            }
-        }
-
-        var dummyComputeDirs = new List<string>();
-        if (config.RemapComputes)
-        {
-            foreach (var dir in config.DummyComputeDirs)
-            {
-                var fullDir = PathSafety.ResolveWithin(config.TargetDir, dir);
-                if (Directory.Exists(fullDir))
-                    dummyComputeDirs.Add(fullDir);
-            }
-        }
-
+        var dummyShaderDirs = config.RemapShaders ? ResolveExistingDirs(config.TargetDir, config.DummyShaderDirs) : [];
+        var dummyComputeDirs = config.RemapComputes ? ResolveExistingDirs(config.TargetDir, config.DummyComputeDirs) : [];
         var hasAssetRemaps = dummyShaderDirs.Count > 0 || config.DedupDummyShaders || dummyComputeDirs.Count > 0;
         var runRelaxedOnly = strictMetas.Count == 0 && relaxedMetas.Count > 0;
-        var hasPrimaryTargets = strictMetas.Count > 0 || runRelaxedOnly || hasAssetRemaps;
 
-        BootstrapRebindReport report;
-        if (!hasPrimaryTargets)
+        UnityRebindResult? primaryReport = null;
+        if (strictMetas.Count > 0 || runRelaxedOnly || hasAssetRemaps)
         {
-            _logger.LogInformation("No UPM plugin metas or asset remaps to apply; skipping primary rebind.");
-            report = new BootstrapRebindReport("upm-plugins", 0, new { skipped = true });
-        }
-        else
-        {
-            var primaryResult = _rebindService.Rebind(new UnityRebindOptions(
-                ProjectDir: config.TargetDir,
-                DllMetaPaths: runRelaxedOnly ? relaxedMetas : strictMetas,
-                DllMetaDirs: [],
-                ExcludeDlls: [],
-                SourceDirs: [],
-                UnityDataDir: resolvedUnityData,
-                RemapShaders: dummyShaderDirs.Count > 0,
-                DummyShaderDirs: dummyShaderDirs,
-                RemapComputes: dummyComputeDirs.Count > 0,
-                DummyComputeDirs: dummyComputeDirs,
-                DedupDummyShaders: config.DedupDummyShaders,
-                DryRun: config.DryRun));
+            primaryReport = _rebindService.Rebind(CreateRebindOptions(
+                config.TargetDir,
+                config.DryRun,
+                dllMetaPaths: runRelaxedOnly ? relaxedMetas : strictMetas,
+                unityDataDir: resolvedUnityData,
+                dummyShaderDirs: dummyShaderDirs,
+                dummyComputeDirs: dummyComputeDirs,
+                dedupDummyShaders: config.DedupDummyShaders));
 
-            var exitCode = !runRelaxedOnly && primaryResult.ScriptsUnresolved > 0 ? 1 : 0;
-            _logger.LogInformation(
-                "UPM rebind finished (exit {ExitCode}): scripts={Remapped}, unresolved={Unresolved}, shaders={Shaders}",
-                exitCode,
-                primaryResult.ScriptsRemapped,
-                primaryResult.ScriptsUnresolved,
-                primaryResult.ShadersRemapped);
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException(
-                    $"UPM plugin rebind failed ({primaryResult.ScriptsUnresolved} unresolved reference(s)).");
-            }
-
-            report = new BootstrapRebindReport("upm-plugins", exitCode, primaryResult);
+            if (!runRelaxedOnly && primaryReport.ScriptsUnresolved > 0)
+                throw new InvalidOperationException($"UPM plugin rebind failed ({primaryReport.ScriptsUnresolved} unresolved reference(s)).");
         }
 
-        BootstrapRebindReport? relaxedReport = null;
+        UnityRebindResult? relaxedReport = null;
         if (!runRelaxedOnly && relaxedMetas.Count > 0)
         {
-            var relaxedResult = _rebindService.Rebind(new UnityRebindOptions(
-                ProjectDir: config.TargetDir,
-                DllMetaPaths: relaxedMetas,
-                DllMetaDirs: [],
-                ExcludeDlls: [],
-                SourceDirs: [],
-                UnityDataDir: resolvedUnityData,
-                RemapShaders: false,
-                DummyShaderDirs: [],
-                RemapComputes: false,
-                DummyComputeDirs: [],
-                DedupDummyShaders: false,
-                DryRun: config.DryRun));
-
-            _logger.LogInformation(
-                "Relaxed UPM rebind finished: scripts={Remapped}, unresolved={Unresolved}",
-                relaxedResult.ScriptsRemapped,
-                relaxedResult.ScriptsUnresolved);
-            relaxedReport = new BootstrapRebindReport("upm-plugins-relaxed", 0, relaxedResult);
+            relaxedReport = _rebindService.Rebind(CreateRebindOptions(
+                config.TargetDir,
+                config.DryRun,
+                dllMetaPaths: relaxedMetas,
+                unityDataDir: resolvedUnityData));
         }
 
-        var pluginsRemoved = new List<string>();
-        foreach (var relDll in activeDlls)
-        {
-            if (_fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
-                pluginsRemoved.Add(relDll);
-        }
+        var pluginsRemoved = activeDlls
+            .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
+            .ToList();
 
-        _logger.LogInformation("Removed {Count} rebound UPM stub plugin(s)", pluginsRemoved.Count);
+        var serializeRefFix = config.FixSerializeRefV1
+            ? _serializeRefFixService.Fix(new UnitySerializeRefFixOptions(config.TargetDir, config.DryRun))
+            : null;
 
-        BootstrapRebindReport? serializeRefFix = null;
-        if (config.FixSerializeRefV1)
-        {
-            var fixResult = _serializeRefFixService.Fix(new UnitySerializeRefFixOptions(config.TargetDir, config.DryRun));
-            _logger.LogInformation(
-                "SerializeReference v1 fix finished: filesModified={Modified}, blocksConverted={Blocks}",
-                fixResult.FilesModified,
-                fixResult.BlocksConverted);
-            serializeRefFix = new BootstrapRebindReport("fix-serialize-refs", 0, fixResult);
-        }
-
-        return new BootstrapRebindPhaseResult(
-            UnpackedResources: unpackedResources,
-            Report: report,
-            RelaxedReport: relaxedReport,
-            PluginsRemoved: pluginsRemoved,
-            SerializeRefFix: serializeRefFix);
+        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved, serializeRefFix);
     }
 
     private async Task<BootstrapCompileLogReport> RunVerifyCompilePhaseAsync(
@@ -733,19 +463,60 @@ internal sealed class UnityBootstrapService(
         if (config.DryRun)
             return new BootstrapCompileLogReport(0, 0, 0, []);
 
-        var logPath = Path.Combine(config.TargetDir, "Logs", "batch-compile.log");
-        var parsed = _compileLogParser.Parse(logPath);
-        _logger.LogInformation(
-            "Final compile: unityExitCode={ExitCode}, errors={Errors}, warnings={Warnings}",
-            unityExitCode,
-            parsed.TotalErrors,
-            parsed.TotalWarnings);
+        var parsed = _compileLogParser.Parse(Path.Combine(config.TargetDir, "Logs", "batch-compile.log"));
+        _logger.LogInformation("Final compile: unityExitCode={ExitCode}, errors={Errors}, warnings={Warnings}",
+            unityExitCode, parsed.TotalErrors, parsed.TotalWarnings);
 
-        return new BootstrapCompileLogReport(
-            UnityExitCode: unityExitCode,
-            Errors: parsed.TotalErrors,
-            Warnings: parsed.TotalWarnings,
-            SampleErrors: parsed.ErrorsByCode);
+        return new BootstrapCompileLogReport(unityExitCode, parsed.TotalErrors, parsed.TotalWarnings, parsed.ErrorsByCode);
+    }
+
+    private static List<string> ResolveExistingDirs(string rootDir, IReadOnlyList<string> relativeDirs) =>
+        relativeDirs
+            .Select(d => Path.Combine(rootDir, d.Replace('/', Path.DirectorySeparatorChar)))
+            .Where(Directory.Exists)
+            .ToList();
+
+    private static UnityRebindOptions CreateRebindOptions(
+        string projectDir,
+        bool dryRun,
+        IReadOnlyList<string>? dllMetaPaths = null,
+        IReadOnlyList<string>? sourceDirs = null,
+        string? unityDataDir = null,
+        IReadOnlyList<string>? dummyShaderDirs = null,
+        IReadOnlyList<string>? dummyComputeDirs = null,
+        bool dedupDummyShaders = false) =>
+        new(
+            ProjectDir: projectDir,
+            DllMetaPaths: dllMetaPaths ?? [],
+            DllMetaDirs: [],
+            ExcludeDlls: [],
+            SourceDirs: sourceDirs ?? [],
+            UnityDataDir: unityDataDir,
+            RemapShaders: dummyShaderDirs is { Count: > 0 },
+            DummyShaderDirs: dummyShaderDirs ?? [],
+            RemapComputes: dummyComputeDirs is { Count: > 0 },
+            DummyComputeDirs: dummyComputeDirs ?? [],
+            DedupDummyShaders: dedupDummyShaders,
+            DryRun: dryRun);
+
+    private static void EnsureUnityScriptExecutable(string targetDir, bool dryRun)
+    {
+        var unitySh = Path.Combine(targetDir, "Tools", "unity.sh");
+        if (dryRun || !OperatingSystem.IsLinux() || !File.Exists(unitySh))
+            return;
+
+        try
+        {
+            File.SetUnixFileMode(
+                unitySh,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        catch (IOException)
+        {
+            // NTFS/drvfs mounts may ignore POSIX mode bits.
+        }
     }
 
     private async Task SyncDirectoryAsync(
@@ -762,8 +533,8 @@ internal sealed class UnityBootstrapService(
         var args = new List<string>(excludes.Count + 4) { "-rlt", "--exclude=.git" };
         foreach (var pattern in excludes)
             args.Add($"--exclude={pattern}");
-        args.Add($"{src.TrimEnd('/')}/");
-        args.Add($"{dest.TrimEnd('/')}/");
+        args.Add($"{src.TrimEnd('/', '\\')}/");
+        args.Add($"{dest.TrimEnd('/', '\\')}/");
 
         var result = await Cli.Wrap("rsync")
             .WithArguments(args)
@@ -779,7 +550,7 @@ internal sealed class UnityBootstrapService(
         }
     }
 
-    private static async Task<int> RunUnityCompileAsync(
+    private async Task<int> RunUnityCompileAsync(
         string targetDir,
         bool dryRun,
         string? unityExe,
@@ -793,11 +564,18 @@ internal sealed class UnityBootstrapService(
             .WithValidation(CommandResultValidation.None);
 
         if (!string.IsNullOrEmpty(unityExe))
-        {
             cmd = cmd.WithEnvironmentVariables(env => env.Set("UNITY_EXE", unityExe));
-        }
 
         var result = await cmd.ExecuteBufferedAsync(Encoding.UTF8, Encoding.UTF8, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            var detail = !string.IsNullOrWhiteSpace(result.StandardError)
+                ? result.StandardError.Trim()
+                : result.StandardOutput.Trim();
+            if (!string.IsNullOrEmpty(detail))
+                _logger.LogWarning("Tools/unity.sh compile exited {ExitCode}: {Output}", result.ExitCode, detail);
+        }
+
         return result.ExitCode;
     }
 
@@ -816,12 +594,5 @@ internal sealed class UnityBootstrapService(
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Take(8);
         throw new InvalidOperationException($"Unity Package Manager failed to resolve packages:\n{string.Join('\n', lines)}");
-    }
-
-    private static async Task<string> ToWslPathIfWindowsAsync(string path, CancellationToken cancellationToken)
-    {
-        if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
-            return await WslInterop.ToWslPathAsync(path, cancellationToken);
-        return path;
     }
 }

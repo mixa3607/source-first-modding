@@ -19,8 +19,7 @@ public sealed record RgbmLightmapPatchResult(bool RgbmDetected, bool Patched);
 
 public interface IUnityProjectFixesService
 {
-    string DeterministicGuid(string seed);
-    void EnsureFolderMetaTree(string rootDir, string leafDir, bool dryRun);
+    void EnsureFolderMetaTree(string rootDir, string leafDir);
     void WriteCsMetaIfMissing(string projectRoot, string csPath);
     void WriteAsmdefMetaIfMissing(string projectRoot, string asmdefPath);
     bool RemovePluginAndMeta(string targetDir, string relDll, bool dryRun);
@@ -78,68 +77,72 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
     [GeneratedRegex(@"^[ \t]+textureType:[ \t]*8[ \t]*\r?$", RegexOptions.Multiline)]
     private static partial Regex SpriteTextureTypeRegex();
 
-    public string DeterministicGuid(string seed)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
-        return Convert.ToHexStringLower(hash.AsSpan(0, 16));
-    }
+    private static string DeterministicGuid(string seed) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)).AsSpan(0, 16));
 
-    public static string BuildFolderMeta(string guid) =>
-        $"fileFormatVersion: 2\nguid: {guid}\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {{}}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n";
-
-    public static string BuildCsMeta(string guid) =>
-        $"fileFormatVersion: 2\nguid: {guid}\nMonoImporter:\n  externalObjects: {{}}\n  serializedVersion: 2\n  defaultReferences: []\n  executionOrder: 0\n  icon: {{instanceID: 0}}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n";
-
-    public static string BuildAsmdefMeta(string guid) =>
-        $"fileFormatVersion: 2\nguid: {guid}\nAssemblyDefinitionImporter:\n  externalObjects: {{}}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n";
-
-    public static string BuildUrpProjectSettingsAsset(int materialVersion) =>
-        $"%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!114 &1\nMonoBehaviour:\n  m_ObjectHideFlags: 61\n  m_CorrespondingSourceObject: {{fileID: 0}}\n  m_PrefabInstance: {{fileID: 0}}\n  m_PrefabAsset: {{fileID: 0}}\n  m_GameObject: {{fileID: 0}}\n  m_Enabled: 1\n  m_EditorHideFlags: 0\n  m_Script: {{fileID: 11500000, guid: 247994e1f5a72c2419c26a37e9334c01, type: 3}}\n  m_Name: \n  m_EditorClassIdentifier: \n  m_LastMaterialVersion: {materialVersion}\n";
-
-    public void EnsureFolderMetaTree(string rootDir, string leafDir, bool dryRun)
+    public void EnsureFolderMetaTree(string rootDir, string leafDir)
     {
         if (!PathSafety.TryGetRelativeUnixPath(rootDir, leafDir, out var rel))
             return;
 
         var cur = PathSafety.NormalizeDirectoryPath(rootDir);
+        var relCur = "";
         foreach (var part in rel.Split('/'))
         {
             cur = Path.Combine(cur, part);
-            var relCur = PathSafety.GetRelativeUnixPath(rootDir, cur);
+            relCur = relCur.Length == 0 ? part : $"{relCur}/{part}";
             if (!relCur.StartsWith("Assets/", StringComparison.Ordinal))
                 continue;
 
             var metaPath = $"{cur}.meta";
-            if (!File.Exists(metaPath) && !dryRun)
-            {
-                var guid = DeterministicGuid($"sfm-folder:{relCur}");
-                FileOps.WriteAllTextUtf8(metaPath, BuildFolderMeta(guid));
-            }
+            if (File.Exists(metaPath))
+                continue;
+
+            var guid = DeterministicGuid($"sfm-folder:{relCur}");
+            FileOps.WriteAllTextUtf8(metaPath, $$"""
+                fileFormatVersion: 2
+                guid: {{guid}}
+                folderAsset: yes
+                DefaultImporter:
+                  externalObjects: {}
+                  userData: 
+                  assetBundleName: 
+                  assetBundleVariant: 
+                """ + "\n");
         }
     }
 
-    public void WriteCsMetaIfMissing(string projectRoot, string csPath)
-    {
-        var metaPath = $"{csPath}.meta";
-        if (File.Exists(metaPath)) return;
-        var rel = PathSafety.GetRelativeUnixPath(projectRoot, csPath);
-        FileOps.WriteAllTextUtf8(metaPath, BuildCsMeta(DeterministicGuid($"sfm-cs:{rel}")));
-    }
+    public void WriteCsMetaIfMissing(string projectRoot, string csPath) =>
+        WriteMetaIfMissing(csPath, "sfm-cs", projectRoot, guid => $$"""
+            fileFormatVersion: 2
+            guid: {{guid}}
+            MonoImporter:
+              externalObjects: {}
+              serializedVersion: 2
+              defaultReferences: []
+              executionOrder: 0
+              icon: {instanceID: 0}
+              userData: 
+              assetBundleName: 
+              assetBundleVariant: 
+            """ + "\n");
 
-    public void WriteAsmdefMetaIfMissing(string projectRoot, string asmdefPath)
-    {
-        var metaPath = $"{asmdefPath}.meta";
-        if (File.Exists(metaPath)) return;
-        var rel = PathSafety.GetRelativeUnixPath(projectRoot, asmdefPath);
-        FileOps.WriteAllTextUtf8(metaPath, BuildAsmdefMeta(DeterministicGuid($"sfm-asmdef:{rel}")));
-    }
+    public void WriteAsmdefMetaIfMissing(string projectRoot, string asmdefPath) =>
+        WriteMetaIfMissing(asmdefPath, "sfm-asmdef", projectRoot, guid => $$"""
+            fileFormatVersion: 2
+            guid: {{guid}}
+            AssemblyDefinitionImporter:
+              externalObjects: {}
+              userData: 
+              assetBundleName: 
+              assetBundleVariant: 
+            """ + "\n");
 
     public bool RemovePluginAndMeta(string targetDir, string relDll, bool dryRun)
     {
-        var fullDll = PathSafety.ResolveWithin(targetDir, relDll);
-        var fullMeta = $"{fullDll}.meta";
+        var fullDll = Path.Combine(targetDir, relDll.Replace('/', Path.DirectorySeparatorChar));
         var removed = false;
-        foreach (var path in (string[])[fullDll, fullMeta])
+        foreach (var path in (string[])[fullDll, $"{fullDll}.meta"])
         {
             if (File.Exists(path))
             {
@@ -156,7 +159,26 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
         var settingsPath = Path.Combine(targetDir, "ProjectSettings", "URPProjectSettings.asset");
         if (File.Exists(settingsPath)) return false;
         if (!dryRun)
-            FileOps.WriteAllTextUtf8(settingsPath, BuildUrpProjectSettingsAsset(materialVersion));
+        {
+            FileOps.WriteAllTextUtf8(settingsPath, $$"""
+                %YAML 1.1
+                %TAG !u! tag:unity3d.com,2011:
+                --- !u!114 &1
+                MonoBehaviour:
+                  m_ObjectHideFlags: 61
+                  m_CorrespondingSourceObject: {fileID: 0}
+                  m_PrefabInstance: {fileID: 0}
+                  m_PrefabAsset: {fileID: 0}
+                  m_GameObject: {fileID: 0}
+                  m_Enabled: 1
+                  m_EditorHideFlags: 0
+                  m_Script: {fileID: 11500000, guid: 247994e1f5a72c2419c26a37e9334c01, type: 3}
+                  m_Name: 
+                  m_EditorClassIdentifier: 
+                  m_LastMaterialVersion: {{materialVersion}}
+                """ + "\n");
+        }
+
         return true;
     }
 
@@ -168,7 +190,8 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
         IReadOnlyDictionary<string, string>? ensureIfMissing = null)
     {
         var manifestPath = Path.Combine(targetDir, "Packages", "manifest.json");
-        var readPath = File.Exists(manifestPath)
+        var targetExists = File.Exists(manifestPath);
+        var readPath = targetExists
             ? manifestPath
             : Path.Combine(fallbackManifestDir, "Packages", "manifest.json");
 
@@ -209,20 +232,27 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
             }
         }
 
-        var sortedDeps = new JsonObject();
-        foreach (var (pkg, version) in deps.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-            sortedDeps[pkg] = JsonValue.Create(version);
-        root["dependencies"] = sortedDeps;
-
-        if (!dryRun)
+        if (!dryRun && (updated > 0 || !targetExists))
+        {
+            var sortedDeps = new JsonObject();
+            foreach (var (pkg, version) in deps.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                sortedDeps[pkg] = JsonValue.Create(version);
+            root["dependencies"] = sortedDeps;
             FileOps.WriteAllTextUtf8(manifestPath, root.ToJsonString(ManifestJsonOptions) + "\n");
+        }
 
         return new ManifestPatchResult(packages.Count, updated, addedMissing);
     }
 
     public AssetTreeScanResult ScanAndFixAssetTree(string targetDir, bool dryRun, string? fallbackDir = null)
     {
-        var assetsDir = ResolveAssetsDir(targetDir, dryRun, fallbackDir);
+        var targetAssetsDir = Path.Combine(targetDir, "Assets");
+        var assetsDir = Directory.Exists(targetAssetsDir)
+            ? targetAssetsDir
+            : dryRun && !string.IsNullOrEmpty(fallbackDir)
+                ? Path.Combine(fallbackDir, "Assets")
+                : targetAssetsDir;
+
         if (!Directory.Exists(assetsDir))
             return new AssetTreeScanResult(false, false, 0);
 
@@ -232,9 +262,7 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
 
         foreach (var filePath in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
         {
-            var fileName = Path.GetFileName(filePath);
-            var lower = fileName.ToLowerInvariant();
-
+            var lower = Path.GetFileName(filePath).ToLowerInvariant();
             if (lower.EndsWith(".ogg.meta", StringComparison.Ordinal))
             {
                 var content = File.ReadAllText(filePath);
@@ -254,12 +282,12 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
                 continue;
             }
 
-            var checkLightmap = !rgbmDetected && HasAnySuffix(lower, LightmapCandidateSuffixes);
-            var checkSprite = !spritesDetected && HasAnySuffix(lower, TextureMetaSuffixes);
+            var checkLightmap = !rgbmDetected && LightmapCandidateSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
+            var checkSprite = !spritesDetected && TextureMetaSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
             if (checkSprite)
             {
                 var rel = PathSafety.GetRelativeUnixPath(assetsDir, filePath);
-                if (rel == "Editor.meta" || rel.StartsWith("Editor/", StringComparison.Ordinal))
+                if (rel.StartsWith("Editor/", StringComparison.Ordinal) || rel.Contains("/Editor/", StringComparison.Ordinal))
                     checkSprite = false;
             }
 
@@ -316,24 +344,12 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
         return new RgbmLightmapPatchResult(true, true);
     }
 
-    private static string ResolveAssetsDir(string targetDir, bool dryRun, string? fallbackDir)
+    private static void WriteMetaIfMissing(string assetPath, string seedPrefix, string projectRoot, Func<string, string> buildMeta)
     {
-        var targetAssetsDir = Path.Combine(targetDir, "Assets");
-        if (Directory.Exists(targetAssetsDir)) return targetAssetsDir;
-        if (dryRun && !string.IsNullOrEmpty(fallbackDir))
-            return Path.Combine(fallbackDir, "Assets");
-        return targetAssetsDir;
-    }
-
-    private static bool HasAnySuffix(string lowerName, string[] suffixes)
-    {
-        foreach (var suffix in suffixes)
-        {
-            if (lowerName.EndsWith(suffix, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
+        var metaPath = $"{assetPath}.meta";
+        if (File.Exists(metaPath)) return;
+        var rel = PathSafety.GetRelativeUnixPath(projectRoot, assetPath);
+        FileOps.WriteAllTextUtf8(metaPath, buildMeta(DeterministicGuid($"{seedPrefix}:{rel}")));
     }
 
     private static string ReadHeadText(string path)

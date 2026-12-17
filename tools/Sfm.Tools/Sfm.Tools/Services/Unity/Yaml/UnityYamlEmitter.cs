@@ -61,7 +61,7 @@ internal static class UnityYamlEmitter
 
     private static void EmitMapping(IEmitter emitter, YamlMappingNode mapping)
     {
-        var style = mapping.Children.Count == 0 && mapping.Style == MappingStyle.Any
+        var style = mapping.Children.Count == 0
             ? MappingStyle.Flow
             : mapping.Style;
 
@@ -82,7 +82,7 @@ internal static class UnityYamlEmitter
 
     private static void EmitSequence(IEmitter emitter, YamlSequenceNode sequence)
     {
-        var style = sequence.Children.Count == 0 && sequence.Style == SequenceStyle.Any
+        var style = sequence.Children.Count == 0
             ? SequenceStyle.Flow
             : sequence.Style;
 

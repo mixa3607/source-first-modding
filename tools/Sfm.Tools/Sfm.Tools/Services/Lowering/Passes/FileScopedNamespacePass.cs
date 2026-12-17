@@ -31,26 +31,22 @@ internal sealed class FileScopedNamespacePass : ISyntaxLoweringPass
             var indentedUsings = new SyntaxList<UsingDirectiveSyntax>(
                 visited.Usings.Select(u => SyntaxTriviaHelper.IndentNode(u, "\t")));
 
+            var semiComments = visited.SemicolonToken.TrailingTrivia
+                .Where(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia))
+                .ToArray();
             var openBrace = SyntaxFactory.Token(
                 SyntaxFactory.TriviaList(),
                 SyntaxKind.OpenBraceToken,
-                SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(eol)));
+                semiComments.Length > 0
+                    ? SyntaxFactory.TriviaList(semiComments).Add(SyntaxFactory.EndOfLine(eol))
+                    : SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(eol)));
 
             var closeBrace = SyntaxFactory.Token(
                 SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(eol)),
                 SyntaxKind.CloseBraceToken,
-                SyntaxFactory.TriviaList(visited.SemicolonToken.TrailingTrivia.Where(t => !t.IsKind(SyntaxKind.EndOfLineTrivia))));
+                SyntaxFactory.TriviaList());
 
             var nameWithEol = visited.Name.WithTrailingTrivia(SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(eol)));
-
-            var semiComments = visited.SemicolonToken.TrailingTrivia
-                .Where(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia))
-                .ToArray();
-            if (semiComments.Length > 0)
-            {
-                openBrace = openBrace.WithTrailingTrivia(
-                    SyntaxFactory.TriviaList(semiComments).Add(SyntaxFactory.EndOfLine(eol)));
-            }
 
             if (indentedUsings.Count > 0)
                 indentedUsings = indentedUsings.Replace(indentedUsings[0], SyntaxTriviaHelper.TrimLeadingBlankLines(indentedUsings[0]));

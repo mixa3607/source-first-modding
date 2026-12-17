@@ -1,3 +1,4 @@
+using System.Globalization;
 using JetBrains.Annotations;
 using Sfm.Tools.Services.Serialization;
 
@@ -68,7 +69,7 @@ internal static class RunExportHelper
                         $"{taskKindLabel} run '{runId}' is missing finishedAt/startedAt timestamp.");
 
                 if (!selected.TryGetValue(key, out var prev) ||
-                    string.CompareOrdinal(verifiedAt, prev.VerifiedAt) >= 0)
+                    CompareTimestamps(verifiedAt, prev.VerifiedAt) >= 0)
                 {
                     selected[key] = new SelectedRunTask<TTask>(task, key, runId, verifiedAt, model, artifactPath);
                 }
@@ -176,5 +177,16 @@ internal static class RunExportHelper
         FileOps.PruneEmptyDirectories(fullRoot);
 
         return removed;
+    }
+
+    private static int CompareTimestamps(string left, string right)
+    {
+        if (DateTimeOffset.TryParse(left, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var leftTs) &&
+            DateTimeOffset.TryParse(right, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var rightTs))
+        {
+            return leftTs.CompareTo(rightTs);
+        }
+
+        return string.CompareOrdinal(left, right);
     }
 }

@@ -5,23 +5,14 @@ using YamlDotNet.RepresentationModel;
 namespace Sfm.Tools.Services.Unity.Yaml;
 
 /// <summary>
-/// Represents a Unity inline object reference such as <c>{fileID: 11500000, guid: ..., type: 3}</c>
-/// or a local reference <c>{fileID: 0}</c>.
+/// Unity inline object reference (<c>{fileID: 11500000, guid: ..., type: 3}</c> or <c>{fileID: 0}</c>).
 /// </summary>
 public readonly record struct UnityObjectRef(long FileId, string? Guid = null, int? Type = null)
 {
-    public bool HasGuid => !string.IsNullOrEmpty(Guid);
-
-    public bool IsNull => FileId == 0 && string.IsNullOrEmpty(Guid);
-
     public static bool TryRead(YamlNode? node, out UnityObjectRef reference)
     {
         reference = default;
-        if (node is not YamlMappingNode mapping)
-            return false;
-
-        var count = mapping.Children.Count;
-        if (count is < 1 or > 3)
+        if (node is not YamlMappingNode mapping || mapping.Children.Count is < 1 or > 3)
             return false;
 
         long? fileId = null;
@@ -59,30 +50,15 @@ public readonly record struct UnityObjectRef(long FileId, string? Guid = null, i
             }
         }
 
-        if (fileId is null)
-            return false;
-
-        if ((guid is null) != (type is null))
+        if (fileId is null || (guid is null) != (type is null))
             return false;
 
         reference = new UnityObjectRef(fileId.Value, guid, type);
         return true;
     }
 
-    public YamlMappingNode ToYamlNode()
-    {
-        var mapping = new YamlMappingNode
-        {
-            Style = MappingStyle.Flow,
-        };
-        WriteTo(mapping);
-        return mapping;
-    }
-
     public void WriteTo(YamlMappingNode mapping)
     {
-        ArgumentNullException.ThrowIfNull(mapping);
-
         mapping.Style = MappingStyle.Flow;
         mapping.Children.Clear();
         mapping.Add(
@@ -98,53 +74,37 @@ public readonly record struct UnityObjectRef(long FileId, string? Guid = null, i
         }
     }
 
-    /// <summary>
-    /// Walks <paramref name="root"/> and yields every mapping that matches a Unity object reference,
-    /// along with its enclosing property name (when nested directly under a mapping key).
-    /// </summary>
     public static IEnumerable<UnityObjectRefMatch> FindAll(YamlNode root)
     {
-        ArgumentNullException.ThrowIfNull(root);
-
-        var stack = new Stack<(YamlNode Node, string? PropertyName)>();
-        stack.Push((root, null));
+        var stack = new Stack<YamlNode>();
+        stack.Push(root);
 
         while (stack.Count > 0)
         {
-            var (current, propertyName) = stack.Pop();
-            switch (current)
+            switch (stack.Pop())
             {
                 case YamlMappingNode mapping:
                     if (TryRead(mapping, out var reference))
                     {
-                        yield return new UnityObjectRefMatch(mapping, reference, propertyName);
+                        yield return new UnityObjectRefMatch(mapping, reference);
                         continue;
                     }
 
-                    // Collect then push in reverse so yielded order matches document order in O(N).
-                    var entries = new List<KeyValuePair<YamlNode, YamlNode>>(mapping.Children.Count);
-                    foreach (var kvp in mapping.Children)
-                        entries.Add(kvp);
+                    var children = new List<YamlNode>(mapping.Children.Count);
+                    foreach (var (_, value) in mapping.Children)
+                        children.Add(value);
 
-                    for (var i = entries.Count - 1; i >= 0; i--)
-                    {
-                        var kvp = entries[i];
-                        var keyName = kvp.Key is YamlScalarNode scalar ? scalar.Value : null;
-                        stack.Push((kvp.Value, keyName));
-                    }
-
+                    for (var i = children.Count - 1; i >= 0; i--)
+                        stack.Push(children[i]);
                     break;
 
                 case YamlSequenceNode sequence:
                     for (var i = sequence.Children.Count - 1; i >= 0; i--)
-                        stack.Push((sequence.Children[i], propertyName));
+                        stack.Push(sequence.Children[i]);
                     break;
             }
         }
     }
 }
 
-public readonly record struct UnityObjectRefMatch(
-    YamlMappingNode Node,
-    UnityObjectRef Reference,
-    string? PropertyName);
+public readonly record struct UnityObjectRefMatch(YamlMappingNode Node, UnityObjectRef Reference);

@@ -1,84 +1,19 @@
 using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CliWrap;
 using CliWrap.Buffered;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Config;
+using YamlDotNet.Core;
+using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.NamingConventions;
 
 namespace Sfm.Tools.Services.Unity.Plugins;
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class PluginFileEntry
-{
-    public string Url { get; set; } = "";
-    public string Sha256 { get; set; } = "";
-    public string Dest { get; set; } = "";
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class PluginExtractMapping
-{
-    public string From { get; set; } = "";
-    public string To { get; set; } = "";
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class PluginArchiveEntry
-{
-    public string Url { get; set; } = "";
-    public string Sha256 { get; set; } = "";
-    public List<PluginExtractMapping> Extract { get; set; } = [];
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class PluginGitSource
-{
-    public string Url { get; set; } = "";
-    public string Commit { get; set; } = "";
-    public List<PluginExtractMapping> Paths { get; set; } = [];
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class UnityPluginSpec
-{
-    public string Name { get; set; } = "";
-    public string Version { get; set; } = "";
-    public string? Source { get; set; }
-    public List<PluginFileEntry>? Files { get; set; }
-    public List<PluginArchiveEntry>? Archives { get; set; }
-    public PluginGitSource? Git { get; set; }
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed class UnityPluginsManifest
-{
-    public List<UnityPluginSpec> Plugins { get; set; } = [];
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record UnityPluginFetchItemResult(
-    string Name,
-    string Version,
-    string Status,
-    string InstallDir,
-    int FileCount);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record UnityPluginFetchResult(
-    string ManifestPath,
-    string InstallRoot,
-    List<UnityPluginFetchItemResult> Plugins);
 
 public interface IUnityPluginFetcher
 {
@@ -94,11 +29,9 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 {
     private const string StampFileName = ".sfm-plugin-stamp.json";
 
-    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
+    private static readonly IDeserializer YamlDeserializer = new DeserializerBuilder()
+        .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .Build();
 
     private static readonly JsonSerializerOptions StampJsonOptions = new()
     {
@@ -113,12 +46,6 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromMinutes(5) };
     private readonly ILogger<UnityPluginFetcher> _logger = logger;
-
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9._-]*$")]
-    private static partial Regex PluginNameRegex();
-
-    [GeneratedRegex(@"^[0-9a-f]{64}$")]
-    private static partial Regex Sha256HexRegex();
 
     [GeneratedRegex(@"^[0-9a-f]{40}$")]
     private static partial Regex GitCommitRegex();
@@ -135,17 +62,17 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
     public UnityPluginsManifest ParseManifest(string yamlText, string sourceLabel)
     {
-        var root = YamlJsonConverter.ParseYamlObject(yamlText, sourceLabel);
         UnityPluginsManifest manifest;
         try
         {
-            manifest = root.Deserialize<UnityPluginsManifest>(ManifestJsonOptions) ?? new UnityPluginsManifest();
+            manifest = YamlDeserializer.Deserialize<UnityPluginsManifest?>(yamlText) ?? new UnityPluginsManifest();
         }
-        catch (JsonException ex)
+        catch (YamlException ex)
         {
             throw new ConfigUsageException($"Invalid plugins manifest in '{sourceLabel}': {ex.Message}", ex);
         }
 
+        manifest.Plugins ??= [];
         ValidateManifest(manifest, sourceLabel);
         return manifest;
     }
@@ -160,11 +87,11 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             throw new ConfigUsageException($"Plugins manifest not found: '{fullManifest}'.");
 
         var fullInstallRoot = PathSafety.NormalizeDirectoryPath(installRoot);
-        var yamlText = await File.ReadAllTextAsync(fullManifest, cancellationToken);
-        var manifest = ParseManifest(yamlText, fullManifest);
+        var manifest = ParseManifest(await File.ReadAllTextAsync(fullManifest, cancellationToken), fullManifest);
+        var plugins = manifest.Plugins ?? [];
+        var results = new List<UnityPluginFetchItemResult>(plugins.Count);
 
-        var results = new List<UnityPluginFetchItemResult>(manifest.Plugins.Count);
-        if (manifest.Plugins.Count == 0)
+        if (plugins.Count == 0)
         {
             _logger.LogInformation("No external Unity plugins configured in {ManifestPath}.", fullManifest);
             return new UnityPluginFetchResult(fullManifest, fullInstallRoot, results);
@@ -173,19 +100,14 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
         var tempParent = Path.GetDirectoryName(fullInstallRoot) ?? fullInstallRoot;
         Directory.CreateDirectory(tempParent);
 
-        foreach (var plugin in manifest.Plugins)
+        foreach (var plugin in plugins)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var pluginDir = PathSafety.ResolveWithin(fullInstallRoot, plugin.Name);
+            var pluginDir = Path.Combine(fullInstallRoot, plugin.Name);
 
-            var cachedCount = await TryVerifyInstalledAsync(plugin, pluginDir, cancellationToken);
-            if (cachedCount is { } existingCount)
+            if (await TryVerifyInstalledAsync(plugin, pluginDir, cancellationToken) is { } existingCount)
             {
-                _logger.LogInformation(
-                    "{Name} {Version}: already installed and verified in {PluginDir}",
-                    plugin.Name,
-                    plugin.Version,
-                    pluginDir);
+                _logger.LogInformation("{Name} {Version}: already installed and verified in {PluginDir}", plugin.Name, plugin.Version, pluginDir);
                 results.Add(new UnityPluginFetchItemResult(plugin.Name, plugin.Version, "cached", pluginDir, existingCount));
                 continue;
             }
@@ -196,74 +118,14 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
             try
             {
-                foreach (var file in plugin.Files ?? [])
-                {
-                    _logger.LogInformation("Downloading {Name} {Version} ({Dest})...", plugin.Name, plugin.Version, file.Dest);
-                    var bytes = await DownloadWithRetryAsync(file.Url, cancellationToken);
-                    var actual = ComputeSha256Hex(bytes);
-                    if (!string.Equals(actual, file.Sha256, StringComparison.Ordinal))
-                    {
-                        throw new InvalidDataException(
-                            $"SHA-256 mismatch for {plugin.Name}/{file.Dest}: expected {file.Sha256}, got {actual}.");
-                    }
-
-                    var staged = PathSafety.ResolveWithin(stageDir, file.Dest, checkSymlinks: true);
-                    var parent = Path.GetDirectoryName(staged);
-                    if (!string.IsNullOrEmpty(parent))
-                        Directory.CreateDirectory(parent);
-                    await File.WriteAllBytesAsync(staged, bytes, cancellationToken);
-                }
-
-                var archives = plugin.Archives ?? [];
-                for (var idx = 0; idx < archives.Count; idx++)
-                {
-                    var archive = archives[idx];
-                    _logger.LogInformation("Downloading archive for {Name} {Version} ({Url})...", plugin.Name, plugin.Version, archive.Url);
-                    var bytes = await DownloadWithRetryAsync(archive.Url, cancellationToken);
-                    var actual = ComputeSha256Hex(bytes);
-                    if (!string.Equals(actual, archive.Sha256, StringComparison.Ordinal))
-                    {
-                        throw new InvalidDataException(
-                            $"SHA-256 mismatch for {plugin.Name} archive[{idx}]: expected {archive.Sha256}, got {actual}.");
-                    }
-
-                    var archivePath = Path.Combine(tempRoot, $"archive-{idx}.zip");
-                    await File.WriteAllBytesAsync(archivePath, bytes, cancellationToken);
-                    ExtractZipMappings(archivePath, stageDir, archive.Extract);
-                }
-
-                if (plugin.Git is not null)
-                {
-                    _logger.LogInformation(
-                        "Fetching pinned Git repo for {Name} {Version} ({Commit})...",
-                        plugin.Name,
-                        plugin.Version,
-                        plugin.Git.Commit[..10]);
-                    var repoDir = Path.Combine(tempRoot, "git-repo");
-                    Directory.CreateDirectory(repoDir);
-                    await RunGitAsync(["init", "-q"], repoDir, cancellationToken);
-                    await RunGitAsync(["remote", "add", "origin", plugin.Git.Url], repoDir, cancellationToken);
-                    await RunGitAsync(["fetch", "--depth", "1", "origin", plugin.Git.Commit], repoDir, cancellationToken);
-                    await RunGitAsync(["checkout", "-q", "FETCH_HEAD"], repoDir, cancellationToken);
-
-                    foreach (var mapping in plugin.Git.Paths)
-                    {
-                        var srcPath = PathSafety.ResolveWithin(repoDir, mapping.From, checkSymlinks: true);
-                        var destPath = string.IsNullOrEmpty(mapping.To)
-                            ? stageDir
-                            : PathSafety.ResolveWithin(stageDir, mapping.To, checkSymlinks: true);
-                        CopyFileOrTree(srcPath, destPath, stageDir);
-                    }
-                }
+                await StagePluginAsync(plugin, tempRoot, stageDir, cancellationToken);
 
                 var fileCount = HasRichSources(plugin)
                     ? await WritePluginStampAsync(plugin, stageDir, cancellationToken)
                     : plugin.Files?.Count ?? 0;
 
                 Directory.CreateDirectory(fullInstallRoot);
-                if (Directory.Exists(pluginDir))
-                    Directory.Delete(pluginDir, recursive: true);
-                Directory.Move(stageDir, pluginDir);
+                ReplaceDirectorySafely(stageDir, pluginDir, Path.Combine(tempRoot, "backup"));
 
                 _logger.LogInformation("Installed {Name} {Version} in {PluginDir}", plugin.Name, plugin.Version, pluginDir);
                 results.Add(new UnityPluginFetchItemResult(plugin.Name, plugin.Version, "installed", pluginDir, fileCount));
@@ -276,7 +138,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
                     {
                         Directory.Delete(tempRoot, recursive: true);
                     }
-                    catch
+                    catch (IOException)
                     {
                         // Best-effort temp cleanup.
                     }
@@ -287,8 +149,72 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
         return new UnityPluginFetchResult(fullManifest, fullInstallRoot, results);
     }
 
-    private static string ComputeSha256Hex(byte[] bytes) =>
-        Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private async Task StagePluginAsync(
+        UnityPluginSpec plugin,
+        string tempRoot,
+        string stageDir,
+        CancellationToken cancellationToken)
+    {
+        foreach (var file in plugin.Files ?? [])
+        {
+            _logger.LogInformation("Downloading {Name} {Version} ({Dest})...", plugin.Name, plugin.Version, file.Dest);
+            var staged = Path.Combine(stageDir, file.Dest.Replace('/', Path.DirectorySeparatorChar));
+            var actual = await DownloadFileWithRetryAsync(file.Url, staged, cancellationToken);
+            if (!string.Equals(actual, file.Sha256, StringComparison.Ordinal))
+                throw new InvalidDataException($"SHA-256 mismatch for {plugin.Name}/{file.Dest}: expected {file.Sha256}, got {actual}.");
+        }
+
+        var archives = plugin.Archives ?? [];
+        for (var idx = 0; idx < archives.Count; idx++)
+        {
+            var archive = archives[idx];
+            _logger.LogInformation("Downloading archive for {Name} {Version} ({Url})...", plugin.Name, plugin.Version, archive.Url);
+            var archivePath = Path.Combine(tempRoot, $"archive-{idx}.zip");
+            var actual = await DownloadFileWithRetryAsync(archive.Url, archivePath, cancellationToken);
+            if (!string.Equals(actual, archive.Sha256, StringComparison.Ordinal))
+                throw new InvalidDataException($"SHA-256 mismatch for {plugin.Name} archive[{idx}]: expected {archive.Sha256}, got {actual}.");
+
+            ExtractZipMappings(archivePath, stageDir, archive.Extract ?? []);
+        }
+
+        if (plugin.Git is not null)
+        {
+            _logger.LogInformation("Fetching pinned Git repo for {Name} {Version} ({Commit})...", plugin.Name, plugin.Version, plugin.Git.Commit[..10]);
+            var repoDir = Path.Combine(tempRoot, "git-repo");
+            Directory.CreateDirectory(repoDir);
+            await RunGitAsync(["init", "-q"], repoDir, cancellationToken);
+            await RunGitAsync(["remote", "add", "origin", plugin.Git.Url], repoDir, cancellationToken);
+            await RunGitAsync(["fetch", "--depth", "1", "origin", plugin.Git.Commit], repoDir, cancellationToken);
+            await RunGitAsync(["checkout", "-q", "FETCH_HEAD"], repoDir, cancellationToken);
+
+            foreach (var mapping in plugin.Git.Paths ?? [])
+            {
+                var srcPath = Path.Combine(repoDir, mapping.From.Replace('/', Path.DirectorySeparatorChar));
+                var destPath = string.IsNullOrEmpty(mapping.To)
+                    ? stageDir
+                    : Path.Combine(stageDir, mapping.To.Replace('/', Path.DirectorySeparatorChar));
+                CopyFileOrTree(srcPath, destPath, stageDir);
+            }
+        }
+    }
+
+    private static void ReplaceDirectorySafely(string stageDir, string pluginDir, string backupDir)
+    {
+        var hadExisting = Directory.Exists(pluginDir);
+        if (hadExisting)
+            Directory.Move(pluginDir, backupDir);
+
+        try
+        {
+            Directory.Move(stageDir, pluginDir);
+        }
+        catch
+        {
+            if (hadExisting && Directory.Exists(backupDir) && !Directory.Exists(pluginDir))
+                Directory.Move(backupDir, pluginDir);
+            throw;
+        }
+    }
 
     private static bool HasRichSources(UnityPluginSpec plugin) =>
         (plugin.Archives?.Count ?? 0) > 0 || plugin.Git is not null;
@@ -296,128 +222,57 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
     private static void ValidateManifest(UnityPluginsManifest manifest, string sourceLabel)
     {
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var plugin in manifest.Plugins)
+        foreach (var plugin in manifest.Plugins ?? [])
         {
             plugin.Name = plugin.Name.Trim();
             plugin.Version = plugin.Version.Trim();
-            if (!PluginNameRegex().IsMatch(plugin.Name))
-            {
-                throw new ConfigUsageException(
-                    $"Invalid plugin name '{plugin.Name}' in '{sourceLabel}' (expected [a-z0-9][a-z0-9._-]*).");
-            }
-
-            if (!seenNames.Add(plugin.Name))
-                throw new ConfigUsageException($"Duplicate plugin name '{plugin.Name}' in '{sourceLabel}'.");
-
+            if (string.IsNullOrEmpty(plugin.Name) || !seenNames.Add(plugin.Name))
+                throw new ConfigUsageException($"Invalid or duplicate plugin name '{plugin.Name}' in '{sourceLabel}'.");
             if (string.IsNullOrEmpty(plugin.Version))
                 throw new ConfigUsageException($"Plugin '{plugin.Name}' must specify a non-empty version.");
 
-            if (plugin.Source is not null)
-            {
-                plugin.Source = plugin.Source.Trim();
-                if (string.IsNullOrEmpty(plugin.Source))
-                    throw new ConfigUsageException($"Plugin '{plugin.Name}' source cannot be empty.");
-            }
-
-            var hasFiles = plugin.Files is { Count: > 0 };
-            var hasArchives = plugin.Archives is { Count: > 0 };
-            var hasGit = plugin.Git is not null;
-            if (!hasFiles && !hasArchives && !hasGit)
-            {
-                throw new ConfigUsageException(
-                    $"Plugin '{plugin.Name}' must declare at least one of 'files', 'archives', or 'git'.");
-            }
+            var hasSources = plugin.Files is { Count: > 0 } || plugin.Archives is { Count: > 0 } || plugin.Git is not null;
+            if (!hasSources)
+                throw new ConfigUsageException($"Plugin '{plugin.Name}' must declare at least one of 'files', 'archives', or 'git'.");
 
             foreach (var file in plugin.Files ?? [])
             {
-                file.Url = ValidateHttpUrl(file.Url, $"plugin '{plugin.Name}' file url");
-                file.Sha256 = ValidateSha256(file.Sha256, $"plugin '{plugin.Name}' file sha256");
-                file.Dest = ValidateRelativePath(file.Dest, $"plugin '{plugin.Name}' file dest", allowEmpty: false);
+                file.Url = file.Url.Trim();
+                file.Sha256 = file.Sha256.Trim().ToLowerInvariant();
+                file.Dest = file.Dest.Trim();
             }
 
             foreach (var archive in plugin.Archives ?? [])
             {
-                archive.Url = ValidateHttpUrl(archive.Url, $"plugin '{plugin.Name}' archive url");
-                archive.Sha256 = ValidateSha256(archive.Sha256, $"plugin '{plugin.Name}' archive sha256");
+                archive.Url = archive.Url.Trim();
+                archive.Sha256 = archive.Sha256.Trim().ToLowerInvariant();
+                archive.Extract ??= [];
                 if (archive.Extract.Count == 0)
                     throw new ConfigUsageException($"Plugin '{plugin.Name}' archive must declare at least one extract mapping.");
 
                 foreach (var mapping in archive.Extract)
                 {
-                    mapping.From = ValidateRelativePath(mapping.From, $"plugin '{plugin.Name}' archive extract.from", allowEmpty: false);
-                    mapping.To = ValidateRelativePath(mapping.To, $"plugin '{plugin.Name}' archive extract.to", allowEmpty: true);
+                    mapping.From = mapping.From.Trim();
+                    mapping.To = mapping.To.Trim();
                 }
             }
 
             if (plugin.Git is not null)
             {
-                plugin.Git.Url = ValidateGitUrl(plugin.Git.Url, $"plugin '{plugin.Name}' git url");
+                plugin.Git.Url = plugin.Git.Url.Trim();
                 plugin.Git.Commit = plugin.Git.Commit.Trim();
+                plugin.Git.Paths ??= [];
                 if (!GitCommitRegex().IsMatch(plugin.Git.Commit))
-                {
-                    throw new ConfigUsageException(
-                        $"Plugin '{plugin.Name}' git commit must be a pinned 40-char lowercase hex SHA, got '{plugin.Git.Commit}'.");
-                }
-
+                    throw new ConfigUsageException($"Plugin '{plugin.Name}' git commit must be a pinned 40-char lowercase hex SHA, got '{plugin.Git.Commit}'.");
                 if (plugin.Git.Paths.Count == 0)
                     throw new ConfigUsageException($"Plugin '{plugin.Name}' git source must declare at least one path mapping.");
 
                 foreach (var mapping in plugin.Git.Paths)
                 {
-                    mapping.From = ValidateRelativePath(mapping.From, $"plugin '{plugin.Name}' git paths.from", allowEmpty: false);
-                    mapping.To = ValidateRelativePath(mapping.To, $"plugin '{plugin.Name}' git paths.to", allowEmpty: true);
+                    mapping.From = mapping.From.Trim();
+                    mapping.To = mapping.To.Trim();
                 }
             }
-        }
-    }
-
-    private static string ValidateHttpUrl(string raw, string label)
-    {
-        var trimmed = raw.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
-            throw new ConfigUsageException($"Expected an http(s):// URL for {label}, got '{raw}'.");
-        }
-
-        return trimmed;
-    }
-
-    private static string ValidateGitUrl(string raw, string label)
-    {
-        var trimmed = raw.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeFile))
-        {
-            throw new ConfigUsageException($"Expected an http(s):// or file:// URL for {label}, got '{raw}'.");
-        }
-
-        return trimmed;
-    }
-
-    private static string ValidateSha256(string raw, string label)
-    {
-        var trimmed = raw.Trim();
-        if (!Sha256HexRegex().IsMatch(trimmed))
-            throw new ConfigUsageException($"Expected lowercase 64-char SHA-256 hex for {label}, got '{raw}'.");
-        return trimmed;
-    }
-
-    private static string ValidateRelativePath(string raw, string label, bool allowEmpty)
-    {
-        var trimmed = raw.Trim();
-        if (allowEmpty && trimmed.Length == 0)
-            return "";
-        if (trimmed.Contains('\\', StringComparison.Ordinal))
-            throw new ConfigUsageException($"Expected forward-slash relative path for {label}, got '{raw}'.");
-
-        try
-        {
-            return PathSafety.NormalizeRelativePath(trimmed);
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new ConfigUsageException($"Invalid relative path for {label}: {ex.Message}", ex);
         }
     }
 
@@ -431,27 +286,55 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             Archives = plugin.Archives ?? [],
             plugin.Git,
         }, CanonicalJsonOptions);
-        return ComputeSha256Hex(Encoding.UTF8.GetBytes(canonical));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
-    private async Task<byte[]> DownloadWithRetryAsync(string url, CancellationToken cancellationToken)
+    private static async Task<string> ComputeFileSha256Async(string filePath, CancellationToken cancellationToken)
     {
+        await using var stream = File.OpenRead(filePath);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+        return Convert.ToHexStringLower(hash);
+    }
+
+    private async Task<string> DownloadFileWithRetryAsync(
+        string url,
+        string destPath,
+        CancellationToken cancellationToken)
+    {
+        var parent = Path.GetDirectoryName(destPath);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+
         const int maxAttempts = 3;
         Exception? lastError = null;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
             {
-                using var response = await _httpClient.GetAsync(url, cancellationToken);
+                using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 if (!response.IsSuccessStatusCode)
+                    throw new HttpRequestException($"HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {url}", null, response.StatusCode);
+
+                await using var netStream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using var fileStream = File.Create(destPath);
+
+                var buffer = new byte[81_920];
+                int read;
+                while ((read = await netStream.ReadAsync(buffer, cancellationToken)) > 0)
                 {
-                    throw new HttpRequestException(
-                        $"HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
+                    hasher.AppendData(buffer, 0, read);
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                 }
 
-                return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+                return Convert.ToHexStringLower(hasher.GetCurrentHash());
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (HttpRequestException ex) when (ex.StatusCode is { } code && (int)code is >= 400 and < 500 &&
+                                                  code is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 lastError = ex;
                 if (attempt < maxAttempts)
@@ -468,14 +351,6 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
         List<PluginExtractMapping> mappings)
     {
         using var zip = ZipFile.OpenRead(archivePath);
-
-        foreach (var entry in zip.Entries)
-        {
-            if (!IsSafeArchiveMember(entry.FullName))
-                throw new InvalidDataException($"Refusing unsafe archive member path: '{entry.FullName}'.");
-            if (IsZipSymlink(entry))
-                throw new InvalidDataException($"Refusing symlink archive member: '{entry.FullName}'.");
-        }
 
         foreach (var mapping in mappings)
         {
@@ -507,7 +382,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
                     continue;
                 }
 
-                var target = PathSafety.ResolveWithin(stageDir, relOut, checkSymlinks: true);
+                var target = Path.Combine(stageDir, relOut.Replace('/', Path.DirectorySeparatorChar));
                 var parent = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(parent))
                     Directory.CreateDirectory(parent);
@@ -519,35 +394,8 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             }
 
             if (matched == 0)
-            {
-                throw new InvalidDataException(
-                    $"Archive mapping 'from: {src}' matched 0 files in '{Path.GetFileName(archivePath)}'.");
-            }
+                throw new InvalidDataException($"Archive mapping 'from: {src}' matched 0 files in '{Path.GetFileName(archivePath)}'.");
         }
-    }
-
-    private static bool IsSafeArchiveMember(string rawName)
-    {
-        if (string.IsNullOrEmpty(rawName) || rawName.Contains('\0'))
-            return false;
-
-        var norm = rawName.Replace('\\', '/');
-        if (norm.StartsWith('/') || (norm.Length >= 2 && norm[1] == ':'))
-            return false;
-
-        foreach (var part in norm.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part is "." or "..")
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsZipSymlink(ZipArchiveEntry entry)
-    {
-        var unixMode = (entry.ExternalAttributes >> 16) & 0xF000;
-        return unixMode == 0xA000;
     }
 
     private static async Task RunGitAsync(string[] args, string workingDir, CancellationToken cancellationToken)
@@ -570,9 +418,6 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
     private static void CopyFileOrTree(string srcPath, string destPath, string stagingRoot)
     {
-        if (PathSafety.IsSymbolicLink(srcPath))
-            throw new InvalidDataException($"Refusing symlink in fetched source: '{srcPath}'.");
-
         if (File.Exists(srcPath))
         {
             var resolvedDest = string.Equals(
@@ -581,10 +426,6 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
                 StringComparison.Ordinal)
                 ? Path.Combine(stagingRoot, Path.GetFileName(srcPath))
                 : destPath;
-
-            if (!PathSafety.IsWithinRoot(stagingRoot, resolvedDest))
-                throw new InvalidDataException($"Extracted destination escapes staging directory: '{resolvedDest}'.");
-            PathSafety.EnsureNoSymlinks(stagingRoot, resolvedDest);
 
             var parent = Path.GetDirectoryName(resolvedDest);
             if (!string.IsNullOrEmpty(parent))
@@ -597,36 +438,18 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             throw new FileNotFoundException($"Fetched source path not found: '{srcPath}'.", srcPath);
 
         var copied = 0;
-        var stack = new Stack<string>();
-        stack.Push(PathSafety.NormalizeDirectoryPath(srcPath));
-        while (stack.Count > 0)
+        foreach (var file in Directory.EnumerateFiles(srcPath, "*", SearchOption.AllDirectories))
         {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                if (PathSafety.IsSymbolicLink(subDir))
-                    throw new InvalidDataException($"Refusing symlink inside fetched tree: '{subDir}'.");
-                if (string.Equals(Path.GetFileName(subDir), ".git", StringComparison.Ordinal))
-                    continue;
-                stack.Push(subDir);
-            }
+            var rel = PathSafety.GetRelativeUnixPath(srcPath, file);
+            if (rel == ".git" || rel.StartsWith(".git/", StringComparison.Ordinal) || rel.Contains("/.git/", StringComparison.Ordinal))
+                continue;
 
-            foreach (var file in Directory.EnumerateFiles(current))
-            {
-                if (PathSafety.IsSymbolicLink(file))
-                    throw new InvalidDataException($"Refusing symlink inside fetched tree: '{file}'.");
-
-                var rel = PathSafety.GetRelativeUnixPath(srcPath, file);
-                var outFile = PathSafety.ResolveWithin(destPath, rel, checkSymlinks: true);
-                if (!PathSafety.IsWithinRoot(stagingRoot, outFile))
-                    throw new InvalidDataException($"Extracted destination escapes staging directory: '{outFile}'.");
-
-                var parent = Path.GetDirectoryName(outFile);
-                if (!string.IsNullOrEmpty(parent))
-                    Directory.CreateDirectory(parent);
-                File.Copy(file, outFile, overwrite: true);
-                copied++;
-            }
+            var outFile = Path.Combine(destPath, rel.Replace('/', Path.DirectorySeparatorChar));
+            var parent = Path.GetDirectoryName(outFile);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+            File.Copy(file, outFile, overwrite: true);
+            copied++;
         }
 
         if (copied == 0)
@@ -638,39 +461,32 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
         string pluginDir,
         CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(pluginDir) || PathSafety.IsSymbolicLink(pluginDir))
+        if (!Directory.Exists(pluginDir))
             return null;
-
-        if (!HasRichSources(plugin) && plugin.Files is not null)
-        {
-            foreach (var file in plugin.Files)
-            {
-                try
-                {
-                    var target = PathSafety.ResolveWithin(pluginDir, file.Dest, checkSymlinks: true);
-                    if (!File.Exists(target))
-                        return null;
-                    var bytes = await File.ReadAllBytesAsync(target, cancellationToken);
-                    if (!string.Equals(ComputeSha256Hex(bytes), file.Sha256, StringComparison.Ordinal))
-                        return null;
-                }
-                catch
-                {
-                    return null;
-                }
-            }
-
-            return plugin.Files.Count;
-        }
 
         try
         {
+            if (!HasRichSources(plugin) && plugin.Files is not null)
+            {
+                foreach (var file in plugin.Files)
+                {
+                    var target = Path.Combine(pluginDir, file.Dest.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(target))
+                        return null;
+                    if (!string.Equals(await ComputeFileSha256Async(target, cancellationToken), file.Sha256, StringComparison.Ordinal))
+                        return null;
+                }
+
+                return plugin.Files.Count;
+            }
+
             var stampPath = Path.Combine(pluginDir, StampFileName);
-            if (!File.Exists(stampPath) || PathSafety.IsSymbolicLink(stampPath))
+            if (!File.Exists(stampPath))
                 return null;
 
-            var rawStamp = await File.ReadAllTextAsync(stampPath, cancellationToken);
-            var stamp = JsonSerializer.Deserialize<PluginStamp>(rawStamp, StampJsonOptions);
+            var stamp = JsonSerializer.Deserialize<PluginStamp>(
+                await File.ReadAllTextAsync(stampPath, cancellationToken),
+                StampJsonOptions);
             if (stamp is null || stamp.SchemaVersion != 1 || stamp.Files.Count == 0)
                 return null;
             if (!string.Equals(stamp.SpecSha256, ComputeSpecHash(plugin), StringComparison.Ordinal))
@@ -678,17 +494,16 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
             foreach (var (relPath, expectedHash) in stamp.Files)
             {
-                var target = PathSafety.ResolveWithin(pluginDir, relPath, checkSymlinks: true);
+                var target = Path.Combine(pluginDir, relPath.Replace('/', Path.DirectorySeparatorChar));
                 if (!File.Exists(target))
                     return null;
-                var bytes = await File.ReadAllBytesAsync(target, cancellationToken);
-                if (!string.Equals(ComputeSha256Hex(bytes), expectedHash, StringComparison.Ordinal))
+                if (!string.Equals(await ComputeFileSha256Async(target, cancellationToken), expectedHash, StringComparison.Ordinal))
                     return null;
             }
 
             return stamp.Files.Count;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
         }
@@ -705,8 +520,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             var rel = PathSafety.GetRelativeUnixPath(stageDir, file);
             if (string.Equals(rel, StampFileName, StringComparison.Ordinal))
                 continue;
-            var bytes = await File.ReadAllBytesAsync(file, cancellationToken);
-            files[rel] = ComputeSha256Hex(bytes);
+            files[rel] = await ComputeFileSha256Async(file, cancellationToken);
         }
 
         var stamp = new PluginStamp

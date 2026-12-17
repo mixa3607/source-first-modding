@@ -22,7 +22,20 @@ internal static class CommandExecution
         }
         catch (Exception error)
         {
-            logger.LogError("{Operation} failed: {Error}", operationLabel, error.Message);
+            logger.LogError(error, "{Operation} failed: {Error}", operationLabel, error.Message);
+            return 2;
+        }
+    }
+
+    public static async Task<int> RunAsync(ILogger logger, string operationLabel, Func<Task<int>> action)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (Exception error)
+        {
+            logger.LogError(error, "{Operation} failed: {Error}", operationLabel, error.Message);
             return 2;
         }
     }
@@ -44,7 +57,7 @@ internal static class CommandExecution
             return getExitCode?.Invoke(result) ?? 0;
         });
 
-    public static async Task<int> RunJsonAsync<T>(
+    public static Task<int> RunJsonAsync<T>(
         ILogger logger,
         ICommandFileManager files,
         ISerializationService serializer,
@@ -53,18 +66,11 @@ internal static class CommandExecution
         Func<T, int>? getExitCode = null,
         string outputPath = "-",
         bool overrideOutput = false)
-        where T : notnull
-    {
-        try
+        where T : notnull =>
+        RunAsync(logger, operationLabel, async () =>
         {
             var result = await action();
             WriteJson(files, serializer, result, outputPath, overrideOutput);
             return getExitCode?.Invoke(result) ?? 0;
-        }
-        catch (Exception error)
-        {
-            logger.LogError("{Operation} failed: {Error}", operationLabel, error.Message);
-            return 2;
-        }
-    }
+        });
 }

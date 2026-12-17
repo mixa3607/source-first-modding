@@ -15,17 +15,20 @@ public static partial class UnityMetaFileHelper
         if (!File.Exists(metaPath))
             return null;
 
-        try
+        using var reader = new StreamReader(metaPath);
+        for (var i = 0; i < 16; i++)
         {
-            if (!UnityYamlFile.TryLoad(metaPath, out var yaml) || yaml is null || yaml.Documents.Count == 0)
+            var line = reader.ReadLine();
+            if (line is null)
                 return null;
 
-            var guid = yaml.Documents[0].Root.GetString("guid");
-            return IsValidGuid(guid) ? guid : null;
+            if (line.StartsWith("guid:", StringComparison.Ordinal))
+            {
+                var guid = line[5..].Trim();
+                return IsValidGuid(guid) ? guid : null;
+            }
         }
-        catch
-        {
-            return null;
-        }
+
+        return null;
     }
 }

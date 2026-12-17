@@ -22,14 +22,15 @@ public interface IUnityPackageUnpacker
         string includePrefix,
         bool dryRun);
 
-    List<UnpackUnityPackageResult> UnpackConfiguredResources(
-        ResolvedUnityBootstrapConfig config,
-        ILogger logger);
+    List<UnpackUnityPackageResult> UnpackConfiguredResources(ResolvedUnityBootstrapConfig config);
 }
 
-public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUnityPackageUnpacker
+public sealed class UnityPackageUnpacker(
+    IUnityProjectFixesService fixes,
+    ILogger<UnityPackageUnpacker> logger) : IUnityPackageUnpacker
 {
     private readonly IUnityProjectFixesService _fixes = fixes;
+    private readonly ILogger<UnityPackageUnpacker> _logger = logger;
 
     private sealed class PackageAssetBucket
     {
@@ -46,7 +47,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
     {
         var buckets = ReadPackageBuckets(unitypackagePath);
         var resolvedTarget = PathSafety.NormalizeDirectoryPath(targetDir);
-        var normalizedPrefix = PathSafety.NormalizeRelativePath(includePrefix).TrimEnd('/');
+        var normalizedPrefix = includePrefix.Trim().Replace('\\', '/').TrimEnd('/');
 
         var matchedDirs = new List<(string Pathname, PackageAssetBucket Bucket)>();
         var matchedFiles = new List<(string Pathname, PackageAssetBucket Bucket)>();
@@ -54,7 +55,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
         foreach (var bucket in buckets.Values)
         {
             if (bucket.Pathname is null) continue;
-            var pathname = ValidateUnityPackagePathname(bucket.Pathname, resolvedTarget);
+            var pathname = NormalizeUnityPackagePathname(bucket.Pathname);
             if (!string.Equals(pathname, normalizedPrefix, StringComparison.Ordinal) &&
                 !pathname.StartsWith($"{normalizedPrefix}/", StringComparison.Ordinal))
             {
@@ -67,37 +68,41 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
                 matchedDirs.Add((pathname, bucket));
         }
 
+        matchedDirs.Sort((a, b) => string.CompareOrdinal(a.Pathname, b.Pathname));
+        matchedFiles.Sort((a, b) => string.CompareOrdinal(a.Pathname, b.Pathname));
+
         var dirsCreated = 0;
         var filesWritten = 0;
         var metasWritten = 0;
 
         foreach (var (pathname, bucket) in matchedDirs)
         {
-            var dest = PathSafety.ResolveWithin(resolvedTarget, pathname);
+            var dest = Path.Combine(resolvedTarget, pathname.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
             {
                 Directory.CreateDirectory(dest);
                 var parent = Path.GetDirectoryName(dest);
                 if (!string.IsNullOrEmpty(parent))
-                    _fixes.EnsureFolderMetaTree(resolvedTarget, parent, dryRun: false);
-                if (bucket.Meta is not null)
+                    _fixes.EnsureFolderMetaTree(resolvedTarget, parent);
+                if (bucket.Meta is not null && !string.Equals(pathname, "Assets", StringComparison.Ordinal))
                     File.WriteAllBytes($"{dest}.meta", bucket.Meta);
             }
 
             dirsCreated++;
-            if (bucket.Meta is not null) metasWritten++;
+            if (bucket.Meta is not null && !string.Equals(pathname, "Assets", StringComparison.Ordinal))
+                metasWritten++;
         }
 
         foreach (var (pathname, bucket) in matchedFiles)
         {
-            var dest = PathSafety.ResolveWithin(resolvedTarget, pathname);
+            var dest = Path.Combine(resolvedTarget, pathname.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
             {
                 var parent = Path.GetDirectoryName(dest);
                 if (!string.IsNullOrEmpty(parent))
                 {
                     Directory.CreateDirectory(parent);
-                    _fixes.EnsureFolderMetaTree(resolvedTarget, parent, dryRun: false);
+                    _fixes.EnsureFolderMetaTree(resolvedTarget, parent);
                 }
 
                 File.WriteAllBytes(dest, bucket.Asset!);
@@ -112,9 +117,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
         return new UnpackUnityPackageResult(unitypackagePath, normalizedPrefix, filesWritten, metasWritten, dirsCreated);
     }
 
-    public List<UnpackUnityPackageResult> UnpackConfiguredResources(
-        ResolvedUnityBootstrapConfig config,
-        ILogger logger)
+    public List<UnpackUnityPackageResult> UnpackConfiguredResources(ResolvedUnityBootstrapConfig config)
     {
         if (config.UnpackPackageResources.Count == 0)
             return [];
@@ -124,7 +127,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
         {
             if (config.DryRun)
             {
-                logger.LogInformation("Skipping package resource unpack in dry-run (absent {CacheDir}).", cacheDir);
+                _logger.LogInformation("Skipping package resource unpack in dry-run (absent {CacheDir}).", cacheDir);
                 return [];
             }
 
@@ -140,7 +143,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
             {
                 if (config.DryRun)
                 {
-                    logger.LogInformation(
+                    _logger.LogInformation(
                         "Skipping absent package resource in dry-run: {Prefix} ({Glob})",
                         spec.PackagePrefix,
                         spec.UnitypackageGlob);
@@ -152,7 +155,7 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
             }
 
             var res = UnpackUnityPackage(pkgFile, config.TargetDir, spec.IncludePrefix, config.DryRun);
-            logger.LogInformation(
+            _logger.LogInformation(
                 "Unpacked '{Prefix}' from {RelPkg}: files={Files}, metas={Metas}, dirs={Dirs}",
                 spec.IncludePrefix,
                 PathSafety.GetRelativeUnixPath(cacheDir, pkgFile),
@@ -213,58 +216,34 @@ public sealed class UnityPackageUnpacker(IUnityProjectFixesService fixes) : IUni
         return ms.ToArray();
     }
 
-    private static string ValidateUnityPackagePathname(string rawPathname, string resolvedTargetDir)
+    private static string NormalizeUnityPackagePathname(string rawPathname)
     {
         var nlIdx = rawPathname.IndexOfAny(['\r', '\n']);
-        var firstLine = (nlIdx >= 0 ? rawPathname[..nlIdx] : rawPathname).Trim();
-        var normalized = firstLine.StartsWith("./", StringComparison.Ordinal) ? firstLine[2..] : firstLine;
-
-        if (string.IsNullOrEmpty(normalized) ||
-            normalized.Contains('\0') ||
-            normalized.Contains('\\') ||
-            normalized.StartsWith('/') ||
-            (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':'))
-        {
-            throw new InvalidDataException($"Unsafe pathname in unitypackage (path traversal rejected): '{firstLine}'.");
-        }
-
-        try
-        {
-            var safeRel = PathSafety.NormalizeRelativePath(normalized);
-            _ = PathSafety.ResolveWithin(resolvedTargetDir, safeRel);
-            return safeRel;
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new InvalidDataException(
-                $"Unsafe pathname in unitypackage (path traversal rejected): '{firstLine}'.", ex);
-        }
+        var firstLine = (nlIdx >= 0 ? rawPathname[..nlIdx] : rawPathname).Trim().TrimStart('\uFEFF');
+        if (firstLine.StartsWith("./", StringComparison.Ordinal))
+            firstLine = firstLine[2..];
+        return firstLine.Replace('\\', '/').TrimEnd('/');
     }
 
     private static string? FindMatchingUnityPackage(string cacheDir, UnpackPackageResourceSpec spec)
     {
         var pkgDirs = Directory.EnumerateDirectories(cacheDir)
             .Where(d => Path.GetFileName(d).StartsWith(spec.PackagePrefix, StringComparison.Ordinal))
-            .OrderBy(d => d, StringComparer.Ordinal)
-            .ToList();
+            .OrderBy(d => d, StringComparer.Ordinal);
 
         var rx = UnityBootstrapGlob.GlobToRegex(spec.UnitypackageGlob);
         foreach (var pkgDir in pkgDirs)
         {
-            var matches = new List<string>();
-            foreach (var filePath in Directory.EnumerateFiles(pkgDir, "*", SearchOption.AllDirectories))
-            {
-                var rel = PathSafety.GetRelativeUnixPath(pkgDir, filePath);
-                var baseName = Path.GetFileName(filePath);
-                if (rx.IsMatch(rel) || rx.IsMatch(baseName))
-                    matches.Add(filePath);
-            }
+            var match = Directory.EnumerateFiles(pkgDir, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal)
+                .FirstOrDefault(filePath =>
+                {
+                    var rel = PathSafety.GetRelativeUnixPath(pkgDir, filePath);
+                    return rx.IsMatch(rel) || rx.IsMatch(Path.GetFileName(filePath));
+                });
 
-            if (matches.Count > 0)
-            {
-                matches.Sort(StringComparer.Ordinal);
-                return matches[0];
-            }
+            if (match is not null)
+                return match;
         }
 
         return null;

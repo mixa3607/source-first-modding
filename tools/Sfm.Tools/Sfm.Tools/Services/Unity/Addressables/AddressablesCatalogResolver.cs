@@ -28,6 +28,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
             StringComparer.Ordinal);
         var bundlesByGroup = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var catalogToNewGuid = new Dictionary<string, string>(StringComparer.Ordinal);
+        var guidCache = new Dictionary<string, string?>(StringComparer.Ordinal);
         var unmatchedSamples = new List<string>();
         var seenUnmatched = new HashSet<string>(StringComparer.Ordinal);
         var audioFallbackMatches = 0;
@@ -35,6 +36,9 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
         for (var idx = 0; idx < catalog.Entries.Count; idx++)
         {
             var entry = catalog.Entries[idx];
+            if (entry.InternalIdIndex < 0 || entry.InternalIdIndex >= catalog.InternalIds.Length)
+                continue;
+
             var provider = entry.ProviderIndex >= 0 && entry.ProviderIndex < catalog.ProviderIds.Length
                 ? catalog.ProviderIds[entry.ProviderIndex]
                 : "";
@@ -51,7 +55,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
                 if (string.IsNullOrEmpty(provider) &&
                     TryResolveAssetPath($"Assets/{baseId}.unity", assetIndex, out var sceneAssetPath, out _))
                 {
-                    RecordGuidMapping(idx, sceneAssetPath, projectDir, catalog.KeysByEntryIndex, catalogToNewGuid);
+                    RecordGuidMapping(idx, sceneAssetPath, projectDir, catalog.KeysByEntryIndex, catalogToNewGuid, guidCache);
                 }
 
                 continue;
@@ -124,7 +128,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
                 }
             }
 
-            RecordGuidMapping(idx, matchedAssetPath, projectDir, catalog.KeysByEntryIndex, catalogToNewGuid);
+            RecordGuidMapping(idx, matchedAssetPath, projectDir, catalog.KeysByEntryIndex, catalogToNewGuid, guidCache);
         }
 
         var manifestEntries = entriesByAssetPath
@@ -165,13 +169,19 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
         string matchedAssetPath,
         string projectDir,
         Dictionary<int, List<object>> entryKeys,
-        Dictionary<string, string> catalogToNewGuid)
+        Dictionary<string, string> catalogToNewGuid,
+        Dictionary<string, string?> guidCache)
     {
         if (!entryKeys.TryGetValue(entryIndex, out var keys))
             return;
 
-        var metaPath = Path.Combine(projectDir, matchedAssetPath.Replace('/', Path.DirectorySeparatorChar) + ".meta");
-        var newGuid = UnityMetaFileHelper.TryReadGuid(metaPath);
+        if (!guidCache.TryGetValue(matchedAssetPath, out var newGuid))
+        {
+            var metaPath = Path.Combine(projectDir, matchedAssetPath.Replace('/', Path.DirectorySeparatorChar) + ".meta");
+            newGuid = UnityMetaFileHelper.TryReadGuid(metaPath);
+            guidCache[matchedAssetPath] = newGuid;
+        }
+
         if (newGuid is null)
             return;
 

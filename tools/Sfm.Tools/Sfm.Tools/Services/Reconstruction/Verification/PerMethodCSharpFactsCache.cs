@@ -32,11 +32,7 @@ internal sealed class PerMethodCSharpFactsCache(
         matchedSymbols = [];
         foreach (var m in declSym.GetMembers().OfType<IMethodSymbol>())
         {
-            var mName = m.MethodKind == MethodKind.ExplicitInterfaceImplementation
-                ? TypeNameHelper.GetShortName(m.Name)
-                : m.Name;
-
-            if (mName != methodName) continue;
+            if (GetLookupName(m) != methodName) continue;
             if (paramCount is { } pc && m.Parameters.Length != pc) continue;
             matchedSymbols.Add(m.OriginalDefinition);
         }
@@ -45,7 +41,7 @@ internal sealed class PerMethodCSharpFactsCache(
         {
             foreach (var m in declSym.GetMembers().OfType<IMethodSymbol>())
             {
-                if (m.Name == methodName) matchedSymbols.Add(m.OriginalDefinition);
+                if (GetLookupName(m) == methodName) matchedSymbols.Add(m.OriginalDefinition);
             }
         }
 
@@ -134,4 +130,9 @@ internal sealed class PerMethodCSharpFactsCache(
 
         return bag;
     }
+
+    private static string GetLookupName(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.ExplicitInterfaceImplementation
+            ? TypeNameHelper.GetShortName(method.Name)
+            : method.Name;
 }

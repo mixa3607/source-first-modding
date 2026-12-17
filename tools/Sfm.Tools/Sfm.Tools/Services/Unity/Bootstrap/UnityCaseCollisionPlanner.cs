@@ -20,7 +20,6 @@ public interface IUnityCaseCollisionPlanner
 {
     CaseCollisionPlan PlanRemaps(string srcDir, IReadOnlyList<Regex>? excludeMatchers = null);
     int ApplyRemaps(string srcDir, string destDir, IReadOnlyList<CaseCollisionRemap> remaps, bool dryRun);
-    void CopyFileIfChanged(string srcPath, string destPath);
 }
 
 public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlanner
@@ -64,16 +63,10 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
             group.Add(rel);
         }
 
-        var collidingKeys = assetGroups
-            .Where(kv => kv.Value.Count > 1)
-            .Select(kv => kv.Key)
-            .OrderBy(k => k, StringComparer.Ordinal)
-            .ToList();
-
         var remaps = new List<CaseCollisionRemap>();
         var rsyncExcludes = new List<string>();
 
-        foreach (var key in collidingKeys)
+        foreach (var key in assetGroups.Where(kv => kv.Value.Count > 1).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal))
         {
             var ranked = RankCollidingPaths(srcDir, assetGroups[key]);
             foreach (var srcRel in ranked.Skip(1))
@@ -95,37 +88,18 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
         if (dryRun) return remaps.Count;
         foreach (var remap in remaps)
         {
-            CopyFileIfChanged(
+            FileOps.CopyFileIfChanged(
                 Path.Combine(srcDir, remap.SrcRel.Replace('/', Path.DirectorySeparatorChar)),
                 Path.Combine(destDir, remap.DestRel.Replace('/', Path.DirectorySeparatorChar)));
             if (remap.HasMeta)
             {
-                CopyFileIfChanged(
+                FileOps.CopyFileIfChanged(
                     Path.Combine(srcDir, $"{remap.SrcRel}.meta".Replace('/', Path.DirectorySeparatorChar)),
                     Path.Combine(destDir, $"{remap.DestRel}.meta".Replace('/', Path.DirectorySeparatorChar)));
             }
         }
 
         return remaps.Count;
-    }
-
-    public void CopyFileIfChanged(string srcPath, string destPath)
-    {
-        if (File.Exists(destPath))
-        {
-            var srcInfo = new FileInfo(srcPath);
-            var destInfo = new FileInfo(destPath);
-            if (srcInfo.Length == destInfo.Length &&
-                File.ReadAllBytes(srcPath).AsSpan().SequenceEqual(File.ReadAllBytes(destPath)))
-            {
-                return;
-            }
-        }
-
-        var dir = Path.GetDirectoryName(destPath);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-        File.Copy(srcPath, destPath, overwrite: true);
     }
 
     private static List<string> RankCollidingPaths(string srcDir, List<string> paths)
@@ -145,39 +119,43 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
     {
         var fileName = relPosix[(relPosix.LastIndexOf('/') + 1)..];
         var (stem, _) = SplitStemAndExt(fileName);
-        try
+        var fullPath = Path.Combine(srcDir, relPosix.Replace('/', Path.DirectorySeparatorChar));
+        var root = CSharpSyntaxTree.ParseText(File.ReadAllText(fullPath)).GetCompilationUnitRoot();
+
+        var exactTypeFound = false;
+        foreach (var typeDecl in EnumerateTopLevelTypes(root.Members))
         {
-            var fullPath = Path.Combine(srcDir, relPosix.Replace('/', Path.DirectorySeparatorChar));
-            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(fullPath));
-            var root = tree.GetCompilationUnitRoot();
+            if (!string.Equals(typeDecl.Identifier.ValueText, stem, StringComparison.Ordinal))
+                continue;
 
-            var exactTypeFound = false;
-            foreach (var typeDecl in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+            exactTypeFound = true;
+            if (typeDecl is ClassDeclarationSyntax { BaseList: not null } classDecl)
             {
-                if (!string.Equals(typeDecl.Identifier.ValueText, stem, StringComparison.Ordinal))
-                    continue;
-
-                exactTypeFound = true;
-                if (typeDecl is ClassDeclarationSyntax classDecl && classDecl.BaseList is not null)
+                foreach (var baseType in classDecl.BaseList.Types)
                 {
-                    foreach (var baseType in classDecl.BaseList.Types)
-                    {
-                        var baseName = ExtractBaseTypeShortName(baseType.Type);
-                        if (baseName is "MonoBehaviour" or "ScriptableObject")
-                            return 0;
-                    }
+                    if (ExtractBaseTypeShortName(baseType.Type) is "MonoBehaviour" or "ScriptableObject")
+                        return 0;
                 }
             }
-
-            if (exactTypeFound)
-                return 1;
         }
-        catch
+
+        return exactTypeFound ? 1 : 2;
+    }
+
+    private static IEnumerable<BaseTypeDeclarationSyntax> EnumerateTopLevelTypes(IEnumerable<MemberDeclarationSyntax> members)
+    {
+        foreach (var member in members)
         {
-            // Fall back to deterministic ordinal ordering if unreadable.
+            if (member is BaseTypeDeclarationSyntax typeDecl)
+            {
+                yield return typeDecl;
+            }
+            else if (member is BaseNamespaceDeclarationSyntax ns)
+            {
+                foreach (var inner in EnumerateTopLevelTypes(ns.Members))
+                    yield return inner;
+            }
         }
-
-        return 2;
     }
 
     private static string? ExtractBaseTypeShortName(TypeSyntax typeSyntax) =>
@@ -206,8 +184,7 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
         for (var index = 2;; index++)
         {
             var candidate = $"{dirPrefix}{stem}__case{index}{ext}";
-            var lower = candidate.ToLowerInvariant();
-            if (occupiedLower.Add(lower))
+            if (occupiedLower.Add(candidate.ToLowerInvariant()))
                 return candidate;
         }
     }

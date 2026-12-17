@@ -246,28 +246,28 @@ internal sealed class MonoFactsVerifier
         HashSet<string> reportedMismatches,
         List<string> mismatches)
     {
+        var ownSymbols = new HashSet<INamedTypeSymbol>(ownTypeTree.Values, SymbolEqualityComparer.Default);
         var unmatchedCandidateReads = new HashSet<(string DeclaringTypeFull, string LogicalName)>();
-        var hasUnmatchedCandidateMethods = false;
-        foreach (var sym in ownTypeTree.Values)
+        var unmatchedMethodDecls = new List<(MethodDeclarationSyntax Decl, IMethodSymbol Symbol)>();
+
+        foreach (var methodDecl in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
         {
-            foreach (var candidateMethod in sym.GetMembers().OfType<IMethodSymbol>())
-            {
-                if (candidateMethod.IsImplicitlyDeclared ||
-                    candidateMethod.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
-                {
-                    continue;
-                }
+            if (methodDecl.Body is null && methodDecl.ExpressionBody is null)
+                continue;
+            if (model.GetDeclaredSymbol(methodDecl) is not { } methodSym)
+                continue;
+            if (!ownSymbols.Contains(methodSym.ContainingType))
+                continue;
 
-                var orig = candidateMethod.OriginalDefinition;
-                if (matchedCandidateSymbols.Contains(orig))
-                    continue;
+            var orig = methodSym.OriginalDefinition;
+            if (matchedCandidateSymbols.Contains(orig))
+                continue;
 
-                hasUnmatchedCandidateMethods = true;
-                unmatchedCandidateReads.UnionWith(methodFactsCache.GetSingleMethodFacts(orig).FieldReads);
-            }
+            unmatchedMethodDecls.Add((methodDecl, methodSym));
+            unmatchedCandidateReads.UnionWith(methodFactsCache.GetSingleMethodFacts(orig).FieldReads);
         }
 
-        var effectiveReads = hasUnmatchedCandidateMethods ? unmatchedCandidateReads : classWideCs.FieldReads;
+        var effectiveReads = unmatchedMethodDecls.Count > 0 ? unmatchedCandidateReads : classWideCs.FieldReads;
         foreach (var (declType, fieldName) in unmatchedObfuscatedFieldReads)
         {
             if (effectiveReads.Contains((declType, fieldName)))
@@ -282,18 +282,9 @@ internal sealed class MonoFactsVerifier
             }
         }
 
-        var ownSymbols = new HashSet<INamedTypeSymbol>(ownTypeTree.Values, SymbolEqualityComparer.Default);
-        foreach (var methodDecl in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+        foreach (var (methodDecl, methodSym) in unmatchedMethodDecls)
         {
-            if (methodDecl.Body is null && methodDecl.ExpressionBody is null)
-                continue;
-            if (model.GetDeclaredSymbol(methodDecl) is not { } methodSym)
-                continue;
-            if (!ownSymbols.Contains(methodSym.ContainingType))
-                continue;
             if (methodSym.DeclaredAccessibility != Accessibility.Private)
-                continue;
-            if (matchedCandidateSymbols.Contains(methodSym.OriginalDefinition))
                 continue;
 
             var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);

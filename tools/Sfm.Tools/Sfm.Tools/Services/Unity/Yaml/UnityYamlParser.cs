@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
@@ -6,94 +5,27 @@ using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Services.Unity.Yaml;
 
-internal readonly record struct UnityYamlDocumentHeader(
-    string RawLine,
-    int? ClassId,
-    long? FileId,
-    bool IsStripped,
-    string? ExtraTokens);
-
 internal static partial class UnityYamlParser
 {
-    [GeneratedRegex(@"^---[ \t]+!u!(\d+)[ \t]+&(-?\d+)(?:[ \t]+(.*?))?[ \t]*$")]
+    [GeneratedRegex(@"^---[ \t]+!u!\d+[ \t]+&-?\d+(?:[ \t]+.*)?$")]
     private static partial Regex UnityDocHeaderRegex();
 
-    public static bool TryParseDocumentHeader(string line, out UnityYamlDocumentHeader header)
-    {
-        var match = UnityDocHeaderRegex().Match(line);
-        if (!match.Success)
-        {
-            header = default;
-            return false;
-        }
+    public static bool IsDocumentHeader(string line) => UnityDocHeaderRegex().IsMatch(line);
 
-        if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var classId) ||
-            !long.TryParse(match.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var fileId))
-        {
-            header = default;
-            return false;
-        }
-
-        var tail = match.Groups[3].Success ? match.Groups[3].Value.Trim() : string.Empty;
-        var isStripped = false;
-        string? extras = null;
-
-        if (tail.Length > 0)
-        {
-            var parts = tail.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            List<string>? extraList = null;
-            foreach (var part in parts)
-            {
-                if (part.Equals("stripped", StringComparison.Ordinal))
-                {
-                    isStripped = true;
-                }
-                else
-                {
-                    extraList ??= [];
-                    extraList.Add(part);
-                }
-            }
-
-            if (extraList is not null)
-                extras = string.Join(' ', extraList);
-        }
-
-        header = new UnityYamlDocumentHeader(line, classId, fileId, isStripped, extras);
-        return true;
-    }
-
-    public static string FormatDocumentHeader(int classId, long fileId, bool isStripped, string? extraTokens = null)
-    {
-        var header = FormattableString.Invariant($"--- !u!{classId} &{fileId}");
-        if (isStripped)
-            header += " stripped";
-        if (!string.IsNullOrWhiteSpace(extraTokens))
-            header += " " + extraTokens.Trim();
-        return header;
-    }
-
-    /// <summary>
-    /// Parses a single Unity YAML document body (without its <c>--- !u!...</c> header) into a
-    /// <see cref="YamlMappingNode"/>, preserving node styles and tolerating duplicate mapping keys.
-    /// </summary>
     public static YamlMappingNode ParseBody(string rawBody)
     {
         if (string.IsNullOrWhiteSpace(rawBody))
             return new YamlMappingNode();
 
         var parser = new Parser(new StringReader(rawBody));
-        if (!parser.TryConsume<StreamStart>(out _))
+        if (!parser.TryConsume<StreamStart>(out _) ||
+            parser.Accept<StreamEnd>(out _) ||
+            !parser.TryConsume<DocumentStart>(out _) ||
+            parser.Accept<DocumentEnd>(out _) ||
+            parser.Accept<StreamEnd>(out _))
+        {
             return new YamlMappingNode();
-
-        if (parser.Accept<StreamEnd>(out _))
-            return new YamlMappingNode();
-
-        if (!parser.TryConsume<DocumentStart>(out _))
-            return new YamlMappingNode();
-
-        if (parser.Accept<DocumentEnd>(out _) || parser.Accept<StreamEnd>(out _))
-            return new YamlMappingNode();
+        }
 
         var root = ReadNode(parser);
         parser.TryConsume<DocumentEnd>(out _);
@@ -119,10 +51,17 @@ internal static partial class UnityYamlParser
             return ReadSequence(parser, seqStart);
 
         if (parser.TryConsume<Scalar>(out var scalar))
-            return CreateScalarNode(scalar);
+        {
+            return new YamlScalarNode(scalar.Value)
+            {
+                Style = scalar.Style,
+                Anchor = scalar.Anchor,
+                Tag = scalar.Tag,
+            };
+        }
 
         if (parser.TryConsume<AnchorAlias>(out var alias))
-            return new YamlScalarNode($"*{alias.Value}") { Style = ScalarStyle.Plain };
+            return new YamlScalarNode($"*{alias.Value}") { Style = ScalarStyle.SingleQuoted };
 
         var unexpected = parser.Current;
         throw new YamlException(
@@ -144,8 +83,7 @@ internal static partial class UnityYamlParser
         {
             var key = ReadNode(parser);
             var value = ReadNode(parser);
-
-            // Unity YAML occasionally contains duplicate keys in legacy/exported assets; last value wins.
+            // Unity YAML occasionally contains duplicate keys; last value wins.
             mapping.Children[key] = value;
         }
 
@@ -165,15 +103,5 @@ internal static partial class UnityYamlParser
             sequence.Children.Add(ReadNode(parser));
 
         return sequence;
-    }
-
-    private static YamlScalarNode CreateScalarNode(Scalar scalar)
-    {
-        return new YamlScalarNode(scalar.Value)
-        {
-            Style = scalar.Style,
-            Anchor = scalar.Anchor,
-            Tag = scalar.Tag,
-        };
     }
 }

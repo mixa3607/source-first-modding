@@ -103,7 +103,9 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
     public void WriteYamlSafely(string projectDir, string fullPath, UnityYamlFile yaml)
     {
         ValidateProjectPath(projectDir, fullPath);
-        File.WriteAllText(fullPath, yaml.ToYamlString(), yaml.HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom);
+        var content = yaml.ToYamlString();
+        var encoding = yaml.HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom;
+        FileOps.WriteAtomic(fullPath, tmp => File.WriteAllText(tmp, content, encoding));
     }
 
     public void DeleteFileSafely(string projectDir, string fullPath)

@@ -36,6 +36,41 @@ internal static class FileOps
         File.WriteAllText(destinationPath, content, encoding ?? Utf8NoBom);
     }
 
+    public static void CopyFileIfChanged(string srcPath, string destPath)
+    {
+        if (File.Exists(destPath) && FilesAreIdentical(srcPath, destPath))
+            return;
+
+        var dir = Path.GetDirectoryName(destPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        File.Copy(srcPath, destPath, overwrite: true);
+    }
+
+    private static bool FilesAreIdentical(string pathA, string pathB)
+    {
+        var infoA = new FileInfo(pathA);
+        var infoB = new FileInfo(pathB);
+        if (infoA.Length != infoB.Length)
+            return false;
+
+        using var streamA = File.OpenRead(pathA);
+        using var streamB = File.OpenRead(pathB);
+        var bufA = new byte[65_536];
+        var bufB = new byte[65_536];
+        while (true)
+        {
+            var readA = streamA.ReadAtLeast(bufA, bufA.Length, throwOnEndOfStream: false);
+            var readB = streamB.ReadAtLeast(bufB, bufB.Length, throwOnEndOfStream: false);
+            if (readA != readB)
+                return false;
+            if (readA == 0)
+                return true;
+            if (!bufA.AsSpan(0, readA).SequenceEqual(bufB.AsSpan(0, readB)))
+                return false;
+        }
+    }
+
     public static void PruneEmptyDirectories(string rootDir)
     {
         if (!Directory.Exists(rootDir))

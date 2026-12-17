@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -11,20 +12,27 @@ public static partial class TypeNameHelper
         if (!fullType.Contains('<'))
             return fullType;
 
-        var parts = SplitSegments(fullType);
-        for (var i = 0; i < parts.Count; i++)
+        var parts = SplitSegments(fullType, splitPlus: true);
+        var sb = new StringBuilder(fullType.Length);
+        foreach (var (sep, segment) in parts)
         {
-            var lt = parts[i].IndexOf('<');
-            if (lt < 0)
-                continue;
-            var gt = parts[i].LastIndexOf('>');
-            if (gt <= lt)
-                continue;
-            var arity = CountTypeParameters(parts[i].AsSpan(lt + 1, gt - lt - 1));
-            parts[i] = $"{parts[i][..lt]}`{arity}";
+            if (sep != '\0')
+                sb.Append(sep);
+
+            var lt = segment.IndexOf('<');
+            var gt = lt >= 0 ? segment.LastIndexOf('>') : -1;
+            if (lt >= 0 && gt > lt)
+            {
+                var arity = CountTypeParameters(segment.AsSpan(lt + 1, gt - lt - 1));
+                sb.Append(segment, 0, lt).Append('`').Append(arity);
+            }
+            else
+            {
+                sb.Append(segment);
+            }
         }
 
-        return string.Join('.', parts);
+        return sb.ToString();
     }
 
     public static string StripGenericArgs(string fullType)
@@ -32,22 +40,25 @@ public static partial class TypeNameHelper
         if (!fullType.Contains('<'))
             return fullType;
 
-        var parts = SplitSegments(fullType);
-        for (var i = 0; i < parts.Count; i++)
+        var parts = SplitSegments(fullType, splitPlus: true);
+        var sb = new StringBuilder(fullType.Length);
+        foreach (var (sep, segment) in parts)
         {
-            var lt = parts[i].IndexOf('<');
-            if (lt >= 0)
-                parts[i] = parts[i][..lt];
+            if (sep != '\0')
+                sb.Append(sep);
+
+            var lt = segment.IndexOf('<');
+            sb.Append(lt >= 0 ? segment[..lt] : segment);
         }
 
-        return string.Join('.', parts);
+        return sb.ToString();
     }
 
     public static (string Namespace, string Name, int Arity) SplitGenericArity(string fullType)
     {
-        var parts = SplitSegments(fullType);
-        var last = parts[^1];
-        var ns = parts.Count > 1 ? string.Join('.', parts.GetRange(0, parts.Count - 1)) : "";
+        var parts = SplitSegments(fullType, splitPlus: false);
+        var last = parts[^1].Segment;
+        var ns = parts.Count > 1 ? string.Join('.', parts.Take(parts.Count - 1).Select(p => p.Segment)) : "";
 
         var lt = last.IndexOf('<');
         if (lt < 0)
@@ -95,20 +106,10 @@ public static partial class TypeNameHelper
          name.StartsWith("CS$<>", StringComparison.Ordinal) ||
          name.StartsWith("_003C", StringComparison.Ordinal));
 
-    public static string StripGenericArity(string name)
-    {
-        if (string.IsNullOrEmpty(name) || !name.Contains('`'))
-            return name;
-
-        var sep = name.IndexOfAny(['+', '/']);
-        if (sep < 0)
-        {
-            var tick = name.IndexOf('`');
-            return tick >= 0 ? name[..tick] : name;
-        }
-
-        return GenericAritySuffixRegex().Replace(name, string.Empty);
-    }
+    public static string StripGenericArity(string name) =>
+        string.IsNullOrEmpty(name) || !name.Contains('`')
+            ? name
+            : GenericAritySuffixRegex().Replace(name, string.Empty);
 
     public static string GetShortName(string fullName)
     {
@@ -132,29 +133,32 @@ public static partial class TypeNameHelper
         return SyntaxFacts.IsValidIdentifier(member);
     }
 
-    private static List<string> SplitSegments(string fullType)
+    private static List<(char Sep, string Segment)> SplitSegments(string fullType, bool splitPlus)
     {
-        var result = new List<string>();
+        var result = new List<(char, string)>();
         var depth = 0;
         var start = 0;
+        var prevSep = '\0';
         for (var i = 0; i < fullType.Length; i++)
         {
-            switch (fullType[i])
+            var ch = fullType[i];
+            if (ch == '<')
             {
-                case '<':
-                    depth++;
-                    break;
-                case '>':
-                    depth--;
-                    break;
-                case '.' when depth == 0:
-                    result.Add(fullType[start..i]);
-                    start = i + 1;
-                    break;
+                depth++;
+            }
+            else if (ch == '>')
+            {
+                depth--;
+            }
+            else if (depth == 0 && (ch == '.' || (splitPlus && ch == '+')))
+            {
+                result.Add((prevSep, fullType[start..i]));
+                prevSep = ch;
+                start = i + 1;
             }
         }
 
-        result.Add(fullType[start..]);
+        result.Add((prevSep, fullType[start..]));
         return result;
     }
 

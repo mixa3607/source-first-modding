@@ -72,8 +72,8 @@ public static class SyntaxTriviaHelper
         for (var i = 0; i < tokens.Length; i++)
         {
             var token = tokens[i];
-            var newLeading = IndentTriviaList(token.LeadingTrivia, indent, atLineStart: i == 0);
-            var newTrailing = IndentTriviaList(token.TrailingTrivia, indent, atLineStart: false);
+            var newLeading = IndentTriviaList(token.LeadingTrivia, indent, atLineStart: i == 0 || EndsWithNewLine(tokens[i - 1].TrailingTrivia), indentBeforeToken: true);
+            var newTrailing = IndentTriviaList(token.TrailingTrivia, indent, atLineStart: false, indentBeforeToken: false);
             if (!newLeading.Equals(token.LeadingTrivia) || !newTrailing.Equals(token.TrailingTrivia))
                 replacements[token] = token.WithLeadingTrivia(newLeading).WithTrailingTrivia(newTrailing);
         }
@@ -83,7 +83,14 @@ public static class SyntaxTriviaHelper
             : node.ReplaceTokens(replacements.Keys, (orig, _) => replacements[orig]);
     }
 
-    private static SyntaxTriviaList IndentTriviaList(SyntaxTriviaList list, string indent, bool atLineStart)
+    private static bool EndsWithNewLine(SyntaxTriviaList list) =>
+        list.Count > 0 && list[^1].IsKind(SyntaxKind.EndOfLineTrivia);
+
+    private static SyntaxTriviaList IndentTriviaList(
+        SyntaxTriviaList list,
+        string indent,
+        bool atLineStart,
+        bool indentBeforeToken)
     {
         var result = new List<SyntaxTrivia>(list.Count + 4);
         var lineStart = atLineStart;
@@ -144,7 +151,7 @@ public static class SyntaxTriviaHelper
             result.Add(t);
         }
 
-        if (lineStart)
+        if (lineStart && indentBeforeToken)
             result.Add(SyntaxFactory.Whitespace(indent));
 
         return SyntaxFactory.TriviaList(result);
