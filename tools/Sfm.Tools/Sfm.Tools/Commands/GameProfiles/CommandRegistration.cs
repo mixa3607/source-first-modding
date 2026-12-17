@@ -6,7 +6,7 @@ using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.GameProfiles;
 
-public class CommandRegistration
+public static class CommandRegistration
 {
     public static void Register(Command parentCommand, IServiceCollection services)
     {
@@ -20,74 +20,34 @@ public class CommandRegistration
             ;
 
         var command = parentCommand.AddCommand("profile", "SFM game profile commands");
-        RegisterSync(command, services);
-        RegisterRun(command, services);
-        RegisterStop(command, services);
-        RegisterStatus(command, services);
+        RegisterProfileCommand(command, services, "sync", "sync game profile files",
+            (h, path, output) => h.SyncProfile(path, output));
+        RegisterProfileCommand(command, services, "run", "run game profile (with sync)",
+            (h, path, output) => h.RunProfile(path, output));
+        RegisterProfileCommand(command, services, "stop", "stop game profile",
+            (h, path, output) => h.StopProfile(path, output));
+        RegisterProfileCommand(command, services, "status", "show game profile status",
+            (h, path, output) => h.StatusProfile(path, output));
     }
 
-    private static void RegisterSync(Command parentCommand, IServiceCollection services)
+    private static void RegisterProfileCommand(
+        Command parentCommand,
+        IServiceCollection services,
+        string name,
+        string description,
+        Func<CommandHandlers, string, string, int> invoke)
     {
-        var command = parentCommand.AddCommand("sync", "sync game profile files");
-        var profilePathArg = AddProfilePathArgument(command);
-        var outputOpt = AddOutputOption(command);
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.SyncProfile(
-                opts.GetRequiredValue(profilePathArg),
-                opts.GetRequiredValue(outputOpt)
-            ));
-    }
-
-    private static void RegisterRun(Command parentCommand, IServiceCollection services)
-    {
-        var command = parentCommand.AddCommand("run", "run game profile (with sync)");
-        var profilePathArg = AddProfilePathArgument(command);
-        var outputOpt = AddOutputOption(command);
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.RunProfile(
-                opts.GetRequiredValue(profilePathArg),
-                opts.GetRequiredValue(outputOpt)
-            ));
-    }
-
-    private static void RegisterStop(Command parentCommand, IServiceCollection services)
-    {
-        var command = parentCommand.AddCommand("stop", "stop game profile");
-        var profilePathArg = AddProfilePathArgument(command);
-        var outputOpt = AddOutputOption(command);
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.StopProfile(
-                opts.GetRequiredValue(profilePathArg),
-                opts.GetRequiredValue(outputOpt)
-            ));
-    }
-
-    private static void RegisterStatus(Command parentCommand, IServiceCollection services)
-    {
-        var command = parentCommand.AddCommand("status", "show game profile status");
-        var profilePathArg = AddProfilePathArgument(command);
-        var outputOpt = AddOutputOption(command);
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.StatusProfile(
-                opts.GetRequiredValue(profilePathArg),
-                opts.GetRequiredValue(outputOpt)
-            ));
-    }
-
-    private static Argument<string> AddProfilePathArgument(Command command) =>
-        command.AddArgument(new Argument<string>("path")
+        var command = parentCommand.AddCommand(name, description);
+        var profilePathArg = command.AddArgument(new Argument<string>("path")
         {
             Description = "Path to profile",
         });
+        var outputOpt = command.AddOutputOption();
 
-    private static Option<string> AddOutputOption(Command command) =>
-        command.AddOption(new Option<string>("--output", "-o")
-        {
-            Description = "Output file path, or '-' for stdout",
-            DefaultValueFactory = _ => "-",
-        });
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => invoke(
+                handler,
+                opts.GetRequiredValue(profilePathArg),
+                opts.GetRequiredValue(outputOpt)));
+    }
 }

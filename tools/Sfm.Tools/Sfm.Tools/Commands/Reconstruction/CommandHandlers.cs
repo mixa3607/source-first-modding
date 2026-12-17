@@ -3,6 +3,7 @@ using Sfm.Tools.Services;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
@@ -28,48 +29,38 @@ internal sealed class CommandHandlers(
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
-        DirectoryInfo? root, string assembly = "Assembly-CSharp", string? backend = null, DirectoryInfo? managedDir = null)
-    {
-        try
-        {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.FullName);
-            var facts = nativeFacts is not null
-                ? _serializer.Deserialize<NativeFacts?>(
-                    _files.ReadString(nativeFacts.FullName), SerializationFormat.Json)
-                : null;
-            var extra = extraFacts is not null
-                ? _serializer.Deserialize<ExtraNativeFacts?>(
-                    _files.ReadString(extraFacts.FullName), SerializationFormat.Json)
-                : null;
-            var source = _files.ReadString(candidate.FullName);
-            var report = _checkService.Check(
-                repoRoot, fullType, source, facts, extra, assembly,
-                backendOverride: backend,
-                managedDirOverride: managedDir?.FullName);
-            _files.Write(_serializer.Serialize(report), "-");
-            return report.Passed ? 0 : 1;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Reconstruction check could not complete: {Error}", error.Message);
-            return 2;
-        }
-    }
+        DirectoryInfo? root, string assembly = "Assembly-CSharp", string? backend = null, DirectoryInfo? managedDir = null) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Reconstruction check",
+            () =>
+            {
+                var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.FullName);
+                var facts = nativeFacts is not null
+                    ? _serializer.Deserialize<NativeFacts?>(
+                        _files.ReadString(nativeFacts.FullName), SerializationFormat.Json)
+                    : null;
+                var extra = extraFacts is not null
+                    ? _serializer.Deserialize<ExtraNativeFacts?>(
+                        _files.ReadString(extraFacts.FullName), SerializationFormat.Json)
+                    : null;
+                var source = _files.ReadString(candidate.FullName);
+                return _checkService.Check(
+                    repoRoot, fullType, source, facts, extra, assembly,
+                    backendOverride: backend,
+                    managedDirOverride: managedDir?.FullName);
+            },
+            report => report.Passed ? 0 : 1);
 
-    public int BuildMonoIndex(DirectoryInfo managedDir, FileInfo output, string assembly = "Assembly-CSharp")
-    {
-        try
-        {
-            var summary = _monoIndexBuilder.Build(managedDir.FullName, assembly, output.FullName);
-            _files.Write(_serializer.Serialize(summary), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Mono metadata index build failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+    public int BuildMonoIndex(DirectoryInfo managedDir, FileInfo output, string assembly = "Assembly-CSharp") =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Mono metadata index build",
+            () => _monoIndexBuilder.Build(managedDir.FullName, assembly, output.FullName));
 
     public int InspectMonoIl(
         DirectoryInfo managedDir,
@@ -78,41 +69,29 @@ internal sealed class CommandHandlers(
         bool raw,
         int instructionOffset,
         int instructionLimit,
-        string assembly = "Assembly-CSharp")
-    {
-        try
-        {
-            var report = _monoIlDisassembler.Inspect(
-                managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit);
-            _files.Write(_serializer.Serialize(report), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Mono CIL inspection failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        string assembly = "Assembly-CSharp") =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Mono CIL inspection",
+            () => _monoIlDisassembler.Inspect(
+                managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit));
 
     public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
-        DirectoryInfo? root, string assembly = "Assembly-CSharp")
-    {
-        try
-        {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName);
-            var resolvedRuns = runsDir?.FullName ?? Path.Combine(repoRoot, "tools", "deno", "class-reconstruct", "runs");
-            var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
-
-            var summary = _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, assembly);
-            _files.Write(_serializer.Serialize(summary), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Reconstruction export failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        DirectoryInfo? root, string assembly = "Assembly-CSharp") =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Reconstruction export",
+            () =>
+            {
+                var repoRoot = _repos.GetRepoRoot(root?.FullName);
+                var resolvedRuns = runsDir?.FullName ?? Path.Combine(repoRoot, "tools", "deno", "class-reconstruct", "runs");
+                var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
+                return _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, assembly);
+            });
 
     public int TriageAssembly(
         string assembly,
@@ -121,26 +100,22 @@ internal sealed class CommandHandlers(
         bool includeClean,
         bool includeNonReconstructable,
         int? top,
-        DirectoryInfo? root)
-    {
-        try
-        {
-            var repoRoot = _repos.GetRepoRoot(root?.FullName ?? project?.FullName);
-            var report = _triage.Triage(
-                repoRoot,
-                assembly,
-                project?.FullName,
-                recoveryReport?.FullName,
-                includeClean,
-                includeNonReconstructable,
-                top);
-            _files.Write(_serializer.Serialize(report), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Reconstruction triage failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        DirectoryInfo? root) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Reconstruction triage",
+            () =>
+            {
+                var repoRoot = _repos.GetRepoRoot(root?.FullName ?? project?.FullName);
+                return _triage.Triage(
+                    repoRoot,
+                    assembly,
+                    project?.FullName,
+                    recoveryReport?.FullName,
+                    includeClean,
+                    includeNonReconstructable,
+                    top);
+            });
 }

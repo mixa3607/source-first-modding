@@ -61,5 +61,27 @@ public static class CommandExtensions
         {
             return command.AddArgument(new Argument<T>(name));
         }
+
+        public Option<string> AddOutputOption() =>
+            command.AddOption(new Option<string>("--output", "-o")
+            {
+                Description = "Output file path, or '-' for stdout",
+                DefaultValueFactory = _ => "-",
+            });
+
+        public Option<string> AddAssemblyOption(
+            string description = "Target assembly name without .dll (defaults to Assembly-CSharp)") =>
+            command.AddOption(new Option<string>("--assembly")
+            {
+                Description = description,
+                DefaultValueFactory = _ => "Assembly-CSharp",
+            });
+
+        public Option<DirectoryInfo?> AddRepoRootOption(
+            string description = "Repository root (defaults to current working directory's enclosing repository)") =>
+            command.AddOption(new Option<DirectoryInfo?>("--repo-root")
+            {
+                Description = description,
+            });
     }
 }

@@ -3,6 +3,7 @@ using Sfm.Tools.Commands.GameProfiles.Profile;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Config;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.GameProfiles;
 
@@ -25,69 +26,31 @@ internal sealed class CommandHandlers(
     private readonly GameProcess _game = game;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int SyncProfile(string profileDirPath, string outputPath)
-    {
-        try
+    public int SyncProfile(string profileDirPath, string outputPath) =>
+        CommandExecution.Run(_logger, "Profile sync", () =>
         {
-            var (repoRootPath, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
-            var manifest = _profileLoader.Load(repoRootPath, fullProfileDirPath);
-
-            _logger.LogInformation("Check running game");
-            var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
-            if (pid is not null)
-            {
-                _logger.LogError("Game is already running: PID={ProcessId}", pid);
-                WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid, profileGameFilesPath), outputPath);
+            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out _, out var diff))
                 return 1;
-            }
 
-            _logger.LogInformation("Prepare profile game files");
-            var diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath);
             WriteResult(new ProfileCommandResult(ProfileCommandStatus.Synced, null, profileGameFilesPath, diff), outputPath);
             return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Profile sync failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        });
 
-    public int RunProfile(string profileDirPath, string outputPath)
-    {
-        try
+    public int RunProfile(string profileDirPath, string outputPath) =>
+        CommandExecution.Run(_logger, "Profile run", () =>
         {
-            var (repoRootPath, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
-            var manifest = _profileLoader.Load(repoRootPath, fullProfileDirPath);
-
-            _logger.LogInformation("Check running game");
-            var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
-            if (pid is not null)
-            {
-                _logger.LogError("Game is already running: PID={ProcessId}", pid);
-                WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid, profileGameFilesPath), outputPath);
+            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out var exeName, out var diff))
                 return 1;
-            }
-
-            _logger.LogInformation("Prepare profile game files");
-            var diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath);
 
             _logger.LogInformation("Launch game");
             var processId = _game.RunGameFromDir(profileGameFilesPath, exeName);
             _logger.LogInformation("Game started: PID={ProcessId}", processId);
             WriteResult(new ProfileCommandResult(ProfileCommandStatus.Started, processId, profileGameFilesPath, diff), outputPath);
             return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Profile run failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        });
 
-    public int StopProfile(string profileDirPath, string outputPath)
-    {
-        try
+    public int StopProfile(string profileDirPath, string outputPath) =>
+        CommandExecution.Run(_logger, "Profile stop", () =>
         {
             var (_, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
             EnsureProfileManifestExists(fullProfileDirPath);
@@ -104,17 +67,10 @@ internal sealed class CommandHandlers(
             _logger.LogInformation("Game stopped: PID={ProcessId}", pid);
             WriteResult(new ProfileCommandResult(ProfileCommandStatus.Stopped, pid, profileGameFilesPath), outputPath);
             return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Profile stop failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        });
 
-    public int StatusProfile(string profileDirPath, string outputPath)
-    {
-        try
+    public int StatusProfile(string profileDirPath, string outputPath) =>
+        CommandExecution.Run(_logger, "Profile status", () =>
         {
             var (_, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
             EnsureProfileManifestExists(fullProfileDirPath);
@@ -124,12 +80,34 @@ internal sealed class CommandHandlers(
             var status = pid is null ? ProfileCommandStatus.NotRunning : ProfileCommandStatus.Running;
             WriteResult(new ProfileCommandResult(status, pid, profileGameFilesPath), outputPath);
             return 0;
-        }
-        catch (Exception error)
+        });
+
+    private bool TryPrepareProfile(
+        string profileDirPath,
+        string outputPath,
+        out string profileGameFilesPath,
+        out string exeName,
+        out ProfilePrepareDiff? diff)
+    {
+        var (repoRootPath, fullProfileDirPath, gameFilesPath, resolvedExeName) = ResolveProfilePaths(profileDirPath);
+        profileGameFilesPath = gameFilesPath;
+        exeName = resolvedExeName;
+
+        var manifest = _profileLoader.Load(repoRootPath, fullProfileDirPath);
+
+        _logger.LogInformation("Check running game");
+        var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
+        if (pid is not null)
         {
-            _logger.LogError("Profile status failed: {Error}", error.Message);
-            return 2;
+            _logger.LogError("Game is already running: PID={ProcessId}", pid);
+            WriteResult(new ProfileCommandResult(ProfileCommandStatus.AlreadyRunning, pid, profileGameFilesPath), outputPath);
+            diff = null;
+            return false;
         }
+
+        _logger.LogInformation("Prepare profile game files");
+        diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath);
+        return true;
     }
 
     private (string RepoRootPath, string ProfileDirPath, string ProfileGameFilesPath, string ExeName) ResolveProfilePaths(
@@ -201,9 +179,6 @@ internal sealed class CommandHandlers(
         }
     }
 
-    private void WriteResult(ProfileCommandResult result, string outputPath)
-    {
-        var json = _serializer.Serialize(result);
-        _files.Write(json, outputPath, overrideOutput: true);
-    }
+    private void WriteResult(ProfileCommandResult result, string outputPath) =>
+        CommandExecution.WriteJson(_files, _serializer, result, outputPath, overrideOutput: true);
 }

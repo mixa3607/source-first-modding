@@ -26,11 +26,7 @@ internal static class CommandRegistration
     {
         var command = parentCommand.AddCommand("scan", "Scan a C# project for files and uninformative local/parameter names");
 
-        var projectOpt = command.AddOption(new Option<FileInfo>("--project")
-        {
-            Required = true,
-            Description = "Path to Assembly-CSharp.csproj",
-        });
+        var projectOpt = AddProjectOption(command);
         var overridesOpt = command.AddOption(new Option<DirectoryInfo?>("--overrides")
         {
             Description = "Optional reconstructed overrides directory used to tag override files",
@@ -40,10 +36,8 @@ internal static class CommandRegistration
             Description = "Maximum number of entries to return (0 returns all files)",
             DefaultValueFactory = _ => 50,
         });
-        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
-        {
-            Description = "Include obfuscated private fields and methods as renameable candidates",
-        });
+        var renamePrivateOpt = AddRenamePrivateMembersOption(
+            command, "Include obfuscated private fields and methods as renameable candidates");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Scan(
@@ -58,25 +52,15 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("inspect",
             "Inspect a C# file's renameable symbols, comment targets, outgoing neighbors, and incoming references");
 
-        var projectOpt = command.AddOption(new Option<FileInfo>("--project")
-        {
-            Required = true,
-            Description = "Path to Assembly-CSharp.csproj",
-        });
-        var targetOpt = command.AddOption(new Option<FileInfo>("--target")
-        {
-            Required = true,
-            Description = "Target C# file within the project",
-        });
+        var projectOpt = AddProjectOption(command);
+        var targetOpt = AddTargetOption(command);
         var maxIncomingOpt = command.AddOption(new Option<int>("--max-incoming")
         {
             Description = "Maximum number of incoming referencing files to report",
             DefaultValueFactory = _ => 20,
         });
-        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
-        {
-            Description = "Include obfuscated private fields and methods as renameable candidates",
-        });
+        var renamePrivateOpt = AddRenamePrivateMembersOption(
+            command, "Include obfuscated private fields and methods as renameable candidates");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Inspect(
@@ -91,16 +75,8 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("apply",
             "Apply a declarative polish plan to one file and verify whole-assembly IL equivalence");
 
-        var projectOpt = command.AddOption(new Option<FileInfo>("--project")
-        {
-            Required = true,
-            Description = "Path to Assembly-CSharp.csproj",
-        });
-        var targetOpt = command.AddOption(new Option<FileInfo>("--target")
-        {
-            Required = true,
-            Description = "Target C# file within the project",
-        });
+        var projectOpt = AddProjectOption(command);
+        var targetOpt = AddTargetOption(command);
         var planOpt = command.AddOption(new Option<FileInfo>("--plan")
         {
             Required = true,
@@ -110,10 +86,8 @@ internal static class CommandRegistration
         {
             Description = "Optional destination path for the verified polished C# file",
         });
-        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
-        {
-            Description = "Allow renaming obfuscated private fields and methods in single-file types",
-        });
+        var renamePrivateOpt = AddRenamePrivateMembersOption(
+            command, "Allow renaming obfuscated private fields and methods in single-file types");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Apply(
@@ -129,11 +103,7 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("apply-batch",
             "Apply all polish plans in a directory and verify whole-assembly IL equivalence in one pass");
 
-        var projectOpt = command.AddOption(new Option<FileInfo>("--project")
-        {
-            Required = true,
-            Description = "Path to Assembly-CSharp.csproj",
-        });
+        var projectOpt = AddProjectOption(command);
         var plansOpt = command.AddOption(new Option<DirectoryInfo>("--plans")
         {
             Required = true,
@@ -143,10 +113,8 @@ internal static class CommandRegistration
         {
             Description = "Optional output root for modified files (defaults to the project directory)",
         });
-        var renamePrivateOpt = command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
-        {
-            Description = "Allow renaming obfuscated private fields and methods in single-file types",
-        });
+        var renamePrivateOpt = AddRenamePrivateMembersOption(
+            command, "Allow renaming obfuscated private fields and methods in single-file types");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.ApplyBatch(
@@ -169,21 +137,34 @@ internal static class CommandRegistration
         {
             Description = "Dataset directory receiving plans/ and manifest.json (defaults to extracted/polished-cs)",
         });
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
-            DefaultValueFactory = _ => "Assembly-CSharp",
-        });
-        var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
-        {
-            Description = "Repository root (defaults to current working directory's enclosing repository)",
-        });
+        var assemblyOpt = command.AddAssemblyOption();
+        var repoRootOpt = command.AddRepoRootOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Export(
                 opts.GetValue(runsOpt),
                 opts.GetValue(outputOpt),
                 opts.GetValue(repoRootOpt),
-                opts.GetValue(assemblyOpt)!));
+                opts.GetRequiredValue(assemblyOpt)));
     }
+
+    private static Option<FileInfo> AddProjectOption(Command command) =>
+        command.AddOption(new Option<FileInfo>("--project")
+        {
+            Required = true,
+            Description = "Path to Assembly-CSharp.csproj",
+        });
+
+    private static Option<FileInfo> AddTargetOption(Command command) =>
+        command.AddOption(new Option<FileInfo>("--target")
+        {
+            Required = true,
+            Description = "Target C# file within the project",
+        });
+
+    private static Option<bool> AddRenamePrivateMembersOption(Command command, string description) =>
+        command.AddOption(new Option<bool>("--rename-obfuscated-private-members")
+        {
+            Description = description,
+        });
 }

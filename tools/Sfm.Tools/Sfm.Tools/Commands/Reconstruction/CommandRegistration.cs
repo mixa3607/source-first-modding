@@ -52,16 +52,8 @@ internal static class CommandRegistration
             Required = true,
             Description = "Candidate C# file",
         });
-        var fullTypeOpt = command.AddOption(new Option<string>("--type")
-        {
-            Required = true,
-            Description = "Full type name",
-        });
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            DefaultValueFactory = _ => "Assembly-CSharp",
-            Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
-        });
+        var fullTypeOpt = AddTypeOption(command, "Full type name");
+        var assemblyOpt = command.AddAssemblyOption();
         var nativeFactsOpt = command.AddOption(new Option<FileInfo?>("--native-facts")
         {
             Description = "Native facts exported by mcp-reconstruct (required on il2cpp; unused on mono)",
@@ -78,10 +70,7 @@ internal static class CommandRegistration
         {
             Description = "Override Mono Managed/ directory (defaults to datasets.managedDir)",
         });
-        var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
-        {
-            Description = "Repository root (defaults to the candidate's enclosing repository)",
-        });
+        var repoRootOpt = command.AddRepoRootOption("Repository root (defaults to the candidate's enclosing repository)");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.CheckCandidate(
@@ -90,7 +79,7 @@ internal static class CommandRegistration
                 opts.GetValue(nativeFactsOpt),
                 opts.GetValue(extraFactsOpt),
                 opts.GetValue(repoRootOpt),
-                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp",
+                opts.GetRequiredValue(assemblyOpt),
                 opts.GetValue(backendOpt),
                 opts.GetValue(managedDirOpt)
             ));
@@ -100,27 +89,19 @@ internal static class CommandRegistration
     {
         var command = parentCommand.AddCommand("mono-index", "Build a SQLite metadata and string index from Mono Managed DLLs");
 
-        var managedDirOpt = command.AddOption(new Option<DirectoryInfo>("--managed-dir")
-        {
-            Required = true,
-            Description = "Directory containing Mono Managed/*.dll files",
-        });
+        var managedDirOpt = AddRequiredManagedDirOption(command);
         var outputOpt = command.AddOption(new Option<FileInfo>("--output")
         {
             Required = true,
             Description = "Destination SQLite database file",
         });
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            DefaultValueFactory = _ => "Assembly-CSharp",
-            Description = "Primary target assembly name without .dll (indexed for string literals)",
-        });
+        var assemblyOpt = command.AddAssemblyOption("Primary target assembly name without .dll (indexed for string literals)");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.BuildMonoIndex(
                 opts.GetRequiredValue(managedDirOpt),
                 opts.GetRequiredValue(outputOpt),
-                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
+                opts.GetRequiredValue(assemblyOpt)
             ));
     }
 
@@ -128,27 +109,15 @@ internal static class CommandRegistration
     {
         var command = parentCommand.AddCommand("mono-il", "Disassemble CIL methods from a Mono assembly with optional proxy resolution");
 
-        var managedDirOpt = command.AddOption(new Option<DirectoryInfo>("--managed-dir")
-        {
-            Required = true,
-            Description = "Directory containing Mono Managed/*.dll files",
-        });
-        var fullTypeOpt = command.AddOption(new Option<string>("--type")
-        {
-            Required = true,
-            Description = "Target type name",
-        });
+        var managedDirOpt = AddRequiredManagedDirOption(command);
+        var fullTypeOpt = AddTypeOption(command, "Target type name");
         var targetsOpt = command.AddOption(new Option<string[]>("--target")
         {
             Required = true,
             Description = "Method name, Type.Method, or metadata token (0x06...) to disassemble",
             AllowMultipleArgumentsPerToken = false,
         });
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            DefaultValueFactory = _ => "Assembly-CSharp",
-            Description = "Target assembly name without .dll",
-        });
+        var assemblyOpt = command.AddAssemblyOption("Target assembly name without .dll");
         var rawOpt = command.AddOption(new Option<bool>("--raw")
         {
             Description = "Disable obfuscator proxy-call resolution annotations",
@@ -172,7 +141,7 @@ internal static class CommandRegistration
                 opts.GetValue(rawOpt),
                 opts.GetValue(offsetOpt),
                 opts.GetValue(limitOpt),
-                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
+                opts.GetRequiredValue(assemblyOpt)
             ));
     }
 
@@ -189,22 +158,15 @@ internal static class CommandRegistration
         {
             Description = "Dataset directory receiving overrides/ and manifest.json (defaults to extracted/reconstructed-cs)",
         });
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            DefaultValueFactory = _ => "Assembly-CSharp",
-            Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
-        });
-        var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
-        {
-            Description = "Repository root (defaults to current working directory's enclosing repository)",
-        });
+        var assemblyOpt = command.AddAssemblyOption();
+        var repoRootOpt = command.AddRepoRootOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.ExportDataset(
                 opts.GetValue(runsOpt),
                 opts.GetValue(outputOpt),
                 opts.GetValue(repoRootOpt),
-                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp"
+                opts.GetRequiredValue(assemblyOpt)
             ));
     }
 
@@ -213,11 +175,7 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("triage",
             "Prioritize classes for reconstruction by combining Roslyn compile errors, static artifacts, and Cpp2IL recovery-report.json");
 
-        var assemblyOpt = command.AddOption(new Option<string>("--assembly")
-        {
-            DefaultValueFactory = _ => "Assembly-CSharp",
-            Description = "Target assembly name without .dll (defaults to Assembly-CSharp)",
-        });
+        var assemblyOpt = command.AddAssemblyOption();
         var projectOpt = command.AddOption(new Option<FileInfo?>("--project")
         {
             Description = "Override decompiled .csproj path (defaults to datasets.decompiledRoot/<assembly>/<assembly>.csproj)",
@@ -238,14 +196,11 @@ internal static class CommandRegistration
         {
             Description = "Limit the detailed types array to the highest-priority N entries",
         });
-        var repoRootOpt = command.AddOption(new Option<DirectoryInfo?>("--repo-root")
-        {
-            Description = "Repository root (defaults to current working directory's enclosing repository)",
-        });
+        var repoRootOpt = command.AddRepoRootOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.TriageAssembly(
-                opts.GetValue(assemblyOpt) ?? "Assembly-CSharp",
+                opts.GetRequiredValue(assemblyOpt),
                 opts.GetValue(projectOpt),
                 opts.GetValue(recoveryReportOpt),
                 opts.GetValue(includeCleanOpt),
@@ -254,4 +209,18 @@ internal static class CommandRegistration
                 opts.GetValue(repoRootOpt)
             ));
     }
+
+    private static Option<DirectoryInfo> AddRequiredManagedDirOption(Command command) =>
+        command.AddOption(new Option<DirectoryInfo>("--managed-dir")
+        {
+            Required = true,
+            Description = "Directory containing Mono Managed/*.dll files",
+        });
+
+    private static Option<string> AddTypeOption(Command command, string description) =>
+        command.AddOption(new Option<string>("--type")
+        {
+            Required = true,
+            Description = description,
+        });
 }

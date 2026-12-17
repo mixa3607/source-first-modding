@@ -1,9 +1,103 @@
+using JetBrains.Annotations;
 using Sfm.Tools.Services.Serialization;
 
 namespace Sfm.Tools.Services;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+internal sealed record RunBatchSummaryJson<TTask>(
+    string? BatchId,
+    string? Assembly,
+    string? StartedAt,
+    string? FinishedAt,
+    string? Model,
+    List<TTask>? Tasks);
+
+internal sealed record SelectedRunTask<TTask>(
+    TTask Task,
+    string Key,
+    string RunId,
+    string VerifiedAt,
+    string Model,
+    string ArtifactPath);
+
 internal static class RunExportHelper
 {
+    public static Dictionary<string, SelectedRunTask<TTask>> CollectLatestPassed<TTask>(
+        string runsDir,
+        string assembly,
+        string taskKindLabel,
+        string requiredArtifactFileName,
+        ISerializationService serializer,
+        Func<TTask, string?> getStatus,
+        Func<TTask, string?> getKey,
+        Func<string, TTask, string> resolveTaskDir,
+        Func<TTask, string?>? getTaskFinishedAt = null)
+    {
+        var fullRunsDir = Path.GetFullPath(runsDir);
+        if (!Directory.Exists(fullRunsDir))
+            throw new DirectoryNotFoundException($"Runs directory not found at '{fullRunsDir}'.");
+
+        var selected = new Dictionary<string, SelectedRunTask<TTask>>(StringComparer.Ordinal);
+
+        foreach (var (runPath, summary) in EnumerateMatchingRuns<RunBatchSummaryJson<TTask>>(
+                     fullRunsDir, assembly, serializer, s => s.Assembly, s => s.Tasks is not null))
+        {
+            var runId = summary.BatchId ?? Path.GetFileName(runPath);
+            var fallbackVerifiedAt = summary.FinishedAt ?? summary.StartedAt;
+            var model = summary.Model ?? "unknown";
+
+            foreach (var task in summary.Tasks!)
+            {
+                if (!string.Equals(getStatus(task), "passed", StringComparison.Ordinal))
+                    continue;
+
+                var key = getKey(task);
+                if (string.IsNullOrWhiteSpace(key))
+                    continue;
+
+                var taskDir = resolveTaskDir(runPath, task);
+                var artifactPath = Path.Combine(taskDir, requiredArtifactFileName);
+                if (!File.Exists(artifactPath))
+                {
+                    throw new FileNotFoundException(
+                        $"Missing {requiredArtifactFileName} for '{key}' in run '{runId}'.", artifactPath);
+                }
+
+                var verifiedAt = getTaskFinishedAt?.Invoke(task) ?? fallbackVerifiedAt
+                    ?? throw new InvalidDataException(
+                        $"{taskKindLabel} run '{runId}' is missing finishedAt/startedAt timestamp.");
+
+                if (!selected.TryGetValue(key, out var prev) ||
+                    string.CompareOrdinal(verifiedAt, prev.VerifiedAt) >= 0)
+                {
+                    selected[key] = new SelectedRunTask<TTask>(task, key, runId, verifiedAt, model, artifactPath);
+                }
+            }
+        }
+
+        if (selected.Count == 0)
+            throw new InvalidDataException($"No passed {taskKindLabel} tasks for '{assembly}' found in '{fullRunsDir}'.");
+
+        return selected;
+    }
+
+    public static string WriteArtifactWithin(string rootDir, string relativePath, string content)
+    {
+        var destPath = PathSafety.ResolveWithin(rootDir, relativePath, checkSymlinks: true);
+        FileOps.WriteAllTextUtf8(destPath, content);
+        return destPath;
+    }
+
+    public static string WriteManifest(
+        string outputDir,
+        string assembly,
+        object manifest,
+        ISerializationService serializer)
+    {
+        var manifestsDir = Path.Combine(outputDir, "manifests");
+        Directory.CreateDirectory(manifestsDir);
+        return WriteArtifactWithin(manifestsDir, $"{assembly}.json", serializer.Serialize(manifest) + "\n");
+    }
 
     public static IEnumerable<(string RunPath, TSummary Summary)> EnumerateMatchingRuns<TSummary>(
         string runsDir,

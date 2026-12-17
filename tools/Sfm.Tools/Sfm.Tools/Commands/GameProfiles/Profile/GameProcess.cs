@@ -26,15 +26,11 @@ internal sealed class GameProcess
 
     public int? GetPidOfGame(string workDir, string exeName)
     {
-        var (processName, executableName) = NormalizeExeName(exeName);
-        var exePath = Path.Combine(workDir, executableName);
-        if (!File.Exists(exePath))
+        if (!TryPrepareExeQuery(workDir, exeName, out var processName, out var exePath, out var executable, out var psProcessName))
         {
             return null;
         }
 
-        var executable = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(exePath));
-        var psProcessName = WslInterop.EscapePowerShellSingleQuoted(processName);
         var script = $$"""
                        $exe = '{{executable}}'
                        Get-Process -Name '{{psProcessName}}' -ErrorAction SilentlyContinue |
@@ -64,15 +60,11 @@ internal sealed class GameProcess
 
     public int? StopGameFromDir(string workDir, string exeName)
     {
-        var (processName, executableName) = NormalizeExeName(exeName);
-        var exePath = Path.Combine(workDir, executableName);
-        if (!File.Exists(exePath))
+        if (!TryPrepareExeQuery(workDir, exeName, out _, out _, out var executable, out var psProcessName))
         {
             return null;
         }
 
-        var executable = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(exePath));
-        var psProcessName = WslInterop.EscapePowerShellSingleQuoted(processName);
         var script = $$"""
                        $exe = '{{executable}}'
                        $processes = @(Get-Process -Name '{{psProcessName}}' -ErrorAction SilentlyContinue |
@@ -92,6 +84,29 @@ internal sealed class GameProcess
                        """;
         var output = WslInterop.RunPowerShell(script);
         return string.IsNullOrEmpty(output) ? null : int.Parse(output, CultureInfo.InvariantCulture);
+    }
+
+    private static bool TryPrepareExeQuery(
+        string workDir,
+        string exeName,
+        out string processName,
+        out string exePath,
+        out string psExecutablePath,
+        out string psProcessName)
+    {
+        var (normalizedProcessName, executableName) = NormalizeExeName(exeName);
+        processName = normalizedProcessName;
+        exePath = Path.Combine(workDir, executableName);
+        if (!File.Exists(exePath))
+        {
+            psExecutablePath = string.Empty;
+            psProcessName = string.Empty;
+            return false;
+        }
+
+        psExecutablePath = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(exePath));
+        psProcessName = WslInterop.EscapePowerShellSingleQuoted(processName);
+        return true;
     }
 
     public int RunGameFromDir(string workDir, string exeName)

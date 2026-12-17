@@ -30,11 +30,7 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("rebind",
             "Rebind YAML asset GUID references in-place (precompiled DLL MonoScripts to .cs, dummy shaders/computes to real assets)");
 
-        var projectOpt = command.AddOption(new Option<DirectoryInfo>("--project")
-        {
-            Required = true,
-            Description = "Target Unity project root directory (containing Assets/)",
-        });
+        var projectOpt = AddProjectOption(command);
         var dllMetaOpt = command.AddOption(new Option<string[]>("--dll-meta")
         {
             Description = "Path to a .dll.meta file whose DLL GUID should be rebound to .cs scripts (repeatable)",
@@ -81,10 +77,7 @@ internal static class CommandRegistration
         {
             Description = "Deduplicate duplicate AssetRipper DummyShader .shader files sharing the same Shader \"Name\", remapping refs and deleting duplicates",
         });
-        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
-        {
-            Description = "Report planned GUID rewrites without modifying any files on disk",
-        });
+        var dryRunOpt = AddDryRunOption(command, "Report planned GUID rewrites without modifying any files on disk");
         var failOnUnresolvedOpt = command.AddOption(new Option<bool>("--fail-on-unresolved")
         {
             Description = "Return exit code 1 if any targeted DLL script reference cannot be resolved",
@@ -167,15 +160,8 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("fix-serialize-refs",
             "Convert Unity 2021.2+ RefIds/- rid blocks inside references: version: 1 YAML assets to Unity 2020.3 native 8-hex-digit keys");
 
-        var projectOpt = command.AddOption(new Option<DirectoryInfo>("--project")
-        {
-            Required = true,
-            Description = "Target Unity project root directory (containing Assets/)",
-        });
-        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
-        {
-            Description = "Report planned YAML conversions without modifying any files on disk",
-        });
+        var projectOpt = AddProjectOption(command);
+        var dryRunOpt = AddDryRunOption(command, "Report planned YAML conversions without modifying any files on disk");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.FixSerializeRefs(new UnitySerializeRefFixOptions(
@@ -193,11 +179,7 @@ internal static class CommandRegistration
             Required = true,
             Description = "Path to original StreamingAssets/aa/catalog.json",
         });
-        var projectOpt = command.AddOption(new Option<DirectoryInfo>("--project")
-        {
-            Required = true,
-            Description = "Target Unity project root directory (containing Assets/)",
-        });
+        var projectOpt = AddProjectOption(command);
         var outManifestOpt = command.AddOption(new Option<FileInfo>("--out-manifest")
         {
             Required = true,
@@ -207,10 +189,7 @@ internal static class CommandRegistration
         {
             Description = "Remap original catalog GUID strings (m_AssetGUID, _guid, m_TableCollectionName) in Assets/ YAML to new .meta GUIDs",
         });
-        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
-        {
-            Description = "Report decoded entries and planned GUID remaps without writing any files",
-        });
+        var dryRunOpt = AddDryRunOption(command, "Report decoded entries and planned GUID remaps without writing any files");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.DecodeAddressables(new UnityAddressablesDecodeOptions(
@@ -220,4 +199,17 @@ internal static class CommandRegistration
                 RemapGuids: opts.GetValue(remapGuidsOpt),
                 DryRun: opts.GetValue(dryRunOpt))));
     }
+
+    private static Option<DirectoryInfo> AddProjectOption(Command command) =>
+        command.AddOption(new Option<DirectoryInfo>("--project")
+        {
+            Required = true,
+            Description = "Target Unity project root directory (containing Assets/)",
+        });
+
+    private static Option<bool> AddDryRunOption(Command command, string description) =>
+        command.AddOption(new Option<bool>("--dry-run")
+        {
+            Description = description,
+        });
 }

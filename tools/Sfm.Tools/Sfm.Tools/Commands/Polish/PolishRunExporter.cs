@@ -13,13 +13,16 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
     public PolishExportSummary Export(string runsDir, string outputDir, string assembly = "Assembly-CSharp")
     {
-        var fullRunsDir = Path.GetFullPath(runsDir);
-        if (!Directory.Exists(fullRunsDir))
-            throw new DirectoryNotFoundException($"Runs directory not found at '{fullRunsDir}'.");
-
-        var latestByFile = CollectLatestPassed(fullRunsDir, assembly);
-        if (latestByFile.Count == 0)
-            throw new InvalidDataException($"No passed polish tasks for '{assembly}' found in '{fullRunsDir}'.");
+        var latestByFile = RunExportHelper.CollectLatestPassed<PolishRunTaskJson>(
+            runsDir,
+            assembly,
+            taskKindLabel: "polish",
+            requiredArtifactFileName: "plan.json",
+            _serializer,
+            getStatus: t => t.Status,
+            getKey: t => string.IsNullOrWhiteSpace(t.RelativePath) ? null : NormalizeRelativeCsPath(t.RelativePath),
+            resolveTaskDir: ResolveTaskDirectory,
+            getTaskFinishedAt: t => t.FinishedAt);
 
         var fullOutputDir = Path.GetFullPath(outputDir);
         var plansDir = Path.Combine(fullOutputDir, "plans", assembly);
@@ -30,18 +33,17 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
         var plansWritten = 0;
         var emptyPlansCount = 0;
 
-        foreach (var item in latestByFile.Values.OrderBy(c => c.RelativePath, StringComparer.Ordinal))
+        foreach (var item in latestByFile.Values.OrderBy(c => c.Key, StringComparer.Ordinal))
         {
-            var plan = _serializer.Deserialize<PolishPlan?>(File.ReadAllText(item.PlanPath), SerializationFormat.Json)
-                       ?? throw new InvalidDataException($"Polish plan '{item.PlanPath}' deserialized to null.");
+            var plan = _serializer.Deserialize<PolishPlan?>(File.ReadAllText(item.ArtifactPath), SerializationFormat.Json)
+                       ?? throw new InvalidDataException($"Polish plan '{item.ArtifactPath}' deserialized to null.");
             var hasEdits = plan.Renames.Count > 0 || plan.Comments.Count > 0;
             string? exportedPlanRelPath = null;
 
             if (hasEdits)
             {
-                var relPlan = item.RelativePath + ".json";
-                var destPath = PathSafety.ResolveWithin(plansDir, relPlan, checkSymlinks: true);
-                FileOps.WriteAllTextUtf8(destPath, _serializer.Serialize(plan) + "\n");
+                var relPlan = item.Key + ".json";
+                var destPath = RunExportHelper.WriteArtifactWithin(plansDir, relPlan, _serializer.Serialize(plan) + "\n");
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
                 plansWritten++;
@@ -51,9 +53,13 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
                 emptyPlansCount++;
             }
 
+            var primaryType = string.IsNullOrWhiteSpace(item.Task.PrimaryType)
+                ? Path.GetFileNameWithoutExtension(item.Key)
+                : item.Task.PrimaryType;
+
             manifestEntries.Add(new PolishManifestEntry(
-                RelativePath: item.RelativePath,
-                PrimaryType: item.PrimaryType,
+                RelativePath: item.Key,
+                PrimaryType: primaryType,
                 PlanPath: exportedPlanRelPath,
                 Renames: plan.Renames.Count,
                 Comments: plan.Comments.Count,
@@ -69,11 +75,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
             Count: manifestEntries.Count,
             WithEditsCount: plansWritten,
             Files: manifestEntries);
-
-        var manifestsDir = Path.Combine(fullOutputDir, "manifests");
-        Directory.CreateDirectory(manifestsDir);
-        var manifestPath = PathSafety.ResolveWithin(manifestsDir, $"{assembly}.json", checkSymlinks: true);
-        FileOps.WriteAllTextUtf8(manifestPath, _serializer.Serialize(manifest) + "\n");
+        var manifestPath = RunExportHelper.WriteManifest(fullOutputDir, assembly, manifest, _serializer);
 
         _logger.LogInformation(
             "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans, {Stale} stale removed) to {PlansDir}",
@@ -90,53 +92,6 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
             RemovedStaleFiles: removedStale,
             PlansDirectory: plansDir,
             ManifestPath: manifestPath);
-    }
-
-    private Dictionary<string, SelectedPolishTask> CollectLatestPassed(string runsDir, string assembly)
-    {
-        var selected = new Dictionary<string, SelectedPolishTask>(StringComparer.Ordinal);
-
-        foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<PolishRunSummaryJson>(
-                     runsDir, assembly, _serializer, s => s.Assembly, s => s.Tasks is not null))
-        {
-            var runId = summary.BatchId ?? Path.GetFileName(runPath);
-            var fallbackVerifiedAt = summary.FinishedAt ?? summary.StartedAt;
-            var model = summary.Model ?? "unknown";
-
-            foreach (var task in summary.Tasks!)
-            {
-                if (!string.Equals(task.Status, "passed", StringComparison.Ordinal))
-                    continue;
-                if (string.IsNullOrWhiteSpace(task.RelativePath))
-                    continue;
-
-                var relPath = NormalizeRelativeCsPath(task.RelativePath);
-                var taskDir = ResolveTaskDirectory(runPath, task);
-                var planPath = Path.Combine(taskDir, "plan.json");
-                if (!File.Exists(planPath))
-                    throw new FileNotFoundException($"Missing plan.json for '{relPath}' in run '{runId}'.", planPath);
-
-                var verifiedAt = task.FinishedAt ?? fallbackVerifiedAt
-                    ?? throw new InvalidDataException($"Polish run '{runId}' is missing finishedAt/startedAt timestamp.");
-                var primaryType = string.IsNullOrWhiteSpace(task.PrimaryType)
-                    ? Path.GetFileNameWithoutExtension(relPath)
-                    : task.PrimaryType;
-
-                if (!selected.TryGetValue(relPath, out var prev) ||
-                    string.CompareOrdinal(verifiedAt, prev.VerifiedAt) >= 0)
-                {
-                    selected[relPath] = new SelectedPolishTask(
-                        RelativePath: relPath,
-                        PrimaryType: primaryType,
-                        RunId: runId,
-                        VerifiedAt: verifiedAt,
-                        Model: model,
-                        PlanPath: planPath);
-                }
-            }
-        }
-
-        return selected;
     }
 
     private static string NormalizeRelativeCsPath(string rawPath)
@@ -159,25 +114,6 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
                     .FirstOrDefault(d => Path.GetFileName(d).StartsWith(prefix, StringComparison.Ordinal));
             },
             task.RelativePath ?? $"task#{task.Index}");
-
-    private sealed record SelectedPolishTask(
-        string RelativePath,
-        string PrimaryType,
-        string RunId,
-        string VerifiedAt,
-        string Model,
-        string PlanPath);
-
-    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed class PolishRunSummaryJson
-    {
-        public string? BatchId { get; set; }
-        public string? Assembly { get; set; }
-        public string? StartedAt { get; set; }
-        public string? FinishedAt { get; set; }
-        public string? Model { get; set; }
-        public List<PolishRunTaskJson>? Tasks { get; set; }
-    }
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class PolishRunTaskJson

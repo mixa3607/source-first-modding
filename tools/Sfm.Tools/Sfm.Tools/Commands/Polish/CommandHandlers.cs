@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Polish;
 
@@ -19,106 +20,76 @@ internal sealed class CommandHandlers(
     private readonly PolishRunExporter _exporter = exporter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top, bool renameObfuscatedPrivateMembers)
-    {
-        try
-        {
-            var result = _service.Scan(project.FullName, overridesDir?.FullName, top, renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Polish scan failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+    public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top, bool renameObfuscatedPrivateMembers) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish scan",
+            () => _service.Scan(project.FullName, overridesDir?.FullName, top, renameObfuscatedPrivateMembers));
 
-    public int Inspect(FileInfo project, FileInfo target, int maxIncoming, bool renameObfuscatedPrivateMembers)
-    {
-        try
-        {
-            var result = _service.Inspect(project.FullName, target.FullName, maxIncoming, renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Polish inspect failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+    public int Inspect(FileInfo project, FileInfo target, int maxIncoming, bool renameObfuscatedPrivateMembers) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish inspect",
+            () => _service.Inspect(project.FullName, target.FullName, maxIncoming, renameObfuscatedPrivateMembers));
 
     public int Apply(
         FileInfo project,
         FileInfo target,
         FileInfo plan,
         FileInfo? output,
-        bool renameObfuscatedPrivateMembers)
-    {
-        try
-        {
-            var result = _service.Apply(
+        bool renameObfuscatedPrivateMembers) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish apply",
+            () => _service.Apply(
                 project.FullName,
                 target.FullName,
                 plan.FullName,
                 output?.FullName,
-                renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result), "-");
-            return result.Passed ? 0 : 1;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Polish apply failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+                renameObfuscatedPrivateMembers),
+            result => result.Passed ? 0 : 1);
 
     public int ApplyBatch(
         FileInfo project,
         DirectoryInfo plansDir,
         DirectoryInfo? outputDir,
-        bool renameObfuscatedPrivateMembers)
-    {
-        try
-        {
-            var result = _service.ApplyBatch(
+        bool renameObfuscatedPrivateMembers) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish apply-batch",
+            () => _service.ApplyBatch(
                 project.FullName,
                 plansDir.FullName,
                 outputDir?.FullName,
-                renameObfuscatedPrivateMembers);
-            _files.Write(_serializer.Serialize(result), "-");
-            return result.Passed ? 0 : 1;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Polish apply-batch failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+                renameObfuscatedPrivateMembers),
+            result => result.Passed ? 0 : 1);
 
     public int Export(DirectoryInfo? runsDir, DirectoryInfo? outputDir, DirectoryInfo? root,
-        string assembly = "Assembly-CSharp")
-    {
-        try
-        {
-            var resolvedRuns = runsDir?.FullName;
-            var resolvedOutput = outputDir?.FullName;
-            if (resolvedRuns is null || resolvedOutput is null)
+        string assembly = "Assembly-CSharp") =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish export",
+            () =>
             {
-                var repoRoot = _repos.GetRepoRoot(root?.FullName);
-                resolvedRuns ??= Path.Combine(repoRoot, "tools", "deno", "class-polish", "runs");
-                resolvedOutput ??= Path.Combine(repoRoot, "extracted", "polished-cs");
-            }
+                var resolvedRuns = runsDir?.FullName;
+                var resolvedOutput = outputDir?.FullName;
+                if (resolvedRuns is null || resolvedOutput is null)
+                {
+                    var repoRoot = _repos.GetRepoRoot(root?.FullName);
+                    resolvedRuns ??= Path.Combine(repoRoot, "tools", "deno", "class-polish", "runs");
+                    resolvedOutput ??= Path.Combine(repoRoot, "extracted", "polished-cs");
+                }
 
-            var summary = _exporter.Export(resolvedRuns, resolvedOutput, assembly);
-            _files.Write(_serializer.Serialize(summary), "-");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("Polish export failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+                return _exporter.Export(resolvedRuns, resolvedOutput, assembly);
+            });
 }

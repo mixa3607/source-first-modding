@@ -9,7 +9,7 @@ public interface ICommandFileManager
 
     /// <summary>
     ///     Writes <paramref name="dataString" /> followed by <see cref="Environment.NewLine" /> to <paramref name="output" />,
-    ///     or to stdout when <paramref name="output" /> starts with <c>-</c>.
+    ///     or to stdout when <paramref name="output" /> equals <c>-</c>.
     /// </summary>
     void Write(string dataString, string output, bool overrideOutput = false, Encoding? encoding = null);
 

@@ -32,13 +32,15 @@ internal sealed class ReconstructionExporter(
                 $"Baseline decompiled {assembly} directory not found at '{baselineDir}'. Run extracted/decompiled-cs/extract.sh first.");
         }
 
-        var fullRunsDir = Path.GetFullPath(runsDir);
-        if (!Directory.Exists(fullRunsDir))
-            throw new DirectoryNotFoundException($"Runs directory not found at '{fullRunsDir}'.");
-
-        var latestByType = CollectLatestPassed(fullRunsDir, assembly);
-        if (latestByType.Count == 0)
-            throw new InvalidDataException($"No passed reconstruction tasks for '{assembly}' found in '{fullRunsDir}'.");
+        var latestByType = RunExportHelper.CollectLatestPassed<RunTaskJson>(
+            runsDir,
+            assembly,
+            taskKindLabel: "reconstruction",
+            requiredArtifactFileName: "Candidate.cs",
+            _serializer,
+            getStatus: t => t.Status,
+            getKey: t => t.FullType,
+            resolveTaskDir: ResolveTaskDirectory);
 
         var fullOutputDir = Path.GetFullPath(outputDir);
         var overridesDir = Path.Combine(fullOutputDir, "overrides", assembly);
@@ -47,37 +49,39 @@ internal sealed class ReconstructionExporter(
         var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
         var manifestEntries = new List<ManifestEntry>(latestByType.Count);
 
-        var attrPath = PathSafety.ResolveWithin(
-            overridesDir, ReconstructionAttributeStamper.AttributeFileName, checkSymlinks: true);
-        FileOps.WriteAllTextUtf8(attrPath, ReconstructionAttributeStamper.AttributeSource + "\n");
+        var attrPath = RunExportHelper.WriteArtifactWithin(
+            overridesDir,
+            ReconstructionAttributeStamper.AttributeFileName,
+            ReconstructionAttributeStamper.AttributeSource + "\n");
         writtenFiles.Add(attrPath);
 
-        foreach (var candidate in latestByType.Values.OrderBy(c => c.FullType, StringComparer.Ordinal))
+        foreach (var candidate in latestByType.Values.OrderBy(c => c.Key, StringComparer.Ordinal))
         {
-            var relativePath = ResolveRelativePath(baselineDir, candidate.FullType);
-            var source = File.ReadAllText(candidate.CandidatePath);
-            var stamped = ReconstructionAttributeStamper.StampAttribute(
-                source, candidate.FullType, candidate.Model, candidate.RunId, candidate.Notes.Count);
+            var notes = (candidate.Task.Notes ?? [])
+                .Where(n => !string.IsNullOrWhiteSpace(n.Message))
+                .Select(n => new ManifestNote(n.Category ?? n.Kind ?? "note", n.Message!.Trim()))
+                .ToList();
 
-            var destPath = PathSafety.ResolveWithin(overridesDir, relativePath, checkSymlinks: true);
-            FileOps.WriteAllTextUtf8(destPath, stamped);
+            var relativePath = ResolveRelativePath(baselineDir, candidate.Key);
+            var source = File.ReadAllText(candidate.ArtifactPath);
+            var stamped = ReconstructionAttributeStamper.StampAttribute(
+                source, candidate.Key, candidate.Model, candidate.RunId, notes.Count);
+
+            var destPath = RunExportHelper.WriteArtifactWithin(overridesDir, relativePath, stamped);
             writtenFiles.Add(destPath);
 
             manifestEntries.Add(new ManifestEntry(
-                candidate.FullType,
-                relativePath.Replace('\\', '/'),
+                candidate.Key,
+                relativePath,
                 candidate.Model,
                 candidate.RunId,
                 candidate.VerifiedAt,
-                candidate.Notes));
+                notes));
         }
 
         var removedStale = RunExportHelper.RemoveStaleFiles(overridesDir, "*.cs", writtenFiles);
         var manifest = new ManifestDocument(1, assembly, manifestEntries.Count, manifestEntries);
-        var manifestsDir = Path.Combine(fullOutputDir, "manifests");
-        Directory.CreateDirectory(manifestsDir);
-        var manifestPath = PathSafety.ResolveWithin(manifestsDir, $"{assembly}.json", checkSymlinks: true);
-        FileOps.WriteAllTextUtf8(manifestPath, _serializer.Serialize(manifest) + "\n");
+        var manifestPath = RunExportHelper.WriteManifest(fullOutputDir, assembly, manifest, _serializer);
 
         _logger.LogInformation(
             "Exported {Count} reconstructed classes to {OverridesDir} (removed {Stale} stale files)",
@@ -87,50 +91,6 @@ internal sealed class ReconstructionExporter(
 
         return new ExportSummary(manifestEntries.Count, manifestEntries.Count(e => e.Notes.Count > 0), removedStale,
             overridesDir, manifestPath);
-    }
-
-    private Dictionary<string, SelectedCandidate> CollectLatestPassed(
-        string runsDir,
-        string assembly)
-    {
-        var selected = new Dictionary<string, SelectedCandidate>(StringComparer.Ordinal);
-
-        foreach (var (runPath, summary) in RunExportHelper.EnumerateMatchingRuns<RunSummaryJson>(
-                     runsDir, assembly, _serializer, s => s.Assembly, s => s.Tasks is not null))
-        {
-            var runId = summary.BatchId ?? Path.GetFileName(runPath);
-            var verifiedAt = summary.FinishedAt ?? summary.StartedAt
-                ?? throw new InvalidDataException($"Reconstruction run '{runId}' is missing finishedAt/startedAt timestamp.");
-            var model = summary.Model ?? "unknown";
-
-            foreach (var task in summary.Tasks!)
-            {
-                if (string.IsNullOrEmpty(task.FullType))
-                    continue;
-
-                if (!string.Equals(task.Status, "passed", StringComparison.Ordinal))
-                    continue;
-
-                var taskDir = ResolveTaskDirectory(runPath, task);
-                var candidatePath = Path.Combine(taskDir, "Candidate.cs");
-                if (!File.Exists(candidatePath))
-                    throw new FileNotFoundException($"Missing Candidate.cs for '{task.FullType}' in run '{runId}'.", candidatePath);
-
-                var notes = (task.Notes ?? [])
-                    .Where(n => !string.IsNullOrWhiteSpace(n.Message))
-                    .Select(n => new ManifestNote(n.Category ?? n.Kind ?? "note", n.Message!.Trim()))
-                    .ToList();
-
-                if (!selected.TryGetValue(task.FullType, out var prev) ||
-                    string.CompareOrdinal(verifiedAt, prev.VerifiedAt) >= 0)
-                {
-                    selected[task.FullType] = new SelectedCandidate(
-                        task.FullType, runId, verifiedAt, model, candidatePath, notes);
-                }
-            }
-        }
-
-        return selected;
     }
 
     private static string ResolveTaskDirectory(string runPath, RunTaskJson task) =>
@@ -156,25 +116,6 @@ internal sealed class ReconstructionExporter(
         if (!File.Exists(fullBaseline))
             throw new FileNotFoundException($"Baseline C# file not found for type '{fullType}': '{relative}'.", fullBaseline);
         return relative;
-    }
-
-    private sealed record SelectedCandidate(
-        string FullType,
-        string RunId,
-        string VerifiedAt,
-        string Model,
-        string CandidatePath,
-        List<ManifestNote> Notes);
-
-    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed class RunSummaryJson
-    {
-        public string? BatchId { get; set; }
-        public string? Assembly { get; set; }
-        public string? StartedAt { get; set; }
-        public string? FinishedAt { get; set; }
-        public string? Model { get; set; }
-        public List<RunTaskJson>? Tasks { get; set; }
     }
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]

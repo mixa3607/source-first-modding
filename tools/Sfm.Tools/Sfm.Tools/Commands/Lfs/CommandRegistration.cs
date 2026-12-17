@@ -23,7 +23,7 @@ public static class CommandRegistration
     {
         var command = parentCommand.AddCommand("diff", "compare source directories with their LFS tar archives");
         var nameArg = AddNameArgument(command);
-        var outputOpt = AddOutputOption(command);
+        var outputOpt = command.AddOutputOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Diff(
@@ -40,7 +40,7 @@ public static class CommandRegistration
         {
             Description = "Overwrite archive even if in sync or an unfetched LFS pointer",
         });
-        var outputOpt = AddOutputOption(command);
+        var outputOpt = command.AddOutputOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Pack(
@@ -58,7 +58,7 @@ public static class CommandRegistration
         {
             Description = "Remove extra files in source directory that are not in the archive",
         });
-        var outputOpt = AddOutputOption(command);
+        var outputOpt = command.AddOutputOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Unpack(
@@ -73,12 +73,5 @@ public static class CommandRegistration
         {
             Description = "Archive name from config/lfs.yaml (omit to process all archives)",
             Arity = ArgumentArity.ZeroOrOne,
-        });
-
-    private static Option<string> AddOutputOption(Command command) =>
-        command.AddOption(new Option<string>("--output", "-o")
-        {
-            Description = "Output file path, or '-' for stdout",
-            DefaultValueFactory = _ => "-",
         });
 }

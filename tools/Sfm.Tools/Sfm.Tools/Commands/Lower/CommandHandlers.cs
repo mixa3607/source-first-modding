@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Lower;
 
@@ -20,18 +21,12 @@ internal sealed class CommandHandlers(
         DirectoryInfo outputDir,
         string langVersion,
         DirectoryInfo? dummyDllDir,
-        string? assemblyName)
-    {
-        try
-        {
-            var result = _lowerService.Lower(inputDir.FullName, outputDir.FullName, langVersion, dummyDllDir?.FullName, assemblyName);
-            _files.Write(_serializer.Serialize(result), "-");
-            return result.Passed ? 0 : 1;
-        }
-        catch (Exception error)
-        {
-            _logger.LogError("C# lowering failed: {Error}", error.Message);
-            return 2;
-        }
-    }
+        string? assemblyName) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "C# lowering",
+            () => _lowerService.Lower(inputDir.FullName, outputDir.FullName, langVersion, dummyDllDir?.FullName, assemblyName),
+            result => result.Passed ? 0 : 1);
 }

@@ -39,3 +39,15 @@ On pure Linux without WSL2 interop (such as CI), exclude WSL interop tests:
 ```sh
 dotnet run --project tools/Sfm.Tools/Sfm.Tools.Tests -- --filter-not-trait Category=WslInterop
 ```
+
+## Shared primitives
+
+New subcommands and passes should reuse the existing single-owner primitives rather than adding local copies:
+
+- **Paths & symlinks:** `PathSafety` (`NormalizeRelativePath`, `ResolveWithin`, `TryGetRelativeUnixPath`, `EnsureNoSymlinks*`, `PathsOverlap`).
+- **Files & encodings:** `FileOps` (`Utf8NoBom`/`Utf8Bom`, `WriteAtomic`, `WriteAllTextUtf8`, `PruneEmptyDirectories`, `EnumerateFilesDeterministic`).
+- **Repo & config:** `IRepoManager.GetRepoRoot(startPath?)` and `ResolvedConfig.TryBind<T>`.
+- **WSL / PowerShell:** `WslInterop` (`RunPowerShell*`, `ToWindowsPath*`, `EscapePowerShellSingleQuoted`).
+- **Roslyn & AsmResolver:** `RoslynSymbolHelper`, `TypeNameHelper`, `SyntaxTriviaHelper`, `AsmResolverExtensions`, and `IReferenceModuleLoader.TryLoadType`/`LoadRequiredType`.
+- **Unity YAML batch rewrites:** `IUnityProjectFiles` (`ResolveProjectDirs`, `ProcessYamlFiles`, `WriteYamlSafely` preserving BOM) and `UnityYamlDocument.RawBodyMayContain`.
+- **CLI handlers & run exports:** `CommandExecution`, `CommandExtensions`, and `RunExportHelper`.
