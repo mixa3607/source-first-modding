@@ -2,6 +2,7 @@ import { extractYaml } from "@std/front-matter";
 import { basename, join, resolve } from "@std/path";
 import { z } from "zod";
 import { httpUrl } from "../config.ts";
+import type { McpConnection } from "../mcp.ts";
 import { assertFileExists } from "../paths.ts";
 
 const modelSchema = z.looseObject({
@@ -53,11 +54,6 @@ export interface AgentDefinition {
 export interface AgentFiles {
   agent: AgentDefinition;
   prompt: string;
-}
-
-export interface McpConnection {
-  url: string;
-  headers: Record<string, string>;
 }
 
 export interface OpenCodeAgentConfigEntry {
@@ -261,7 +257,7 @@ export function resolveProviderCredentials(
   for (const name of credentialEnvNames(provider)) {
     const value = Object.hasOwn(configEnv, name) ? configEnv[name] : hostEnv[name];
     if (!value) {
-      throw new Error(`Required provider credential '${name}' is not set in config.env or process environment`);
+      throw new Error(`Required provider credential '${name}' is not set in opencode.env or process environment`);
     }
     credentials[name] = value;
   }

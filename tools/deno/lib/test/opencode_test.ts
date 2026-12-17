@@ -1,14 +1,66 @@
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import {
+  credentialEnvNames,
+  parseModelRef,
+  type ProvidersMap,
+  resolveProviderCredentials,
+  validateModelSelection,
+} from "../opencode/config.ts";
 import {
   buildClientEnvironment,
   buildServerEnvironment,
   classifyFatalProviderEvent,
   parseWorkerEvents,
-} from "../../lib/opencode/process.ts";
+} from "../opencode/process.ts";
+
+const testProviders: ProvidersMap = {
+  nous: {
+    name: "Nous Research",
+    env: ["NOUS_API_KEY"],
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: {
+      baseURL: "https://inference-api.nousresearch.com/v1",
+      apiKey: "{env:NOUS_API_KEY}",
+    },
+    models: {
+      "deepseek/deepseek-v4.1-flash-1017": {
+        capabilities: {
+          reasoning: {
+            supported: true,
+            effort: ["low", "medium", "high"],
+          },
+        },
+      },
+    },
+  },
+};
+
+Deno.test("model validation checks provider, model, variant effort, and credentials", () => {
+  const provider = validateModelSelection(testProviders, parseModelRef("nous/deepseek/deepseek-v4.1-flash-1017#high"));
+  assertEquals(credentialEnvNames(provider), ["NOUS_API_KEY"]);
+
+  assertThrows(
+    () => validateModelSelection(testProviders, parseModelRef("nous/deepseek/deepseek-v4.1-flash-1017#ultra")),
+    Error,
+    "not supported",
+  );
+  assertThrows(() => parseModelRef("missing-slash"), Error);
+  assertThrows(() => parseModelRef("nous /model"), Error);
+
+  assertEquals(
+    resolveProviderCredentials(provider, { NOUS_API_KEY: "from-config" }, { NOUS_API_KEY: "from-host" }),
+    { NOUS_API_KEY: "from-config" },
+  );
+  assertEquals(
+    resolveProviderCredentials(provider, {}, { NOUS_API_KEY: "from-host" }),
+    { NOUS_API_KEY: "from-host" },
+  );
+  assertThrows(() => resolveProviderCredentials(provider, {}, {}), Error, "NOUS_API_KEY");
+});
 
 Deno.test("server and client children receive private allowlisted environments separated from workDir", async () => {
-  const root = await Deno.makeTempDir({ prefix: "class-reconstruct-worker-" });
+  const root = await Deno.makeTempDir({ prefix: "deno-lib-opencode-" });
   const workDir = join(root, "work");
   const runtimeDir = join(root, "runtime");
   await Deno.mkdir(workDir);

@@ -412,6 +412,8 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                     continue;
 
                 var fullType = RoslynSymbolHelper.FormatDotFullName(top);
+                if (string.Equals(fullType, "Sfm.ReconstructionAttribute", StringComparison.Ordinal))
+                    continue;
                 if (!seen.ContainsKey(fullType))
                     seen[fullType] = new NeighborTypeInfo(fullType, relPath, fullPath);
             }

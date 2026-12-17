@@ -1,5 +1,4 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
-import { runWithSlots, Semaphore } from "../../lib/concurrency.ts";
 import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
 import { buildPolishServerConfig } from "../agent.ts";
 import { loadConfig } from "../config.ts";
@@ -133,66 +132,7 @@ Deno.test("buildPolishServerConfig isolates each slot agent to its own plan file
   assertStringIncludes(agents["polish-1"].system, "polish_1_verify_plan");
 });
 
-Deno.test("Semaphore enforces concurrency ceiling and runWithSlots assigns exclusive slots", async () => {
-  const sem = new Semaphore(2);
-  let active = 0;
-  let maxActive = 0;
-
-  const activeSlots = new Set<number>();
-  const seenItems: number[] = [];
-
-  await runWithSlots(3, [0, 1, 2, 3, 4, 5], async (item, slotIndex) => {
-    assertEquals(activeSlots.has(slotIndex), false);
-    activeSlots.add(slotIndex);
-    try {
-      await sem.run(async () => {
-        active++;
-        maxActive = Math.max(maxActive, active);
-        await new Promise((r) => setTimeout(r, 10));
-        active--;
-      });
-      seenItems.push(item);
-    } finally {
-      activeSlots.delete(slotIndex);
-    }
-  });
-
-  assertEquals(maxActive, 2);
-  assertEquals(seenItems.sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
-
-  // Regression: new caller arriving synchronously during permit handoff must not exceed limit.
-  const single = new Semaphore(1);
-  let concurrent = 0;
-  let peak = 0;
-  let releaseFirst!: () => void;
-
-  const first = single.run(async () => {
-    concurrent++;
-    peak = Math.max(peak, concurrent);
-    await new Promise<void>((r) => {
-      releaseFirst = r;
-    });
-    concurrent--;
-  });
-  const second = single.run(async () => {
-    concurrent++;
-    peak = Math.max(peak, concurrent);
-    await new Promise((r) => setTimeout(r, 10));
-    concurrent--;
-  });
-  releaseFirst();
-  await first;
-  const bargeIn = single.run(async () => {
-    concurrent++;
-    peak = Math.max(peak, concurrent);
-    await new Promise((r) => setTimeout(r, 10));
-    concurrent--;
-  });
-  await Promise.all([second, bargeIn]);
-  assertEquals(peak, 1);
-});
-
-Deno.test("classifyPolishTask rejects timed-out or crashed workers even when empty plan verifies", () => {
+Deno.test("classifyPolishTask rejects timed-out, crashed, and fatal-provider workers", () => {
   assertEquals(
     classifyPolishTask(
       { started: true, exitCode: 1, timedOut: false, aborted: false, error: "OpenCode exited with status 1" },
@@ -208,6 +148,36 @@ Deno.test("classifyPolishTask rejects timed-out or crashed workers even when emp
       undefined,
     ).status,
     "infra-failed",
+  );
+  assertEquals(
+    classifyPolishTask(
+      {
+        started: true,
+        exitCode: 143,
+        timedOut: false,
+        aborted: true,
+        fatalProviderError: "Fatal provider.quota (HTTP 429): limit reached",
+      },
+      undefined,
+      undefined,
+    ),
+    { status: "infra-failed", error: "Fatal provider.quota (HTTP 429): limit reached" },
+  );
+  assertEquals(
+    classifyPolishTask(
+      { started: true, exitCode: 143, timedOut: false, aborted: true, error: "OpenCode was stopped" },
+      undefined,
+      undefined,
+    ).status,
+    "infra-failed",
+  );
+  assertEquals(
+    classifyPolishTask(
+      { started: false, exitCode: null, timedOut: false, aborted: true, error: "OpenCode was stopped" },
+      undefined,
+      undefined,
+    ).status,
+    "not-run",
   );
   assertEquals(
     classifyPolishTask(
@@ -229,9 +199,7 @@ Deno.test("renderPolishPrompt formats outgoing/incoming neighbors and slot plan/
     uninformativeCount: 0,
     symbols: [],
     commentTargets: [],
-    neighbors: [
-      { fullType: "Sfm.ReconstructionAttribute", relativePath: "SfmReconstructionAttribute.cs", absolutePath: "/x" },
-    ],
+    neighbors: [],
     incomingNeighbors: [
       {
         fullType: "Demo.EventManager",

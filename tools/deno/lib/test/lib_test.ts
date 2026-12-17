@@ -2,6 +2,7 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join, resolve } from "@std/path";
 import { z } from "zod";
 import { memoizeAsync } from "../cache.ts";
+import { runWithSlots, Semaphore } from "../concurrency.ts";
 import {
   loadRepoToolConfigWithRoot,
   mergeConfigLayers,
@@ -9,7 +10,7 @@ import {
   readSettingsFile,
   validateSettings,
 } from "../config.ts";
-import { assertFileExists, assertFileWithin } from "../paths.ts";
+import { assertFileExists, assertFileWithin, createExclusiveDir, sanitizeName, writeNewText } from "../paths.ts";
 
 Deno.test("mergeConfigLayers resolves paths per layer, supports repeatable profiles, null, and array indexing", async () => {
   const root = await Deno.makeTempDir({ prefix: "deno-lib-config-" });
@@ -180,4 +181,79 @@ Deno.test("mergeConfigLayers resolves path anchors inside arrays of objects per 
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+Deno.test("createExclusiveDir and writeNewText refuse overwrites and escaping directory names", async () => {
+  const root = await Deno.makeTempDir({ prefix: "deno-lib-exclusive-" });
+  try {
+    const batch = await createExclusiveDir(root, "batch");
+    await writeNewText(join(batch, "summary.json"), "first");
+    await assertRejects(() => createExclusiveDir(root, "batch"), Deno.errors.AlreadyExists);
+    await assertRejects(() => writeNewText(join(batch, "summary.json"), "second"), Deno.errors.AlreadyExists);
+    assertEquals(await Deno.readTextFile(join(batch, "summary.json")), "first");
+    await assertRejects(() => createExclusiveDir(root, "../escape"), Error);
+    await assertRejects(() => createExclusiveDir(root, "a/b"), Error);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+  assertEquals(sanitizeName("Namespace.Type<T>"), "Namespace.Type_T");
+});
+
+Deno.test("Semaphore enforces concurrency ceiling and runWithSlots assigns exclusive slots", async () => {
+  const sem = new Semaphore(2);
+  let active = 0;
+  let maxActive = 0;
+
+  const activeSlots = new Set<number>();
+  const seenItems: number[] = [];
+
+  await runWithSlots(3, [0, 1, 2, 3, 4, 5], async (item, slotIndex) => {
+    assertEquals(activeSlots.has(slotIndex), false);
+    activeSlots.add(slotIndex);
+    try {
+      await sem.run(async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 10));
+        active--;
+      });
+      seenItems.push(item);
+    } finally {
+      activeSlots.delete(slotIndex);
+    }
+  });
+
+  assertEquals(maxActive, 2);
+  assertEquals(seenItems.sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
+
+  // Regression: new caller arriving synchronously during permit handoff must not exceed limit.
+  const single = new Semaphore(1);
+  let concurrent = 0;
+  let peak = 0;
+  let releaseFirst!: () => void;
+
+  const first = single.run(async () => {
+    concurrent++;
+    peak = Math.max(peak, concurrent);
+    await new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    concurrent--;
+  });
+  const second = single.run(async () => {
+    concurrent++;
+    peak = Math.max(peak, concurrent);
+    await new Promise((r) => setTimeout(r, 10));
+    concurrent--;
+  });
+  releaseFirst();
+  await first;
+  const bargeIn = single.run(async () => {
+    concurrent++;
+    peak = Math.max(peak, concurrent);
+    await new Promise((r) => setTimeout(r, 10));
+    concurrent--;
+  });
+  await Promise.all([second, bargeIn]);
+  assertEquals(peak, 1);
 });

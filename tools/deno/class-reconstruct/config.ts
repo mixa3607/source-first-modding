@@ -1,13 +1,16 @@
 import { join } from "@std/path";
 import { z } from "zod";
 import {
+  dumpRepoToolConfig,
   type GameIdentity,
   gameIdentitySchema,
-  loadRepoToolConfigWithRoot,
+  mergeConfigLayers,
   type Override,
   type ScriptingBackend,
+  validateSettings,
 } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
+import { findRepoRoot } from "../lib/paths.ts";
 import {
   buildGameLayout,
   type GameLayout,
@@ -85,7 +88,7 @@ const schema = z.object({
   }).optional(),
   opencode: openCodeSectionSchema,
   classReconstruct: sectionSchema,
-}).superRefine((cfg, ctx) => validateBackendDatasetConfig(cfg, ctx, false));
+}).superRefine((cfg, ctx) => validateBackendDatasetConfig(cfg, ctx));
 
 export interface ClassReconstructConfig {
   game: GameIdentity;
@@ -113,20 +116,25 @@ export async function loadConfig(
   profiles: string[] = [],
   overrides: Override[] = [],
 ): Promise<ClassReconstructConfig> {
-  const { repoRoot, config: loaded } = await loadRepoToolConfigWithRoot({
-    tool: "class-reconstruct",
-    startDirectory: directory,
-    profiles,
-    overrides,
-    schema,
-    pathAnchors: (root) => ({
-      ...reconstructDatasetPathAnchors(root),
-      "opencode.binary": root,
-      "opencode.tempRoot": root,
-      "classReconstruct.output": root,
-      "classReconstruct.agentDir": root,
-    }),
-  });
+  const repoRoot = await findRepoRoot(directory);
+  const [classBase, mcpBase] = await Promise.all([
+    dumpRepoToolConfig("class-reconstruct", repoRoot),
+    dumpRepoToolConfig("mcp-reconstruct", repoRoot),
+  ]);
+  const baseLayer = mcpBase.mcpReconstruct !== undefined
+    ? { ...classBase, mcpReconstruct: mcpBase.mcpReconstruct }
+    : classBase;
+
+  const anchors = {
+    ...reconstructDatasetPathAnchors(repoRoot),
+    "mcpReconstruct.sourceRoot": repoRoot,
+    "opencode.binary": repoRoot,
+    "opencode.tempRoot": repoRoot,
+    "classReconstruct.output": repoRoot,
+    "classReconstruct.agentDir": repoRoot,
+  };
+  const merged = await mergeConfigLayers(baseLayer, anchors, profiles, overrides);
+  const loaded = validateSettings(schema, merged);
 
   const { game, mcp, datasets, mcpReconstruct, opencode, classReconstruct } = loaded;
   const layout = buildGameLayout({

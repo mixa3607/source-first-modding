@@ -19,7 +19,7 @@ if needs_build; then
     (
         flock 9
         if needs_build; then
-            if ! build_out="$(dotnet build "$project" -c Release -v quiet --nologo 2>&1)"; then
+            if ! build_out="$(dotnet build "$project" -c Release -v quiet --nologo 9>&- 2>&1)"; then
                 printf '%s\n' "$build_out" >&2
                 exit 1
             fi

@@ -2,12 +2,12 @@ import { formatError } from "../cli.ts";
 import type { NativeQuery, ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import { createChecker } from "./checker.ts";
 import { openEvidence } from "./evidence.ts";
-import { formatAddress, readGameImage } from "./game_image.ts";
+import { type CatchFuncletInfo, formatAddress, readGameImage } from "./game_image.ts";
 import {
   annotateDisassembly,
   cleanHexRays,
   collectDataSymbolRefs,
-  emptyHexRaysHelpers,
+  type DataSymbolRef,
   type HexRaysHelpers,
 } from "./hexrays.ts";
 import { openIdaSession } from "./ida.ts";
@@ -68,7 +68,7 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
     return cached;
   }
 
-  const hexraysHelpers = ida.hexraysHelpers ?? emptyHexRaysHelpers;
+  const hexraysHelpers = ida.hexraysHelpers;
 
   async function disassembleFunclet(address: number, fHex: string, errorPrefix: string): Promise<string | null> {
     try {
@@ -105,7 +105,7 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
         }
         seen.add(address);
         sections.push(`### ${label} @ ${hex}`);
-        let prefetchedFunclets: Awaited<ReturnType<typeof image.findCatchFunclets>> | undefined;
+        let prefetchedFunclets: CatchFuncletInfo[] | undefined;
         if (mode !== "disasm") {
           try {
             const code = await ida.decompile(address);
@@ -145,29 +145,51 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
           }
         }
         const funclets = prefetchedFunclets ?? await image.findCatchFunclets(address);
-        for (const funclet of funclets) {
-          const fHex = formatAddress(funclet.address);
-          const contNote = funclet.continuations.length > 0
-            ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
-            : "";
-          sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
-          if (mode !== "disasm") {
-            try {
-              const fCode = await ida.decompile(funclet.address);
+        if (funclets.length > 0) {
+          const decompiledFunclets = mode !== "disasm"
+            ? await Promise.all(
+              funclets.map(async (funclet) => {
+                try {
+                  return { funclet, code: await ida.decompile(funclet.address) };
+                } catch {
+                  return { funclet, code: null };
+                }
+              }),
+            )
+            : funclets.map((funclet) => ({ funclet, code: null }));
+
+          let describeFuncletConstant: ((address: number, kind?: string) => string | null) | undefined;
+          if (mode !== "disasm" && !raw) {
+            const allRefs: DataSymbolRef[] = [];
+            for (const entry of decompiledFunclets) {
+              if (entry.code) allRefs.push(...collectDataSymbolRefs(entry.code.text));
+            }
+            if (allRefs.length > 0) {
+              describeFuncletConstant = await image.describeConstants(allRefs);
+            }
+          }
+
+          for (const { funclet, code: fCode } of decompiledFunclets) {
+            const fHex = formatAddress(funclet.address);
+            const contNote = funclet.continuations.length > 0
+              ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
+              : "";
+            sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
+            if (fCode) {
               const fBody = raw ? fCode.text : cleanHexRays(
                 fCode.text,
                 evidence.resolveStringLiteral,
-                await image.describeConstants(collectDataSymbolRefs(fCode.text)),
+                describeFuncletConstant ?? (() => null),
                 hexraysHelpers,
               );
               sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
-            } catch {
-              const disasm = await disassembleFunclet(funclet.address, fHex, "Could not inspect catch funclet");
+            } else {
+              const errorPrefix = mode !== "disasm"
+                ? "Could not inspect catch funclet"
+                : "Could not disassemble catch funclet";
+              const disasm = await disassembleFunclet(funclet.address, fHex, errorPrefix);
               if (disasm) sections.push(disasm);
             }
-          } else {
-            const disasm = await disassembleFunclet(funclet.address, fHex, "Could not disassemble catch funclet");
-            if (disasm) sections.push(disasm);
           }
         }
       }

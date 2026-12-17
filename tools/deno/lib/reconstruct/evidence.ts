@@ -1,11 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { type LookupKind, lookupKind, type ReconstructionEvidence, splitLookupQuery } from "./backend.ts";
+import { type LookupKind, type ReconstructionEvidence, splitLookupQuery } from "./backend.ts";
 import { createCSharpReference, type CSharpReference } from "./csharp.ts";
 import { createIl2CppIndex } from "./il2cpp.ts";
 import { loadRecoveryReport } from "./recovery_report.ts";
 import { createUnityIndex } from "./unity.ts";
 
-export { lookupKind };
 export type Evidence = ReturnType<typeof openEvidence>;
 
 export interface MetadataLookupSource {

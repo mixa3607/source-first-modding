@@ -201,23 +201,21 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   );
 
   options.logger?.info(`Starting reconstruction server for ${taskSpecs.length} task(s) in ${assembly}...`);
+  const effectiveLayout: GameLayout = options.managedDir !== undefined
+    ? { ...layout, managedDir: options.managedDir }
+    : layout;
   await using server = await startReconstructionServer({
-    preloaded: {
-      layout,
-      hexraysHelpers,
-    },
-    inline: {
-      ...(options.idaUrl !== undefined ? { idaUrl: options.idaUrl } : {}),
-      ...(options.managedDir !== undefined ? { managedDir: options.managedDir } : {}),
-      assembly,
-      sourceRoot,
-      workspaceRoot: workspace.serverWorkDir,
-      tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
-      slots: workspace.slots.map((slotDirs) => ({
-        directory: slotDirs.slotName,
-        mcpServerName: `reconstruct_${slotDirs.index}`,
-      })),
-    },
+    layout: effectiveLayout,
+    assembly,
+    idaUrl: options.idaUrl ?? null,
+    hexraysHelpers,
+    workspaceRoot: workspace.serverWorkDir,
+    workRoot: workspace.privateRoot,
+    tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
+    slots: workspace.slots.map((slotDirs) => ({
+      directory: slotDirs.slotName,
+      mcpServerName: `reconstruct_${slotDirs.index}`,
+    })),
     signal: options.signal,
     maxStalledChecks: options.maxStalledChecks ?? 0,
     logger: options.logger,
@@ -387,7 +385,7 @@ function assertServerTaskOrder(
     throw new Error(`Reconstruction server returned ${serverTasks.length} tasks for ${staged.length} candidates`);
   }
   for (const [index, task] of staged.entries()) {
-    if (serverTasks[index].connection.fullType !== task.source.fullType) {
+    if (serverTasks[index].fullType !== task.source.fullType) {
       throw new Error(`Reconstruction server task order changed at index ${index}`);
     }
   }
@@ -511,7 +509,7 @@ async function runTask(
     const stalled = Boolean(stalledReason) && !batchAborted;
     const outputs = await writeWorkerLogs(task.outputDir, worker);
     const candidate = await persistCandidate(privateRoot, slot.candidatePath, task.outputDir);
-    const notes = await persistNotes(serverTask.connection.notesPath, task.outputDir, secrets);
+    const notes = await persistNotes(serverTask.notesPath, task.outputDir, secrets);
     const shouldCheck = worker.started && !batchAborted && !worker.fatalProviderError && (!worker.aborted || stalled);
     const check = shouldCheck
       ? await runFinalCheck(serverTask, task.outputDir, secrets)
@@ -530,7 +528,7 @@ async function runTask(
       durationMs: Math.round(performance.now() - start),
       stepBudget: task.stepBudget,
       ...(errors.length > 0 ? { error: redactSecrets(errors.join("; "), secrets) } : {}),
-      worker: toWorkerSummary(worker, { stalled, secrets }),
+      worker: toWorkerSummary(worker, { stalled }),
       ...(check.report ? { check: summarizeCheck(check.report) } : {}),
       ...(notes.items.length > 0 ? { notes: notes.items } : {}),
       files: {
@@ -642,7 +640,7 @@ async function runFinalCheck(
 
   let nativeFacts = false;
   try {
-    await copyFileNew(serverTask.connection.nativeFactsPath, join(outputDir, "native-facts.json"));
+    await copyFileNew(serverTask.nativeFactsPath, join(outputDir, "native-facts.json"));
     nativeFacts = true;
   } catch (caught) {
     if (!(caught instanceof Deno.errors.NotFound)) {

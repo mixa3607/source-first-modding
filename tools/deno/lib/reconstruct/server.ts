@@ -1,18 +1,55 @@
 import { join } from "@std/path";
-import { ActiveTaskTracker, startAuthenticatedMcpHttpServer } from "../mcp.ts";
-import type { McpConnection } from "../opencode/config.ts";
+import { ActiveTaskTracker, type McpConnection, startAuthenticatedMcpHttpServer } from "../mcp.ts";
 import { removeIfExists } from "../paths.ts";
 import type { ReconstructionBackend, ReconstructLogger } from "./backend.ts";
-import { readBatchConfig, type ReadBatchConfigOptions } from "./config.ts";
+import type { CheckReport } from "./checker.ts";
+import { type GameLayout, validateCandidateDir } from "./config.ts";
+import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 import { openIl2CppBackend } from "./il2cpp_backend.ts";
 import { type Candidate, createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
 import { openMonoBackend } from "./mono_backend.ts";
+import { parseFullType } from "./types.ts";
 
-export type StartServerOptions = ReadBatchConfigOptions & {
-  signal?: AbortSignal;
+export interface ReconstructionTaskSpec {
+  fullType: string;
+  directory?: string;
+}
+
+export interface ReconstructionSlotSpec {
+  directory: string;
+  mcpServerName?: string;
+}
+
+export interface StartReconstructionServerOptions {
+  layout: GameLayout;
+  assembly?: string;
+  idaUrl?: URL | string | null;
+  hexraysHelpers?: HexRaysHelpers;
+  workspaceRoot: string;
+  workRoot: string;
+  tasks: readonly ReconstructionTaskSpec[];
+  slots?: readonly ReconstructionSlotSpec[];
   maxStalledChecks?: number;
+  signal?: AbortSignal;
   logger?: ReconstructLogger;
-};
+}
+
+export interface ReconstructionTaskConnection extends McpConnection {
+  fullType: string;
+  directory: string;
+  nativeFactsPath: string;
+  notesPath: string;
+}
+
+export interface ReconstructionTaskHandle {
+  fullType: string;
+  directory?: string;
+  nativeFactsPath: string;
+  notesPath: string;
+  connection?: ReconstructionTaskConnection;
+  check: (signal?: AbortSignal) => Promise<CheckReport>;
+  onStall: (listener: (reason: string) => void) => void;
+}
 
 export interface ReconstructionSlotHandle {
   index: number;
@@ -23,18 +60,63 @@ export interface ReconstructionSlotHandle {
   unbindTask: () => void;
 }
 
-export async function startReconstructionServer(options: StartServerOptions = {}) {
-  const config = await readBatchConfig(options);
-  const layout = config.layout;
+export async function startReconstructionServer(options: StartReconstructionServerOptions) {
+  if (options.tasks.length === 0) {
+    throw new Error("Reconstruction server requires at least one task");
+  }
+  const assembly = options.assembly?.trim() || "Assembly-CSharp";
+  const layout = options.layout;
+  const idaUrl = typeof options.idaUrl === "string" ? new URL(options.idaUrl) : options.idaUrl ?? null;
+  const hexraysHelpers: HexRaysHelpers = options.hexraysHelpers ?? {
+    ...emptyHexRaysHelpers,
+    gcWriteBarrierGlobals: [],
+  };
+  const workspaceRoot = await Deno.realPath(options.workspaceRoot);
+
+  const isSlotted = Boolean(options.slots && options.slots.length > 0);
+  const validatedSlots: { directory: string; mcpServerName?: string; sourcePath: string }[] = [];
+  const validatedTasks: { fullType: string; directory?: string; sourcePath?: string }[] = [];
+
+  if (isSlotted) {
+    const slotPaths = new Set<string>();
+    for (const slot of options.slots!) {
+      const sourcePath = await validateCandidateDir(workspaceRoot, slot.directory, slotPaths);
+      validatedSlots.push({ ...slot, sourcePath });
+    }
+    for (const task of options.tasks) {
+      parseFullType(task.fullType);
+      validatedTasks.push({ fullType: task.fullType });
+    }
+  } else {
+    const taskPaths = new Set<string>();
+    for (const task of options.tasks) {
+      parseFullType(task.fullType);
+      if (!task.directory) {
+        throw new Error(`Task '${task.fullType}' requires a directory when slots are not configured`);
+      }
+      const sourcePath = await validateCandidateDir(workspaceRoot, task.directory, taskPaths);
+      validatedTasks.push({ fullType: task.fullType, directory: task.directory, sourcePath });
+    }
+  }
 
   await using startup = new AsyncDisposableStack();
 
-  await Deno.mkdir(config.workRoot, { recursive: true });
-  const workDir = await Deno.makeTempDir({ dir: config.workRoot, prefix: ".work-" });
+  await Deno.mkdir(options.workRoot, { recursive: true });
+  const workDir = await Deno.makeTempDir({ dir: options.workRoot, prefix: ".work-" });
   startup.defer(() => removeIfExists(workDir, { recursive: true }));
 
-  const backend = startup.use(await createBackend(config, workDir, options.logger));
-  for (const task of config.tasks) {
+  const backend = startup.use(
+    await createBackend({
+      layout,
+      assembly,
+      idaUrl,
+      hexraysHelpers,
+      workspaceRoot,
+      workDir,
+      logger: options.logger,
+    }),
+  );
+  for (const task of validatedTasks) {
     backend.validateTask(task.fullType);
   }
 
@@ -43,12 +125,12 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   startup.defer(() => activeChecks.drain());
 
   const maxStalledChecks = options.maxStalledChecks ?? 0;
-  const entries = config.tasks.map(({ fullType, directory, sourcePath: initialSourcePath }) => {
-    const token = crypto.randomUUID();
-    const authorization = `Bearer ${token}`;
-    const nativeFactsPath = join(workDir, `${token}.native-facts.json`);
-    const notesPath = join(workDir, `${token}.notes.jsonl`);
-    let currentSourcePath = initialSourcePath;
+  const entries = validatedTasks.map(({ fullType, directory, sourcePath: initialSourcePath }) => {
+    const taskId = crypto.randomUUID();
+    const authorization = isSlotted ? undefined : `Bearer ${taskId}`;
+    const nativeFactsPath = join(workDir, `${taskId}.native-facts.json`);
+    const notesPath = join(workDir, `${taskId}.notes.jsonl`);
+    let currentSourcePath = initialSourcePath ?? "";
     let runCheck = initialSourcePath ? backend.prepareCheck(fullType, initialSourcePath, nativeFactsPath) : null;
     const stallTracker = maxStalledChecks > 0 ? createStallTracker(maxStalledChecks) : undefined;
     let stallListener: ((reason: string) => void) | undefined;
@@ -69,22 +151,26 @@ export async function startReconstructionServer(options: StartServerOptions = {}
         : signal ?? options.signal;
       return activeChecks.track(runCheck(checkSignal));
     }
+
     async function recordNote(note: TaskNote): Promise<void> {
       if (shutdown) throw new Error("Reconstruction server is shutting down");
       await Deno.writeTextFile(notesPath, JSON.stringify(note) + "\n", { append: true, mode: 0o600 });
     }
+
     function triggerStall(reason: string): void {
       pendingStallReason = reason;
       stallListener?.(reason);
     }
+
     function setStallListener(listener: (reason: string) => void): void {
       stallListener = listener;
       if (pendingStallReason !== undefined) listener(pendingStallReason);
     }
+
     return {
       fullType,
       directory,
-      workspaceRoot: config.workspaceRoot,
+      workspaceRoot,
       get sourcePath() {
         return currentSourcePath;
       },
@@ -113,8 +199,8 @@ export async function startReconstructionServer(options: StartServerOptions = {}
     unbindTask: () => void;
   }> = [];
 
-  if (config.slots && config.slots.length > 0) {
-    slotEntries = config.slots.map((slot, index) => {
+  if (isSlotted) {
+    slotEntries = validatedSlots.map((slot, index) => {
       const authorization = `Bearer ${crypto.randomUUID()}`;
       let active: Candidate | null = null;
       byAuthorization.set(authorization, () => {
@@ -139,7 +225,7 @@ export async function startReconstructionServer(options: StartServerOptions = {}
     });
   } else {
     for (const entry of entries) {
-      byAuthorization.set(entry.authorization, () => entry);
+      byAuthorization.set(entry.authorization!, () => entry);
     }
   }
 
@@ -149,20 +235,29 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   });
   startup.defer(() => http.close());
 
-  const tasks = entries.map((
+  const tasks: ReconstructionTaskHandle[] = entries.map((
     { fullType, directory, authorization, nativeFactsPath, notesPath, check, setStallListener },
   ) => ({
-    connection: {
-      fullType,
-      directory,
-      url: http.url,
-      headers: { Authorization: authorization },
-      nativeFactsPath,
-      notesPath,
-    },
+    fullType,
+    ...(directory !== undefined ? { directory } : {}),
+    nativeFactsPath,
+    notesPath,
+    ...(authorization !== undefined && directory !== undefined
+      ? {
+        connection: {
+          fullType,
+          directory,
+          url: http.url,
+          headers: { Authorization: authorization },
+          nativeFactsPath,
+          notesPath,
+        },
+      }
+      : {}),
     check,
     onStall: setStallListener,
   }));
+
   const slots: ReconstructionSlotHandle[] = slotEntries.map((slot) => ({
     index: slot.index,
     directory: slot.directory,
@@ -179,20 +274,24 @@ export async function startReconstructionServer(options: StartServerOptions = {}
   return { scriptingBackend: layout.scriptingBackend, tasks, slots, close, [Symbol.asyncDispose]: close };
 }
 
-async function createBackend(
-  config: Awaited<ReturnType<typeof readBatchConfig>>,
-  workDir: string,
-  logger?: ReconstructLogger,
-): Promise<ReconstructionBackend> {
-  const { layout } = config;
-  if (config.scriptingBackend === "mono") {
+async function createBackend(options: {
+  layout: GameLayout;
+  assembly: string;
+  idaUrl: URL | null;
+  hexraysHelpers: HexRaysHelpers;
+  workspaceRoot: string;
+  workDir: string;
+  logger?: ReconstructLogger;
+}): Promise<ReconstructionBackend> {
+  const { layout, assembly, idaUrl, hexraysHelpers, workspaceRoot, workDir, logger } = options;
+  if (layout.scriptingBackend === "mono") {
     if (!layout.managedDir) {
       throw new Error("Mono reconstruction backend requires datasets.managedDir (or game.dataDir)");
     }
     return await openMonoBackend({
       repoRoot: layout.repoRoot,
-      assembly: config.assembly,
-      workspaceRoot: config.workspaceRoot,
+      assembly,
+      workspaceRoot,
       workDir,
       sourceRoot: layout.sourceRoot,
       managedDir: layout.managedDir,
@@ -201,7 +300,7 @@ async function createBackend(
     });
   }
 
-  if (!config.idaUrl || !layout.gameAssembly || !layout.idaDatabase || !layout.il2cppDatabase) {
+  if (!idaUrl || !layout.gameAssembly || !layout.idaDatabase || !layout.il2cppDatabase) {
     throw new Error(
       "IL2CPP reconstruction backend requires mcp.idaPro.url, datasets.gameAssembly, datasets.idaDatabase, and datasets.il2cppDatabase",
     );
@@ -209,8 +308,8 @@ async function createBackend(
   const cpp2ilOutputDir = layout.cpp2ilOutput ?? join(layout.repoRoot, "extracted", "cpp2il", "output");
   return await openIl2CppBackend({
     repoRoot: layout.repoRoot,
-    assembly: config.assembly,
-    workspaceRoot: config.workspaceRoot,
+    assembly,
+    workspaceRoot,
     workDir,
     sourceRoot: layout.sourceRoot,
     gameAssembly: layout.gameAssembly,
@@ -218,8 +317,8 @@ async function createBackend(
     il2cppDatabase: layout.il2cppDatabase,
     recoveryReportPath: join(cpp2ilOutputDir, "recovery-report.json"),
     unityDatabase: layout.unityDatabase,
-    idaUrl: config.idaUrl,
-    hexraysHelpers: config.hexraysHelpers,
+    idaUrl,
+    hexraysHelpers,
     logger,
   });
 }

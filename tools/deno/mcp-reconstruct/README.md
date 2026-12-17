@@ -73,17 +73,15 @@ Stop with `SIGINT` or `SIGTERM` to release IDA and remove the working copy. From
 
 ```ts
 import { startReconstructionServer } from "../lib/reconstruct/server.ts";
+import { loadConfig } from "./config.ts";
 
-await using batch = await startReconstructionServer({
-  inline: {
-    workspaceRoot: "/path/to/workspaces",
-    tasks: [{ fullType: "Example.Type", directory: "example" }],
-  },
-});
+const config = await loadConfig(["/path/to/batch.yaml"]);
+await using batch = await startReconstructionServer(config);
 ```
 
 ## Verification
 
 ```sh
 deno task check
+deno task test
 ```

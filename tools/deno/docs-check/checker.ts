@@ -358,7 +358,7 @@ export async function checkDocs(config: DocsCheckConfig): Promise<DocsCheckRepor
         const decodedPath = decodeUriSafe(pathPart.split("?")[0]);
         const targetAbs = decodedPath ? resolve(dirname(parsed.absPath), decodedPath) : parsed.absPath;
 
-        if (!isWithin(root, targetAbs)) {
+        if (targetAbs !== root && !isWithin(root, targetAbs)) {
           issues.push({
             file: parsed.relPath,
             line: target.line,

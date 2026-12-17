@@ -1,7 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Semaphore } from "../lib/concurrency.ts";
-import { ActiveTaskTracker, runMcpTool, startAuthenticatedMcpHttpServer } from "../lib/mcp.ts";
-import type { McpConnection } from "../lib/opencode/config.ts";
+import { ActiveTaskTracker, type McpConnection, runMcpTool, startAuthenticatedMcpHttpServer } from "../lib/mcp.ts";
 import { applyAndVerifyPlan, type ApplyResult, formatApplyReport } from "./sfm_polish.ts";
 
 export interface VerificationAttempt {
@@ -40,7 +39,7 @@ export function startPolishMcpServer(options: {
   signal?: AbortSignal;
 }) {
   const activeChecks = new ActiveTaskTracker();
-  let shutdown = false;
+  let shutdown: Promise<void> | undefined;
 
   const entries = Array.from({ length: options.slotCount }, (_, index) => {
     const token = crypto.randomUUID();
@@ -140,11 +139,11 @@ export function startPolishMcpServer(options: {
     unbindTask: e.unbindTask,
   }));
 
-  async function close(): Promise<void> {
-    if (shutdown) return;
-    shutdown = true;
-    await http.close();
-    await activeChecks.drain();
+  function close(): Promise<void> {
+    return shutdown ??= (async () => {
+      await http.close();
+      await activeChecks.drain();
+    })();
   }
 
   return {

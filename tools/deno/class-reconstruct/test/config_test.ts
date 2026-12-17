@@ -1,13 +1,6 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { join } from "@std/path";
-import {
-  credentialEnvNames,
-  loadAgentFiles,
-  parseModelRef,
-  type ProvidersMap,
-  resolveProviderCredentials,
-  validateModelSelection,
-} from "../../lib/opencode/config.ts";
+import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
 import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
@@ -120,29 +113,6 @@ Deno.test("server config isolates per-slot permissions, MCP tokens, dynamic step
   for (const action of ["shell", "glob", "grep", "webfetch", "websearch", "skill"]) {
     assert(!permissions.some((permission) => permission.action === action && permission.effect === "allow"));
   }
-});
-
-Deno.test("model validation checks provider, model, variant effort, and credentials", () => {
-  const provider = validateModelSelection(testProviders, parseModelRef(model));
-  assertEquals(credentialEnvNames(provider), ["NOUS_API_KEY"]);
-
-  assertThrows(
-    () => validateModelSelection(testProviders, parseModelRef("nous/deepseek/deepseek-v4.1-flash-1017#ultra")),
-    Error,
-    "not supported",
-  );
-  assertThrows(() => parseModelRef("missing-slash"), Error);
-  assertThrows(() => parseModelRef("nous /model"), Error);
-
-  assertEquals(
-    resolveProviderCredentials(provider, { NOUS_API_KEY: "from-config" }, { NOUS_API_KEY: "from-host" }),
-    { NOUS_API_KEY: "from-config" },
-  );
-  assertEquals(
-    resolveProviderCredentials(provider, {}, { NOUS_API_KEY: "from-host" }),
-    { NOUS_API_KEY: "from-host" },
-  );
-  assertThrows(() => resolveProviderCredentials(provider, {}, {}), Error, "NOUS_API_KEY");
 });
 
 Deno.test("CLI supports --config and --set for both whole-array and indexed type overrides", async () => {

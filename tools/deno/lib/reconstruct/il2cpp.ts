@@ -11,8 +11,6 @@ import {
 } from "./metadata_index.ts";
 import { splitTypeCandidates } from "./types.ts";
 
-export { shortMethodName, splitFullType, unmangleIlspyName };
-
 const assemblyCSharp = "Assembly-CSharp.dll";
 
 export type TypeRow = BaseTypeRow;

@@ -20,7 +20,6 @@ alternatives or handwritten reimplementations:
 | YAML parsing and serialization | `jsr:@std/yaml` |
 | Markdown front matter extraction | `jsr:@std/front-matter` |
 | Object deep merging | `jsr:@std/collections/deep-merge` |
-| Concurrency limiting and async helpers | `jsr:@std/async` |
 | Stream conversion helpers | `jsr:@std/streams` |
 | Diagnostic logging | `jsr:@std/log` |
 | Schema validation | `npm:zod` |

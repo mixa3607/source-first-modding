@@ -8,6 +8,7 @@ import {
   extractBearerSecret,
   makeBatchId,
   prepareOpenCodeBatch,
+  type ProviderAbortHandle,
   toWorkerSummary,
   type WorkerSummary,
   writeWorkerLogs,
@@ -109,8 +110,7 @@ interface PolishTaskContext {
   config: ClassPolishConfig;
   hostEnv: Record<string, string>;
   logger: Logger;
-  signal?: AbortSignal;
-  onFatalProviderError?: (reason: string) => void;
+  providerAbort: ProviderAbortHandle;
   promptTemplate: string;
   serverWorkDir: string;
   batchDirectory: string;
@@ -180,6 +180,9 @@ export async function runPolishBatch(
     tempRoot: config.tempRoot,
     prefix: "class-polish-",
     slotCount,
+    onCleanupError: (error, privateRoot) => {
+      logger.warn(`Could not remove private batch directory ${privateRoot}: ${String(error)}`);
+    },
   });
 
   const preflightPlanPath = join(workspace.privateRoot, "preflight-plan.json");
@@ -281,8 +284,7 @@ export async function runPolishBatch(
     config,
     hostEnv,
     logger,
-    signal: providerAbort.signal,
-    onFatalProviderError: providerAbort.onFatalProviderError,
+    providerAbort,
     promptTemplate: agentFiles.prompt,
     serverWorkDir: workspace.serverWorkDir,
     batchDirectory,
@@ -335,10 +337,11 @@ async function runPolishTask(
   slot: PolishSlotRuntime,
   mcpSlot: PolishMcpSlotHandle,
 ): Promise<PolishTaskResult> {
-  const { config, signal, verifySemaphore, redactionSecrets } = ctx;
+  const { config, providerAbort, verifySemaphore, redactionSecrets } = ctx;
+  const signal = providerAbort.signal;
   const fallbackType = basename(task.relativePath, ".cs");
-  if (signal?.aborted) {
-    return buildNotRunResult(task.index, task.relativePath, fallbackType, task.id);
+  if (signal.aborted) {
+    return buildNotRunResult(task.index, task.relativePath, fallbackType, task.id, providerAbort.reason);
   }
 
   let outputDir: string;
@@ -414,7 +417,7 @@ async function runPolishTask(
       hostEnv: ctx.hostEnv,
       secrets: ctx.allSecrets,
       signal,
-      onFatalProviderError: ctx.onFatalProviderError,
+      onFatalProviderError: providerAbort.onFatalProviderError,
     });
   } finally {
     attempts = mcpSlot.unbindTask();
@@ -489,7 +492,9 @@ async function runPolishTask(
 
   const durationMs = Date.now() - taskStart;
   const rejectedAttempts = attempts.filter((a) => !a.passed).length;
-  const abortedOutcome = signal?.aborted && !finalResult ? { ...outcome, aborted: true } : outcome;
+  const abortedOutcome = signal.aborted && !finalResult && !outcome.fatalProviderError
+    ? { ...outcome, aborted: true }
+    : outcome;
   const { status, error: errorMsg } = classifyPolishTask(abortedOutcome, finalResult, infraError);
 
   return {
@@ -629,9 +634,8 @@ export function formatSymbolTable(inspect: InspectResult): string {
 }
 
 export function formatNeighborList(inspect: InspectResult): string {
-  const neighbors = inspect.neighbors.filter((n) => n.fullType !== "Sfm.ReconstructionAttribute");
-  if (neighbors.length === 0) return "(none)";
-  return neighbors.map((n) => `- \`${n.fullType}\` → \`${n.absolutePath}\``).join("\n");
+  if (inspect.neighbors.length === 0) return "(none)";
+  return inspect.neighbors.map((n) => `- \`${n.fullType}\` → \`${n.absolutePath}\``).join("\n");
 }
 
 export function formatIncomingNeighborList(inspect: InspectResult): string {
@@ -649,14 +653,18 @@ export function classifyPolishTask(
     exitCode: number | null;
     timedOut: boolean;
     aborted: boolean;
+    fatalProviderError?: string;
     error?: string;
   },
   finalResult: { passed: boolean } | undefined,
   verifyError: string | undefined,
 ): { status: PolishTaskStatus; error?: string } {
   let error = outcome.error ?? verifyError;
+  if (outcome.fatalProviderError) {
+    return { status: "infra-failed", error: outcome.fatalProviderError };
+  }
   if (outcome.aborted) {
-    return { status: "not-run", ...(error ? { error } : {}) };
+    return { status: outcome.started ? "infra-failed" : "not-run", ...(error ? { error } : {}) };
   }
   if (verifyError || !outcome.started || outcome.timedOut || outcome.exitCode !== 0) {
     return { status: "infra-failed", ...(error ? { error } : {}) };
@@ -673,7 +681,9 @@ function buildNotRunResult(
   relativePath: string,
   primaryType: string,
   directory: string,
+  reason?: string,
 ): PolishTaskResult {
+  const error = reason ?? "Batch was stopped before this task started";
   return {
     index,
     relativePath,
@@ -690,6 +700,7 @@ function buildNotRunResult(
     rejectedAttempts: 0,
     attempts: [],
     checkedInstructions: 0,
-    worker: emptyWorkerSummary({ aborted: true }),
+    error,
+    worker: emptyWorkerSummary({ aborted: true, error }),
   };
 }

@@ -4,6 +4,11 @@ import {
 } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { formatError } from "./cli.ts";
 
+export interface McpConnection {
+  url: string;
+  headers: Record<string, string>;
+}
+
 export interface AuthenticatedMcpHttpServerOptions<TContext> {
   entries: ReadonlyMap<string, TContext>;
   createServer: (context: TContext) => McpServer | Promise<McpServer>;

@@ -1,12 +1,11 @@
 import { join } from "@std/path";
+import type { McpConnection } from "../mcp.ts";
 import { createExclusiveDir, removeIfExists, writeNewText } from "../paths.ts";
 import {
   assertOpenCodeBinary,
-  type McpConnection,
   parseModelRef,
   type ProviderConfig,
   type ProvidersMap,
-  redactSecrets,
   resolveProviderCredentials,
   validateModelSelection,
 } from "./config.ts";
@@ -108,11 +107,9 @@ export function extractBearerSecret(connection: McpConnection): string {
 
 export function toWorkerSummary(
   outcome: WorkerOutcome,
-  options: { stalled?: boolean; secrets?: Iterable<string> } = {},
+  options: { stalled?: boolean } = {},
 ): WorkerSummary {
-  const eventErrors = options.secrets
-    ? outcome.metrics.errors.map((entry) => redactSecrets(entry, options.secrets!))
-    : outcome.metrics.errors;
+  const eventErrors = outcome.metrics.errors;
   return {
     started: outcome.started,
     exitCode: outcome.exitCode,

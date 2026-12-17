@@ -1,10 +1,10 @@
 import { dirname, resolve } from "@std/path";
 import type { GameIdentity } from "../lib/config.ts";
+import type { McpConnection } from "../lib/mcp.ts";
 import {
   type AgentDefinition,
   buildOpenCodeConfig,
   buildSlotPermissions,
-  type McpConnection,
   type OpenCodeAgentConfigEntry,
   type OpenCodeMcpServerEntry,
   type ProvidersMap,
