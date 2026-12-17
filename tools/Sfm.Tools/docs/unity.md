@@ -34,6 +34,15 @@ Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2`
 > [!NOTE]
 > `unity bootstrap` passes `UNITY_EXE` only to its own `Tools/unity.sh` invocations and does not write `Tools/.env` in `targetDir`. Create `<targetDir>/Tools/.env` from `Tools/.env.example` before running `./Tools/unity.sh` directly.
 
+### `unity fetch-plugins`
+
+Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendor/unity-plugins/plugins.yaml`](../../../vendor/unity-plugins/plugins.yaml) (raw `files`, `.zip`/`.nupkg` `archives` verified by SHA-256, and `git` repositories pinned to a 40-character commit SHA). Rejects path traversal and symlinks, stages installs atomically, and skips plugins whose files or `.sfm-plugin-stamp.json` hashes already match.
+
+```sh
+./tools/sfm-tools.sh unity fetch-plugins
+./tools/sfm-tools.sh unity fetch-plugins --manifest path/to/plugins.yaml --install-root path/to/install
+```
+
 ### `unity rebind`
 
 Rewrites Unity YAML asset references in-place inside `<project>/Assets`:

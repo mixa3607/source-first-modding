@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/../.." && pwd)"
 
-deno run \
-    --config ../../tools/deno/deno.json \
-    --allow-read \
-    --allow-write \
-    --allow-net \
-    --allow-run=git,python3 \
-    fetch.ts
+exec "$repo_root/tools/sfm-tools.sh" unity fetch-plugins --repo-root "$repo_root" "$@"

@@ -18,8 +18,9 @@ internal static class CommandRegistration
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity project bootstrap, GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, plugin acquisition, GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
+        RegisterFetchPlugins(command, services);
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
@@ -58,6 +59,29 @@ internal static class CommandRegistration
                 opts.GetValue(phaseOpt),
                 opts.GetValue(dryRunOpt),
                 opts.GetValue(targetDirOpt),
+                ct));
+    }
+
+    private static void RegisterFetchPlugins(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("fetch-plugins",
+            "Download and verify pinned external non-UPM Unity plugins (raw files, .zip/.nupkg archives, and pinned Git commits)");
+
+        var manifestOpt = command.AddOption(new Option<FileInfo?>("--manifest")
+        {
+            Description = "Path to plugins.yaml manifest (defaults to <repoRoot>/vendor/unity-plugins/plugins.yaml)",
+        });
+        var installRootOpt = command.AddOption(new Option<DirectoryInfo?>("--install-root")
+        {
+            Description = "Destination directory for installed plugins (defaults to <manifestDir>/install)",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.FetchPluginsAsync(
+                opts.GetValue(repoRootOpt),
+                opts.GetValue(manifestOpt),
+                opts.GetValue(installRootOpt),
                 ct));
     }
 
