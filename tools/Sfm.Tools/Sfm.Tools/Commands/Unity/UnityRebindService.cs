@@ -1,3 +1,4 @@
+using System.Buffers;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
@@ -136,6 +137,13 @@ internal sealed class UnityRebindService(
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
+        var targetGuids = new HashSet<string>(dllNameByGuid.Keys, StringComparer.Ordinal);
+        targetGuids.UnionWith(shaderGuidMap.Keys);
+        targetGuids.UnionWith(computeGuidMap.Keys);
+        var targetGuidSearch = targetGuids.Count > 0
+            ? SearchValues.Create([.. targetGuids], StringComparison.Ordinal)
+            : null;
+
         var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
         var batchStats = _projectFiles.ProcessYamlFiles(
             projectDir,
@@ -144,11 +152,14 @@ internal sealed class UnityRebindService(
             options.DryRun,
             (fullPath, yaml) =>
             {
+                if (targetGuidSearch is null)
+                    return;
+
                 var relPath = PathSafety.GetRelativeUnixPath(projectDir, fullPath);
 
                 foreach (var doc in yaml.Documents)
                 {
-                    if (!doc.RawBodyMayContain("guid:"))
+                    if (!doc.RawBodyMayContainAny(targetGuidSearch))
                         continue;
 
                     var docChanged = false;

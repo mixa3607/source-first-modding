@@ -241,6 +241,11 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
     const monoAgent = await loadAgentFiles(cfg.agentDir);
     assertEquals(monoAgent.agent.name, "reconstruct-mono");
     assert(monoAgent.agent.system.includes("Unity {{unityVersion}} Mono"));
+
+    assertEquals(cfg.workRoot, join(cfg.layout.repoRoot, "tools", "deno", "mcp-reconstruct"));
+    const customWorkRoot = join(directory, "ida-work");
+    const overridden = await loadConfig([profile], [["mcpReconstruct.workRoot", customWorkRoot]]);
+    assertEquals(overridden.workRoot, customWorkRoot);
   } finally {
     await Deno.remove(directory, { recursive: true });
   }

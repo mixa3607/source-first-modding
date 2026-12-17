@@ -1,3 +1,4 @@
+using System.Buffers;
 using YamlDotNet.RepresentationModel;
 
 namespace Sfm.Tools.Services.Unity.Yaml;
@@ -39,6 +40,9 @@ public sealed class UnityYamlDocument
 
         return false;
     }
+
+    public bool RawBodyMayContainAny(SearchValues<string> needles) =>
+        RawBody is null || IsDirty || RawBody.AsSpan().ContainsAny(needles);
 
     public void MarkDirty() => IsDirty = true;
 

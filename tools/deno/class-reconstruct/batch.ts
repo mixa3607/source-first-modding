@@ -58,6 +58,7 @@ export interface BatchOptions {
   opencode: string;
   output: string;
   tempRoot: string;
+  workRoot?: string;
   idaUrl?: string | null;
   managedDir?: string | null;
   agentDir?: string;
@@ -210,7 +211,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     idaUrl: options.idaUrl ?? null,
     hexraysHelpers,
     workspaceRoot: workspace.serverWorkDir,
-    workRoot: workspace.privateRoot,
+    workRoot: options.workRoot ?? workspace.privateRoot,
     tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
     slots: workspace.slots.map((slotDirs) => ({
       directory: slotDirs.slotName,

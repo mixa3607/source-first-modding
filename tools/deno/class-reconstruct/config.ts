@@ -84,6 +84,7 @@ const schema = z.object({
   datasets: reconstructDatasetsSchema,
   mcpReconstruct: z.object({
     sourceRoot: optionalNonEmptyString,
+    workRoot: optionalNonEmptyString,
     hexraysHelpers: hexraysHelpersSchema,
   }).optional(),
   opencode: openCodeSectionSchema,
@@ -105,6 +106,7 @@ export interface ClassReconstructConfig {
   agentDir: string;
   opencode: string;
   tempRoot: string;
+  workRoot: string;
   env: Record<string, string>;
   providers: ProvidersMap;
   types: string[];
@@ -128,6 +130,7 @@ export async function loadConfig(
   const anchors = {
     ...reconstructDatasetPathAnchors(repoRoot),
     "mcpReconstruct.sourceRoot": repoRoot,
+    "mcpReconstruct.workRoot": repoRoot,
     "opencode.binary": repoRoot,
     "opencode.tempRoot": repoRoot,
     "classReconstruct.output": repoRoot,
@@ -165,6 +168,7 @@ export async function loadConfig(
     agentDir: classReconstruct.agentDir ?? defaultAgentDir(repoRoot, game.scriptingBackend),
     opencode: opencode.binary,
     tempRoot: opencode.tempRoot,
+    workRoot: mcpReconstruct?.workRoot ?? join(repoRoot, "tools", "deno", "mcp-reconstruct"),
     env: opencode.env,
     providers: opencode.providers,
     types: classReconstruct.types,

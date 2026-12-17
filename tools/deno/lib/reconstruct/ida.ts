@@ -56,6 +56,11 @@ const detectedHelpersSchema = z.object({
   gcWriteBarriersSeen: z.number().int().nonnegative().default(0),
 });
 
+const renamedThrowHelpersSchema = z.object({
+  nullReference: z.string().optional(),
+  indexOutOfRange: z.string().optional(),
+});
+
 export type NativeFieldAccess = z.infer<typeof nativeFieldAccess>;
 export type NativeFloatConst = z.infer<typeof nativeFloatConst>;
 
@@ -199,7 +204,7 @@ def run(db):
         renamed[item["field"]] = actual_name
     return renamed
 `,
-        z.record(z.enum(["nullReference", "indexOutOfRange"]), z.string()),
+        renamedThrowHelpersSchema,
         15,
       );
       hexraysHelpers = {
