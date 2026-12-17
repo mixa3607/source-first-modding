@@ -3,11 +3,11 @@ using System.Text;
 using System.Text.Json;
 using K4os.Compression.LZ4;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Shaders;
 
-internal readonly record struct ShaderSubProgramRef(JsonElement Element, int? ParameterBlobIndex);
+public readonly record struct ShaderSubProgramRef(JsonElement Element, int? ParameterBlobIndex);
 
-internal static class UnityShaderBlobParser
+public static class UnityShaderBlobParser
 {
     private const uint Unity2021SubProgramVersion = 202012090;
     private const int D3D11PlatformId = 4;

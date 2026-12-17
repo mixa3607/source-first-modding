@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Services.Unity;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -21,13 +22,13 @@ internal sealed class CommandHandlers(
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int Rebind(UnityRebindOptions options)
+    public int Rebind(UnityRebindOptions options, bool failOnUnresolved)
     {
         try
         {
             var result = _rebindService.Rebind(options);
             _files.Write(_serializer.Serialize(result), "-");
-            if (options.FailOnUnresolved && result.ScriptsUnresolved > 0)
+            if (failOnUnresolved && result.ScriptsUnresolved > 0)
                 return 1;
             return 0;
         }
@@ -42,7 +43,7 @@ internal sealed class CommandHandlers(
     {
         try
         {
-            var result = UnityPackageTools.ParseUnityCompileLog(logFile.FullName);
+            var result = UnityCompileLogParser.Parse(logFile.FullName);
             _files.Write(_serializer.Serialize(result), "-");
             return result.TotalErrors == 0 ? 0 : 1;
         }

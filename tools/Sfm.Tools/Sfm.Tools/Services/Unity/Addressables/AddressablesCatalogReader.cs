@@ -2,22 +2,22 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Addressables;
 
-internal readonly record struct AddressablesCatalogEntry(
+public readonly record struct AddressablesCatalogEntry(
     int InternalIdIndex,
     int ProviderIndex,
     int DependencyKeyIndex,
     int PrimaryKeyIndex);
 
-internal sealed record AddressablesCatalogData(
+public sealed record AddressablesCatalogData(
     string[] InternalIds,
     string[] ProviderIds,
     List<(object Key, int[] Entries)> Buckets,
     List<AddressablesCatalogEntry> Entries,
     Dictionary<int, List<object>> KeysByEntryIndex);
 
-internal static class AddressablesCatalogReader
+public static class AddressablesCatalogReader
 {
     public static AddressablesCatalogData Read(string catalogPath)
     {

@@ -1,29 +1,26 @@
 using System.Text;
-using Sfm.Tools.Services;
 using Sfm.Tools.Services.Unity.Yaml;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Project;
 
-internal static class UnityYamlFileTools
+public static class UnityProjectFiles
 {
-    public static readonly UTF8Encoding Utf8NoBom = UnityYamlFile.Utf8NoBom;
-
-    public static readonly HashSet<string> AllYamlExtensions = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlySet<string> AllYamlExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".unity", ".prefab", ".asset", ".controller", ".mat", ".anim", ".overrideController", ".playable", ".signal",
         ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture",
     };
 
-    public static readonly HashSet<string> SerializeRefExtensions = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlySet<string> SerializeRefExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".asset", ".prefab", ".unity",
     };
 
-    public static List<string> EnumerateYamlFiles(string assetsDir, HashSet<string> extensions)
+    public static List<string> EnumerateYamlFiles(string rootDir, IReadOnlySet<string> extensions)
     {
         var files = new List<string>();
         var stack = new Stack<string>();
-        stack.Push(assetsDir);
+        stack.Push(rootDir);
 
         while (stack.Count > 0)
         {
@@ -45,6 +42,40 @@ internal static class UnityYamlFileTools
 
         files.Sort(StringComparer.Ordinal);
         return files;
+    }
+
+    public static IEnumerable<string> EnumerateSourceAssets(string rootDir)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var subDir in Directory.EnumerateDirectories(current).OrderBy(d => d, StringComparer.Ordinal))
+            {
+                var name = Path.GetFileName(subDir);
+                if (name.StartsWith('.') ||
+                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("obj", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                stack.Push(subDir);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(current).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var ext = Path.GetExtension(file);
+                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".compute", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return file;
+                }
+            }
+        }
     }
 
     // Skip binary .asset blobs and heavy pure-geometry/baked Unity YAML assets
@@ -79,19 +110,19 @@ internal static class UnityYamlFileTools
 
     public static void WriteFileSafely(string projectDir, string fullPath, string content)
     {
-        var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
-        UnityProjectPaths.ResolveWithin(projectDir, relPath);
-        UnityProjectPaths.EnsureNoSymlinks(projectDir, fullPath);
-        File.WriteAllText(fullPath, content, Utf8NoBom);
+        var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
+        PathSafety.ResolveWithin(projectDir, relPath);
+        PathSafety.EnsureNoSymlinks(projectDir, fullPath);
+        File.WriteAllText(fullPath, content, UnityYamlFile.Utf8NoBom);
     }
 
     public static void DeleteFileSafely(string projectDir, string fullPath)
     {
         if (!File.Exists(fullPath) && !PathSafety.IsSymbolicLink(fullPath))
             return;
-        var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
-        UnityProjectPaths.ResolveWithin(projectDir, relPath);
-        UnityProjectPaths.EnsureNoSymlinks(projectDir, fullPath);
+        var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
+        PathSafety.ResolveWithin(projectDir, relPath);
+        PathSafety.EnsureNoSymlinks(projectDir, fullPath);
         File.Delete(fullPath);
     }
 }

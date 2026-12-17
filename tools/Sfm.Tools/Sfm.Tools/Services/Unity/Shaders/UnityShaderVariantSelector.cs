@@ -1,8 +1,8 @@
 using System.Text.Json;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Shaders;
 
-internal static class UnityShaderVariantSelector
+public static class UnityShaderVariantSelector
 {
     private static readonly HashSet<string> StandardKeywords = new(StringComparer.Ordinal)
     {

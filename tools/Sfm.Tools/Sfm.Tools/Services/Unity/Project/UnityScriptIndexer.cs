@@ -4,11 +4,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Project;
 
-internal sealed record IndexedScript(string Guid, string FilePath, bool StemMatchesType);
+public sealed record IndexedScript(string Guid, string FilePath, bool StemMatchesType);
 
-internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
+public sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
 {
     private readonly ILogger<UnityScriptIndexer> _logger = logger;
 
@@ -42,7 +42,7 @@ internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
             if (excluded.Contains(dllName))
                 return;
 
-            var guid = UnityPackageTools.TryReadMetaGuid(fullMeta)
+            var guid = UnityMetaFile.TryReadGuid(fullMeta)
                        ?? throw new InvalidDataException($"Could not read 'guid:' from '{fullMeta}'.");
 
             dllNameByGuid[guid] = dllName;
@@ -91,7 +91,7 @@ internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
         {
             var ns = GetNamespace(typeDecl);
             var typeName = typeDecl.Identifier.ValueText;
-            var fid = UnityPackageTools.ComputeUnityDllFileId(ns, typeName);
+            var fid = UnityMonoScriptId.ComputeDllFileId(ns, typeName);
             var stemMatches = string.Equals(stem, typeName, StringComparison.Ordinal);
             var candidate = new IndexedScript(guid, filePath, stemMatches);
 
@@ -109,40 +109,6 @@ internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
                 _logger.LogDebug(
                     "Duplicate MonoScript fileID {FileId} for '{Ns}.{Type}': keeping '{Existing}' over '{Candidate}'",
                     fid, ns, typeName, existing.FilePath, candidate.FilePath);
-            }
-        }
-    }
-
-    public static IEnumerable<string> EnumerateIndexableFiles(string rootDir)
-    {
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            foreach (var subDir in Directory.EnumerateDirectories(current).OrderBy(d => d, StringComparer.Ordinal))
-            {
-                var name = Path.GetFileName(subDir);
-                if (name.StartsWith('.') ||
-                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                stack.Push(subDir);
-            }
-
-            foreach (var file in Directory.EnumerateFiles(current).OrderBy(f => f, StringComparer.Ordinal))
-            {
-                var ext = Path.GetExtension(file);
-                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) ||
-                    ext.Equals(".compute", StringComparison.OrdinalIgnoreCase))
-                {
-                    yield return file;
-                }
             }
         }
     }

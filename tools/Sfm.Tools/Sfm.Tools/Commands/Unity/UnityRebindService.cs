@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using Sfm.Tools.Services;
+using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -15,8 +17,7 @@ internal sealed record UnityRebindOptions(
     bool RemapComputes,
     IReadOnlyList<string> DummyComputeDirs,
     bool DedupDummyShaders,
-    bool DryRun,
-    bool FailOnUnresolved);
+    bool DryRun);
 
 internal sealed record UnityRebindUnresolvedSample(
     string File,
@@ -77,23 +78,22 @@ internal sealed class UnityRebindService(
         if (dllNameByGuid.Count > 0 || doShaders || doComputes)
         {
             var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
-            var excludedShaderDirs = options.DummyShaderDirs.Select(UnityAssetIndexer.NormalizeDirPrefix).ToList();
 
             foreach (var root in sourceRoots)
             {
-                foreach (var file in UnityScriptIndexer.EnumerateIndexableFiles(root))
+                foreach (var file in UnityProjectFiles.EnumerateSourceAssets(root))
                 {
                     var ext = Path.GetExtension(file);
                     if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
                     {
                         if (dllNameByGuid.Count == 0)
                             continue;
-                        if (UnityPackageTools.TryReadMetaGuid(file + ".meta") is { } guid)
+                        if (UnityMetaFile.TryReadGuid(file + ".meta") is { } guid)
                             _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
                     }
                     else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
                     {
-                        UnityAssetIndexer.IndexShaderFile(file, excludedShaderDirs, shaderByName);
+                        UnityAssetIndexer.IndexShaderFile(file, options.DummyShaderDirs, shaderByName);
                     }
                     else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
                     {
@@ -124,7 +124,7 @@ internal sealed class UnityRebindService(
                 shaderGuidMap.TryAdd(dupGuid, targetGuid);
         }
 
-        // 4. Scan and rewrite YAML assets in <project>/Assets
+        // 4. Scan and rewrite YAML assets in <project>/Assets and <project>/ProjectSettings
         var filesScanned = 0;
         var filesModified = 0;
         var scriptsRemapped = 0;
@@ -134,23 +134,23 @@ internal sealed class UnityRebindService(
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
-        var yamlFiles = UnityYamlFileTools.EnumerateYamlFiles(assetsDir, UnityYamlFileTools.AllYamlExtensions);
+        var yamlFiles = UnityProjectFiles.EnumerateYamlFiles(assetsDir, UnityProjectFiles.AllYamlExtensions);
         var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
         if (Directory.Exists(projectSettingsDir))
         {
-            yamlFiles.AddRange(UnityYamlFileTools.EnumerateYamlFiles(projectSettingsDir, UnityYamlFileTools.AllYamlExtensions));
+            yamlFiles.AddRange(UnityProjectFiles.EnumerateYamlFiles(projectSettingsDir, UnityProjectFiles.AllYamlExtensions));
         }
 
         foreach (var fullPath in yamlFiles)
         {
-            if (UnityYamlFileTools.IsSkippableNonScriptAsset(fullPath))
+            if (UnityProjectFiles.IsSkippableNonScriptAsset(fullPath))
                 continue;
 
             if (!UnityYamlFile.TryLoad(fullPath, out var yaml) || yaml is null)
                 continue;
 
             filesScanned++;
-            var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
+            var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, fullPath));
 
             foreach (var doc in yaml.Documents)
             {
@@ -171,7 +171,7 @@ internal sealed class UnityRebindService(
                         {
                             scriptsRemapped++;
                             remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
-                            new UnityObjectRef(11500000, script.Guid, 3).WriteTo(match.Node);
+                            new UnityObjectRef(UnityMonoScriptId.ScriptFileId, script.Guid, 3).WriteTo(match.Node);
                             docChanged = true;
                         }
                         else
@@ -209,7 +209,7 @@ internal sealed class UnityRebindService(
 
             filesModified++;
             if (!options.DryRun)
-                UnityYamlFileTools.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
+                UnityProjectFiles.WriteFileSafely(projectDir, fullPath, yaml.ToYamlString());
         }
 
         // 5. Delete duplicate dummy .shader and .shader.meta files when applying
@@ -217,8 +217,8 @@ internal sealed class UnityRebindService(
         {
             foreach (var dupShader in dedupPlan.DuplicateShaderFiles)
             {
-                UnityYamlFileTools.DeleteFileSafely(projectDir, dupShader);
-                UnityYamlFileTools.DeleteFileSafely(projectDir, dupShader + ".meta");
+                UnityProjectFiles.DeleteFileSafely(projectDir, dupShader);
+                UnityProjectFiles.DeleteFileSafely(projectDir, dupShader + ".meta");
             }
         }
 

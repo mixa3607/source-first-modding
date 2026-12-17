@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
+using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -92,20 +93,21 @@ internal static class CommandRegistration
         });
 
         command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.Rebind(new UnityRebindOptions(
-                ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
-                DllMetaPaths: opts.GetValue(dllMetaOpt) ?? [],
-                DllMetaDirs: opts.GetValue(dllMetaDirOpt) ?? [],
-                ExcludeDlls: opts.GetValue(excludeDllOpt) ?? [],
-                SourceDirs: opts.GetValue(sourceDirOpt) ?? [],
-                UnityDataDir: opts.GetValue(unityDataOpt)?.FullName,
-                RemapShaders: opts.GetValue(remapShadersOpt),
-                DummyShaderDirs: opts.GetValue(dummyShaderDirOpt) ?? [],
-                RemapComputes: opts.GetValue(remapComputesOpt),
-                DummyComputeDirs: opts.GetValue(dummyComputeDirOpt) ?? [],
-                DedupDummyShaders: opts.GetValue(dedupDummyShadersOpt),
-                DryRun: opts.GetValue(dryRunOpt),
-                FailOnUnresolved: opts.GetValue(failOnUnresolvedOpt))));
+            (handler, opts) => handler.Rebind(
+                new UnityRebindOptions(
+                    ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
+                    DllMetaPaths: opts.GetValue(dllMetaOpt) ?? [],
+                    DllMetaDirs: opts.GetValue(dllMetaDirOpt) ?? [],
+                    ExcludeDlls: opts.GetValue(excludeDllOpt) ?? [],
+                    SourceDirs: opts.GetValue(sourceDirOpt) ?? [],
+                    UnityDataDir: opts.GetValue(unityDataOpt)?.FullName,
+                    RemapShaders: opts.GetValue(remapShadersOpt),
+                    DummyShaderDirs: opts.GetValue(dummyShaderDirOpt) ?? [],
+                    RemapComputes: opts.GetValue(remapComputesOpt),
+                    DummyComputeDirs: opts.GetValue(dummyComputeDirOpt) ?? [],
+                    DedupDummyShaders: opts.GetValue(dedupDummyShadersOpt),
+                    DryRun: opts.GetValue(dryRunOpt)),
+                failOnUnresolved: opts.GetValue(failOnUnresolvedOpt)));
     }
 
     private static void RegisterParseLog(Command parentCommand, IServiceCollection services)

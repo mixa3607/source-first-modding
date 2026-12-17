@@ -1,15 +1,16 @@
 using System.Text;
 using CliWrap;
 using CliWrap.Buffered;
-using Sfm.Tools.Services;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Shaders;
 
-internal static class UnityShaderDecompilerRunner
+public static class UnityShaderDecompilerRunner
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     public static Task<(int Ok, int Failed)> DecompileBatchAsync(
         string decompilerExe,
-        List<string> dxbcFiles,
+        IReadOnlyList<string> dxbcFiles,
         CancellationToken cancellationToken) =>
         OperatingSystem.IsWindows()
             ? DecompileWindowsAsync(decompilerExe, dxbcFiles, cancellationToken)
@@ -22,7 +23,7 @@ internal static class UnityShaderDecompilerRunner
 
     private static async Task<(int Ok, int Failed)> DecompileWindowsAsync(
         string decompilerExe,
-        List<string> dxbcFiles,
+        IReadOnlyList<string> dxbcFiles,
         CancellationToken cancellationToken)
     {
         var stagingDir = Path.Combine(Path.GetTempPath(), $"sfm-dxbc-{Guid.NewGuid():N}");
@@ -47,7 +48,7 @@ internal static class UnityShaderDecompilerRunner
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
                     await File.WriteAllTextAsync(ReplaceDxbcSuffix(src, ".3dmigoto.hlsl"), text,
-                        UnityYamlFileTools.Utf8NoBom, cancellationToken);
+                        Utf8NoBom, cancellationToken);
                     ok++;
                 }
                 else
@@ -66,7 +67,7 @@ internal static class UnityShaderDecompilerRunner
 
     private static async Task<(int Ok, int Failed)> DecompileViaWslAsync(
         string decompilerExe,
-        List<string> dxbcFiles,
+        IReadOnlyList<string> dxbcFiles,
         CancellationToken cancellationToken)
     {
         var winTempResult = await WslInterop.RunPowerShellAsync(
@@ -121,7 +122,7 @@ internal static class UnityShaderDecompilerRunner
                 {
                     var text = await File.ReadAllTextAsync(tmpHlsl, Encoding.UTF8, cancellationToken);
                     await File.WriteAllTextAsync(ReplaceDxbcSuffix(origPath, ".3dmigoto.hlsl"), text,
-                        UnityYamlFileTools.Utf8NoBom, cancellationToken);
+                        Utf8NoBom, cancellationToken);
                     ok++;
                 }
                 else

@@ -1,81 +1,17 @@
 using System.Buffers.Binary;
 using System.Text;
-using System.Text.RegularExpressions;
-using Sfm.Tools.Services.Unity.Yaml;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Project;
 
-internal static partial class UnityPackageTools
+public static class UnityMonoScriptId
 {
-    [GeneratedRegex(@"^[0-9a-f]{32}$")]
-    private static partial Regex HexGuidRegex();
+    public const long ScriptFileId = 11500000;
 
-    [GeneratedRegex(@"error\s+(CS\d+):\s*(.*)$")]
-    private static partial Regex CompilerErrorRegex();
-
-    [GeneratedRegex(@"warning\s+CS\d+:")]
-    private static partial Regex CompilerWarningRegex();
-
-    public static string? TryReadMetaGuid(string metaPath)
-    {
-        if (!File.Exists(metaPath))
-            return null;
-
-        try
-        {
-            if (!UnityYamlFile.TryLoad(metaPath, out var yaml) || yaml is null || yaml.Documents.Count == 0)
-                return null;
-
-            var guid = yaml.Documents[0].Root.GetString("guid");
-            return guid is not null && HexGuidRegex().IsMatch(guid) ? guid : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    public static UnityLogParseResult ParseUnityCompileLog(string logPath)
-    {
-        if (!File.Exists(logPath))
-            throw new FileNotFoundException($"Unity log file not found: '{logPath}'.", logPath);
-
-        var totalErrors = 0;
-        var totalWarnings = 0;
-        var byCode = new Dictionary<string, (int Count, List<string> Samples)>(StringComparer.Ordinal);
-
-        foreach (var rawLine in File.ReadLines(logPath))
-        {
-            var line = rawLine.TrimEnd('\r');
-            var errMatch = CompilerErrorRegex().Match(line);
-            if (errMatch.Success)
-            {
-                totalErrors++;
-                var code = errMatch.Groups[1].Value;
-                if (!byCode.TryGetValue(code, out var bucket))
-                    bucket = (0, new List<string>());
-
-                if (bucket.Samples.Count < 5)
-                    bucket.Samples.Add(line);
-                byCode[code] = (bucket.Count + 1, bucket.Samples);
-                continue;
-            }
-
-            if (CompilerWarningRegex().IsMatch(line))
-                totalWarnings++;
-        }
-
-        var errors = byCode
-            .OrderByDescending(kv => kv.Value.Count)
-            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv => new UnityLogError(kv.Key, kv.Value.Count, kv.Value.Samples))
-            .ToList();
-
-        return new UnityLogParseResult(logPath, totalErrors, totalWarnings, errors);
-    }
-
-    // RFC 1320 MD4 for Unity DLL MonoScript fileID = int32_le(MD4(uint32_le(115) + utf8(ns) + utf8(name))[0..4])
-    internal static int ComputeUnityDllFileId(string ns, string className)
+    /// <summary>
+    /// Computes Unity's RFC 1320 MD4 fileID for a precompiled DLL MonoScript:
+    /// <c>int32_le(MD4(uint32_le(115) + utf8(ns) + utf8(name))[0..4])</c>.
+    /// </summary>
+    public static int ComputeDllFileId(string ns, string className)
     {
         var nsBytes = Encoding.UTF8.GetBytes(ns);
         var nameBytes = Encoding.UTF8.GetBytes(className);

@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Shaders;
 
-internal sealed record ShaderBufferField(
+public sealed record ShaderBufferField(
     string Name,
     int Offset,
     string Reg,
@@ -13,7 +13,7 @@ internal sealed record ShaderBufferField(
     int ArraySize,
     int Type);
 
-internal sealed record ShaderMatrixField(
+public sealed record ShaderMatrixField(
     string Name,
     int Offset,
     string Reg,
@@ -21,23 +21,23 @@ internal sealed record ShaderMatrixField(
     int Cols,
     int ArraySize);
 
-internal sealed record ShaderConstantBuffer(
+public sealed record ShaderConstantBuffer(
     string Name,
     int Size,
     List<ShaderBufferField> Fields,
     List<ShaderMatrixField> Matrices);
 
-internal sealed record ShaderTextureBinding(
+public sealed record ShaderTextureBinding(
     string Name,
     int TSlot,
     int SSlot,
     int Dim);
 
-internal sealed record ShaderCbBinding(string Name, int CbSlot);
+public sealed record ShaderCbBinding(string Name, int CbSlot);
 
-internal sealed record ShaderSlotBinding(string Name, int Slot);
+public sealed record ShaderSlotBinding(string Name, int Slot);
 
-internal sealed class ShaderSubProgramParams
+public sealed class ShaderSubProgramParams
 {
     public List<int[]> Channels { get; } = [];
     public List<ShaderConstantBuffer> ConstantBuffers { get; } = [];
@@ -53,7 +53,7 @@ internal sealed class ShaderSubProgramParams
     public string? ParseError { get; set; }
 }
 
-internal sealed record ShaderSubProgramEntry(
+public sealed record ShaderSubProgramEntry(
     uint Version,
     uint ProgramType,
     List<string> GlobalKeywords,
@@ -61,7 +61,7 @@ internal sealed record ShaderSubProgramEntry(
     byte[] Dxbc,
     ShaderSubProgramParams Params);
 
-internal sealed record ShaderPropertyMeta(
+public sealed record ShaderPropertyMeta(
     string Name,
     string Desc,
     int Type,
@@ -69,7 +69,7 @@ internal sealed record ShaderPropertyMeta(
     List<double> Def,
     JsonElement? DefTex);
 
-internal sealed record ShaderVariantMeta(
+public sealed record ShaderVariantMeta(
     string Stage,
     string Tag,
     int BlobIndex,
@@ -80,7 +80,7 @@ internal sealed record ShaderVariantMeta(
     int DxbcBytes,
     ShaderSubProgramParams Params);
 
-internal sealed record ShaderPassMeta(
+public sealed record ShaderPassMeta(
     int Index,
     string Name,
     int? Type,
@@ -96,7 +96,7 @@ internal sealed record ShaderPassMeta(
     int FpCount,
     List<ShaderVariantMeta> Variants);
 
-internal sealed record ShaderExtractMeta(
+public sealed record ShaderExtractMeta(
     string Name,
     string Fallback,
     JsonElement? DefaultTextures,
@@ -104,29 +104,14 @@ internal sealed record ShaderExtractMeta(
     List<ShaderPropertyMeta> Props,
     List<ShaderPassMeta> Passes);
 
-internal sealed record UnityShaderExtractOptions(
-    string UnityDbPath,
-    string PrimaryRoot,
-    string OutDir,
-    IReadOnlyList<string> NamePrefixes,
-    string? DecompilerPath);
+public sealed record ExtractedDxbcVariant(
+    string FileName,
+    byte[] Dxbc,
+    ShaderSubProgramParams Params);
 
-internal sealed record UnityShaderExtractSummary(
-    string Name,
-    string Slug,
-    int PropsCount,
-    int PassesCount,
+public sealed record ShaderDumpParseResult(
+    ShaderExtractMeta Meta,
+    List<ExtractedDxbcVariant> DxbcVariants,
     int VariantsCount,
-    List<string> Pass0PsVariants);
-
-internal sealed record UnityShaderExtractResult(
-    string OutDir,
-    int ShadersExtracted,
-    int DxbcExtracted,
     int ParseErrors,
-    int VsWithConstantBuffers,
-    int DecompiledOk,
-    int DecompiledFailed,
-    int AnnotatedCount,
-    string? DecompilerUsed,
-    List<UnityShaderExtractSummary> Shaders);
+    int VsWithConstantBuffers);

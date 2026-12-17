@@ -4,14 +4,44 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Serialization;
+using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;
+
+internal sealed record UnityShaderExtractOptions(
+    string UnityDbPath,
+    string PrimaryRoot,
+    string OutDir,
+    IReadOnlyList<string> NamePrefixes,
+    string? DecompilerPath);
+
+internal sealed record UnityShaderExtractSummary(
+    string Name,
+    string Slug,
+    int PropsCount,
+    int PassesCount,
+    int VariantsCount,
+    List<string> Pass0PsVariants);
+
+internal sealed record UnityShaderExtractResult(
+    string OutDir,
+    int ShadersExtracted,
+    int DxbcExtracted,
+    int ParseErrors,
+    int VsWithConstantBuffers,
+    int DecompiledOk,
+    int DecompiledFailed,
+    int AnnotatedCount,
+    string? DecompilerUsed,
+    List<UnityShaderExtractSummary> Shaders);
 
 internal sealed class UnityShaderExtractService(
     IRepoManager repoManager,
     ISerializationService serializer,
     ILogger<UnityShaderExtractService> logger)
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly IRepoManager _repoManager = repoManager;
     private readonly ISerializationService _serializer = serializer;
     private readonly ILogger<UnityShaderExtractService> _logger = logger;
@@ -47,133 +77,31 @@ internal sealed class UnityShaderExtractService(
 
             using var doc = JsonDocument.Parse(
                 await File.ReadAllTextAsync(fullJsonPath, Encoding.UTF8, cancellationToken));
-            var root = doc.RootElement;
 
-            var slug = MakeSlug(name);
+            var parsed = UnityShaderDumpParser.Parse(doc.RootElement, name, fallback);
+            parseErrors += parsed.ParseErrors;
+            vsWithCbs += parsed.VsWithConstantBuffers;
+
+            var slug = UnityShaderDumpParser.MakeSlug(name);
             var shaderDir = Path.Combine(outDir, slug);
             Directory.CreateDirectory(shaderDir);
 
-            var decompressed = UnityShaderBlobParser.DecompressPlatformBlobSegments(root);
-            var parsedForm = root.GetProperty("m_ParsedForm");
-            var subShaders = parsedForm.TryGetProperty("m_SubShaders", out var ss) && ss.ValueKind == JsonValueKind.Array
-                ? ss
-                : default;
-            var props = ExtractProperties(parsedForm);
-            var passesMeta = new List<ShaderPassMeta>();
-            var variantsCount = 0;
-
-            var passIndex = 0;
-            if (subShaders.ValueKind == JsonValueKind.Array && subShaders.GetArrayLength() > 0)
+            foreach (var variant in parsed.DxbcVariants)
             {
-                foreach (var passEl in subShaders[0].GetProperty("m_Passes").EnumerateArray())
-                {
-                    var state = passEl.GetProperty("m_State");
-                    var nameIndices = ReadNameIndices(passEl);
-                    var invNameIndices = nameIndices.ToDictionary(kv => kv.Value, kv => kv.Key);
-                    var keywordLookup = UnityShaderVariantSelector.ReadKeywordLookup(parsedForm, invNameIndices);
-                    var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords(passEl, keywordLookup);
-                    var variants = new List<ShaderVariantMeta>();
-                    var vpCount = 0;
-                    var fpCount = 0;
-
-                    foreach (var (stage, progKey) in new[] { ("vs", "m_ProgVertex"), ("ps", "m_ProgFragment") })
-                    {
-                        var prog = passEl.GetProperty(progKey);
-                        var subProgs = UnityShaderBlobParser.GetSubPrograms(prog);
-                        if (stage == "vs") vpCount = subProgs.Count;
-                        else fpCount = subProgs.Count;
-
-                        JsonElement? commonParams = prog.TryGetProperty("m_CommonParameters", out var cp) ? cp : null;
-                        var picked = UnityShaderVariantSelector.PickVariants(subProgs, keywordLookup, passIndex);
-
-                    foreach (var (tag, sp) in picked)
-                    {
-                        var blobIndex = sp.Element.GetProperty("m_BlobIndex").GetInt32();
-                        ShaderSubProgramEntry entry;
-                        try
-                        {
-                            var paramBlob = sp.ParameterBlobIndex is { } pIdx
-                                ? UnityShaderBlobParser.ReadBlobEntry(decompressed, pIdx)
-                                : ReadOnlySpan<byte>.Empty;
-                            entry = UnityShaderBlobParser.ParseSubProgramEntry(
-                                UnityShaderBlobParser.ReadBlobEntry(decompressed, blobIndex),
-                                paramBlob,
-                                commonParams,
-                                invNameIndices);
-                        }
-                        catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException)
-                        {
-                            entry = new ShaderSubProgramEntry(
-                                0, 0, [], [], [],
-                                new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
-                        }
-
-                        if (entry.Params.ParseError is not null)
-                            parseErrors++;
-                        if (stage == "vs" && entry.Params.ConstantBuffers.Count > 0)
-                            vsWithCbs++;
-
-                        var fname = $"p{passIndex}_{stage}_{tag}.dxbc";
-                        if (entry.Dxbc.Length > 0)
-                        {
-                            var dxbcPath = Path.Combine(shaderDir, fname);
-                            await File.WriteAllBytesAsync(dxbcPath, entry.Dxbc, cancellationToken);
-                            dxbcTasks.Add((dxbcPath, entry.Params));
-                        }
-
-                        variantsCount++;
-
-                        variants.Add(new ShaderVariantMeta(
-                            Stage: stage,
-                            Tag: tag,
-                            BlobIndex: blobIndex,
-                            GlobalKeywords: entry.GlobalKeywords,
-                            LocalKeywords: entry.LocalKeywords,
-                            DxbcFile: entry.Dxbc.Length > 0 ? fname : "",
-                            HlslFile: entry.Dxbc.Length > 0
-                                ? fname.Replace(".dxbc", ".annotated.hlsl", StringComparison.Ordinal)
-                                : "",
-                            DxbcBytes: entry.Dxbc.Length,
-                            Params: entry.Params));
-                    }
-                }
-
-                passesMeta.Add(new ShaderPassMeta(
-                    Index: passIndex,
-                    Name: TryGetString(state, "m_Name") ?? "",
-                    Type: TryGetInt(passEl, "m_Type"),
-                    Tags: TryCloneNested(state, "m_Tags", "m_Tags"),
-                    Cull: TryCloneProperty(state, "m_Culling"),
-                    ZWrite: TryCloneProperty(state, "m_ZWrite"),
-                    ZTest: TryCloneProperty(state, "m_ZTest"),
-                    RtBlend0: TryCloneProperty(state, "m_RtBlend0"),
-                    AlphaToMask: TryCloneProperty(state, "m_AlphaToMask"),
-                    Keywords: keywordLookup.Values.Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal).ToList(),
-                    CoOccurringKeywords: coOccurring,
-                    VpCount: vpCount,
-                    FpCount: fpCount,
-                    Variants: variants));
-
-                    passIndex++;
-                }
+                var dxbcPath = Path.Combine(shaderDir, variant.FileName);
+                await File.WriteAllBytesAsync(dxbcPath, variant.Dxbc, cancellationToken);
+                dxbcTasks.Add((dxbcPath, variant.Params));
             }
 
-            var meta = new ShaderExtractMeta(
-                Name: name,
-                Fallback: fallback,
-                DefaultTextures: TryCloneProperty(root, "m_DefaultTextures"),
-                NonModifiableTextures: TryCloneProperty(root, "m_NonModifiableTextures"),
-                Props: props,
-                Passes: passesMeta);
-
-            var metaJson = _serializer.Serialize(meta);
-            await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, UnityYamlFileTools.Utf8NoBom,
+            var metaJson = _serializer.Serialize(parsed.Meta);
+            await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, Utf8NoBom,
                 cancellationToken);
 
-            var p0Ps = passesMeta.Count > 0
-                ? passesMeta[0].Variants.Where(v => v.Stage == "ps").Select(v => v.Tag).ToList()
+            var p0Ps = parsed.Meta.Passes.Count > 0
+                ? parsed.Meta.Passes[0].Variants.Where(v => v.Stage == "ps").Select(v => v.Tag).ToList()
                 : [];
-            summaries.Add(new UnityShaderExtractSummary(name, slug, props.Count, passesMeta.Count, variantsCount, p0Ps));
+            summaries.Add(new UnityShaderExtractSummary(
+                name, slug, parsed.Meta.Props.Count, parsed.Meta.Passes.Count, parsed.VariantsCount, p0Ps));
         }
 
         var decompiledOk = 0;
@@ -196,7 +124,7 @@ internal sealed class UnityShaderExtractService(
                 var hlsl = await File.ReadAllTextAsync(hlslPath, Encoding.UTF8, cancellationToken);
                 var annotated = UnityShaderHlslAnnotator.AnnotateHlsl(hlsl, parameters);
                 var annotatedPath = UnityShaderDecompilerRunner.ReplaceDxbcSuffix(dxbcPath, ".annotated.hlsl");
-                await File.WriteAllTextAsync(annotatedPath, annotated, UnityYamlFileTools.Utf8NoBom, cancellationToken);
+                await File.WriteAllTextAsync(annotatedPath, annotated, Utf8NoBom, cancellationToken);
                 annotatedCount++;
             }
         }
@@ -273,59 +201,4 @@ internal sealed class UnityShaderExtractService(
 
         return rows;
     }
-
-    private static List<ShaderPropertyMeta> ExtractProperties(JsonElement parsedForm)
-    {
-        var list = new List<ShaderPropertyMeta>();
-        if (!parsedForm.TryGetProperty("m_PropInfo", out var propInfo) ||
-            !propInfo.TryGetProperty("m_Props", out var propsEl))
-        {
-            return list;
-        }
-
-        foreach (var pr in propsEl.EnumerateArray())
-        {
-            list.Add(new ShaderPropertyMeta(
-                Name: TryGetString(pr, "m_Name") ?? "",
-                Desc: TryGetString(pr, "m_Description") ?? "",
-                Type: pr.GetProperty("m_Type").GetInt32(),
-                Flags: pr.GetProperty("m_Flags").GetUInt32(),
-                Def:
-                [
-                    pr.GetProperty("m_DefValue_0_").GetDouble(),
-                    pr.GetProperty("m_DefValue_1_").GetDouble(),
-                    pr.GetProperty("m_DefValue_2_").GetDouble(),
-                    pr.GetProperty("m_DefValue_3_").GetDouble(),
-                ],
-                DefTex: TryCloneProperty(pr, "m_DefTexture")));
-        }
-
-        return list;
-    }
-
-    private static Dictionary<string, int> ReadNameIndices(JsonElement passEl)
-    {
-        var map = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (!passEl.TryGetProperty("m_NameIndices", out var ni) || ni.ValueKind != JsonValueKind.Object)
-            return map;
-
-        foreach (var prop in ni.EnumerateObject())
-            map[prop.Name] = prop.Value.GetInt32();
-        return map;
-    }
-
-    private static string MakeSlug(string shaderName) =>
-        shaderName.Replace("/", "__", StringComparison.Ordinal).Replace(" ", "_", StringComparison.Ordinal);
-
-    private static string? TryGetString(JsonElement el, string prop) =>
-        el.TryGetProperty(prop, out var val) && val.ValueKind == JsonValueKind.String ? val.GetString() : null;
-
-    private static int? TryGetInt(JsonElement el, string prop) =>
-        el.TryGetProperty(prop, out var val) && val.ValueKind == JsonValueKind.Number ? val.GetInt32() : null;
-
-    private static JsonElement? TryCloneProperty(JsonElement el, string prop) =>
-        el.TryGetProperty(prop, out var val) ? val.Clone() : null;
-
-    private static JsonElement? TryCloneNested(JsonElement el, string prop1, string prop2) =>
-        el.TryGetProperty(prop1, out var mid) && mid.TryGetProperty(prop2, out var val) ? val.Clone() : null;
 }

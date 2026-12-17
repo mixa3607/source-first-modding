@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Shaders;
 
-internal static partial class UnityShaderHlslAnnotator
+public static partial class UnityShaderHlslAnnotator
 {
     private const string CompNames = "xyzw";
 

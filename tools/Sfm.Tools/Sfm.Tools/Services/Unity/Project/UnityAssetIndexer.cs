@@ -1,12 +1,12 @@
 using System.Text.RegularExpressions;
 
-namespace Sfm.Tools.Commands.Unity;
+namespace Sfm.Tools.Services.Unity.Project;
 
-internal sealed record DummyShaderDedupPlan(
+public sealed record DummyShaderDedupPlan(
     Dictionary<string, string> GuidRemaps,
     List<string> DuplicateShaderFiles);
 
-internal sealed partial class UnityAssetIndexer
+public static partial class UnityAssetIndexer
 {
     [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex ShaderNameRegex();
@@ -23,13 +23,13 @@ internal sealed partial class UnityAssetIndexer
 
     public static void IndexShaderFile(
         string filePath,
-        List<string> excludedShaderDirs,
+        IReadOnlyList<string> excludedShaderDirs,
         Dictionary<string, string> shaderByName)
     {
         if (IsInsideAnyDir(filePath, excludedShaderDirs))
             return;
 
-        var guid = UnityPackageTools.TryReadMetaGuid(filePath + ".meta");
+        var guid = UnityMetaFile.TryReadGuid(filePath + ".meta");
         if (guid is null)
             return;
 
@@ -44,7 +44,7 @@ internal sealed partial class UnityAssetIndexer
 
     public static void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)
     {
-        var guid = UnityPackageTools.TryReadMetaGuid(filePath + ".meta");
+        var guid = UnityMetaFile.TryReadGuid(filePath + ".meta");
         if (guid is null)
             return;
 
@@ -69,7 +69,7 @@ internal sealed partial class UnityAssetIndexer
                 if (shaderName is null || !shaderByName.TryGetValue(shaderName, out var realGuid))
                     continue;
 
-                if (UnityPackageTools.TryReadMetaGuid(shaderFile + ".meta") is { } oldGuid &&
+                if (UnityMetaFile.TryReadGuid(shaderFile + ".meta") is { } oldGuid &&
                     !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
                 {
                     shaderGuidMap[oldGuid] = realGuid;
@@ -97,7 +97,7 @@ internal sealed partial class UnityAssetIndexer
                 if (!computeByStem.TryGetValue(stem, out var realGuid))
                     continue;
 
-                if (UnityPackageTools.TryReadMetaGuid(assetFile + ".meta") is { } oldGuid &&
+                if (UnityMetaFile.TryReadGuid(assetFile + ".meta") is { } oldGuid &&
                     !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
                 {
                     computeGuidMap[oldGuid] = realGuid;
@@ -123,11 +123,11 @@ internal sealed partial class UnityAssetIndexer
             if (!m.Success)
                 continue;
 
-            var guid = UnityPackageTools.TryReadMetaGuid(shaderFile + ".meta");
+            var guid = UnityMetaFile.TryReadGuid(shaderFile + ".meta");
             if (guid is null)
                 continue;
 
-            var relPath = UnityProjectPaths.NormalizeRelativePath(Path.GetRelativePath(projectDir, shaderFile));
+            var relPath = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, shaderFile));
             var name = m.Groups[1].Value;
             if (!byName.TryGetValue(name, out var list))
             {
@@ -166,20 +166,14 @@ internal sealed partial class UnityAssetIndexer
         return new DummyShaderDedupPlan(guidRemaps, duplicatesToDelete);
     }
 
-    public static string NormalizeDirPrefix(string dir)
+    private static bool IsInsideAnyDir(string filePath, IReadOnlyList<string> dirs)
     {
-        var full = Path.GetFullPath(dir);
-        return full.EndsWith(Path.DirectorySeparatorChar) ? full : full + Path.DirectorySeparatorChar;
-    }
-
-    private static bool IsInsideAnyDir(string filePath, List<string> dirPrefixes)
-    {
-        if (dirPrefixes.Count == 0)
+        if (dirs.Count == 0)
             return false;
-        var full = Path.GetFullPath(filePath);
-        foreach (var prefix in dirPrefixes)
+
+        foreach (var dir in dirs)
         {
-            if (full.StartsWith(prefix, StringComparison.Ordinal))
+            if (PathSafety.IsWithinRoot(dir, filePath))
                 return true;
         }
 
