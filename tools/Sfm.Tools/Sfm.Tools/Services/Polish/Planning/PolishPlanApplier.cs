@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Polish.Analysis;
 using Sfm.Tools.Services.Polish.Verification;
 using Sfm.Tools.Services.Roslyn;
@@ -40,20 +39,15 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
         var root = targetTree.GetRoot();
         var assemblyName = project.Compilation.AssemblyName ?? "the target assembly";
 
-        foreach (var typeDecl in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+        foreach (var typeDecl in PolishSymbolHelper.EnumerateTypeAndDelegateDeclarations(root))
         {
-            if (model.GetDeclaredSymbol(typeDecl) is { } ts)
+            if (model.GetDeclaredSymbol(typeDecl) is INamedTypeSymbol ts)
                 output.TargetTypeFullNames.Add(RoslynSymbolHelper.FormatMetadataFullName(ts));
         }
 
         var declarations = PolishSymbolHelper.EnumerateLocalAndParameterDeclarations(root, model)
             .Where(d => !d.Symbol.IsImplicitlyDeclared)
-            .Select(d => new SymbolDecl(
-                d.Symbol,
-                d.IdentifierToken,
-                d.IdentifierToken.Parent!,
-                PolishSymbolHelper.DescribeOwner(d.Symbol),
-                d.IdentifierToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1))
+            .Select(d => PolishSymbolHelper.CreateSymbolDecl(d.Symbol, d.IdentifierToken))
             .ToList();
 
         var referenceIndex = precomputedIndex ?? _indexBuilder.Build(
@@ -66,12 +60,7 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
         {
             stringLiterals = referenceIndex.StringLiterals ?? _indexBuilder.BuildStringLiteralIndex(project.Compilation);
             declarations.AddRange(PolishSymbolHelper.EnumeratePrivateMemberDeclarations(root, model)
-                .Select(d => new SymbolDecl(
-                    d.Symbol,
-                    d.IdentifierToken,
-                    d.IdentifierToken.Parent!,
-                    PolishSymbolHelper.DescribeOwner(d.Symbol),
-                    d.IdentifierToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1)));
+                .Select(d => PolishSymbolHelper.CreateSymbolDecl(d.Symbol, d.IdentifierToken)));
         }
 
         var forbiddenMembers = PlanTargetResolver.CollectForbiddenMemberNames(root, model);
@@ -214,7 +203,8 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
                     root,
                     model,
                     stringLiterals,
-                    decl.Line);
+                    decl.Line,
+                    checkNameof: false);
                 if (disallowReason is not null)
                 {
                     validationErrors.Add(disallowReason);

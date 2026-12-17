@@ -90,7 +90,8 @@ public static class RenameEligibilityChecker
         SyntaxNode root,
         SemanticModel model,
         IReadOnlySet<string> stringLiterals,
-        int? line = null)
+        int? line = null,
+        bool checkNameof = true)
     {
         if (symbol is not (IFieldSymbol or IMethodSymbol))
             return FormatMemberReason("not a field or method", symbol, line);
@@ -145,6 +146,9 @@ public static class RenameEligibilityChecker
 
         if (stringLiterals.Contains(symbol.Name))
             return FormatMemberReason("name appears in a string literal in this assembly", symbol, line);
+
+        if (!checkNameof)
+            return null;
 
         foreach (var nameNode in root.DescendantNodes().OfType<SimpleNameSyntax>())
         {

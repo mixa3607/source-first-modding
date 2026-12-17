@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json.Serialization;
 using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Polish;
@@ -320,20 +319,14 @@ internal sealed class PolishService(
             return result;
         }
 
-        var afterCompilation = project.Compilation;
-        foreach (var (_, originalTree, modifiedSource) in modifiedFiles)
-        {
-            var modifiedTree = CSharpSyntaxTree.ParseText(
-                modifiedSource,
-                project.ParseOptions,
-                path: originalTree.FilePath,
-                encoding: originalTree.Encoding);
-            afterCompilation = afterCompilation.ReplaceSyntaxTree(originalTree, modifiedTree);
-        }
+        var edits = modifiedFiles
+            .Select(f => (f.OriginalTree, f.ModifiedSource))
+            .ToList();
 
-        var verification = _ilVerifier.VerifyCompilations(
+        var verification = _ilVerifier.Verify(
             project.Compilation,
-            afterCompilation,
+            edits,
+            project.ParseOptions,
             allAuthParams,
             allAuthLifted,
             allTargetTypes,
@@ -354,8 +347,7 @@ internal sealed class PolishService(
 
         foreach (var (relativeCsPath, _, modifiedSource) in modifiedFiles)
         {
-            var destPath = PathSafety.ResolveWithin(fullOutputDir, relativeCsPath);
-            PathSafety.EnsureNoSymlinks(fullOutputDir, destPath);
+            var destPath = PathSafety.ResolveWithin(fullOutputDir, relativeCsPath, checkSymlinks: true);
             WriteTextFile(destPath, modifiedSource);
         }
 

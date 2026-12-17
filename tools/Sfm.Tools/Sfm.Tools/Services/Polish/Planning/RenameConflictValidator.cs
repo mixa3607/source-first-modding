@@ -241,17 +241,8 @@ internal static class RenameConflictValidator
 
         foreach (var idNode in refs)
         {
-            if (idNode.Parent is MemberAccessExpressionSyntax ma && ma.Name == idNode)
+            if (IsQualifiedOrObjectInitializerTarget(idNode))
                 continue;
-            if (idNode.Parent is MemberBindingExpressionSyntax mb && mb.Name == idNode)
-                continue;
-            if (idNode.Parent is AssignmentExpressionSyntax
-                {
-                    Parent: InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression, },
-                } objInit && objInit.Left == idNode)
-            {
-                continue;
-            }
 
             foreach (var (localDecl, scope) in localOrParamDecls)
             {
@@ -306,6 +297,14 @@ internal static class RenameConflictValidator
         return declNode.SyntaxTree.GetRoot();
     }
 
+    private static bool IsQualifiedOrObjectInitializerTarget(SimpleNameSyntax name) =>
+        (name.Parent is MemberAccessExpressionSyntax ma && ma.Name == name) ||
+        (name.Parent is MemberBindingExpressionSyntax mb && mb.Name == name) ||
+        (name.Parent is AssignmentExpressionSyntax
+        {
+            Parent: InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression, },
+        } objInit && objInit.Left == name);
+
     private static void ValidateNoShadowingInScope(
         SyntaxNode scopeRoot,
         SymbolDecl decl,
@@ -319,17 +318,8 @@ internal static class RenameConflictValidator
             if (!string.Equals(id.Identifier.ValueText, newName, StringComparison.Ordinal))
                 continue;
 
-            if (id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id)
+            if (IsQualifiedOrObjectInitializerTarget(id))
                 continue;
-            if (id.Parent is MemberBindingExpressionSyntax mb && mb.Name == id)
-                continue;
-            if (id.Parent is AssignmentExpressionSyntax
-                {
-                    Parent: InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression, },
-                } objInitAssign && objInitAssign.Left == id)
-            {
-                continue;
-            }
 
             if (id.Parent is NameColonSyntax nc && nc.Name == id)
                 continue;

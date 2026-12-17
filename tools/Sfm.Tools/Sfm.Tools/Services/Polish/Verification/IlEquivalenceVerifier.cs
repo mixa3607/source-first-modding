@@ -17,6 +17,15 @@ public interface IIlEquivalenceVerifier
         IReadOnlySet<string> targetTypeFullNames,
         IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
 
+    IlVerificationResult Verify(
+        CSharpCompilation beforeCompilation,
+        IReadOnlyList<(SyntaxTree OriginalTree, string ModifiedSource)> edits,
+        CSharpParseOptions parseOptions,
+        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
+        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
+
     List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation);
 
     IlVerificationResult VerifyCompilations(
@@ -40,15 +49,35 @@ internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
         IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null) =>
+        Verify(
+            beforeCompilation,
+            [(originalTree, modifiedSource)],
+            parseOptions,
+            authorizedParamRenames,
+            authorizedLiftedRenames,
+            targetTypeFullNames,
+            authorizedPrivateMemberRenames);
+
+    public IlVerificationResult Verify(
+        CSharpCompilation beforeCompilation,
+        IReadOnlyList<(SyntaxTree OriginalTree, string ModifiedSource)> edits,
+        CSharpParseOptions parseOptions,
+        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
+        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
+        IReadOnlySet<string> targetTypeFullNames,
         IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null)
     {
-        var modifiedTree = CSharpSyntaxTree.ParseText(
-            modifiedSource,
-            parseOptions,
-            path: originalTree.FilePath,
-            encoding: originalTree.Encoding);
-
-        var afterCompilation = beforeCompilation.ReplaceSyntaxTree(originalTree, modifiedTree);
+        var afterCompilation = beforeCompilation;
+        foreach (var (originalTree, modifiedSource) in edits)
+        {
+            var modifiedTree = CSharpSyntaxTree.ParseText(
+                modifiedSource,
+                parseOptions,
+                path: originalTree.FilePath,
+                encoding: originalTree.Encoding);
+            afterCompilation = afterCompilation.ReplaceSyntaxTree(originalTree, modifiedTree);
+        }
 
         return VerifyCompilations(
             beforeCompilation,
@@ -62,14 +91,7 @@ internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
     public List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation)
     {
         var compileErrors = new List<string>();
-        using var beforeMs = new MemoryStream();
-        var beforeEmit = beforeCompilation.Emit(beforeMs);
-        if (!beforeEmit.Success)
-        {
-            foreach (var d in beforeEmit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
-                compileErrors.Add($"[before] {FormatDiagnostic(d)}");
-        }
-
+        TryEmitAssembly(beforeCompilation, "before", compileErrors);
         return compileErrors;
     }
 
@@ -83,26 +105,16 @@ internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
     {
         var compileErrors = new List<string>();
 
-        using var beforeMs = new MemoryStream();
-        var beforeEmit = beforeCompilation.Emit(beforeMs);
-        if (!beforeEmit.Success)
-        {
-            foreach (var d in beforeEmit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
-                compileErrors.Add($"[before] {FormatDiagnostic(d)}");
+        var beforeBytes = TryEmitAssembly(beforeCompilation, "before", compileErrors);
+        if (beforeBytes is null)
             return new IlVerificationResult(false, compileErrors, [], 0, 0, 0);
-        }
 
-        using var afterMs = new MemoryStream();
-        var afterEmit = afterCompilation.Emit(afterMs);
-        if (!afterEmit.Success)
-        {
-            foreach (var d in afterEmit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
-                compileErrors.Add($"[after] {FormatDiagnostic(d)}");
+        var afterBytes = TryEmitAssembly(afterCompilation, "after", compileErrors);
+        if (afterBytes is null)
             return new IlVerificationResult(false, compileErrors, [], 0, 0, 0);
-        }
 
-        var beforeModule = ModuleDefinition.FromBytes(beforeMs.ToArray());
-        var afterModule = ModuleDefinition.FromBytes(afterMs.ToArray());
+        var beforeModule = ModuleDefinition.FromBytes(beforeBytes);
+        var afterModule = ModuleDefinition.FromBytes(afterBytes);
 
         return CompareModules(
             beforeModule,
@@ -111,6 +123,18 @@ internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
             authorizedLiftedRenames,
             targetTypeFullNames,
             authorizedPrivateMemberRenames ?? []);
+    }
+
+    private static byte[]? TryEmitAssembly(CSharpCompilation compilation, string label, List<string> compileErrors)
+    {
+        using var ms = new MemoryStream();
+        var emit = compilation.Emit(ms);
+        if (emit.Success)
+            return ms.ToArray();
+
+        foreach (var d in emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
+            compileErrors.Add($"[{label}] {FormatDiagnostic(d)}");
+        return null;
     }
 
     private static IlVerificationResult CompareModules(

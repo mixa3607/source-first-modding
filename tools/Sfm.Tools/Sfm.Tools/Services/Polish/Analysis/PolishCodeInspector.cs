@@ -56,9 +56,9 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
 
         var types = new List<string>();
         var topLevelSymbols = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var typeDecl in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+        foreach (var typeDecl in PolishSymbolHelper.EnumerateTypeAndDelegateDeclarations(root))
         {
-            if (model.GetDeclaredSymbol(typeDecl) is { } typeSymbol)
+            if (model.GetDeclaredSymbol(typeDecl) is INamedTypeSymbol typeSymbol)
             {
                 types.Add(RoslynSymbolHelper.FormatDotFullName(typeSymbol));
                 if (typeSymbol.ContainingType is null)
@@ -81,7 +81,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
         return new InspectResult
         {
             TargetFile = fullTarget,
-            RelativePath = Path.GetRelativePath(project.ProjectDir, fullTarget).Replace('\\', '/'),
+            RelativePath = PathSafety.GetRelativeUnixPath(project.ProjectDir, fullTarget),
             Types = types,
             UninformativeCount = symbols.Count(s => s.IsUninformative && s.RenameAllowed),
             Symbols = symbols,
@@ -107,7 +107,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
         {
             var fullPath = kvp.Key;
             var tree = kvp.Value;
-            var relPath = Path.GetRelativePath(project.ProjectDir, fullPath).Replace('\\', '/');
+            var relPath = PathSafety.GetRelativeUnixPath(project.ProjectDir, fullPath);
             if (IsGeneratedSupportFile(relPath))
                 return;
 
@@ -117,12 +117,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
             var model = project.Compilation.GetSemanticModel(tree);
             var root = tree.GetRoot();
 
-            var primaryType = root.DescendantNodes()
-                .OfType<BaseTypeDeclarationSyntax>()
-                .Select(d => model.GetDeclaredSymbol(d))
-                .OfType<INamedTypeSymbol>()
-                .Select(RoslynSymbolHelper.FormatDotFullName)
-                .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(fullPath);
+            var primaryType = ResolvePrimaryTypeName(root, model, fullPath);
 
             var uninfLocals = 0;
             var uninfParams = 0;
@@ -297,12 +292,22 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                         HasXmlDocComment(td)));
                     break;
 
+                case DelegateDeclarationSyntax dd when model.GetDeclaredSymbol(dd) is { } ds:
+                    targets.Add(new MemberSummaryTarget(
+                        "type",
+                        PolishSymbolHelper.FormatNestedTypeName(ds),
+                        ds.Name,
+                        null,
+                        dd.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
+                        HasXmlDocComment(dd)));
+                    break;
+
                 case MethodDeclarationSyntax md when model.GetDeclaredSymbol(md) is { } ms:
                     targets.Add(new MemberSummaryTarget(
                         "method",
                         PolishSymbolHelper.FormatNestedTypeName(ms.ContainingType),
                         ms.Name,
-                        ms.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)).ToArray(),
+                        PolishSymbolHelper.FormatParameterTypes(ms.Parameters),
                         md.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
                         HasXmlDocComment(md)));
                     break;
@@ -312,7 +317,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                         "method",
                         PolishSymbolHelper.FormatNestedTypeName(cs.ContainingType),
                         ".ctor",
-                        cs.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)).ToArray(),
+                        PolishSymbolHelper.FormatParameterTypes(cs.Parameters),
                         cd.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
                         HasXmlDocComment(cd)));
                     break;
@@ -402,7 +407,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
                     continue;
 
                 var fullPath = Path.GetFullPath(loc.SourceTree.FilePath);
-                var relPath = Path.GetRelativePath(project.ProjectDir, fullPath).Replace('\\', '/');
+                var relPath = PathSafety.GetRelativeUnixPath(project.ProjectDir, fullPath);
                 if (IsGeneratedSupportFile(relPath))
                     continue;
 
@@ -486,13 +491,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
             if (refCount == 0)
                 return;
 
-            var primaryType = otherRoot.DescendantNodes()
-                .OfType<BaseTypeDeclarationSyntax>()
-                .Select(d => otherModel.GetDeclaredSymbol(d))
-                .OfType<INamedTypeSymbol>()
-                .Where(t => t.ContainingType is null)
-                .Select(RoslynSymbolHelper.FormatDotFullName)
-                .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(otherPath);
+            var primaryType = ResolvePrimaryTypeName(otherRoot, otherModel, otherPath);
 
             incoming.Add(new IncomingNeighborInfo(primaryType, relPath, otherPath, refCount));
         });
@@ -503,4 +502,12 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
             .Take(maxIncoming)
             .ToList();
     }
+
+    private static string ResolvePrimaryTypeName(SyntaxNode root, SemanticModel model, string filePath) =>
+        PolishSymbolHelper.EnumerateTypeAndDelegateDeclarations(root)
+            .Select(d => model.GetDeclaredSymbol(d))
+            .OfType<INamedTypeSymbol>()
+            .Where(t => t.ContainingType is null)
+            .Select(RoslynSymbolHelper.FormatDotFullName)
+            .FirstOrDefault() ?? Path.GetFileNameWithoutExtension(filePath);
 }

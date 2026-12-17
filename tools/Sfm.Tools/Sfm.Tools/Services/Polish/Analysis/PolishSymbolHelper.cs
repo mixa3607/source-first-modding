@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -98,37 +99,38 @@ public static class PolishSymbolHelper
         _ => "unknown",
     };
 
+    public static string[] FormatParameterTypes(ImmutableArray<IParameterSymbol> parameters) =>
+        parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)).ToArray();
+
+    public static SymbolDecl CreateSymbolDecl(ISymbol symbol, SyntaxToken identifierToken) =>
+        new(
+            symbol,
+            identifierToken,
+            identifierToken.Parent!,
+            DescribeOwner(symbol),
+            identifierToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+
+    public static IEnumerable<MemberDeclarationSyntax> EnumerateTypeAndDelegateDeclarations(SyntaxNode root) =>
+        root.DescendantNodes()
+            .OfType<MemberDeclarationSyntax>()
+            .Where(n => n is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax);
+
     public static (string TypeName, string MethodName, string[] ParameterTypes) DescribeOwner(ISymbol symbol)
     {
         if (symbol is IFieldSymbol field)
             return (FormatNestedTypeName(field.ContainingType), "", []);
 
         if (symbol is IMethodSymbol method)
-        {
-            var methodParamTypes = method.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (FormatNestedTypeName(method.ContainingType), method.Name, methodParamTypes);
-        }
+            return (FormatNestedTypeName(method.ContainingType), method.Name, FormatParameterTypes(method.Parameters));
 
         var owner = GetEnclosingCallableOrMember(symbol);
         var typeName = FormatNestedTypeName(owner?.ContainingType ?? symbol.ContainingType);
 
         if (owner is IMethodSymbol m)
-        {
-            var paramTypes = m.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (typeName, m.Name, paramTypes);
-        }
+            return (typeName, m.Name, FormatParameterTypes(m.Parameters));
 
         if (owner is IPropertySymbol prop)
-        {
-            var paramTypes = prop.Parameters
-                .Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
-                .ToArray();
-            return (typeName, prop.Name, paramTypes);
-        }
+            return (typeName, prop.Name, FormatParameterTypes(prop.Parameters));
 
         return (typeName, owner?.Name ?? "<unknown>", []);
     }
