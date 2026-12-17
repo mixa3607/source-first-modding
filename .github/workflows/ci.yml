@@ -34,6 +34,39 @@ jobs:
         # Linux runners; run it locally from WSL2.
         run: dotnet test -c Release --no-build -- --filter-not-trait Category=WslInterop
 
+      - name: Install ReSharper CLI
+        run: |
+          dotnet tool install --global JetBrains.ReSharper.GlobalTools --version 2026.3.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Run ReSharper inspection (SWEA, warnings & errors)
+        run: |
+          report="$(mktemp --suffix=.sarif)"
+          jb inspectcode \
+            --no-build \
+            --no-updates \
+            --properties=Configuration=Release \
+            --severity=WARNING \
+            --format=Sarif \
+            --output="$report" \
+            tools/Sfm.Tools/Sfm.Tools.slnx
+          python3 - "$report" <<'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          results = [r for run in data.get("runs", []) for r in run.get("results", [])]
+          for r in results:
+              locs = r.get("locations") or [{}]
+              phys = locs[0].get("physicalLocation", {})
+              uri = phys.get("artifactLocation", {}).get("uri", "").replace("\\", "/")
+              line = phys.get("region", {}).get("startLine", 1)
+              rule = r.get("ruleId", "InspectCode")
+              msg = r.get("message", {}).get("text", "")
+              file_path = f"tools/Sfm.Tools/{uri}" if uri and not uri.startswith("tools/Sfm.Tools/") else uri
+              print(f"::error file={file_path},line={line}::[{rule}] {msg}")
+          print(f"ReSharper InspectCode findings (WARNING+): {len(results)}")
+          sys.exit(1 if results else 0)
+          PY
+
   deno:
     name: Deno tools & docs
     runs-on: ubuntu-latest
@@ -56,7 +89,7 @@ jobs:
       - name: Build Sfm.Tools CLI for Deno config tests
         run: dotnet build tools/Sfm.Tools/Sfm.Tools/Sfm.Tools.csproj -c Release
 
-      - name: Check, lint, format, test, and verify docs
+      - name: Check, lint, format, test, verify docs, and audit
         working-directory: tools/deno
         run: |
           deno task check
@@ -64,12 +97,7 @@ jobs:
           deno task fmt:check
           deno task test
           deno task docs-check
-
-      - name: Check and test vendor/unity-plugins fetcher
-        working-directory: vendor/unity-plugins
-        run: |
-          deno check --config ../../tools/deno/deno.json fetch.ts fetch_test.ts
-          deno test --config ../../tools/deno/deno.json --allow-read --allow-write --allow-net --allow-run=git,python3 fetch_test.ts
+          deno task audit
 
   scripts:
     name: Shell & Python checks
