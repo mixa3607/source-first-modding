@@ -2,6 +2,26 @@
 const dataSymbolPattern = /\b(xmmword|ymmword|qword|dword|word|byte|flt|dbl|unk|off)_([\da-f]{8,16})\b/gi;
 const stringLiteralPattern = /\bStringLiteral_(\d+)\b/g;
 
+export interface DataSymbolRef {
+  address: number;
+  kind: string;
+}
+
+export function collectDataSymbolRefs(text: string): DataSymbolRef[] {
+  const seen = new Set<string>();
+  const refs: DataSymbolRef[] = [];
+  for (const match of text.matchAll(dataSymbolPattern)) {
+    const kind = match[1].toLowerCase();
+    const address = Number.parseInt(match[2], 16);
+    if (!Number.isSafeInteger(address)) continue;
+    const key = `${address}:${kind}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ address, kind });
+  }
+  return refs;
+}
+
 export interface HexRaysHelpers {
   metadataInit: string | null;
   nullReference: string | null;

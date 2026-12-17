@@ -16,6 +16,7 @@ internal sealed class CommandHandlers(
     ReconstructionTriageService triage,
     IMonoMetadataIndexBuilder monoIndexBuilder,
     IMonoIlDisassembler monoIlDisassembler,
+    IGameAssemblyPeInspector peInspector,
     ILogger<CommandHandlers> logger)
 {
     private readonly IRepoManager _repos = repos;
@@ -26,6 +27,7 @@ internal sealed class CommandHandlers(
     private readonly ReconstructionTriageService _triage = triage;
     private readonly IMonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
     private readonly IMonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
+    private readonly IGameAssemblyPeInspector _peInspector = peInspector;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
@@ -77,6 +79,17 @@ internal sealed class CommandHandlers(
             "Mono CIL inspection",
             () => _monoIlDisassembler.Inspect(
                 managedDir.FullName, assembly, fullType, targets, raw, instructionOffset, instructionLimit));
+
+    public int InspectPe(
+        FileInfo gameAssembly,
+        string[] funcletAddresses,
+        string[] constantSpecs) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "PE image inspection",
+            () => _peInspector.Inspect(gameAssembly.FullName, funcletAddresses, constantSpecs));
 
     public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
         DirectoryInfo? root, string assembly = "Assembly-CSharp") =>

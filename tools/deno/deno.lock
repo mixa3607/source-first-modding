@@ -27,7 +27,6 @@
     "npm:github-slugger@2.0.0": "2.0.0",
     "npm:linkedom@0.18.12": "0.18.12",
     "npm:mermaid@11.12.2": "11.12.2",
-    "npm:pe-library@2.0.3": "2.0.3",
     "npm:remark-gfm@4.0.1": "4.0.1",
     "npm:remark-parse@11.0.0": "11.0.0",
     "npm:unified@11.0.5": "11.0.5",
@@ -1578,9 +1577,6 @@
     "path-to-regexp@8.4.2": {
       "integrity": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA=="
     },
-    "pe-library@2.0.3": {
-      "integrity": "sha512-+iR+uRyBpBfhnxgP2ia1hh1rQ2Gu+TzCV75E0nSql/pWGQw/BwY2QUaOWX8/qIsrQiqVdYaOIIYRfrBuRu4PXw=="
-    },
     "pkce-challenge@5.0.2": {
       "integrity": "sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA=="
     },
@@ -1909,7 +1905,6 @@
       "npm:github-slugger@2.0.0",
       "npm:linkedom@0.18.12",
       "npm:mermaid@11.12.2",
-      "npm:pe-library@2.0.3",
       "npm:remark-gfm@4.0.1",
       "npm:remark-parse@11.0.0",
       "npm:unified@11.0.5",

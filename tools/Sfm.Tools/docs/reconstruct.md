@@ -42,12 +42,13 @@ Outputs a JSON report with method coverage to `stdout`. Exit codes:
 - `1` — candidate failed one or more checks.
 - `2` — check could not complete (for example, missing assembly or invalid native facts).
 
-## `reconstruct mono-index` & `reconstruct mono-il`
+## `reconstruct mono-index`, `reconstruct mono-il` & `reconstruct pe-inspect`
 
-Support commands used by the Mono backend of [mcp-reconstruct](../../deno/mcp-reconstruct/README.md):
+Support commands used by [mcp-reconstruct](../../deno/mcp-reconstruct/README.md):
 
 - `reconstruct mono-index --managed-dir <dir> --output <path.sqlite> [--assembly Assembly-CSharp]` — builds a temporary SQLite index of types, fields, methods, and target-assembly `ldstr` literals from `Managed/*.dll`.
 - `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
+- `reconstruct pe-inspect --game-assembly <path> [--funclet-va <hex>]... [--const <hex>[:kind]]...` — reads PE image bounds (`imageBase`, `imageEnd`), MSVC x64 FH3/FH4 catch funclets, and read-only typed constants from `GameAssembly.dll` via streaming `PEReader`.
 
 ## `reconstruct export`
 

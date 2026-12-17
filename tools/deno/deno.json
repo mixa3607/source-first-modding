@@ -23,7 +23,6 @@
     "github-slugger": "npm:github-slugger@2.0.0",
     "linkedom": "npm:linkedom@0.18.12",
     "mermaid": "npm:mermaid@11.12.2",
-    "pe-library": "npm:pe-library@2.0.3",
     "remark-gfm": "npm:remark-gfm@4.0.1",
     "remark-parse": "npm:remark-parse@11.0.0",
     "unified": "npm:unified@11.0.5",

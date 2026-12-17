@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
+using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Reconstruction.Analysis;
@@ -22,6 +23,7 @@ internal static class CommandRegistration
             .AddSingleton<IMonoMetadataIndexBuilder, MonoMetadataIndexBuilder>()
             .AddSingleton<IMonoIlDisassembler, MonoIlDisassembler>()
             .AddSingleton<IMonoCilFactExtractor, MonoCilFactExtractor>()
+            .AddSingleton<IGameAssemblyPeInspector, GameAssemblyPeInspector>()
             .AddSingleton<CandidateCompiler>()
             .AddSingleton<IArtifactScanner, ArtifactScanner>()
             .AddSingleton<AttributeContractVerifier>()
@@ -41,6 +43,7 @@ internal static class CommandRegistration
         RegisterTriage(command, services);
         RegisterMonoIndex(command, services);
         RegisterMonoIl(command, services);
+        RegisterPeInspect(command, services);
     }
 
     private static void RegisterCheck(Command parentCommand, IServiceCollection services)
@@ -142,6 +145,35 @@ internal static class CommandRegistration
                 opts.GetValue(offsetOpt),
                 opts.GetValue(limitOpt),
                 opts.GetRequiredValue(assemblyOpt)
+            ));
+    }
+
+    private static void RegisterPeInspect(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("pe-inspect",
+            "Read PE image bounds, MSVC x64 FH3/FH4 catch funclets, and read-only typed constants from GameAssembly.dll");
+
+        var gameAssemblyOpt = command.AddOption(new Option<FileInfo>("--game-assembly")
+        {
+            Required = true,
+            Description = "Path to GameAssembly.dll",
+        });
+        var funcletVaOpt = command.AddOption(new Option<string[]>("--funclet-va")
+        {
+            Description = "Virtual address (or RVA) to inspect for MSVC catch funclets (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var constOpt = command.AddOption(new Option<string[]>("--const")
+        {
+            Description = "Read-only constant query formatted as <hex> or <hex>:<kind> (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.InspectPe(
+                opts.GetRequiredValue(gameAssemblyOpt),
+                opts.GetValue(funcletVaOpt) ?? [],
+                opts.GetValue(constOpt) ?? []
             ));
     }
 

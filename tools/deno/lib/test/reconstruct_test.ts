@@ -4,8 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import type { CheckReport } from "../reconstruct/checker.ts";
 import { readBatchConfig } from "../reconstruct/config.ts";
 import { createCSharpReference } from "../reconstruct/csharp.ts";
-import { describeTypedValue, isAddress, readGameImage } from "../reconstruct/game_image.ts";
-import { cleanHexRays, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../reconstruct/hexrays.ts";
+import { isAddress } from "../reconstruct/game_image.ts";
+import {
+  cleanHexRays,
+  collectDataSymbolRefs,
+  emptyHexRaysHelpers,
+  resolveHexRaysHelpers,
+} from "../reconstruct/hexrays.ts";
 import { createStallTracker } from "../reconstruct/mcp_tools.ts";
 import { createMonoIndex } from "../reconstruct/mono_index.ts";
 import { loadRecoveryReport } from "../reconstruct/recovery_report.ts";
@@ -326,17 +331,12 @@ Deno.test("isAddress rejects alphabetic identifiers and accepts 64-bit hex addre
   assert(isAddress("0x10"));
 });
 
-Deno.test("describeTypedValue respects explicit symbol widths and short section tails", () => {
-  const buf = new ArrayBuffer(16);
-  const view = new DataView(buf);
-  view.setFloat32(0, 1.5, true);
-  view.setUint32(4, 0x7fc00000, true); // NaN in trailing bytes
-  assertEquals(describeTypedValue(new DataView(buf, 0, 4), "flt"), "float(1.5f)");
-
-  const shortBuf = new ArrayBuffer(8);
-  new DataView(shortBuf).setFloat64(0, 3.25, true);
-  assertEquals(describeTypedValue(new DataView(shortBuf), "dbl"), "double(3.25)");
-  assertEquals(describeTypedValue(new DataView(shortBuf), "xmmword"), "double(3.25)");
+Deno.test("collectDataSymbolRefs extracts unique address/kind pairs from Hex-Rays pseudocode", () => {
+  const refs = collectDataSymbolRefs("v1 = flt_180003190 + xmmword_1800031A0 + flt_180003190;");
+  assertEquals(refs, [
+    { address: 0x180003190, kind: "flt" },
+    { address: 0x1800031a0, kind: "xmmword" },
+  ]);
 });
 
 Deno.test("readBatchConfig rejects escaping candidate directories and accepts inline config with overrides", async () => {
@@ -630,141 +630,4 @@ Deno.test("detect_helpers AST utilities resolve goto-chained calls, pointer null
   const result = await new Deno.Command("python3", { args: ["-c", probe] }).output();
   const stderr = new TextDecoder().decode(result.stderr);
   assertEquals(result.code, 0, stderr);
-});
-
-function buildSyntheticEhPe(): Uint8Array {
-  const buf = new ArrayBuffer(0x600);
-  const bytes = new Uint8Array(buf);
-  const view = new DataView(buf);
-  const writeAscii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i++) bytes[offset + i] = text.charCodeAt(i);
-  };
-
-  // DOS header -> PE header at 0x80
-  writeAscii(0, "MZ");
-  view.setUint32(0x3C, 0x80, true);
-
-  // PE signature + COFF header (2 sections, PE32+ optional header size 0xF0)
-  writeAscii(0x80, "PE\0\0");
-  view.setUint16(0x84, 0x8664, true); // AMD64
-  view.setUint16(0x86, 2, true); // NumberOfSections
-  view.setUint16(0x94, 0xF0, true); // SizeOfOptionalHeader
-  view.setUint16(0x96, 0x2022, true); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DLL
-
-  // PE32+ Optional Header at 0x98
-  const opt = 0x98;
-  view.setUint16(opt, 0x020B, true); // PE32+
-  view.setBigUint64(opt + 24, 0x180000000n, true); // ImageBase
-  view.setUint32(opt + 32, 0x1000, true); // SectionAlignment
-  view.setUint32(opt + 36, 0x200, true); // FileAlignment
-  view.setUint32(opt + 56, 0x4000, true); // SizeOfImage
-  view.setUint32(opt + 60, 0x200, true); // SizeOfHeaders
-  view.setUint32(opt + 108, 16, true); // NumberOfRvaAndSizes
-  // DataDirectory[3] = EXCEPTION (.pdata at RVA 0x2000, 6 entries * 12 bytes = 72)
-  view.setUint32(opt + 112 + 3 * 8, 0x2000, true);
-  view.setUint32(opt + 112 + 3 * 8 + 4, 6 * 12, true);
-
-  // Section headers at 0x188
-  const writeSection = (idx: number, name: string, rva: number, rawPtr: number) => {
-    const s = 0x188 + idx * 40;
-    writeAscii(s, name);
-    view.setUint32(s + 8, 0x200, true); // VirtualSize
-    view.setUint32(s + 12, rva, true); // VirtualAddress
-    view.setUint32(s + 16, 0x200, true); // SizeOfRawData
-    view.setUint32(s + 20, rawPtr, true); // PointerToRawData
-    view.setUint32(s + 36, 0x40000040, true); // IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
-  };
-  writeSection(0, ".pdata", 0x2000, 0x200);
-  writeSection(1, ".xdata", 0x3000, 0x400);
-
-  // .pdata (file offset 0x200, RVA 0x2000): sorted RUNTIME_FUNCTION entries
-  const entries: [number, number, number][] = [
-    [0x1000, 0x1100, 0x3000], // FH4 function
-    [0x1100, 0x1180, 0x3010], // Chained UNWIND_INFO -> FH4 parent
-    [0x1200, 0x1300, 0x3100], // FH3 function
-    [0x1300, 0x1380, 0x3180], // Non-EH function
-    [0x1400, 0x1440, 0x3180], // FH4 catch funclet
-    [0x1500, 0x1540, 0x3180], // FH3 catch funclet
-  ];
-  entries.forEach(([begin, end, unwind], i) => {
-    const off = 0x200 + i * 12;
-    view.setUint32(off, begin, true);
-    view.setUint32(off + 4, end, true);
-    view.setUint32(off + 8, unwind, true);
-  });
-
-  // .xdata (file offset 0x400, RVA 0x3000)
-  const x = 0x400;
-  // 0x3000: UNWIND_INFO (version=1, flags=UNW_FLAG_EHANDLER=1 -> 0x09), 0 codes, handler=0x1000, FuncInfo4=0x3020
-  bytes[x + 0x00] = (1 << 3) | 1;
-  view.setUint32(x + 0x04, 0x1000, true);
-  view.setUint32(x + 0x08, 0x3020, true);
-
-  // 0x3010: UNWIND_INFO (version=1, flags=UNW_FLAG_CHAININFO=4 -> 0x21), 0 codes, parent RUNTIME_FUNCTION (unwind=0x3000)
-  bytes[x + 0x10] = (4 << 3) | 1;
-  view.setUint32(x + 0x14, 0x1000, true);
-  view.setUint32(x + 0x18, 0x1100, true);
-  view.setUint32(x + 0x1C, 0x3000, true);
-
-  // 0x3020: FH4 FuncInfo4 (header=0x10 TryBlockMap only, dispTryBlockMap=0x3040)
-  bytes[x + 0x20] = 0x10;
-  view.setUint32(x + 0x21, 0x3040, true);
-
-  // 0x3040: FH4 TryBlockMap (1 try block: tryLow=0, tryHigh=0, catchHigh=1, handlerMapRva=0x3060)
-  const fh4Small = (n: number) => (n << 1) & 0xFF;
-  bytes[x + 0x40] = fh4Small(1);
-  bytes[x + 0x41] = fh4Small(0);
-  bytes[x + 0x42] = fh4Small(0);
-  bytes[x + 0x43] = fh4Small(1);
-  view.setUint32(x + 0x44, 0x3060, true);
-
-  // 0x3060: FH4 HandlerMap (1 handler: flags=0x10 [contCount=1, relative], funcletRva=0x1400, contOff=0x40)
-  bytes[x + 0x60] = fh4Small(1);
-  bytes[x + 0x61] = 0x10;
-  view.setUint32(x + 0x62, 0x1400, true);
-  bytes[x + 0x66] = fh4Small(0x40);
-
-  // 0x3100: UNWIND_INFO for FH3 function (UNW_FLAG_EHANDLER, FuncInfo3=0x3120)
-  bytes[x + 0x100] = (1 << 3) | 1;
-  view.setUint32(x + 0x104, 0x1000, true);
-  view.setUint32(x + 0x108, 0x3120, true);
-
-  // 0x3120: FH3 FuncInfo (magic=0x19930522, nTryBlocks=1 at +12, dispTryBlockMap=0x3140 at +16)
-  view.setUint32(x + 0x120, 0x19930522, true);
-  view.setUint32(x + 0x120 + 12, 1, true);
-  view.setUint32(x + 0x120 + 16, 0x3140, true);
-
-  // 0x3140: FH3 TryBlockMapEntry (nCatches=1 at +12, dispHandlers=0x3160 at +16)
-  view.setInt32(x + 0x140 + 12, 1, true);
-  view.setUint32(x + 0x140 + 16, 0x3160, true);
-
-  // 0x3160: FH3 HandlerType (dispOfHandler=0x1500 at +12)
-  view.setUint32(x + 0x160 + 12, 0x1500, true);
-
-  // 0x3180: plain UNWIND_INFO (no EH flags)
-  bytes[x + 0x180] = 1;
-
-  return bytes;
-}
-
-Deno.test("readGameImage.findCatchFunclets parses MSVC FH4, chained UNWIND_INFO, and FH3 catch funclets", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "mcp-reconstruct-pe-" });
-  try {
-    const pePath = join(dir, "GameAssembly.dll");
-    await Deno.writeFile(pePath, buildSyntheticEhPe());
-    const image = await readGameImage(pePath);
-
-    assertEquals(image.findCatchFunclets(0x180001000), [
-      { address: 0x180001400, continuations: [0x180001040] },
-    ]);
-    assertEquals(image.findCatchFunclets(0x180001100), [
-      { address: 0x180001400, continuations: [0x180001140] },
-    ]);
-    assertEquals(image.findCatchFunclets(0x180001200), [
-      { address: 0x180001500, continuations: [] },
-    ]);
-    assertEquals(image.findCatchFunclets(0x180001300), []);
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
 });
