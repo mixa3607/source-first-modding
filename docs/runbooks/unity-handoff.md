@@ -2,7 +2,7 @@
 
 Freeze the static pipeline (Stages 0–2) and bootstrap a standalone Unity Editor repository on Windows NTFS (`unityProject.localDir`) with zero C# compile errors.
 
-Component contracts live in [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
+Component contracts live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
 
 > [!IMPORTANT]
 > After Unity Handoff, Stages 0–2 are hard-locked for the Unity project. Do not regenerate `extracted/` expecting edits to flow back into Unity; ongoing Unity fixes live directly in the standalone Unity repository.
@@ -37,7 +37,7 @@ Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS pat
 
 ## 3. Classify third-party dependencies & configure bootstrap
 
-Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
+Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
 
 > [!TIP]
 > **Mono plugin advantage (`game.scriptingBackend: mono`):** AssetRipper exports real compiled Mono assemblies into `ExportedProject/Assets/Plugins/*.dll` (not empty IL2CPP stubs). Third-party DLLs that do not collide with UPM packages or Unity's BCL can stay in `Assets/Plugins/` directly without hunting down upstream sources; only rebind UPM packages, first-party `localAssemblies`, and strip BCL-colliding shims (such as `System.Runtime.CompilerServices.Unsafe.dll`).

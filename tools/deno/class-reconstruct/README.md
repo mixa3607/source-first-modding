@@ -14,7 +14,7 @@ finishes.
 - On `il2cpp`: a running IDA MCP server (`mcp.idaPro.url` in [`game.yaml`](../../../game.yaml), overridable in
   `game.local.yaml`) and extracted [IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md).
 - On `mono`: `datasets.managedDir` (or `game.dataDir`) pointing at `original/files/<dataDir>/Managed`.
-- A Release build of [Sfm.Tools](../../Sfm.Tools/README.md).
+- A Release build of [Sfm.Tools](../../dotnet/Sfm.Tools/README.md).
 - Provider definitions and credentials under `opencode.providers` and `opencode.env` in gitignored `game.local.yaml`
   (see [`game.local.example.yaml`](../../../game.local.example.yaml)).
 
@@ -27,7 +27,7 @@ deno task run \
   --set classReconstruct.concurrency=2
 ```
 
-Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml):
 
 - Commit repeatable batch configs under `config/runs/class-reconstruct/` and run with `--config <path>`:

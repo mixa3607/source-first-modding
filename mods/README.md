@@ -37,7 +37,7 @@ name is required.
 Profiles select payloads explicitly as layers and own their composition and
 settings. Profile preparation does not build components implicitly; prepare the
 selected payloads first. See the
-[profile runner](../tools/Sfm.Tools/README.md) for layer semantics.
+[profile runner](../tools/dotnet/Sfm.Tools/README.md) for layer semantics.
 
 Build and preparation recipes write their results within their owning component,
 not into `original/`, `extracted/`, another component, or a profile's game tree.

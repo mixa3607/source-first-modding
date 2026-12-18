@@ -19,7 +19,7 @@ Run `./tools/doctor.sh` from the repository root to verify all host prerequisite
 
 Step-by-step onboarding — acquiring and freezing `original/files/`, configuring [`game.yaml`](../game.yaml) (including Mono overrides `datasets.managedDir`, `datasets.decompiledRoot`, and `datasets.il2cppDatabase: null`), creating gitignored `game.local.yaml` from [`game.local.example.yaml`](../game.local.example.yaml), and installing pinned `vendor/*` tools — lives in **[Stage 0 Runbook](runbooks/stage0-onboarding.md)**.
 
-Configuration layering rules (`config get|dump|root`) live in [`tools/Sfm.Tools/docs/config.md`](../tools/Sfm.Tools/docs/config.md).
+Configuration layering rules (`config get|dump|root`) live in [`tools/dotnet/Sfm.Tools/docs/config.md`](../tools/dotnet/Sfm.Tools/docs/config.md).
 
 ## Next steps
 

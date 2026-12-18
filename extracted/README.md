@@ -13,7 +13,7 @@ dispatcher is required. Outputs are not edited by hand.
 | [Decompiled C#](decompiled-cs/README.md) | `decompiled-cs/extract.sh` | `cpp2il/output/` + `bepinex-libs/output/` (`il2cpp`), or `datasets.managedDir` (`mono`) | [ILSpy](../vendor/ilspy/README.md) |
 | [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (`il2cpp`) or passthrough (`mono`) |
 | [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable; optional passthrough on `mono`) |
-| [Lowered C#](lowered-cs/README.md) | `lowered-cs/extract.sh` | `polished-cs/output/`, `il2cpp-metadata/output/` (`il2cpp`) or `datasets.managedDir` (`mono`) | [`sfm-tools lower`](../tools/Sfm.Tools/docs/lower.md) |
+| [Lowered C#](lowered-cs/README.md) | `lowered-cs/extract.sh` | `polished-cs/output/`, `il2cpp-metadata/output/` (`il2cpp`) or `datasets.managedDir` (`mono`) | [`sfm-tools lower`](../tools/dotnet/Sfm.Tools/docs/lower.md) |
 | [IDA Pro 9.5 database](ida-db/README.md) | `ida-db/extract.sh` | `original/files/`, `il2cpp-metadata/output/` (`il2cpp` only) | IDA Pro 9.5 (`ida-mcp`) |
 
 ```mermaid
@@ -32,7 +32,7 @@ flowchart LR
     ilspy["vendor/ilspy"] -.-> decompiled["decompiled-cs"]
     reconstructTool["tools/deno/class-reconstruct"] -.-> reconstructed["reconstructed-cs"]
     polishTool["tools/deno/class-polish"] -.-> polished["polished-cs"]
-    sfmTools["tools/Sfm.Tools"] -.-> lowered["lowered-cs"]
+    sfmTools["tools/dotnet/Sfm.Tools"] -.-> lowered["lowered-cs"]
     idaMcp["IDA Pro 9.5 (ida-mcp)"] -.-> idadb
 
     cpp2il --> decompiled

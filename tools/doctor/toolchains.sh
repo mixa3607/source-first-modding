@@ -31,7 +31,7 @@ check_toolchains() {
         if [[ -n "$net11_sdk" ]]; then
             ok ".NET 11 SDK ($net11_sdk)"
         else
-            fail ".NET 11 SDK not found (required by tools/Sfm.AssetRipper)"
+            fail ".NET 11 SDK not found (required by tools/dotnet/Sfm.AssetRipper)"
         fi
     else
         fail "dotnet not found (requires .NET 10 and .NET 11 SDKs)"

@@ -9,7 +9,7 @@ containing local/parameter renames and concise cross-class XML `<summary>` comme
 - Pinned [OpenCode](../../../vendor/opencode/README.md) binary installed via `./vendor/opencode/fetch.sh`.
 - Materialized [reconstructed C#](../../../extracted/reconstructed-cs/README.md) dataset
   (`extracted/reconstructed-cs/output/<assembly>/<assembly>.csproj`).
-- A Release build of [Sfm.Tools](../../Sfm.Tools/README.md).
+- A Release build of [Sfm.Tools](../../dotnet/Sfm.Tools/README.md).
 - Provider definitions and credentials under `opencode.providers` and `opencode.env` in gitignored `game.local.yaml`
   (see [`game.local.example.yaml`](../../../game.local.example.yaml)).
 
@@ -34,7 +34,7 @@ deno task run \
   --set classPolish.verifyConcurrency=4
 ```
 
-Uses the standard `--tool class-polish` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+Uses the standard `--tool class-polish` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
 When `classPolish.project` is `null`, it defaults to
 `<datasets.reconstructedRoot>/<classPolish.assembly>/<classPolish.assembly>.csproj`.

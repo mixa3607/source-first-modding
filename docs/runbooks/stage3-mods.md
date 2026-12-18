@@ -2,7 +2,7 @@
 
 Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against the immutable baseline in `original/files/` using layered Windows NTFS profiles. BepInEx and UnityExplorer build scripts select the backend automatically from `game.scriptingBackend` in [`game.yaml`](../../game.yaml); `SfmMods` sets `ScriptingBackend` and `GameDataDir` explicitly in [`Directory.Build.props`](../../mods/mixa3607--SfmMods/src/Directory.Build.props).
 
-Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), and [`tools/Sfm.Tools/docs/profile.md`](../../tools/Sfm.Tools/docs/profile.md).
+Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), and [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md).
 
 Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b outputs (`mods/BepInEx--BepInEx/output/payload`, `extracted/bepinex-libs/output`) and NTFS `profiles.localDir`. Stage 2 reconstructed C# (`extracted/lowered-cs/`) is optional but strongly recommended for choosing reliable Harmony patch targets.
 

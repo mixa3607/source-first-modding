@@ -8,7 +8,7 @@ Run from the repository root in WSL:
 
 Requires Windows access from WSL to launch the game, the built
 [BepInEx payload](../../mods/BepInEx--BepInEx/README.md), and the Release
-build of [the profile runner](../../tools/Sfm.Tools/README.md). Generating
+build of [the profile runner](../../tools/dotnet/Sfm.Tools/README.md). Generating
 `interop/` also requires network access to download Unity base libraries for
 the game's engine version unless cached by BepInEx.
 

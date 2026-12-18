@@ -9,7 +9,7 @@ closes its own upstream connection, so the next call works after a restart. Call
 
 ## Prerequisites
 
-- A Release build of [Sfm.Tools](../../Sfm.Tools/README.md) (`dotnet build tools/Sfm.Tools/Sfm.Tools -c Release`).
+- A Release build of [Sfm.Tools](../../dotnet/Sfm.Tools/README.md) (`dotnet build tools/dotnet/Sfm.Tools -c Release`).
 - Configured instances in [`config/mcp-bridge.yaml`](../../../config/mcp-bridge.yaml).
 
 ## Commands
@@ -34,7 +34,7 @@ Instances are declared in [`config/mcp-bridge.yaml`](../../../config/mcp-bridge.
 - `unity-explorer` (`http://127.0.0.1:17891/mcp`) — enabled by
   [`profiles/baseline/profile.yaml`](../../../profiles/baseline/profile.yaml) when the modded game is running.
 
-Uses the standard `--tool mcp-bridge` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+Uses the standard `--tool mcp-bridge` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
 Relative `cachePath` entries in repository layers resolve from the repository root.
 

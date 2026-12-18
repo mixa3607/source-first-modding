@@ -2,7 +2,7 @@
 
 Recover compiling, verified, clean C# sources targeting `game.langVersion` from Stage 1 decompiled outputs before **Hard-Lock #2 (Unity Handoff)**.
 
-Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/Sfm.Tools/docs/reconstruct.md`](../../tools/Sfm.Tools/docs/reconstruct.md), [`tools/Sfm.Tools/docs/polish.md`](../../tools/Sfm.Tools/docs/polish.md), and [`tools/Sfm.Tools/docs/lower.md`](../../tools/Sfm.Tools/docs/lower.md).
+Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/dotnet/Sfm.Tools/docs/reconstruct.md`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md), [`tools/dotnet/Sfm.Tools/docs/polish.md`](../../tools/dotnet/Sfm.Tools/docs/polish.md), and [`tools/dotnet/Sfm.Tools/docs/lower.md`](../../tools/dotnet/Sfm.Tools/docs/lower.md).
 
 **Prerequisites (`il2cpp` only):** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
 
@@ -24,7 +24,7 @@ Write the selected target assemblies into [`config/reconstruct.yaml`](../../conf
 
 ## 2. Quality triage & budget estimate
 
-1. Run [`sfm-tools reconstruct triage`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-triage) per target assembly to generate a prioritized JSON queue (works for both `il2cpp` and `mono`):
+1. Run [`sfm-tools reconstruct triage`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md#reconstruct-triage) per target assembly to generate a prioritized JSON queue (works for both `il2cpp` and `mono`):
    ```bash
    ./tools/sfm-tools.sh reconstruct triage --assembly <asm>
    ```

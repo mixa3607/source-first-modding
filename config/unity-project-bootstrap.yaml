@@ -1,5 +1,5 @@
 # Game-specific Unity project bootstrap configuration (./tools/sfm-tools.sh unity bootstrap).
-# Built-in defaults and CLI flags are documented in tools/Sfm.Tools/docs/unity.md.
+# Built-in defaults and CLI flags are documented in tools/dotnet/Sfm.Tools/docs/unity.md.
 #
 # Item schemas:
 #   packages: { "<upm-package-name>": "<version-or-git-url>" }

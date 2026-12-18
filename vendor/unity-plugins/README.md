@@ -11,7 +11,7 @@ script repositories (`git`, pinned to a 40-character commit SHA).
 ./vendor/unity-plugins/fetch.sh
 ```
 
-Delegates to `./tools/sfm-tools.sh unity fetch-plugins` (see [`tools/Sfm.Tools/docs/unity.md`](../../tools/Sfm.Tools/docs/unity.md#unity-fetch-plugins)).
+Delegates to `./tools/sfm-tools.sh unity fetch-plugins` (see [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-fetch-plugins)).
 Plugin sources and pinned checksums/commits live in [`plugins.yaml`](plugins.yaml).
 Each plugin is staged atomically, checked against path traversal and symlinks,
 and skipped if already present with matching verification hashes. Installed

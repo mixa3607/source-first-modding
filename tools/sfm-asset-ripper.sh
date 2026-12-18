@@ -3,12 +3,15 @@ set -euo pipefail
 
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$tools_dir/.." && pwd)"
-common_dir="$tools_dir/Sfm.Common"
+dotnet_dir="$tools_dir/dotnet"
+common_dir="$dotnet_dir/Sfm.Common"
 vendor_sources="$repo_root/vendor/asset-ripper/sources"
 shader_ripper_dll="$repo_root/vendor/shader-ripper/install/ShaderRipper.dll"
-project_dir="$tools_dir/Sfm.AssetRipper/Sfm.AssetRipper"
+project_dir="$dotnet_dir/Sfm.AssetRipper"
 project="$project_dir/Sfm.AssetRipper.csproj"
-dll="$project_dir/bin/linux/Release/net11.0/Sfm.AssetRipper.dll"
+out_dir="$project_dir/bin/linux/Release/net11.0"
+dll="$out_dir/Sfm.AssetRipper.dll"
+release_stamp="$out_dir/.release-csproj.stamp"
 
 if [[ ! -f "$vendor_sources/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj" ]]; then
     echo "vendor/asset-ripper/sources is not initialized. Run: git submodule update --init -- vendor/asset-ripper/sources" >&2
@@ -21,8 +24,8 @@ if [[ ! -s "$shader_ripper_dll" ]]; then
 fi
 
 needs_build() {
-    [[ ! -f "$dll" ]] && return 0
-    [[ -n "$(find "$project_dir" "$common_dir" "$tools_dir/Directory.Build.props" \
+    [[ ! -f "$dll" || ! -f "$release_stamp" || "$dll" -nt "$release_stamp" ]] && return 0
+    [[ -n "$(find "$project_dir" "$common_dir" "$dotnet_dir/Directory.Build.props" \
         \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" \) -prune -o \
         -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \
         -newer "$dll" -print -quit 2>/dev/null)" ]] && return 0
@@ -36,7 +39,7 @@ needs_build() {
 }
 
 if needs_build; then
-    lock_file="$tools_dir/.dotnet-build.lock"
+    lock_file="$dotnet_dir/.build.lock"
     (
         flock 9
         if needs_build; then
@@ -44,6 +47,7 @@ if needs_build; then
                 printf '%s\n' "$build_out" >&2
                 exit 1
             fi
+            touch "$release_stamp"
         fi
     ) 9>"$lock_file"
 fi

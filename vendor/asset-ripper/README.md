@@ -12,7 +12,7 @@ Requires Bash and Git.
 `fetch.sh` initializes and checks out the pinned `sources/` submodule; local
 edits inside `sources/` stop the fetch.
 
-CLI entry point: [`tools/sfm-asset-ripper.sh`](../../tools/Sfm.AssetRipper/README.md)
+CLI entry point: [`tools/sfm-asset-ripper.sh`](../../tools/dotnet/Sfm.AssetRipper/README.md)
 (builds directly against `sources/`).
 Extraction: [`extracted/unity-assets/`](../../extracted/unity-assets/README.md).
 

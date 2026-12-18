@@ -29,7 +29,7 @@ cd tools/deno/docs-check
 deno task run --set 'docsCheck.files=[docs/workflow.md, README.md]'
 ```
 
-Uses the standard `--tool docs-check` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+Uses the standard `--tool docs-check` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
 
 Outputs a JSON report to `stdout` and diagnostics to `stderr`. Exit codes: `0` when all checks pass, `1` when one or

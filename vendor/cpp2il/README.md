@@ -20,7 +20,7 @@ Extraction: [`extracted/cpp2il/`](../../extracted/cpp2il/README.md).
 
 ## Recovery telemetry & Stage 2 triage
 
-`Cpp2IL --output-as dll_il_recovery` automatically emits `recovery-report.json` beside the recovered assemblies (`extracted/cpp2il/output/recovery-report.json`). Stage 2 triage consumes it via `./tools/sfm-tools.sh reconstruct triage --assembly <asm>` (see [`tools/Sfm.Tools/docs/reconstruct.md`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-triage)). Cross-version Cpp2IL regression baselines live inside `sources/TestProject/`.
+`Cpp2IL --output-as dll_il_recovery` automatically emits `recovery-report.json` beside the recovered assemblies (`extracted/cpp2il/output/recovery-report.json`). Stage 2 triage consumes it via `./tools/sfm-tools.sh reconstruct triage --assembly <asm>` (see [`tools/dotnet/Sfm.Tools/docs/reconstruct.md`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md#reconstruct-triage)). Cross-version Cpp2IL regression baselines live inside `sources/TestProject/`.
 
 ## Update
 

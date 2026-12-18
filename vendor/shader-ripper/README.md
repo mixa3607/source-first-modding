@@ -15,7 +15,7 @@ from `patches/` in a staging directory (keeping `sources/` clean), and builds
 `ShaderRipper.dll` into `install/`. Existing installations are skipped; local
 edits inside `sources/` stop the build.
 
-Consumed by [`Sfm.AssetRipper`](../../tools/Sfm.AssetRipper/README.md) to
+Consumed by [`Sfm.AssetRipper`](../../tools/dotnet/Sfm.AssetRipper/README.md) to
 decompile Unity shaders during asset export, with DXBC disassembly delegated to
 Windows `d3dcompiler_47.dll` via `WslInterop`.
 

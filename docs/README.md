@@ -12,4 +12,4 @@
 - [.NET conventions](dotnet-conventions.md) — accepted libraries, logging, and ReSharper static analysis rules.
 - [Deno conventions](deno-conventions.md) — shared workspace, configuration loading, CLI contract, and logging rules.
 
-Component-specific commands and contracts live beside their owners: [`extracted/`](../extracted/README.md), [`tools/Sfm.Tools/`](../tools/Sfm.Tools/README.md), [`tools/deno/`](../tools/deno/README.md), [`mods/`](../mods/README.md), [`profiles/`](../profiles/README.md), and [`unity-project/`](../unity-project/README.md).
+Component-specific commands and contracts live beside their owners: [`extracted/`](../extracted/README.md), [`tools/dotnet/`](../tools/dotnet/README.md), [`tools/deno/`](../tools/deno/README.md), [`mods/`](../mods/README.md), [`profiles/`](../profiles/README.md), and [`unity-project/`](../unity-project/README.md).

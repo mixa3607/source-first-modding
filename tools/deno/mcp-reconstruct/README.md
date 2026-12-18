@@ -16,7 +16,7 @@ The server takes no ownership of extracted data or candidate files.
 
 Prepare [decompiled C#](../../../extracted/decompiled-cs/README.md),
 [Unity asset index](../../../extracted/unity-assets/README.md) (optional when set to `null`), and a Release build of
-[Sfm.Tools](../../Sfm.Tools/README.md). On `il2cpp`, also prepare
+[Sfm.Tools](../../dotnet/Sfm.Tools/README.md). On `il2cpp`, also prepare
 [recovered assemblies](../../../extracted/cpp2il/README.md) and
 [IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md); on `mono`, ensure `datasets.managedDir` (or
 `game.dataDir`) points at `Managed/`. Run from this directory with Deno and `rg` available:
@@ -42,7 +42,7 @@ snapshots of the candidate and never edits it.
 
 ## Configuration
 
-Uses the standard `--tool mcp-reconstruct` config layers ([`config.md`](../../Sfm.Tools/docs/config.md),
+Uses the standard `--tool mcp-reconstruct` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml):
 
 - Shared sections live in [`game.yaml`](../../../game.yaml) (`game.scriptingBackend`, `datasets.*`, and `mcp.idaPro.url`

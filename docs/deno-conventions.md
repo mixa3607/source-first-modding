@@ -36,7 +36,7 @@ Every Deno CLI uses [the shared config loader](../tools/deno/lib/config.ts) (`lo
 [CLI helper](../tools/deno/lib/cli.ts):
 
 - Base repository layers are resolved through `Sfm.Tools config dump --tool <name> --format json` (see
-  [`tools/Sfm.Tools/docs/config.md`](../tools/Sfm.Tools/docs/config.md#layer-precedence) for the 5-layer order). Tool
+  [`tools/dotnet/Sfm.Tools/docs/config.md`](../tools/dotnet/Sfm.Tools/docs/config.md#layer-precedence) for the 5-layer order). Tool
   defaults live in `tools/deno/<tool>/appsettings.yaml` under a `camelCase` section matching the tool name; shared
   sections (`game`, `mcp`, `datasets`, `opencode`) live in [`game.yaml`](../game.yaml) and gitignored `game.local.yaml`.
 - Modes or actions (when a tool has more than one) are positional subcommands.

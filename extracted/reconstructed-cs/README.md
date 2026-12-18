@@ -56,4 +56,4 @@ Roslyn and updating `manifests/<assembly>.json`):
 ./tools/sfm-tools.sh reconstruct export --assembly <assembly>
 ```
 
-Requires a Release build of [`Sfm.Tools`](../../tools/Sfm.Tools/docs/reconstruct.md#reconstruct-export).
+Requires a Release build of [`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md#reconstruct-export).

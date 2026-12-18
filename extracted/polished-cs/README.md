@@ -10,7 +10,7 @@ committed, IL-verified declarative rename and XML comment plans on top of
 > are **nondeterministic (unstable)** across re-runs. They are committed in Git
 > together with `manifests/<assembly>.json` so fresh clones can materialize
 > `output/` deterministically without re-running LLMs. Every plan is checked for
-> whole-assembly IL equivalence by [`Sfm.Tools`](../../tools/Sfm.Tools/docs/polish.md).
+> whole-assembly IL equivalence by [`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/docs/polish.md).
 
 ## Materialize `output/`
 
@@ -22,7 +22,7 @@ Run from the repository root:
 
 Requires [`extracted/reconstructed-cs/`](../reconstructed-cs/README.md) (`output/<assembly>/`),
 reference DLLs (`extracted/il2cpp-metadata/output/DummyDll/` on `il2cpp` or `datasets.managedDir` on `mono`), and a Release build of
-[`Sfm.Tools`](../../tools/Sfm.Tools/README.md). If plans rename obfuscated private members, set
+[`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md). If plans rename obfuscated private members, set
 `classPolish.renameObfuscatedPrivateMembers: true` in `config/class-polish.yaml` so `extract.sh` passes
 `--rename-obfuscated-private-members` to `polish apply-batch`.
 
