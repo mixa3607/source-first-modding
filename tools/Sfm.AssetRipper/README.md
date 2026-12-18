@@ -16,7 +16,7 @@ Run via the build-on-demand wrapper from the repository root:
 
 - Structured JSON command results are written to `stdout` (or to `--output` / `-o`).
 - Diagnostic logs and CLI help/errors go to `stderr`. Use `--log-level` / `-l` to adjust verbosity (default: `Information`).
-- Requires `.NET 11 SDK` and an initialized `vendor/asset-ripper/sources/` submodule.
+- Requires `.NET 11 SDK`, an initialized `vendor/asset-ripper/sources/` submodule, and built [`vendor/shader-ripper/`](../../vendor/shader-ripper/README.md) (`./vendor/shader-ripper/fetch.sh`).
 
 ## Verification
 

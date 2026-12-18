@@ -71,7 +71,7 @@ internal sealed class AssetRipperExportService(
             var settings = new FullConfiguration();
             settings.LogConfigurationValues();
 
-            var context = new RipperPipelineContext(settings);
+            var context = new RipperPipelineContext(settings, exportUnityProject: resolvedUnity is not null);
             var enabledModifiers = _modifiers.Where(m => m.IsEnabled(context)).ToList();
             if (enabledModifiers.Count > 0)
                 _logger.LogInformation("Active pipeline modifiers: {Modifiers}", string.Join(", ", enabledModifiers.Select(m => m.Name)));

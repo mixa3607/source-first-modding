@@ -55,6 +55,7 @@ check_vendor() {
     else
         warn "vendor/asset-ripper/sources not initialized (run: git submodule update --init -- vendor/asset-ripper/sources)"
     fi
+    check_vendor_install shader-ripper required ShaderRipper.dll
     check_vendor_install opencode required opencode
 
     check_vendor_install 3dmigoto optional cmd_Decompiler.exe
