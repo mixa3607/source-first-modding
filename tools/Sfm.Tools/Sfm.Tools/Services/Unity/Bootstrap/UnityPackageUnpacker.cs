@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 

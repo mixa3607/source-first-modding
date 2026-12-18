@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 

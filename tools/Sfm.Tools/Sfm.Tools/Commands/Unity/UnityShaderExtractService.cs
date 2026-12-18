@@ -3,8 +3,8 @@ using System.Text.Json;
 using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;

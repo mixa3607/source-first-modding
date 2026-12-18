@@ -5,8 +5,8 @@ using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Extensions.Logging.Abstractions;
-using Sfm.Tools.Services;
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Unity.Bootstrap;
 using Xunit;
 

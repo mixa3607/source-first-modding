@@ -1,10 +1,10 @@
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Serialization;
 
-namespace Sfm.Tools.Utils.CommandLine;
+namespace Sfm.Common.CommandLine;
 
-internal static class CommandExecution
+public static class CommandExecution
 {
     public static void WriteJson(
         ICommandFileManager files,

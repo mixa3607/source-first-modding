@@ -4,6 +4,7 @@ using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Roslyn;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Mono;
 

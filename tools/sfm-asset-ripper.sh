@@ -3,6 +3,7 @@ set -euo pipefail
 
 tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$tools_dir/.." && pwd)"
+common_dir="$tools_dir/Sfm.Common"
 vendor_sources="$repo_root/vendor/asset-ripper/sources"
 project_dir="$tools_dir/Sfm.AssetRipper/Sfm.AssetRipper"
 project="$project_dir/Sfm.AssetRipper.csproj"
@@ -15,9 +16,9 @@ fi
 
 needs_build() {
     [[ ! -f "$dll" ]] && return 0
-    [[ -n "$(find "$project_dir" "$tools_dir/Sfm.AssetRipper/Directory.Build.props" "$tools_dir/Sfm.AssetRipper/Directory.Build.targets" \
-        \( -path "$project_dir/bin" -o -path "$project_dir/obj" \) -prune -o \
-        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' -o -name '*.targets' \) \
+    [[ -n "$(find "$project_dir" "$common_dir" "$tools_dir/Directory.Build.props" \
+        \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" \) -prune -o \
+        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \
         -newer "$dll" -print -quit 2>/dev/null)" ]] && return 0
     if [[ -e "$vendor_sources/.git" && "$vendor_sources/.git" -nt "$dll" ]]; then
         return 0
@@ -26,7 +27,7 @@ needs_build() {
 }
 
 if needs_build; then
-    lock_file="$tools_dir/Sfm.AssetRipper/.build.lock"
+    lock_file="$tools_dir/.dotnet-build.lock"
     (
         flock 9
         if needs_build; then

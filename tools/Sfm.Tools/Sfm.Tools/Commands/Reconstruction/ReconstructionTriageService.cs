@@ -1,4 +1,4 @@
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction.Triage;
 using Sfm.Tools.Services.Roslyn;

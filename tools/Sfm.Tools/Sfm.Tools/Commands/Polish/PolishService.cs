@@ -3,13 +3,13 @@ using System.Text.Json.Serialization;
 using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
+using Sfm.Common.Services;
 using Sfm.Tools.Services.Polish;
 using Sfm.Tools.Services.Polish.Analysis;
 using Sfm.Tools.Services.Polish.Planning;
 using Sfm.Tools.Services.Polish.Verification;
 using Sfm.Tools.Services.Roslyn;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 

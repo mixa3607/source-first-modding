@@ -1,6 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using Sfm.Tools.Utils.CommandLine;
+using Sfm.Common.CommandLine;
 
 namespace Sfm.Tools.Commands.Unity;
 

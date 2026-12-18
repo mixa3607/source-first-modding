@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using JetBrains.Annotations;
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 

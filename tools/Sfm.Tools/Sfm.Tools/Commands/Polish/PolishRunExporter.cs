@@ -1,8 +1,9 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Polish;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 

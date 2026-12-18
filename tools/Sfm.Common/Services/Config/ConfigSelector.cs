@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace Sfm.Tools.Services.Config;
+namespace Sfm.Common.Services.Config;
 
 public readonly record struct ConfigPathSegment(string? PropertyName, int? ArrayIndex)
 {

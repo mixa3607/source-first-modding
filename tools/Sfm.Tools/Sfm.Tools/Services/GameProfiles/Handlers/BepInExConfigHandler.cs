@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.GameProfiles.Manifest;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.GameProfiles.Handlers;
 

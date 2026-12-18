@@ -1,3 +1,4 @@
+using Sfm.Common.Services;
 namespace Sfm.Tools.Services.GameProfiles;
 
 internal static class ProfilePaths

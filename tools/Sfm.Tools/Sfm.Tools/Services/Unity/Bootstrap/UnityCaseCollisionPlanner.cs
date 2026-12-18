@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using JetBrains.Annotations;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 

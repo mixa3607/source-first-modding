@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction.Analysis;
 using Sfm.Tools.Services.Roslyn;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Reconstruction.Triage;
 

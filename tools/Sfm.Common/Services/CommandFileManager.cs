@@ -1,7 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
 
-namespace Sfm.Tools.Services;
+namespace Sfm.Common.Services;
 
 public class CommandFileManager : ICommandFileManager
 {

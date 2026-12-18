@@ -1,4 +1,4 @@
-namespace Sfm.Tools.Services.Serialization;
+namespace Sfm.Common.Services.Serialization;
 
 public enum SerializationFormat
 {

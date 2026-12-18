@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace Sfm.Tools.Services.Config;
+namespace Sfm.Common.Services.Config;
 
 public enum ConfigLayerStatus
 {

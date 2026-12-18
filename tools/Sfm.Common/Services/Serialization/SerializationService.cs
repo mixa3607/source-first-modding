@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 
-namespace Sfm.Tools.Services.Serialization;
+namespace Sfm.Common.Services.Serialization;
 
 public class SerializationService : ISerializationService
 {

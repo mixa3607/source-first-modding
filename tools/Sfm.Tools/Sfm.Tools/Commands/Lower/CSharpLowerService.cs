@@ -3,7 +3,7 @@ using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
+using Sfm.Common.Services;
 using Sfm.Tools.Services.Lowering;
 using Sfm.Tools.Services.Roslyn;
 

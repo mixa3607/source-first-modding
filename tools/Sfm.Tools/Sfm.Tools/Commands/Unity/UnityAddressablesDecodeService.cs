@@ -1,7 +1,7 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services.Unity.Addressables;
 using Sfm.Tools.Services.Unity.Project;
 

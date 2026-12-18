@@ -1,4 +1,4 @@
-namespace Sfm.Tools.Services;
+namespace Sfm.Common.Services;
 
 public interface IRepoManager
 {

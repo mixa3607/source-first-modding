@@ -13,12 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
-    <PackageReference Include="System.CommandLine" Version="3.0.0" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <ProjectReference Include="..\..\Sfm.Common\Sfm.Common.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
   </ItemGroup>

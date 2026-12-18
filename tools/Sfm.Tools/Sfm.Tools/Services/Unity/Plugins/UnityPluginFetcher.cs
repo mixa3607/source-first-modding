@@ -8,10 +8,11 @@ using CliWrap;
 using CliWrap.Buffered;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Plugins;
 

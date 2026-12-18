@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Bootstrap;

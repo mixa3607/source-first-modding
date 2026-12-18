@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services;
+using Sfm.Common.Services;
 using Sfm.Tools.Services.Lfs;
-using Sfm.Tools.Services.Serialization;
-using Sfm.Tools.Utils.CommandLine;
+using Sfm.Common.Services.Serialization;
+using Sfm.Common.CommandLine;
 
 namespace Sfm.Tools.Commands.Lfs;
 

@@ -1,9 +1,10 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 

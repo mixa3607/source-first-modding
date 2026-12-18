@@ -14,7 +14,9 @@ Run via the build-on-demand wrapper from the repository root:
   --log-file /path/to/asset-ripper.log
 ```
 
-Requires `.NET 11 SDK` and an initialized `vendor/asset-ripper/sources/` submodule.
+- Structured JSON command results are written to `stdout` (or to `--output` / `-o`).
+- Diagnostic logs and CLI help/errors go to `stderr`. Use `--log-level` / `-l` to adjust verbosity (default: `Information`).
+- Requires `.NET 11 SDK` and an initialized `vendor/asset-ripper/sources/` submodule.
 
 ## Verification
 

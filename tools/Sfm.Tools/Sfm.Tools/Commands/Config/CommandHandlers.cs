@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 
 namespace Sfm.Tools.Commands.Config;
 

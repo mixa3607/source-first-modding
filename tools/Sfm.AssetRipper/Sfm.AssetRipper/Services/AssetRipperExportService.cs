@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using AssetRipper.Export.Configuration;
+using AssetRipper.Export.PrimaryContent;
+using AssetRipper.Import.Logging;
+using AssetRipper.IO.Files;
+using JetBrains.Annotations;
+using Microsoft.Extensions.Logging;
+using RipperLogger = AssetRipper.Import.Logging.Logger;
+
+namespace Sfm.AssetRipper.Services;
+
+internal sealed record AssetRipperExportOptions(
+    string[] Inputs,
+    string? UnityProjectDir,
+    string? PrimaryContentDir,
+    string? LogFilePath,
+    bool Overwrite);
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+internal sealed record AssetRipperExportResult(
+    IReadOnlyList<string> Inputs,
+    string UnityVersion,
+    string ScriptingBackend,
+    string? PrimaryContentDir,
+    string? UnityProjectDir,
+    string? LogFile,
+    long DurationMs);
+
+internal sealed class AssetRipperExportService(ILogger<AssetRipperExportService> logger)
+{
+    private readonly ILogger<AssetRipperExportService> _logger = logger;
+
+    public AssetRipperExportResult Export(AssetRipperExportOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(options.UnityProjectDir) &&
+            string.IsNullOrWhiteSpace(options.PrimaryContentDir))
+        {
+            throw new ArgumentException("At least one of --unity-project or --primary-content must be specified.");
+        }
+
+        var resolvedInputs = new string[options.Inputs.Length];
+        for (var i = 0; i < options.Inputs.Length; i++)
+        {
+            var full = Path.GetFullPath(options.Inputs[i]);
+            if (!File.Exists(full) && !Directory.Exists(full))
+                throw new FileNotFoundException($"Input path does not exist: '{full}'.", full);
+
+            resolvedInputs[i] = full;
+        }
+
+        var resolvedPrimary = options.PrimaryContentDir is not null ? Path.GetFullPath(options.PrimaryContentDir) : null;
+        var resolvedUnity = options.UnityProjectDir is not null ? Path.GetFullPath(options.UnityProjectDir) : null;
+        var resolvedLogFile = !string.IsNullOrWhiteSpace(options.LogFilePath) ? Path.GetFullPath(options.LogFilePath) : null;
+
+        PrepareOutputDirectory(resolvedPrimary, options.Overwrite);
+        PrepareOutputDirectory(resolvedUnity, options.Overwrite);
+
+        var sw = Stopwatch.StartNew();
+        var originalOut = Console.Out;
+        Console.SetOut(Console.Error);
+        try
+        {
+            ConfigureRipperLogging(resolvedLogFile);
+
+            var settings = new FullConfiguration();
+            settings.LogConfigurationValues();
+
+            var exportHandler = new SfmExportHandler(settings);
+            _logger.LogInformation("Loading and processing {Count} input path(s)...", resolvedInputs.Length);
+            var gameData = exportHandler.LoadAndProcess(resolvedInputs, LocalFileSystem.Instance);
+
+            if (resolvedPrimary is not null)
+            {
+                _logger.LogInformation("Exporting primary content to {Path}...", resolvedPrimary);
+                Directory.CreateDirectory(resolvedPrimary);
+                settings.ExportRootPath = resolvedPrimary;
+                PrimaryContentExporter.CreateDefault(gameData, settings)
+                    .Export(gameData.GameBundle, settings, LocalFileSystem.Instance);
+            }
+
+            if (resolvedUnity is not null)
+            {
+                _logger.LogInformation("Exporting Unity project to {Path}...", resolvedUnity);
+                Directory.CreateDirectory(resolvedUnity);
+                exportHandler.Export(gameData, resolvedUnity, LocalFileSystem.Instance);
+            }
+
+            sw.Stop();
+            _logger.LogInformation("Export finished in {DurationMs} ms.", sw.ElapsedMilliseconds);
+
+            return new AssetRipperExportResult(
+                Inputs: resolvedInputs,
+                UnityVersion: gameData.ProjectVersion.ToString(),
+                ScriptingBackend: gameData.AssemblyManager.ScriptingBackend.ToString(),
+                PrimaryContentDir: resolvedPrimary,
+                UnityProjectDir: resolvedUnity,
+                LogFile: resolvedLogFile,
+                DurationMs: sw.ElapsedMilliseconds);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            RipperLogger.Clear();
+        }
+    }
+
+    private void PrepareOutputDirectory(string? path, bool overwrite)
+    {
+        if (path is null || !Directory.Exists(path) || !Directory.EnumerateFileSystemEntries(path).Any())
+            return;
+
+        if (!overwrite)
+            throw new IOException($"Output directory is not empty (pass --overwrite to replace): '{path}'.");
+
+        _logger.LogInformation("Removing existing output directory {Path}", path);
+        Directory.Delete(path, recursive: true);
+    }
+
+    private void ConfigureRipperLogging(string? logFilePath)
+    {
+        RipperLogger.Clear();
+        RipperLogger.Add(new RipperLogBridge(_logger));
+        if (logFilePath is not null)
+        {
+            var logDir = Path.GetDirectoryName(logFilePath);
+            if (!string.IsNullOrEmpty(logDir))
+                Directory.CreateDirectory(logDir);
+
+            RipperLogger.Add(new FileLogger(logFilePath));
+        }
+
+        RipperLogger.LogSystemInformation("Sfm.AssetRipper");
+    }
+}

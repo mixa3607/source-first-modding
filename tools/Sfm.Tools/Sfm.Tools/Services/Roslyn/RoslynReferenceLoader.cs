@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using Microsoft.CodeAnalysis;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Roslyn;
 

@@ -1,7 +1,8 @@
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.GameProfiles.Handlers;
 using Sfm.Tools.Services.GameProfiles.Manifest;
-using Sfm.Tools.Services.Serialization;
+using Sfm.Common.Services.Serialization;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.GameProfiles;
 

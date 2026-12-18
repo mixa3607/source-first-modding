@@ -7,7 +7,7 @@ using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
-namespace Sfm.Tools.Services.Config;
+namespace Sfm.Common.Services.Config;
 
 public static partial class YamlJsonConverter
 {

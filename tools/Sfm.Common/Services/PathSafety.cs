@@ -1,6 +1,6 @@
-namespace Sfm.Tools.Services;
+namespace Sfm.Common.Services;
 
-internal static class PathSafety
+public static class PathSafety
 {
     public static string NormalizeDirectoryPath(string path) =>
         Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

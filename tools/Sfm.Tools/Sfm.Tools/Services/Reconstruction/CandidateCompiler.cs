@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Roslyn;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Reconstruction;
 

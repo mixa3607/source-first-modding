@@ -1,8 +1,8 @@
 using System.Text;
 
-namespace Sfm.Tools.Services;
+namespace Sfm.Common.Services;
 
-internal static class FileOps
+public static class FileOps
 {
     public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     public static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);

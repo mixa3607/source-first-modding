@@ -42,12 +42,9 @@ dotnet run --project tools/Sfm.Tools/Sfm.Tools.Tests -- --filter-not-trait Categ
 
 ## Shared primitives
 
-New subcommands and passes should reuse the existing single-owner primitives rather than adding local copies:
+Cross-tool CLI primitives (`PathSafety`, `FileOps`, `IRepoManager`, `IRepoConfigService`, `ISerializationService`, `ICommandFileManager`, `CliApplication`, `CommandExecution`, `CommandExtensions`) live in `tools/Sfm.Common/` and are shared with [`Sfm.AssetRipper`](../Sfm.AssetRipper/README.md). Tool-local primitives in `Sfm.Tools`:
 
-- **Paths & symlinks:** `PathSafety` (`NormalizeRelativePath`, `ResolveWithin`, `TryGetRelativeUnixPath`, `EnsureNoSymlinks*`, `PathsOverlap`).
-- **Files & encodings:** `FileOps` (`Utf8NoBom`/`Utf8Bom`, `WriteAtomic`, `WriteAllTextUtf8`, `PruneEmptyDirectories`, `EnumerateFilesDeterministic`).
-- **Repo & config:** `IRepoManager.GetRepoRoot(startPath?)` and `ResolvedConfig.TryBind<T>`.
 - **WSL / PowerShell:** `WslInterop` (`RunPowerShell*`, `ToWindowsPath*`, `EscapePowerShellSingleQuoted`).
 - **Roslyn & AsmResolver:** `RoslynSymbolHelper`, `TypeNameHelper`, `SyntaxTriviaHelper`, `AsmResolverExtensions`, and `IReferenceModuleLoader.TryLoadType`/`LoadRequiredType`.
 - **Unity YAML batch rewrites:** `IUnityProjectFiles` (`ResolveProjectDirs`, `ProcessYamlFiles` preserving BOM) and `UnityYamlDocument.RawBodyMayContain`.
-- **CLI handlers & run exports:** `CommandExecution`, `CommandExtensions`, and `RunExportHelper`.
+- **Run exports & assembly option:** `RunExportHelper` and `SfmToolsCommandExtensions.AddAssemblyOption`.

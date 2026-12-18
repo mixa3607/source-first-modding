@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using JetBrains.Annotations;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 

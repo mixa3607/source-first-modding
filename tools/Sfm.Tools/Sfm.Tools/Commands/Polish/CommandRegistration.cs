@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
+using Sfm.Common.CommandLine;
 using Sfm.Tools.Utils.CommandLine;
 
 namespace Sfm.Tools.Commands.Polish;

@@ -1,4 +1,4 @@
-using Sfm.Tools.Services.Config;
+using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Reconstruction.Verification;
 
 namespace Sfm.Tools.Commands.Reconstruction;

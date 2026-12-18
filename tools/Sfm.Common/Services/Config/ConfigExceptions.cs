@@ -1,4 +1,4 @@
-namespace Sfm.Tools.Services.Config;
+namespace Sfm.Common.Services.Config;
 
 public sealed class ConfigUsageException : Exception
 {
