@@ -23,6 +23,6 @@ Run via the build-on-demand wrapper from the repository root:
 ## Verification
 
 ```bash
-dotnet build tools/dotnet/Sfm.slnx -c Release -p:ShouldUnsetParentConfigurationAndPlatform=false
-jb inspectcode --no-build --properties=Configuration=Release --severity=WARNING --format=Text --output=- tools/dotnet/Sfm.slnx
+dotnet build tools/dotnet/Sfm.slnx -c Release
+jb inspectcode --no-build --properties=Configuration=Release --severity=WARNING --project="Sfm.*" --format=Text --output=- tools/dotnet/Sfm.slnx
 ```

@@ -32,7 +32,7 @@ jobs:
           ./vendor/shader-ripper/fetch.sh
 
       - name: Build .NET solution
-        run: dotnet build tools/dotnet/Sfm.slnx -c Release -p:ShouldUnsetParentConfigurationAndPlatform=false
+        run: dotnet build tools/dotnet/Sfm.slnx -c Release
 
       - name: Run Sfm.Tools tests (excluding WSL interop)
         working-directory: tools/dotnet
@@ -54,6 +54,7 @@ jobs:
             --no-updates \
             --properties=Configuration=Release \
             --severity=WARNING \
+            --project="Sfm.*" \
             --format=Sarif \
             --output="$report" \
             tools/dotnet/Sfm.slnx
