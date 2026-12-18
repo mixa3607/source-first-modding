@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 
-namespace Sfm.Tools.Services.Unity.Addressables;
+namespace Sfm.Common.Services.Addressables;
 
 public readonly record struct AddressablesCatalogEntry(
     int InternalIdIndex,
@@ -62,7 +62,7 @@ public interface IAddressablesCatalogReader
     AddressablesCatalogData Read(string catalogPath);
 }
 
-internal sealed class AddressablesCatalogReader : IAddressablesCatalogReader
+public sealed class AddressablesCatalogReader : IAddressablesCatalogReader
 {
     public AddressablesCatalogData Read(string catalogPath)
     {

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Sfm.Common.Services.Addressables;
 using Sfm.Tools.Services.Unity.Addressables;
 using Sfm.Tools.Services.Unity.Bootstrap;
 using Sfm.Tools.Services.Unity.Plugins;

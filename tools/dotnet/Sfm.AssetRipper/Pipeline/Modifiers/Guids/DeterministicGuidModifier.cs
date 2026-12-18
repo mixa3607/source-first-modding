@@ -22,8 +22,10 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
     private readonly ILogger<DeterministicGuidModifier> _logger;
     private readonly Dictionary<string, int> _spriteNameCounters = new(StringComparer.Ordinal);
     private GuidBaseline? _baseline;
+    private AddressablesGuidMap? _addressables;
     private int _sceneGuidCount;
     private int _sceneBaselineCount;
+    private int _sceneAddressablesCount;
     private int _spriteIdCount;
     private int _spriteBaselineCount;
     private int _audioMixerGuidCount;
@@ -40,9 +42,17 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
 
     public void OnExportStarting(RipperPipelineContext context)
     {
+        _sceneGuidCount = 0;
+        _sceneBaselineCount = 0;
+        _sceneAddressablesCount = 0;
+        _spriteIdCount = 0;
+        _spriteBaselineCount = 0;
+        _audioMixerGuidCount = 0;
+
         _baseline = !string.IsNullOrWhiteSpace(context.Options.GuidBaselineDir)
             ? GuidBaseline.Load(context.Options.GuidBaselineDir, _logger)
             : null;
+        _addressables = AddressablesGuidMap.LoadFromInputs(context.Options.Inputs, _logger);
 
         SceneDefinition.CustomGuidGenerator = GenerateSceneGuid;
         AudioMixerProcessor.CustomGuidGenerator = GenerateAudioMixerGuid;
@@ -66,19 +76,28 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         AudioMixerProcessor.CustomGuidGenerator = null;
         SpriteMetaDataExtensions.CustomSpriteIdGenerator = null;
         _baseline = null;
+        _addressables = null;
         _spriteNameCounters.Clear();
     }
 
     private UnityGuid GenerateSceneGuid(string scenePath)
     {
         var normalizedPath = NormalizePath(scenePath);
-        var relUnityPath = $"{normalizedPath}.unity";
+        var relUnityPath = normalizedPath.EndsWith(".unity", StringComparison.Ordinal)
+            ? normalizedPath
+            : $"{normalizedPath}.unity";
         _sceneGuidCount++;
 
         if (_baseline is not null && _baseline.TryClaimExactPath(relUnityPath, out var baselineGuid))
         {
             _sceneBaselineCount++;
             return baselineGuid;
+        }
+
+        if (_addressables is not null && _addressables.TryClaimScene(relUnityPath, out var aaGuid))
+        {
+            _sceneAddressablesCount++;
+            return aaGuid;
         }
 
         return UnityGuid.Md5Hash($"sfm:scene:v1|{normalizedPath}");
@@ -188,7 +207,38 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         var collidingCount = 0;
         var collidingGroupCount = collidingGroups.Count;
         var baselineMatchedCount = 0;
+        var addressablesMatchedCount = 0;
         var rehashedCount = 0;
+
+        // Precompute preferred stateless GUIDs for unique assets:
+        // Pass 0a claims exact Addressables OriginalPath matches first (cannot cross-match another type),
+        // Pass 0b falls back to compatible Addressables disk-path/stem matches, then deterministic MD5.
+        if (_addressables is not null)
+        {
+            foreach (var entry in uniqueGroups)
+            {
+                if (_addressables.TryClaimByOriginalPath(entry.Asset, out var aaGuid))
+                {
+                    entry.StatelessGuid = aaGuid;
+                    entry.FromAddressables = true;
+                }
+            }
+
+            foreach (var entry in uniqueGroups)
+            {
+                if (!entry.FromAddressables && _addressables.TryClaimByDiskPath(entry.DiskGroupKey, out var aaGuid))
+                {
+                    entry.StatelessGuid = aaGuid;
+                    entry.FromAddressables = true;
+                }
+            }
+        }
+
+        foreach (var entry in uniqueGroups)
+        {
+            if (entry.StatelessGuid.IsZero)
+                entry.StatelessGuid = UnityGuid.Md5Hash($"sfm:asset:v1|{entry.PrimaryKey}");
+        }
 
         // Pass 1: Unique assets whose stateless GUID already exists in baseline claim their exact slot first.
         // This prevents cross-ClassID stealing when two different asset types share the same .asset disk group.
@@ -196,7 +246,6 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         for (var i = 0; i < uniqueGroups.Count; i++)
         {
             var entry = uniqueGroups[i];
-            entry.StatelessGuid = UnityGuid.Md5Hash($"sfm:asset:v1|{entry.PrimaryKey}");
             if (_baseline is null)
                 continue;
 
@@ -232,6 +281,8 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
             else
             {
                 guid = entry.StatelessGuid;
+                if (entry.FromAddressables)
+                    addressablesMatchedCount++;
             }
 
             guid = EnsureUniqueGuid(guid, entry.PrimaryKey, usedGuids, ref rehashedCount);
@@ -262,10 +313,18 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 seenFingerprints.TryGetValue(entry.Fingerprint, out var dupIdx);
                 seenFingerprints[entry.Fingerprint] = dupIdx + 1;
 
-                var statelessKey = fingerprintCounts[entry.Fingerprint] == 1
-                    ? $"sfm:asset:v1|{entry.PrimaryKey}|{entry.Fingerprint}"
-                    : $"sfm:asset:v1|{entry.PrimaryKey}|{entry.Fingerprint}#{dupIdx}";
-                entry.StatelessGuid = UnityGuid.Md5Hash(statelessKey);
+                if (_addressables is not null && _addressables.TryClaimByOriginalPath(entry.Asset, out var aaGuid))
+                {
+                    entry.StatelessGuid = aaGuid;
+                    entry.FromAddressables = true;
+                }
+                else
+                {
+                    var statelessKey = fingerprintCounts[entry.Fingerprint] == 1
+                        ? $"sfm:asset:v1|{entry.PrimaryKey}|{entry.Fingerprint}"
+                        : $"sfm:asset:v1|{entry.PrimaryKey}|{entry.Fingerprint}#{dupIdx}";
+                    entry.StatelessGuid = UnityGuid.Md5Hash(statelessKey);
+                }
             }
 
             // Reconcile against baseline if present:
@@ -323,6 +382,9 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 if (assigned[i])
                     continue;
 
+                if (group[i].FromAddressables)
+                    addressablesMatchedCount++;
+
                 var guid = EnsureUniqueGuid(group[i].StatelessGuid, group[i].PrimaryKey, usedGuids, ref rehashedCount);
                 group[i].AssignedGuid = guid;
                 group[i].Collection.SetGuid(guid);
@@ -333,15 +395,17 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         StabilizeDiskCollisionOrder(collections, entries);
 
         _logger.LogInformation(
-            "Assigned deterministic GUIDs to {Total} asset(s) ({Unique} unique, {Colliding} in {Groups} collision group(s), {Baseline} from baseline, {Rehashed} rehashed); scenes={Scenes} (baseline={SceneBaseline}), audioMixer={AudioMixer}",
+            "Assigned deterministic GUIDs to {Total} asset(s) ({Unique} unique, {Colliding} in {Groups} collision group(s), {Baseline} from baseline, {Addressables} from Addressables, {Rehashed} rehashed); scenes={Scenes} (baseline={SceneBaseline}, addressables={SceneAddressables}), audioMixer={AudioMixer}",
             entries.Count,
             uniqueCount,
             collidingCount,
             collidingGroupCount,
             baselineMatchedCount,
+            addressablesMatchedCount,
             rehashedCount,
             _sceneGuidCount,
             _sceneBaselineCount,
+            _sceneAddressablesCount,
             _audioMixerGuidCount);
     }
 
@@ -483,6 +547,7 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         public string DiskGroupKey { get; } = diskGroupKey;
         public string Fingerprint { get; set; } = string.Empty;
         public UnityGuid StatelessGuid { get; set; }
+        public bool FromAddressables { get; set; }
         public UnityGuid AssignedGuid { get; set; }
         public int? MatchedBaselineSlot { get; set; }
     }

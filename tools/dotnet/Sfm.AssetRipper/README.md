@@ -17,7 +17,7 @@ Run via the build-on-demand wrapper from the repository root:
 
 - Structured JSON command results are written to `stdout` (or to `--output` / `-o`).
 - Diagnostic logs and CLI help/errors go to `stderr`. Use `--log-level` / `-l` to adjust verbosity (default: `Information`).
-- `--guid-baseline` is optional; when provided, live `.meta` GUIDs from the previous Unity project are carried over while new assets receive deterministic GUIDs.
+- `--guid-baseline` is optional; when provided, live `.meta` GUIDs from the previous Unity project are carried over. Otherwise, original developer GUIDs from any `StreamingAssets/aa/catalog*.json` under `--input` are preserved automatically, with deterministic hashes for all remaining assets.
 - `--package-source` is optional (repeatable); points to directories with installed UPM packages (e.g. `Library/PackageCache` or Unity `BuiltInPackages`) to overlay exact `.cs.meta` GUIDs and package versions over the embedded UPM catalog.
 - To rebuild the embedded UPM catalog from pinned Unity Registry versions:
   `./tools/sfm-asset-ripper.sh build-upm-catalog --sources tools/dotnet/Sfm.AssetRipper/Pipeline/Modifiers/Upm/upm-catalog-sources.json`
