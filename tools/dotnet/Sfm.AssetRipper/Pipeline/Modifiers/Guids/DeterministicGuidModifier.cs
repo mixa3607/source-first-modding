@@ -52,7 +52,7 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         _baseline = !string.IsNullOrWhiteSpace(context.Options.GuidBaselineDir)
             ? GuidBaseline.Load(context.Options.GuidBaselineDir, _logger)
             : null;
-        _addressables = AddressablesGuidMap.LoadFromInputs(context.Options.Inputs, _logger);
+        _addressables = context.Addressables;
 
         SceneDefinition.CustomGuidGenerator = GenerateSceneGuid;
         AudioMixerProcessor.CustomGuidGenerator = GenerateAudioMixerGuid;
@@ -203,6 +203,8 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 collidingGroups.Add(group);
         }
 
+        collidingGroups.Sort(static (a, b) => string.CompareOrdinal(a[0].PrimaryKey, b[0].PrimaryKey));
+
         var uniqueCount = uniqueGroups.Count;
         var collidingCount = 0;
         var collidingGroupCount = collidingGroups.Count;
@@ -210,12 +212,11 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         var addressablesMatchedCount = 0;
         var rehashedCount = 0;
 
-        // Precompute preferred stateless GUIDs for unique assets:
-        // Pass 0a claims exact Addressables OriginalPath matches first (cannot cross-match another type),
-        // Pass 0b falls back to compatible Addressables disk-path/stem matches, then deterministic MD5.
+        // Pass 0a: Claim exact Addressables OriginalPath matches across ALL entries (unique + colliding)
+        // before any fuzzy stem/disk-path lookup runs, preventing fuzzy matches from stealing exact ones.
         if (_addressables is not null)
         {
-            foreach (var entry in uniqueGroups)
+            foreach (var entry in entries)
             {
                 if (_addressables.TryClaimByOriginalPath(entry.Asset, out var aaGuid))
                 {
@@ -224,6 +225,7 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 }
             }
 
+            // Pass 0b: Compatible Addressables disk-path/stem fallback for remaining unique entries.
             foreach (var entry in uniqueGroups)
             {
                 if (!entry.FromAddressables && _addressables.TryClaimByDiskPath(entry.DiskGroupKey, out var aaGuid))
@@ -313,12 +315,7 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 seenFingerprints.TryGetValue(entry.Fingerprint, out var dupIdx);
                 seenFingerprints[entry.Fingerprint] = dupIdx + 1;
 
-                if (_addressables is not null && _addressables.TryClaimByOriginalPath(entry.Asset, out var aaGuid))
-                {
-                    entry.StatelessGuid = aaGuid;
-                    entry.FromAddressables = true;
-                }
-                else
+                if (entry.StatelessGuid.IsZero)
                 {
                     var statelessKey = fingerprintCounts[entry.Fingerprint] == 1
                         ? $"sfm:asset:v1|{entry.PrimaryKey}|{entry.Fingerprint}"
@@ -327,24 +324,33 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 }
             }
 
-            // Reconcile against baseline if present:
-            // Pass 3a: exact stateless GUID matches claim their baseline slot first.
-            // Pass 3b: remaining items claim any unclaimed baseline slots in deterministic order.
-            var baselineSlots = _baseline is not null
-                ? _baseline.GetUnclaimedSlots(group[0].DiskGroupKey).ToList()
-                : [];
+            // Reconcile against baseline per DiskGroupKey (entries sharing a PrimaryKey may have
+            // different export extensions such as .txt vs .bytes or .wav vs .ogg).
             var assigned = new bool[group.Count];
-
-            if (baselineSlots.Count > 0)
+            if (_baseline is not null)
             {
-                var slotByGuid = new Dictionary<UnityGuid, GuidBaseline.BaselineSlot>();
-                foreach (var slot in baselineSlots)
-                    slotByGuid.TryAdd(slot.Guid, slot);
+                var slotsByDiskKey = new Dictionary<string, List<GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
+                var slotLookupByDiskKey = new Dictionary<string, Dictionary<UnityGuid, GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
 
+                foreach (var entry in group)
+                {
+                    if (!slotsByDiskKey.ContainsKey(entry.DiskGroupKey))
+                    {
+                        var slots = _baseline.GetUnclaimedSlots(entry.DiskGroupKey).ToList();
+                        slotsByDiskKey[entry.DiskGroupKey] = slots;
+                        var lookup = new Dictionary<UnityGuid, GuidBaseline.BaselineSlot>();
+                        foreach (var slot in slots)
+                            lookup.TryAdd(slot.Guid, slot);
+                        slotLookupByDiskKey[entry.DiskGroupKey] = lookup;
+                    }
+                }
+
+                // Pass 3a: exact stateless GUID matches claim their baseline slot first.
                 for (var i = 0; i < group.Count; i++)
                 {
                     var candidate = group[i].StatelessGuid;
-                    if (slotByGuid.TryGetValue(candidate, out var slot) && _baseline!.TryClaim(slot.Guid))
+                    var slotLookup = slotLookupByDiskKey[group[i].DiskGroupKey];
+                    if (slotLookup.TryGetValue(candidate, out var slot) && _baseline.TryClaim(slot.Guid))
                     {
                         var guid = EnsureUniqueGuid(slot.Guid, group[i].PrimaryKey, usedGuids, ref rehashedCount);
                         group[i].AssignedGuid = guid;
@@ -355,16 +361,27 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                     }
                 }
 
-                var remainingSlots = new Queue<GuidBaseline.BaselineSlot>();
-                foreach (var slot in baselineSlots)
+                // Pass 3b: remaining items claim any unclaimed baseline slots for their own DiskGroupKey.
+                var remainingByDiskKey = new Dictionary<string, Queue<GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
+                foreach (var (diskKey, slots) in slotsByDiskKey)
                 {
-                    if (_baseline!.TryClaim(slot.Guid))
-                        remainingSlots.Enqueue(slot);
+                    var q = new Queue<GuidBaseline.BaselineSlot>();
+                    foreach (var slot in slots)
+                    {
+                        if (_baseline.TryClaim(slot.Guid))
+                            q.Enqueue(slot);
+                    }
+
+                    remainingByDiskKey[diskKey] = q;
                 }
 
                 for (var i = 0; i < group.Count; i++)
                 {
-                    if (assigned[i] || remainingSlots.Count == 0)
+                    if (assigned[i])
+                        continue;
+
+                    var remainingSlots = remainingByDiskKey[group[i].DiskGroupKey];
+                    if (remainingSlots.Count == 0)
                         continue;
 
                     var slot = remainingSlots.Dequeue();

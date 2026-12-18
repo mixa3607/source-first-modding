@@ -20,7 +20,7 @@ internal sealed class LegacyFontModifier(ILogger<LegacyFontModifier> logger) : I
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
     public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
-        processors.InsertAfter<MainAssetProcessor>(new LegacyFontProcessor(_logger));
+        processors.InsertBefore<MainAssetProcessor>(new LegacyFontProcessor(_logger));
 
     private sealed class LegacyFontProcessor(ILogger logger) : IAssetProcessor
     {

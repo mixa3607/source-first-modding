@@ -7,6 +7,7 @@ using AssetRipper.Assets.Metadata;
 using AssetRipper.Assets.Traversal;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Primitives;
+using AssetRipper.Processing.Textures;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Classes.ClassID_83;
@@ -22,24 +23,41 @@ internal static class AssetIdentityFingerprint
 {
     public static string Compute(ExportCollection collection)
     {
+        if (TryCompute(collection, out var fingerprint))
+            return fingerprint;
+
+        var primary = collection.PrimaryAsset;
+        return primary is not null
+            ? $"unhashable:{primary.Collection.Name}:{primary.PathID}"
+            : $"unhashable:{collection.File.Name}:{collection.Name}";
+    }
+
+    public static bool TryCompute(ExportCollection collection, out string fingerprint)
+    {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var walker = new DeterministicHashWalker(hash);
 
         foreach (var asset in collection.Assets)
         {
+            // Skip empty synthetic SpriteInformationObject wrappers attached to every Texture2D by SpriteProcessor.
+            if (asset is SpriteInformationObject { Sprites.Count: 0 })
+                continue;
+
             AppendInt32(hash, asset.ClassID);
-            AppendString(hash, asset.AssetBundleName ?? string.Empty);
 
-            // Hash actual external/streamed payload bytes rather than volatile .resS offsets.
-            AppendPayloadData(hash, asset);
-
-            walker.Walk(asset);
+            // Hash actual external/streamed payload bytes rather than volatile .resS offsets or bundle names.
+            if (!TryAppendPayloadData(hash, asset) || !walker.TryWalk(asset))
+            {
+                fingerprint = string.Empty;
+                return false;
+            }
         }
 
-        return Convert.ToHexString(hash.GetCurrentHash());
+        fingerprint = Convert.ToHexString(hash.GetCurrentHash());
+        return true;
     }
 
-    private static void AppendPayloadData(IncrementalHash hash, IUnityObjectBase asset)
+    private static bool TryAppendPayloadData(IncrementalHash hash, IUnityObjectBase asset)
     {
         try
         {
@@ -55,10 +73,12 @@ internal static class AssetIdentityFingerprint
                     AppendTaggedBytes(hash, "msh", mesh.GetVertexDataBytes());
                     break;
             }
+
+            return true;
         }
         catch
         {
-            AppendString(hash, "payload:unavailable");
+            return false;
         }
     }
 
@@ -97,16 +117,17 @@ internal static class AssetIdentityFingerprint
         private readonly IncrementalHash _hash = hash;
         private AssetCollection? _currentCollection;
 
-        public void Walk(IUnityObjectBase asset)
+        public bool TryWalk(IUnityObjectBase asset)
         {
             _currentCollection = asset.Collection;
             try
             {
                 asset.WalkStandard(this);
+                return true;
             }
             catch
             {
-                AppendString(_hash, "walk:error");
+                return false;
             }
             finally
             {

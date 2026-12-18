@@ -532,7 +532,7 @@ internal static class ShaderModelBridge
         AddConstantBufferBindings(into, parameters.ConstantBufferBindings, nameByIndex);
         AddConstantBuffers(into, parameters.ConstantBuffers, nameByIndex);
 
-        if (!into.ConstantBuffers.Exists(cb => cb.IsGlobals) && (parameters.Has_VectorParams() || parameters.Has_MatrixParams()))
+        if (parameters.Has_VectorParams() || parameters.Has_MatrixParams())
         {
             AddTopLevelGlobalsFallback(
                 into,
@@ -610,8 +610,21 @@ internal static class ShaderModelBridge
         if (buffer.Members.Count == 0)
             return;
 
-        buffer.Size = buffer.Members.Max(EstimateMemberEnd);
-        into.ConstantBuffers.Add(buffer);
+        var estimatedSize = buffer.Members.Max(EstimateMemberEnd);
+        var existing = into.ConstantBuffers.Find(static cb => cb.IsGlobals);
+        if (existing is null)
+        {
+            buffer.Size = estimatedSize;
+            into.ConstantBuffers.Add(buffer);
+            return;
+        }
+
+        existing.Size = Math.Max(existing.Size, estimatedSize);
+        foreach (var member in buffer.Members)
+        {
+            if (!existing.Members.Exists(x => x.Name == member.Name && x.Offset == member.Offset))
+                existing.Members.Add(member);
+        }
     }
 
     private static int EstimateMemberEnd(AssetCbMember member)

@@ -5,6 +5,21 @@ namespace Sfm.AssetRipper.Pipeline;
 
 internal static class PipelineListExtensions
 {
+    public static void InsertBefore<TAnchor>(this List<IAssetProcessor> items, IAssetProcessor item)
+        where TAnchor : class, IAssetProcessor
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is TAnchor)
+            {
+                items.Insert(i, item);
+                return;
+            }
+        }
+
+        throw new InvalidOperationException($"Pipeline anchor of type '{typeof(TAnchor).Name}' was not found.");
+    }
+
     public static void InsertAfter<TAnchor>(this List<IAssetProcessor> items, IAssetProcessor item)
         where TAnchor : class, IAssetProcessor
     {

@@ -39,12 +39,19 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
     public bool IsEnabled(RipperPipelineContext context) =>
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
+    public void OnExportStarting(RipperPipelineContext context)
+    {
+        _decompiledCount = 0;
+        _translatedProgramCount = 0;
+        _fallbackCount = 0;
+    }
+
     public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
         processors.Add(new ShaderPreDisassemblyProcessor(this));
 
     public void ConfigureExporters(ProjectExporter projectExporter, RipperPipelineContext context)
     {
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux() && _dxbcDisassembly.Count > 0)
         {
             var lookup = _dxbcDisassembly;
             BlobTool.CustomDxbcDisassembler = container =>
@@ -126,7 +133,17 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 totalContainers,
                 _owner._shaders.Count);
 
-            _owner._dxbcDisassembly = WindowsD3DDisassembler.DisassembleBatch(uniqueBlobs, _owner._logger);
+            try
+            {
+                _owner._dxbcDisassembly = WindowsD3DDisassembler.DisassembleBatch(uniqueBlobs, _owner._logger);
+            }
+            catch (Exception ex)
+            {
+                _owner._dxbcDisassembly = new Dictionary<string, string>(StringComparer.Ordinal);
+                _owner._logger.LogWarning(
+                    "Windows d3dcompiler_47.dll batch disassembly unavailable ({Message}); falling back to managed DXDecompiler",
+                    ex.Message);
+            }
         }
     }
 

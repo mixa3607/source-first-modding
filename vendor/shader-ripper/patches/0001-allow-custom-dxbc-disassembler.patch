@@ -2,7 +2,7 @@ diff --git a/src/ShaderRipper/Data/BlobTool.cs b/src/ShaderRipper/Data/BlobTool.
 index b4a68a9..db240fc 100644
 --- a/src/ShaderRipper/Data/BlobTool.cs
 +++ b/src/ShaderRipper/Data/BlobTool.cs
-@@ -567,8 +567,13 @@ namespace ShaderRipper.Data
+@@ -567,8 +567,17 @@ namespace ShaderRipper.Data
      /// On Windows SM4/5 DXBC goes to d3dcompiler first; when that is unavailable or
      /// fails (including on Linux) it falls back to the managed DXDecompiler, and
      /// DXIL only has dxcompiler.</summary>
@@ -11,7 +11,11 @@ index b4a68a9..db240fc 100644
      public static string Disassemble(byte[] container)
      {
 +        if (CustomDxbcDisassembler != null && !HasDxilChunk(container))
-+            return CustomDxbcDisassembler(container);
++        {
++            string custom = CustomDxbcDisassembler(container);
++            if (custom != null)
++                return custom;
++        }
 +
          bool forceManaged = Environment.GetEnvironmentVariable("SHADERRIP_FORCE_MANAGED") == "1";
          string s = null;

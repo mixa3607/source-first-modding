@@ -101,7 +101,7 @@ index 3417637..ffa4e96 100644
  			settings.CompressionFormat = Asset.CompressionFormat;
  			settings.LoadType = Asset.LoadType;
  			settings.PreloadAudioData = Asset.PreloadAudioData;
-+			if (GetExportExtension(Asset).Equals("ogg", StringComparison.OrdinalIgnoreCase) && settings.Quality == 0f)
++			if (settings.CompressionFormat == (int)AssetRipper.SourceGenerated.Enums.AudioCompressionFormat.Vorbis && settings.Quality == 0f)
 +			{
 +				settings.Quality = 0.75f;
 +			}

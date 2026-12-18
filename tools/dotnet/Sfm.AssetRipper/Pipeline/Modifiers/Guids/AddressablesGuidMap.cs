@@ -91,6 +91,20 @@ internal sealed class AddressablesGuidMap
         return map;
     }
 
+    public bool HasEntryForAsset(IUnityObjectBase asset, string exportExtension)
+    {
+        if (TryFindByOriginalPath(asset, out _))
+            return true;
+
+        var dir = NormalizePath(FileSystem.FixInvalidPathCharacters(asset.GetBestDirectory()));
+        var name = asset.GetBestName();
+        name = FileSystem.RemoveCloneSuffixes(name);
+        name = FileSystem.RemoveInstanceSuffixes(name).Trim();
+        var stem = (string.IsNullOrEmpty(name) ? asset.ClassName : FileSystem.FixInvalidFileNameCharacters(name)).ToLowerInvariant();
+        var ext = exportExtension.TrimStart('.').ToLowerInvariant();
+        return TryFindByDiskPath($"{dir}/{stem}.{ext}", out _);
+    }
+
     public bool TryClaimScene(string relUnityPath, out UnityGuid guid)
     {
         var normalized = NormalizePath(relUnityPath);
@@ -103,6 +117,24 @@ internal sealed class AddressablesGuidMap
 
     public bool TryClaimByOriginalPath(IUnityObjectBase asset, out UnityGuid guid)
     {
+        if (TryFindByOriginalPath(asset, out guid) && _claimedGuids.Add(guid))
+            return true;
+
+        guid = default;
+        return false;
+    }
+
+    public bool TryClaimByDiskPath(string diskGroupKey, out UnityGuid guid)
+    {
+        if (TryFindByDiskPath(diskGroupKey, out guid) && _claimedGuids.Add(guid))
+            return true;
+
+        guid = default;
+        return false;
+    }
+
+    private bool TryFindByOriginalPath(IUnityObjectBase asset, out UnityGuid guid)
+    {
         var originalPath = asset.OriginalPath;
         if (string.IsNullOrWhiteSpace(originalPath))
         {
@@ -111,11 +143,11 @@ internal sealed class AddressablesGuidMap
         }
 
         var normalized = NormalizePath(originalPath);
-        if (TryClaimExact(normalized, out guid))
+        if (_byExactPath.TryGetValue(normalized, out guid))
             return true;
 
         if (!normalized.StartsWith("assets/", StringComparison.Ordinal) &&
-            TryClaimExact($"assets/{normalized}", out guid))
+            _byExactPath.TryGetValue($"assets/{normalized}", out guid))
         {
             return true;
         }
@@ -123,11 +155,11 @@ internal sealed class AddressablesGuidMap
         var sanitized = NormalizePath(FileSystem.FixInvalidPathCharacters(originalPath));
         if (!sanitized.Equals(normalized, StringComparison.Ordinal))
         {
-            if (TryClaimExact(sanitized, out guid))
+            if (_byExactPath.TryGetValue(sanitized, out guid))
                 return true;
 
             if (!sanitized.StartsWith("assets/", StringComparison.Ordinal) &&
-                TryClaimExact($"assets/{sanitized}", out guid))
+                _byExactPath.TryGetValue($"assets/{sanitized}", out guid))
             {
                 return true;
             }
@@ -137,16 +169,16 @@ internal sealed class AddressablesGuidMap
         return false;
     }
 
-    public bool TryClaimByDiskPath(string diskGroupKey, out UnityGuid guid)
+    private bool TryFindByDiskPath(string diskGroupKey, out UnityGuid guid)
     {
         var normalized = NormalizePath(diskGroupKey);
-        if (TryClaimExact(normalized, out guid))
+        if (_byExactPath.TryGetValue(normalized, out guid))
             return true;
 
         if (!normalized.StartsWith("assets/", StringComparison.Ordinal))
         {
             var withAssets = $"assets/{normalized}";
-            if (TryClaimExact(withAssets, out guid))
+            if (_byExactPath.TryGetValue(withAssets, out guid))
                 return true;
             normalized = withAssets;
         }
@@ -158,7 +190,7 @@ internal sealed class AddressablesGuidMap
             var stem = normalized[..^exportExt.Length];
             foreach (var srcExt in AudioSourceExtensions)
             {
-                if (TryClaimExact(stem + srcExt, out guid))
+                if (_byExactPath.TryGetValue(stem + srcExt, out guid))
                     return true;
             }
         }
@@ -168,22 +200,12 @@ internal sealed class AddressablesGuidMap
         {
             var stem = normalized[..^exportExt.Length];
             if (_byUniqueStem.TryGetValue(stem, out var candidate) &&
-                allowedSources.Contains(candidate.SourceExtension) &&
-                _claimedGuids.Add(candidate.Guid))
+                allowedSources.Contains(candidate.SourceExtension))
             {
                 guid = candidate.Guid;
                 return true;
             }
         }
-
-        guid = default;
-        return false;
-    }
-
-    private bool TryClaimExact(string normalizedPath, out UnityGuid guid)
-    {
-        if (_byExactPath.TryGetValue(normalizedPath, out guid) && _claimedGuids.Add(guid))
-            return true;
 
         guid = default;
         return false;
@@ -278,7 +300,7 @@ internal sealed class AddressablesGuidMap
             var hasGuid = false;
             foreach (var key in keys)
             {
-                if (key is string hex && IsValidGuidHex(hex))
+                if (key is string hex && GuidHex.IsValid(hex.AsSpan()))
                 {
                     parsedGuid = UnityGuid.Parse(hex);
                     hasGuid = !parsedGuid.IsZero;
@@ -293,44 +315,40 @@ internal sealed class AddressablesGuidMap
             if (!byExactPath.TryAdd(normalizedPath, parsedGuid))
                 continue;
 
+            AddStemCandidate(normalizedPath, parsedGuid, stemCandidates);
+
             var sanitizedPath = NormalizePath(FileSystem.FixInvalidPathCharacters(normalizedPath));
-            if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal))
-                byExactPath.TryAdd(sanitizedPath, parsedGuid);
-
-            var ext = Path.GetExtension(normalizedPath);
-            if (!string.IsNullOrEmpty(ext))
+            if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal) &&
+                byExactPath.TryAdd(sanitizedPath, parsedGuid))
             {
-                var stem = normalizedPath[..^ext.Length];
-                if (!stemCandidates.TryGetValue(stem, out var list))
-                {
-                    list = [];
-                    stemCandidates[stem] = list;
-                }
-
-                list.Add((parsedGuid, ext));
+                AddStemCandidate(sanitizedPath, parsedGuid, stemCandidates);
             }
         }
+    }
+
+    private static void AddStemCandidate(
+        string normalizedPath,
+        UnityGuid guid,
+        Dictionary<string, List<(UnityGuid Guid, string SourceExtension)>> stemCandidates)
+    {
+        var ext = Path.GetExtension(normalizedPath);
+        if (string.IsNullOrEmpty(ext))
+            return;
+
+        var stem = normalizedPath[..^ext.Length];
+        if (!stemCandidates.TryGetValue(stem, out var list))
+        {
+            list = [];
+            stemCandidates[stem] = list;
+        }
+
+        list.Add((guid, ext));
     }
 
     private static string StripSubAsset(string internalId)
     {
         var bracket = internalId.IndexOf('[');
         return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
-    }
-
-    private static bool IsValidGuidHex(string value)
-    {
-        if (value.Length != 32)
-            return false;
-
-        foreach (var ch in value)
-        {
-            var isHex = ch is (>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F');
-            if (!isHex)
-                return false;
-        }
-
-        return true;
     }
 
     private static string NormalizePath(string path) =>

@@ -288,15 +288,16 @@ internal sealed class UpmPackageModifier(ILogger<UpmPackageModifier> logger) : I
             if (gameData.GameBundle.FetchAssets().OfType<ISprite>().Any())
                 manifest.Dependencies.TryAdd(SpritePackageName, SpritePackageVersion);
 
-            var addedPackages = new List<string>();
+            var addedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, version) in _owner._manifestPackages)
             {
                 if (manifest.Dependencies.TryAdd(name, version))
-                    addedPackages.Add($"{name}@{version}");
+                    addedNames.Add(name);
             }
 
             foreach (var removed in UpmCatalog.RemoveSupersededPackages(manifest.Dependencies))
             {
+                addedNames.Remove(removed);
                 _owner._logger.LogInformation(
                     "Omitted {Package} from Packages/manifest.json (superseded by com.unity.ugui 2.0+)",
                     removed);
@@ -310,9 +311,13 @@ internal sealed class UpmPackageModifier(ILogger<UpmPackageModifier> logger) : I
             foreach (var (k, v) in sorted)
                 manifest.Dependencies[k] = v;
 
-            if (addedPackages.Count > 0)
+            if (addedNames.Count > 0)
             {
-                addedPackages.Sort(StringComparer.Ordinal);
+                var addedPackages = addedNames
+                    .Where(manifest.Dependencies.ContainsKey)
+                    .OrderBy(static n => n, StringComparer.Ordinal)
+                    .Select(n => $"{n}@{manifest.Dependencies[n]}")
+                    .ToList();
                 _owner._logger.LogInformation(
                     "Added {Count} UPM package(s) to Packages/manifest.json: {Packages}",
                     addedPackages.Count,

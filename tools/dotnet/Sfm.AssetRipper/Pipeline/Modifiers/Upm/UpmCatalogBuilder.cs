@@ -34,15 +34,6 @@ internal sealed class UpmCatalogBuilder(ILogger<UpmCatalogBuilder> logger)
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private static readonly HashSet<string> ExcludedSegments = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Tests",
-        "Test",
-        "Samples",
-        "Documentation",
-        "node_modules",
-    };
-
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class SourceManifest
     {
@@ -131,6 +122,12 @@ internal sealed class UpmCatalogBuilder(ILogger<UpmCatalogBuilder> logger)
         var sortedFailures = failedPackages
             .OrderBy(static n => n, StringComparer.Ordinal)
             .ToList();
+
+        if (sortedFailures.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Aborted writing UPM catalog because {sortedFailures.Count} pinned package(s) failed: {string.Join(", ", sortedFailures)}");
+        }
 
         var doc = new UpmCatalog.CatalogDocument { Packages = sortedPackages };
         var outputDir = Path.GetDirectoryName(outputPath);
@@ -403,8 +400,7 @@ internal sealed class UpmCatalogBuilder(ILogger<UpmCatalogBuilder> logger)
         // Skip excluded directory segments (all segments except the filename).
         for (var i = 0; i < segments.Length - 1; i++)
         {
-            var seg = segments[i];
-            if (seg.StartsWith('.') || seg.EndsWith('~') || ExcludedSegments.Contains(seg))
+            if (PackageSourceScanner.IsExcludedDirectoryName(segments[i]))
                 return null;
         }
 
@@ -417,6 +413,8 @@ internal sealed class UpmCatalogBuilder(ILogger<UpmCatalogBuilder> logger)
             return true;
 
         return relativePath.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) ||
+               relativePath.EndsWith(".asmdef.meta", StringComparison.OrdinalIgnoreCase) ||
+               relativePath.EndsWith(".asmref", StringComparison.OrdinalIgnoreCase) ||
                relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
                relativePath.EndsWith(".cs.meta", StringComparison.OrdinalIgnoreCase) ||
                relativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||

@@ -7,6 +7,8 @@ using JetBrains.Annotations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sfm.AssetRipper.Pipeline;
+using Sfm.AssetRipper.Pipeline.Modifiers.Guids;
+using Sfm.Common.Services;
 using RipperLogger = AssetRipper.Import.Logging.Logger;
 
 namespace Sfm.AssetRipper.Services;
@@ -62,8 +64,12 @@ internal sealed class AssetRipperExportService
             resolvedInputs[i] = full;
         }
 
-        var resolvedPrimary = options.PrimaryContentDir is not null ? Path.GetFullPath(options.PrimaryContentDir) : null;
-        var resolvedUnity = options.UnityProjectDir is not null ? Path.GetFullPath(options.UnityProjectDir) : null;
+        var resolvedPrimary = !string.IsNullOrWhiteSpace(options.PrimaryContentDir)
+            ? Path.GetFullPath(options.PrimaryContentDir)
+            : null;
+        var resolvedUnity = !string.IsNullOrWhiteSpace(options.UnityProjectDir)
+            ? Path.GetFullPath(options.UnityProjectDir)
+            : null;
         var resolvedGuidBaseline = !string.IsNullOrWhiteSpace(options.GuidBaselineDir)
             ? Path.GetFullPath(options.GuidBaselineDir)
             : null;
@@ -81,6 +87,8 @@ internal sealed class AssetRipperExportService
         }
 
         var resolvedLogFile = !string.IsNullOrWhiteSpace(options.LogFilePath) ? Path.GetFullPath(options.LogFilePath) : null;
+
+        ValidateOutputOverlaps(resolvedPrimary, resolvedUnity, resolvedInputs, resolvedPackageSources, resolvedLogFile);
 
         var sw = Stopwatch.StartNew();
         var originalOut = Console.Out;
@@ -102,7 +110,12 @@ internal sealed class AssetRipperExportService
                 PackageSourceDirs = resolvedPackageSources,
                 LogFilePath = resolvedLogFile,
             };
-            var context = new RipperPipelineContext(settings, resolvedOptions);
+            var context = new RipperPipelineContext(settings, resolvedOptions)
+            {
+                Addressables = resolvedUnity is not null
+                    ? AddressablesGuidMap.LoadFromInputs(resolvedInputs, _logger)
+                    : null,
+            };
             enabledModifiers.AddRange(_services.GetServices<IRipperPipelineModifier>().Where(m => m.IsEnabled(context)));
             if (enabledModifiers.Count > 0)
             {
@@ -158,10 +171,51 @@ internal sealed class AssetRipperExportService
         finally
         {
             foreach (var modifier in enabledModifiers)
-                modifier.OnExportFinished();
+            {
+                try
+                {
+                    modifier.OnExportFinished();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Cleanup failed for pipeline modifier {Modifier}", modifier.Name);
+                }
+            }
 
             Console.SetOut(originalOut);
             RipperLogger.Clear();
+        }
+    }
+
+    private static void ValidateOutputOverlaps(
+        string? primaryDir,
+        string? unityDir,
+        IReadOnlyList<string> inputs,
+        IReadOnlyList<string> packageSources,
+        string? logFile)
+    {
+        if (primaryDir is not null && unityDir is not null && PathSafety.PathsOverlap(primaryDir, unityDir))
+            throw new ArgumentException($"--primary-content '{primaryDir}' and --unity-project '{unityDir}' cannot overlap.");
+
+        foreach (var outputDir in new[] { primaryDir, unityDir })
+        {
+            if (outputDir is null)
+                continue;
+
+            foreach (var input in inputs)
+            {
+                if (PathSafety.PathsOverlap(outputDir, input))
+                    throw new ArgumentException($"Output directory '{outputDir}' cannot overlap with --input '{input}'.");
+            }
+
+            foreach (var pkgSource in packageSources)
+            {
+                if (PathSafety.PathsOverlap(outputDir, pkgSource))
+                    throw new ArgumentException($"Output directory '{outputDir}' cannot overlap with --package-source '{pkgSource}'.");
+            }
+
+            if (logFile is not null && PathSafety.PathsOverlap(outputDir, logFile))
+                throw new ArgumentException($"Output directory '{outputDir}' cannot overlap with --log-file '{logFile}'.");
         }
     }
 

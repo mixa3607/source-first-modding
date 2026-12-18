@@ -2,10 +2,11 @@ using AssetRipper.Assets;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.Project;
+using AssetRipper.Export.UnityProjects.Textures;
 using AssetRipper.IO.Files;
 using AssetRipper.IO.Files.SerializedFiles;
+using AssetRipper.Processing.Textures;
 using AssetRipper.SourceGenerated.Classes.ClassID_128;
-using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Classes.ClassID_49;
@@ -16,38 +17,45 @@ using Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 namespace Sfm.AssetRipper.Pipeline.Modifiers;
 
 /// <summary>
-/// Deduplicates content-identical pure-data single-asset collections (textures, meshes,
-/// materials, shaders, audio clips, fonts, text assets, animation clips, physics materials)
+/// Deduplicates content-identical pure-data leaf collections (textures without sprites,
+/// meshes, shaders, compute shaders, audio clips, fonts, text assets, physics materials, avatars)
 /// before GUID assignment, redirecting duplicates to a deterministically chosen canonical
-/// collection without breaking any references or <c>Resources/</c> load paths.
+/// collection without breaking references, <c>Resources/</c> load paths, or distinct
+/// Addressables catalog entries.
 /// </summary>
 internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModifier> logger) : IRipperPipelineModifier
 {
+    // Pure leaf data types only (no Material/AnimationClip/RenderTexture whose shallow PPtrs could falsely merge).
     private static readonly HashSet<string> DeduplicableClassNames = new(StringComparer.Ordinal)
     {
         "Texture2D",
         "Cubemap",
-        "RenderTexture",
         "Mesh",
         "AudioClip",
         "Shader",
-        "Material",
+        "ComputeShader",
         "TextAsset",
         "Font",
-        "AnimationClip",
         "PhysicMaterial",
         "PhysicsMaterial2D",
+        "Avatar",
     };
 
     private readonly ILogger<AssetDeduplicationModifier> _logger = logger;
+    private AddressablesGuidMap? _addressables;
 
     public string Name => "asset-deduplication";
 
     public bool IsEnabled(RipperPipelineContext context) =>
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
+    public void OnExportStarting(RipperPipelineContext context) =>
+        _addressables = context.Addressables;
+
     public void ConfigureExporters(ProjectExporter projectExporter, RipperPipelineContext context) =>
         projectExporter.EventCollectionsCreated += OnCollectionsCreated;
+
+    public void OnExportFinished() => _addressables = null;
 
     private void OnCollectionsCreated(List<IExportCollection> collections)
     {
@@ -72,9 +80,12 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
             if (IsUnderResources(asset.GetBestDirectory()))
                 continue;
 
-            // Only deduplicate single-asset collections (skip Texture2D + Sprite bundles, etc.).
-            if (!IsSingleAssetCollection(ec))
+            // Only deduplicate single-asset collections (plus Texture2D with an empty SpriteInformationObject wrapper).
+            if (!TryGetDeduplicableAssets(ec, out var assets))
                 continue;
+
+            var hasAddressables = _addressables is not null &&
+                                  _addressables.HasEntryForAsset(asset, ec.PrimaryExportExtension ?? "asset");
 
             var bucketKey = BuildPreBucketKey(asset);
             if (!buckets.TryGetValue(bucketKey, out var list))
@@ -83,7 +94,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
                 buckets[bucketKey] = list;
             }
 
-            list.Add(new Candidate(i, ec, asset));
+            list.Add(new Candidate(i, ec, asset, assets, hasAddressables));
         }
 
         var mergedGroups = 0;
@@ -97,7 +108,10 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
             var byFingerprint = new Dictionary<string, List<Candidate>>(StringComparer.Ordinal);
             foreach (var candidate in bucket)
             {
-                var fp = $"{candidate.Asset.ClassID}:{AssetIdentityFingerprint.Compute(candidate.Collection)}";
+                if (!AssetIdentityFingerprint.TryCompute(candidate.Collection, out var contentHash))
+                    continue;
+
+                var fp = $"{candidate.Asset.ClassID}:{contentHash}";
                 if (!byFingerprint.TryGetValue(fp, out var group))
                 {
                     group = [];
@@ -114,16 +128,28 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
 
                 group.Sort(CompareCanonicalPreference);
                 var canonical = group[0];
-                mergedGroups++;
+                var groupRedirected = 0;
 
                 for (var i = 1; i < group.Count; i++)
                 {
                     var dup = group[i];
+
+                    // Preserve every distinct Addressables-addressed asset so string m_AssetGUID lookups never break.
+                    if (dup.HasAddressablesEntry)
+                        continue;
+
                     collections[dup.ListIndex] = new CanonicalRedirectExportCollection(
                         canonical.Collection,
                         canonical.Asset,
-                        dup.Asset);
-                    redirectedCount++;
+                        dup.Asset,
+                        dup.Assets);
+                    groupRedirected++;
+                }
+
+                if (groupRedirected > 0)
+                {
+                    mergedGroups++;
+                    redirectedCount += groupRedirected;
                 }
             }
         }
@@ -137,17 +163,36 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
         }
     }
 
-    private static bool IsSingleAssetCollection(ExportCollection collection)
+    private static bool TryGetDeduplicableAssets(ExportCollection collection, out IReadOnlyList<IUnityObjectBase> assets)
     {
-        var count = 0;
-        foreach (var _ in collection.Assets)
+        var list = new List<IUnityObjectBase>(2);
+        foreach (var asset in collection.Assets)
         {
-            count++;
-            if (count > 1)
+            list.Add(asset);
+            if (list.Count > 2)
+            {
+                assets = [];
                 return false;
+            }
         }
 
-        return count == 1;
+        if (list.Count == 1)
+        {
+            assets = list;
+            return true;
+        }
+
+        // SpriteProcessor attaches a synthetic SpriteInformationObject to every Texture2D even when Sprites.Count == 0.
+        if (list.Count == 2 &&
+            collection is TextureExportCollection &&
+            list.Any(static a => a is SpriteInformationObject { Sprites.Count: 0 }))
+        {
+            assets = list;
+            return true;
+        }
+
+        assets = [];
+        return false;
     }
 
     private static bool IsUnderResources(string directory)
@@ -169,14 +214,16 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
             ITextAsset text => $"{asset.ClassID}|{nameLower}|{text.Script_C49.Data.Length}",
             IFont font => $"{asset.ClassID}|{nameLower}|{font.FontData.Length}",
             IShader shader => $"{asset.ClassID}|{(shader.Has_ParsedForm() ? shader.ParsedForm.Name_R.String : shader.Name_R.String)}",
-            IMaterial mat => $"{asset.ClassID}|{nameLower}|{mat.Shader_C21P?.Name.String ?? string.Empty}",
             _ => $"{asset.ClassID}|{nameLower}",
         };
     }
 
     private static int CompareCanonicalPreference(Candidate a, Candidate b)
     {
-        // Prefer assets that have an explicit OriginalPath, then AssetBundleName, then deterministic path/name order.
+        // Prefer Addressables-tracked assets first, then explicit OriginalPath, then AssetBundleName, then deterministic order.
+        if (a.HasAddressablesEntry != b.HasAddressablesEntry)
+            return a.HasAddressablesEntry ? -1 : 1;
+
         var aHasOrig = !string.IsNullOrEmpty(a.Asset.OriginalPath);
         var bHasOrig = !string.IsNullOrEmpty(b.Asset.OriginalPath);
         if (aHasOrig != bHasOrig)
@@ -213,7 +260,9 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
     private readonly record struct Candidate(
         int ListIndex,
         ExportCollection Collection,
-        IUnityObjectBase Asset);
+        IUnityObjectBase Asset,
+        IReadOnlyList<IUnityObjectBase> Assets,
+        bool HasAddressablesEntry);
 
     /// <summary>
     /// Redirects a deduplicated asset to its canonical <see cref="ExportCollection"/> dynamically,
@@ -223,23 +272,33 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
     private sealed class CanonicalRedirectExportCollection(
         ExportCollection canonical,
         IUnityObjectBase canonicalAsset,
-        IUnityObjectBase duplicateAsset) : IExportCollection
+        IUnityObjectBase duplicatePrimary,
+        IReadOnlyList<IUnityObjectBase> duplicateAssets) : IExportCollection
     {
         private readonly ExportCollection _canonical = canonical;
         private readonly IUnityObjectBase _canonicalAsset = canonicalAsset;
-        private readonly IUnityObjectBase _duplicateAsset = duplicateAsset;
+        private readonly IUnityObjectBase _duplicatePrimary = duplicatePrimary;
+        private readonly IReadOnlyList<IUnityObjectBase> _duplicateAssets = duplicateAssets;
 
-        public AssetCollection File => _duplicateAsset.Collection;
-        public TransferInstructionFlags Flags => _duplicateAsset.Collection.Flags;
-        public IEnumerable<IUnityObjectBase> Assets => [_duplicateAsset];
+        public AssetCollection File => _duplicatePrimary.Collection;
+        public TransferInstructionFlags Flags => _duplicatePrimary.Collection.Flags;
+        public IEnumerable<IUnityObjectBase> Assets => _duplicateAssets;
         public bool Exportable => false;
-        public string Name => _duplicateAsset.GetBestName();
+        public string Name => _duplicatePrimary.GetBestName();
 
         public bool Export(IExportContainer container, string projectDirectory, FileSystem fileSystem) =>
             throw new NotSupportedException();
 
-        public bool Contains(IUnityObjectBase asset) =>
-            asset.AssetInfo == _duplicateAsset.AssetInfo;
+        public bool Contains(IUnityObjectBase asset)
+        {
+            for (var i = 0; i < _duplicateAssets.Count; i++)
+            {
+                if (_duplicateAssets[i].AssetInfo == asset.AssetInfo)
+                    return true;
+            }
+
+            return false;
+        }
 
         public long GetExportID(IExportContainer container, IUnityObjectBase asset) =>
             _canonical.GetExportID(container, _canonicalAsset);

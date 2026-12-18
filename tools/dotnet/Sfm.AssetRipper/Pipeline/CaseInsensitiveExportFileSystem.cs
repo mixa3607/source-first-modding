@@ -9,9 +9,11 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
 {
     private readonly string _rootDir;
     private readonly ILogger _logger;
+    private readonly Lock _sync = new();
     private readonly Dictionary<(string ParentCanonical, string LowerSegment), string> _canonicalDirs = new();
     private readonly Dictionary<string, string> _filesByLowerPath = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedCollisions = new(StringComparer.Ordinal);
+    private int _caseCollisionsResolved;
 
     public CaseInsensitiveExportFileSystem(string rootDir, ILogger logger)
     {
@@ -22,7 +24,14 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         Path = new ExportPathImplementation(this);
     }
 
-    public int CaseCollisionsResolved { get; private set; }
+    public int CaseCollisionsResolved
+    {
+        get
+        {
+            lock (_sync)
+                return _caseCollisionsResolved;
+        }
+    }
 
     public override FileImplementation File { get; }
 
@@ -48,20 +57,23 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
             return full;
         }
 
-        var current = _rootDir;
-        foreach (var segment in rel.Split('/'))
+        lock (_sync)
         {
-            var key = (current, segment.ToLowerInvariant());
-            if (!_canonicalDirs.TryGetValue(key, out var canonical))
+            var current = _rootDir;
+            foreach (var segment in rel.Split('/'))
             {
-                canonical = segment;
-                _canonicalDirs[key] = canonical;
+                var key = (current, segment.ToLowerInvariant());
+                if (!_canonicalDirs.TryGetValue(key, out var canonical))
+                {
+                    canonical = segment;
+                    _canonicalDirs[key] = canonical;
+                }
+
+                current = System.IO.Path.Combine(current, canonical);
             }
 
-            current = System.IO.Path.Combine(current, canonical);
+            return current;
         }
-
-        return current;
     }
 
     private string ResolveFilePath(string path)
@@ -78,20 +90,69 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         return System.IO.Path.Combine(ResolveDirectoryPath(dir), name);
     }
 
-    private void RecordCreatedFile(string resolvedPath)
+    private string ResolveExistingFilePath(string path)
     {
-        if (!IsUnderRoot(resolvedPath))
-            return;
+        var resolved = ResolveFilePath(path);
+        if (!IsUnderRoot(resolved))
+            return resolved;
 
-        _filesByLowerPath[resolvedPath.ToLowerInvariant()] = resolvedPath;
+        lock (_sync)
+        {
+            return _filesByLowerPath.TryGetValue(resolved.ToLowerInvariant(), out var existing)
+                ? existing
+                : resolved;
+        }
     }
 
-    private void RemoveRecordedFile(string resolvedPath)
+    private string ResolveAndRecordWritePath(string path)
     {
-        if (!IsUnderRoot(resolvedPath))
-            return;
+        var resolved = ResolveFilePath(path);
+        if (!IsUnderRoot(resolved))
+            return resolved;
 
-        _filesByLowerPath.Remove(resolvedPath.ToLowerInvariant());
+        string? redirectedFrom = null;
+        string target;
+        lock (_sync)
+        {
+            var lowerKey = resolved.ToLowerInvariant();
+            if (_filesByLowerPath.TryGetValue(lowerKey, out var existing))
+            {
+                target = existing;
+                if (!string.Equals(existing, resolved, StringComparison.Ordinal))
+                    redirectedFrom = resolved;
+            }
+            else
+            {
+                _filesByLowerPath[lowerKey] = resolved;
+                target = resolved;
+            }
+        }
+
+        if (redirectedFrom is not null)
+        {
+            _logger.LogWarning(
+                "Redirected case-colliding direct write '{Requested}' -> '{Existing}' for NTFS safety",
+                PathSafety.GetRelativeUnixPath(_rootDir, redirectedFrom),
+                PathSafety.GetRelativeUnixPath(_rootDir, target));
+        }
+
+        return target;
+    }
+
+    private string ResolveAndRemoveRecordedFile(string path)
+    {
+        var resolved = ResolveFilePath(path);
+        if (!IsUnderRoot(resolved))
+            return resolved;
+
+        lock (_sync)
+        {
+            var lowerKey = resolved.ToLowerInvariant();
+            if (_filesByLowerPath.Remove(lowerKey, out var existing))
+                return existing;
+
+            return resolved;
+        }
     }
 
     private bool FileExistsCaseInsensitive(string path)
@@ -103,14 +164,24 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         if (!IsUnderRoot(resolved))
             return false;
 
-        var lowerKey = resolved.ToLowerInvariant();
-        if (!_filesByLowerPath.TryGetValue(lowerKey, out var existing))
-            return false;
-
-        if (!string.Equals(existing, resolved, StringComparison.Ordinal) &&
-            _reportedCollisions.Add($"{existing}\0{resolved}"))
+        string? existing;
+        var shouldLogCollision = false;
+        lock (_sync)
         {
-            CaseCollisionsResolved++;
+            var lowerKey = resolved.ToLowerInvariant();
+            if (!_filesByLowerPath.TryGetValue(lowerKey, out existing))
+                return false;
+
+            if (!string.Equals(existing, resolved, StringComparison.Ordinal) &&
+                _reportedCollisions.Add($"{existing}\0{resolved}"))
+            {
+                _caseCollisionsResolved++;
+                shouldLogCollision = true;
+            }
+        }
+
+        if (shouldLogCollision)
+        {
             var rel = PathSafety.GetRelativeUnixPath(_rootDir, resolved);
             if (IsUnderResources(rel))
             {
@@ -135,61 +206,37 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
     {
         private readonly CaseInsensitiveExportFileSystem _parent = parent;
 
-        public override Stream Create(string path)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RecordCreatedFile(resolved);
-            return LocalFileSystem.Instance.File.Create(resolved);
-        }
+        public override Stream Create(string path) =>
+            LocalFileSystem.Instance.File.Create(_parent.ResolveAndRecordWritePath(path));
 
-        public override void Delete(string path)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RemoveRecordedFile(resolved);
-            LocalFileSystem.Instance.File.Delete(resolved);
-        }
+        public override void Delete(string path) =>
+            LocalFileSystem.Instance.File.Delete(_parent.ResolveAndRemoveRecordedFile(path));
 
         public override bool Exists(string path) => _parent.FileExistsCaseInsensitive(path);
 
         public override Stream OpenRead(string path) =>
-            LocalFileSystem.Instance.File.OpenRead(_parent.ResolveFilePath(path));
+            LocalFileSystem.Instance.File.OpenRead(_parent.ResolveExistingFilePath(path));
 
-        public override Stream OpenWrite(string path)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RecordCreatedFile(resolved);
-            return LocalFileSystem.Instance.File.OpenWrite(resolved);
-        }
+        public override Stream OpenWrite(string path) =>
+            LocalFileSystem.Instance.File.OpenWrite(_parent.ResolveAndRecordWritePath(path));
 
         public override byte[] ReadAllBytes(string path) =>
-            LocalFileSystem.Instance.File.ReadAllBytes(_parent.ResolveFilePath(path));
+            LocalFileSystem.Instance.File.ReadAllBytes(_parent.ResolveExistingFilePath(path));
 
         public override string ReadAllText(string path) =>
-            LocalFileSystem.Instance.File.ReadAllText(_parent.ResolveFilePath(path));
+            LocalFileSystem.Instance.File.ReadAllText(_parent.ResolveExistingFilePath(path));
 
         public override string ReadAllText(string path, Encoding encoding) =>
-            LocalFileSystem.Instance.File.ReadAllText(_parent.ResolveFilePath(path), encoding);
+            LocalFileSystem.Instance.File.ReadAllText(_parent.ResolveExistingFilePath(path), encoding);
 
-        public override void WriteAllBytes(string path, ReadOnlySpan<byte> bytes)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RecordCreatedFile(resolved);
-            LocalFileSystem.Instance.File.WriteAllBytes(resolved, bytes);
-        }
+        public override void WriteAllBytes(string path, ReadOnlySpan<byte> bytes) =>
+            LocalFileSystem.Instance.File.WriteAllBytes(_parent.ResolveAndRecordWritePath(path), bytes);
 
-        public override void WriteAllText(string path, ReadOnlySpan<char> contents)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RecordCreatedFile(resolved);
-            LocalFileSystem.Instance.File.WriteAllText(resolved, contents);
-        }
+        public override void WriteAllText(string path, ReadOnlySpan<char> contents) =>
+            LocalFileSystem.Instance.File.WriteAllText(_parent.ResolveAndRecordWritePath(path), contents);
 
-        public override void WriteAllText(string path, ReadOnlySpan<char> contents, Encoding encoding)
-        {
-            var resolved = _parent.ResolveFilePath(path);
-            _parent.RecordCreatedFile(resolved);
-            LocalFileSystem.Instance.File.WriteAllText(resolved, contents, encoding);
-        }
+        public override void WriteAllText(string path, ReadOnlySpan<char> contents, Encoding encoding) =>
+            LocalFileSystem.Instance.File.WriteAllText(_parent.ResolveAndRecordWritePath(path), contents, encoding);
     }
 
     private sealed class ExportDirectoryImplementation(CaseInsensitiveExportFileSystem parent) : DirectoryImplementation(parent)

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AssetRipper.Primitives;
 using JetBrains.Annotations;
+using Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Upm;
 
@@ -97,19 +98,15 @@ internal sealed class UpmCatalog
 
         var chosen = ChooseProvider(providers, unityVersion);
 
-        // Merge type maps across all providers of this assembly (preferring --package-source, then chosen provider).
-        var mergedTypes = new Dictionary<string, UnityGuid>(StringComparer.OrdinalIgnoreCase);
-        foreach (var provider in providers
-                     .OrderByDescending(static p => p.FromPackageSource)
-                     .ThenByDescending(p => ReferenceEquals(p, chosen)))
+        // Use ONLY the chosen provider's types (never cross-merge GUIDs from a different package or
+        // fall back to the embedded catalog over --package-source) so the 100% coverage invariant holds.
+        var resolvedTypes = new Dictionary<string, UnityGuid>(StringComparer.OrdinalIgnoreCase);
+        if (chosen.Assemblies.TryGetValue(assemblyName, out var rawTypes))
         {
-            if (!provider.Assemblies.TryGetValue(assemblyName, out var rawTypes))
-                continue;
-
             foreach (var (key, hex) in rawTypes)
             {
-                if (!mergedTypes.ContainsKey(key) && hex.Length == 32)
-                    mergedTypes[key] = UnityGuid.Parse(hex);
+                if (GuidHex.IsValid(hex.AsSpan()))
+                    resolvedTypes[key] = UnityGuid.Parse(hex);
             }
         }
 
@@ -117,7 +114,7 @@ internal sealed class UpmCatalog
         resolved = new ResolvedUpmAssembly(
             PackageName: chosen.Name,
             PackageVersion: manifestVersion,
-            Types: mergedTypes);
+            Types: resolvedTypes);
         return true;
     }
 
@@ -186,23 +183,7 @@ internal sealed class UpmCatalog
                 return best;
         }
 
-        return NormalizePrereleaseVersion(package.Version);
-    }
-
-    private static string NormalizePrereleaseVersion(string versionText)
-    {
-        if (string.IsNullOrWhiteSpace(versionText))
-            return versionText;
-
-        var dash = versionText.IndexOf('-');
-        if (dash <= 0)
-            return versionText;
-
-        var core = versionText[..dash];
-        if (Version.TryParse(core, out var parsed) && parsed.Major >= 2 && parsed.Minor == 0 && parsed.Build == 0)
-            return $"{parsed.Major - 1}.0.0";
-
-        return versionText;
+        return package.Version;
     }
 
     private static bool TryParseMajorVersion(string versionText, out int major)
