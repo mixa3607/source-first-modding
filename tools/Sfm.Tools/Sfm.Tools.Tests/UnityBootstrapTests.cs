@@ -109,37 +109,32 @@ public sealed class UnityBootstrapTests : IDisposable
     }
 
     [Fact]
-    public void ScanAndFixAssetTreeAndRgbmPatch_DetectLightmapsSpritesAndFixOggMeta()
+    public void ScanAndFixAssetTreeAndRgbmPatch_DetectLightmapsAndSprites()
     {
         var fixes = new UnityProjectFixesService();
         var root = Path.Combine(_temp, "scan");
         var scenesDir = Path.Combine(root, "Assets", "Scenes", "Level1");
-        var audioDir = Path.Combine(root, "Assets", "Audio");
         var texDir = Path.Combine(root, "Assets", "Textures");
         var nestedEditorDir = Path.Combine(root, "Assets", "Plugins", "Editor");
         var settingsDir = Path.Combine(root, "ProjectSettings");
         var settingsPath = Path.Combine(settingsDir, "ProjectSettings.asset");
 
         Directory.CreateDirectory(scenesDir);
-        Directory.CreateDirectory(audioDir);
         Directory.CreateDirectory(texDir);
         Directory.CreateDirectory(nestedEditorDir);
         Directory.CreateDirectory(settingsDir);
 
         File.WriteAllText(settingsPath, "PlayerSettings:\n  m_BuildTargetGroupLightmapEncodingQuality: []\n");
-        var zeroOgg = Path.Combine(audioDir, "Music.ogg.meta");
-        File.WriteAllText(zeroOgg, "fileFormatVersion: 2\nAudioImporter:\n  defaultSettings:\n    quality: 0\n");
         File.WriteAllText(Path.Combine(nestedEditorDir, "Gizmo.png.meta"), "TextureImporter:\n  textureType: 8\n");
 
         var baseline = fixes.ScanAndFixAssetTree(root, dryRun: true);
-        Assert.Equal(new AssetTreeScanResult(false, false, 1), baseline);
+        Assert.Equal(new AssetTreeScanResult(false, false), baseline);
 
         File.WriteAllText(Path.Combine(scenesDir, "Lightmap-0.texture2D"), "Texture2D:\n  m_LightmapFormat: 2\n");
         File.WriteAllText(Path.Combine(texDir, "HudIcon.png.meta"), "TextureImporter:\n  textureType: 8\n");
 
         var applied = fixes.ScanAndFixAssetTree(root, dryRun: false);
-        Assert.Equal(new AssetTreeScanResult(true, true, 1), applied);
-        Assert.Contains("quality: 0.75", File.ReadAllText(zeroOgg));
+        Assert.Equal(new AssetTreeScanResult(true, true), applied);
 
         Assert.Equal(new RgbmLightmapPatchResult(true, true), fixes.PatchProjectSettingsForRgbmLightmaps(root, false, applied.RgbmDetected));
         Assert.Contains("- m_BuildTarget: Standalone", File.ReadAllText(settingsPath));

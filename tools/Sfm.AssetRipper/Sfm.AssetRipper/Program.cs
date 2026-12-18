@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
+using Sfm.AssetRipper.Pipeline;
 using Sfm.AssetRipper.Services;
 using Sfm.Common.CommandLine;
 
@@ -22,6 +23,7 @@ public static class Program
         services
             .AddSfmCommonLogging(parseResult.GetValue(logLevelOpt))
             .AddSfmCommonServices()
+            .AddRipperPipelineModifiers()
             .AddSingleton<AssetRipperExportService>();
 
         return await CliApplication.InvokeAsync(parseResult);

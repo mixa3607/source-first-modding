@@ -13,7 +13,7 @@ namespace Sfm.Tools.Services.Unity.Bootstrap;
 public sealed record ManifestPatchResult(int Configured, int Updated, List<string> AddedMissing);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record AssetTreeScanResult(bool RgbmDetected, bool SpritesDetected, int OggMetasQualityFixed);
+public sealed record AssetTreeScanResult(bool RgbmDetected, bool SpritesDetected);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record RgbmLightmapPatchResult(bool RgbmDetected, bool Patched);
@@ -44,7 +44,6 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
     public const string SpritePackageName = "com.unity.2d.sprite";
     public const string SpritePackageVersion = "1.0.0";
     private const int LightmapHeaderReadBytes = 65_536;
-    private const string DefaultOggQuality = "0.75";
 
     private static readonly string[] LightmapCandidateSuffixes = [".texture2d", ".asset", ".exr.meta", ".png.meta"];
     private static readonly string[] TextureMetaSuffixes =
@@ -65,12 +64,6 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
 
     [GeneratedRegex(@"^([ \t]*)m_BuildTargetGroupLightmapEncodingQuality:[ \t]*\[\][ \t]*(\r?)$", RegexOptions.Multiline)]
     private static partial Regex EmptyLightmapEncodingRegex();
-
-    [GeneratedRegex(@"^AudioImporter:[ \t]*\r?$", RegexOptions.Multiline)]
-    private static partial Regex AudioImporterRegex();
-
-    [GeneratedRegex(@"^([ \t]+quality:[ \t]*)0[ \t]*(\r?)$", RegexOptions.Multiline)]
-    private static partial Regex OggQualityZeroRegex();
 
     [GeneratedRegex(@"^TextureImporter:[ \t]*\r?$", RegexOptions.Multiline)]
     private static partial Regex TextureImporterRegex();
@@ -255,34 +248,14 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
                 : targetAssetsDir;
 
         if (!Directory.Exists(assetsDir))
-            return new AssetTreeScanResult(false, false, 0);
+            return new AssetTreeScanResult(false, false);
 
         var rgbmDetected = false;
         var spritesDetected = false;
-        var oggMetasQualityFixed = 0;
 
         foreach (var filePath in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
         {
             var lower = Path.GetFileName(filePath).ToLowerInvariant();
-            if (lower.EndsWith(".ogg.meta", StringComparison.Ordinal))
-            {
-                var content = File.ReadAllText(filePath);
-                if (AudioImporterRegex().IsMatch(content))
-                {
-                    var updated = OggQualityZeroRegex().Replace(
-                        content,
-                        m => $"{m.Groups[1].Value}{DefaultOggQuality}{m.Groups[2].Value}");
-                    if (!string.Equals(updated, content, StringComparison.Ordinal))
-                    {
-                        if (!dryRun)
-                            FileOps.WriteAllTextUtf8(filePath, updated);
-                        oggMetasQualityFixed++;
-                    }
-                }
-
-                continue;
-            }
-
             var checkLightmap = !rgbmDetected && LightmapCandidateSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
             var checkSprite = !spritesDetected && TextureMetaSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
             if (checkSprite)
@@ -302,7 +275,7 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
                 spritesDetected = true;
         }
 
-        return new AssetTreeScanResult(rgbmDetected, spritesDetected, oggMetasQualityFixed);
+        return new AssetTreeScanResult(rgbmDetected, spritesDetected);
     }
 
     public RgbmLightmapPatchResult PatchProjectSettingsForRgbmLightmaps(

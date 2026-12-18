@@ -17,7 +17,6 @@ internal sealed record BootstrapPrepareResult(
     List<string> PluginsRemoved,
     bool UrpProjectSettingsCreated,
     bool RgbmLightmapSettingsPatched,
-    int OggMetasQualityFixed,
     int CaseCollisionsResolved,
     List<CaseCollisionRemap> CaseCollisions,
     bool SpritePackageAdded,

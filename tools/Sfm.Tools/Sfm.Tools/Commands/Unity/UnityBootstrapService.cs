@@ -193,8 +193,6 @@ internal sealed class UnityBootstrapService(
         var rgbmResult = _fixes.PatchProjectSettingsForRgbmLightmaps(
             config.TargetDir, config.DryRun, assetScan.RgbmDetected, config.ExportedProjectDir);
 
-        _logger.LogInformation("Updated quality: 0 -> 0.75 in {Count} .ogg.meta file(s)", assetScan.OggMetasQualityFixed);
-
         var (primaryCopied, primarySkipped) = primarySrc is not null
             ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun, generateMetas: false)
             : (0, 0);
@@ -243,7 +241,6 @@ internal sealed class UnityBootstrapService(
             PluginsRemoved: pluginsRemoved,
             UrpProjectSettingsCreated: urpCreated,
             RgbmLightmapSettingsPatched: rgbmResult.Patched,
-            OggMetasQualityFixed: assetScan.OggMetasQualityFixed,
             CaseCollisionsResolved: caseCollisionsResolved,
             CaseCollisions: assetsCasePlan.Remaps,
             SpritePackageAdded: manifestResult.AddedMissing.Contains(UnityProjectFixesService.SpritePackageName),

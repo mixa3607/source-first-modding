@@ -5,6 +5,7 @@ using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.AssetRipper.Pipeline;
 using RipperLogger = AssetRipper.Import.Logging.Logger;
 
 namespace Sfm.AssetRipper.Services;
@@ -24,10 +25,15 @@ internal sealed record AssetRipperExportResult(
     string? PrimaryContentDir,
     string? UnityProjectDir,
     string? LogFile,
+    IReadOnlyList<string> Modifiers,
+    IReadOnlyDictionary<string, object> Metrics,
     long DurationMs);
 
-internal sealed class AssetRipperExportService(ILogger<AssetRipperExportService> logger)
+internal sealed class AssetRipperExportService(
+    IEnumerable<IRipperPipelineModifier> modifiers,
+    ILogger<AssetRipperExportService> logger)
 {
+    private readonly IReadOnlyList<IRipperPipelineModifier> _modifiers = modifiers.ToList();
     private readonly ILogger<AssetRipperExportService> _logger = logger;
 
     public AssetRipperExportResult Export(AssetRipperExportOptions options)
@@ -65,7 +71,12 @@ internal sealed class AssetRipperExportService(ILogger<AssetRipperExportService>
             var settings = new FullConfiguration();
             settings.LogConfigurationValues();
 
-            var exportHandler = new SfmExportHandler(settings);
+            var context = new RipperPipelineContext(settings);
+            var enabledModifiers = _modifiers.Where(m => m.IsEnabled(context)).ToList();
+            if (enabledModifiers.Count > 0)
+                _logger.LogInformation("Active pipeline modifiers: {Modifiers}", string.Join(", ", enabledModifiers.Select(m => m.Name)));
+
+            var exportHandler = new SfmExportHandler(context, enabledModifiers);
             _logger.LogInformation("Loading and processing {Count} input path(s)...", resolvedInputs.Length);
             var gameData = exportHandler.LoadAndProcess(resolvedInputs, LocalFileSystem.Instance);
 
@@ -74,8 +85,9 @@ internal sealed class AssetRipperExportService(ILogger<AssetRipperExportService>
                 _logger.LogInformation("Exporting primary content to {Path}...", resolvedPrimary);
                 Directory.CreateDirectory(resolvedPrimary);
                 settings.ExportRootPath = resolvedPrimary;
-                PrimaryContentExporter.CreateDefault(gameData, settings)
-                    .Export(gameData.GameBundle, settings, LocalFileSystem.Instance);
+                var primaryExporter = PrimaryContentExporter.CreateDefault(gameData, settings);
+                exportHandler.ConfigurePrimaryContent(primaryExporter);
+                primaryExporter.Export(gameData.GameBundle, settings, LocalFileSystem.Instance);
             }
 
             if (resolvedUnity is not null)
@@ -95,6 +107,8 @@ internal sealed class AssetRipperExportService(ILogger<AssetRipperExportService>
                 PrimaryContentDir: resolvedPrimary,
                 UnityProjectDir: resolvedUnity,
                 LogFile: resolvedLogFile,
+                Modifiers: enabledModifiers.Select(m => m.Name).ToList(),
+                Metrics: context.Metrics,
                 DurationMs: sw.ElapsedMilliseconds);
         }
         finally
