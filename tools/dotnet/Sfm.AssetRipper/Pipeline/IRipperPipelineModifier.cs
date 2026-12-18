@@ -1,4 +1,3 @@
-using AssetRipper.Export.PrimaryContent;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Processing;
 
@@ -10,6 +9,10 @@ internal interface IRipperPipelineModifier
 
     bool IsEnabled(RipperPipelineContext context) => true;
 
+    void OnExportStarting(RipperPipelineContext context)
+    {
+    }
+
     void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context)
     {
     }
@@ -19,10 +22,6 @@ internal interface IRipperPipelineModifier
     }
 
     void ConfigurePostExporters(List<IPostExporter> postExporters, RipperPipelineContext context)
-    {
-    }
-
-    void ConfigurePrimaryContent(PrimaryContentExporter exporter, RipperPipelineContext context)
     {
     }
 

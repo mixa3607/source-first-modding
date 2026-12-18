@@ -15,6 +15,7 @@ internal sealed record AssetRipperExportOptions(
     string[] Inputs,
     string? UnityProjectDir,
     string? PrimaryContentDir,
+    string? GuidBaselineDir,
     string? LogFilePath,
     bool Overwrite);
 
@@ -62,10 +63,13 @@ internal sealed class AssetRipperExportService
 
         var resolvedPrimary = options.PrimaryContentDir is not null ? Path.GetFullPath(options.PrimaryContentDir) : null;
         var resolvedUnity = options.UnityProjectDir is not null ? Path.GetFullPath(options.UnityProjectDir) : null;
-        var resolvedLogFile = !string.IsNullOrWhiteSpace(options.LogFilePath) ? Path.GetFullPath(options.LogFilePath) : null;
+        var resolvedGuidBaseline = !string.IsNullOrWhiteSpace(options.GuidBaselineDir)
+            ? Path.GetFullPath(options.GuidBaselineDir)
+            : null;
+        if (resolvedGuidBaseline is not null && !Directory.Exists(resolvedGuidBaseline))
+            throw new DirectoryNotFoundException($"GUID baseline directory does not exist: '{resolvedGuidBaseline}'.");
 
-        PrepareOutputDirectory(resolvedPrimary, options.Overwrite);
-        PrepareOutputDirectory(resolvedUnity, options.Overwrite);
+        var resolvedLogFile = !string.IsNullOrWhiteSpace(options.LogFilePath) ? Path.GetFullPath(options.LogFilePath) : null;
 
         var sw = Stopwatch.StartNew();
         var originalOut = Console.Out;
@@ -83,6 +87,7 @@ internal sealed class AssetRipperExportService
                 Inputs = resolvedInputs,
                 PrimaryContentDir = resolvedPrimary,
                 UnityProjectDir = resolvedUnity,
+                GuidBaselineDir = resolvedGuidBaseline,
                 LogFilePath = resolvedLogFile,
             };
             var context = new RipperPipelineContext(settings, resolvedOptions);
@@ -93,6 +98,13 @@ internal sealed class AssetRipperExportService
                     "Active pipeline modifiers: {Modifiers}",
                     string.Join(", ", enabledModifiers.Select(m => m.Name)));
             }
+
+            // Initialize modifiers (e.g. load --guid-baseline) before wiping --unity-project on --overwrite.
+            foreach (var modifier in enabledModifiers)
+                modifier.OnExportStarting(context);
+
+            PrepareOutputDirectory(resolvedPrimary, options.Overwrite);
+            PrepareOutputDirectory(resolvedUnity, options.Overwrite);
 
             var exportHandler = new SfmExportHandler(context, enabledModifiers);
             _logger.LogInformation("Loading and processing {Count} input path(s)...", resolvedInputs.Length);
@@ -105,7 +117,6 @@ internal sealed class AssetRipperExportService
                 settings.ExportRootPath = resolvedPrimary;
                 var primaryFileSystem = new CaseInsensitiveExportFileSystem(resolvedPrimary, _logger);
                 var primaryExporter = PrimaryContentExporter.CreateDefault(gameData, settings);
-                exportHandler.ConfigurePrimaryContent(primaryExporter);
                 primaryExporter.Export(gameData.GameBundle, settings, primaryFileSystem);
                 LogResolvedCaseCollisions(primaryFileSystem, resolvedPrimary);
             }

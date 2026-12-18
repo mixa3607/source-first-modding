@@ -26,6 +26,10 @@ internal static class CommandRegistration
         {
             Description = "Output directory for primary content assets",
         });
+        var guidBaselineOpt = command.AddOption(new Option<string>("--guid-baseline")
+        {
+            Description = "Existing Unity project directory whose live .meta GUIDs should be preserved",
+        });
         var logFileOpt = command.AddOption(new Option<string>("--log-file")
         {
             Description = "Write AssetRipper diagnostic log to this file",
@@ -42,6 +46,7 @@ internal static class CommandRegistration
                     Inputs: r.GetValue(inputOpt)!,
                     UnityProjectDir: r.GetValue(unityProjectOpt),
                     PrimaryContentDir: r.GetValue(primaryContentOpt),
+                    GuidBaselineDir: r.GetValue(guidBaselineOpt),
                     LogFilePath: r.GetValue(logFileOpt),
                     Overwrite: r.GetValue(overwriteOpt)),
                 r.GetValue(outputOpt)!));

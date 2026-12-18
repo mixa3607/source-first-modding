@@ -54,9 +54,11 @@ internal sealed class RgbmLightmapModifier : IRipperPipelineModifier
                     continue;
 
                 var editorFields = playerSettings.EditorFields;
-                var fieldIndex = FindFieldIndex(editorFields, FieldName);
-                if (fieldIndex < 0 || editorFields.Fields[fieldIndex].AsAssetArray.Length > 0)
+                if (!editorFields.TryGetIndex(FieldName, out var fieldIndex) ||
+                    editorFields.Fields[fieldIndex].AsAssetArray.Length > 0)
+                {
                     continue;
+                }
 
                 var fieldSpec = editorFields.Type.Fields[fieldIndex];
                 var entry = (SerializableStructure)fieldSpec.Type.CreateInstance(
@@ -80,17 +82,6 @@ internal sealed class RgbmLightmapModifier : IRipperPipelineModifier
                     StandaloneBuildTarget,
                     NormalEncodingQuality);
             }
-        }
-
-        private static int FindFieldIndex(SerializableStructure structure, string name)
-        {
-            for (var i = 0; i < structure.Type.Fields.Count; i++)
-            {
-                if (string.Equals(structure.Type.Fields[i].Name, name, StringComparison.Ordinal))
-                    return i;
-            }
-
-            return -1;
         }
     }
 }

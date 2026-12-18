@@ -50,11 +50,7 @@ check_vendor() {
     fi
 
     check_vendor_install ilspy required ilspycmd
-    if [[ -f "$repo_root/vendor/asset-ripper/sources/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj" ]]; then
-        ok "vendor/asset-ripper sources initialized"
-    else
-        warn "vendor/asset-ripper/sources not initialized (run: git submodule update --init -- vendor/asset-ripper/sources)"
-    fi
+    check_vendor_install asset-ripper required Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj
     check_vendor_install shader-ripper required src/ShaderRipper/ShaderRipper.csproj
     check_vendor_install opencode required opencode
 

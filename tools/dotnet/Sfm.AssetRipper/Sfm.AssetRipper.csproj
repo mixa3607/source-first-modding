@@ -14,8 +14,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sfm.Common\Sfm.Common.csproj" />
-    <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
-    <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
+    <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
+    <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
     <ProjectReference Include="..\..\..\vendor\shader-ripper\install\src\ShaderRipper\ShaderRipper.csproj" />
   </ItemGroup>
 

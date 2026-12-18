@@ -1,4 +1,3 @@
-using AssetRipper.Export.PrimaryContent;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Processing;
 using Sfm.AssetRipper.Pipeline;
@@ -34,11 +33,5 @@ internal sealed class SfmExportHandler(
             modifier.ConfigurePostExporters(postExporters, _context);
 
         return postExporters;
-    }
-
-    public void ConfigurePrimaryContent(PrimaryContentExporter exporter)
-    {
-        foreach (var modifier in _modifiers)
-            modifier.ConfigurePrimaryContent(exporter, _context);
     }
 }

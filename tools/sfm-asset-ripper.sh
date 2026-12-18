@@ -5,7 +5,8 @@ tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$tools_dir/.." && pwd)"
 dotnet_dir="$tools_dir/dotnet"
 common_dir="$dotnet_dir/Sfm.Common"
-vendor_sources="$repo_root/vendor/asset-ripper/sources"
+asset_ripper_proj="$repo_root/vendor/asset-ripper/install/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj"
+asset_ripper_stamp="$repo_root/vendor/asset-ripper/install/.stamp"
 shader_ripper_proj="$repo_root/vendor/shader-ripper/install/src/ShaderRipper/ShaderRipper.csproj"
 shader_ripper_stamp="$repo_root/vendor/shader-ripper/install/.stamp"
 project_dir="$dotnet_dir/Sfm.AssetRipper"
@@ -14,8 +15,8 @@ out_dir="$project_dir/bin/linux/Release/net11.0"
 dll="$out_dir/Sfm.AssetRipper.dll"
 release_stamp="$out_dir/.release-csproj.stamp"
 
-if [[ ! -f "$vendor_sources/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj" ]]; then
-    echo "vendor/asset-ripper/sources is not initialized. Run: git submodule update --init -- vendor/asset-ripper/sources" >&2
+if [[ ! -s "$asset_ripper_proj" ]]; then
+    echo "vendor/asset-ripper/install/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj is missing. Run: ./vendor/asset-ripper/fetch.sh" >&2
     exit 1
 fi
 
@@ -30,7 +31,7 @@ needs_build() {
         \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" \) -prune -o \
         -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \
         -newer "$dll" -print -quit 2>/dev/null)" ]] && return 0
-    if [[ -e "$vendor_sources/.git" && "$vendor_sources/.git" -nt "$dll" ]]; then
+    if [[ -f "$asset_ripper_stamp" && "$asset_ripper_stamp" -nt "$dll" ]]; then
         return 0
     fi
     if [[ -f "$shader_ripper_stamp" && "$shader_ripper_stamp" -nt "$dll" ]]; then
