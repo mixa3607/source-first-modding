@@ -13,21 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
-    <PackageReference Include="DXDecompiler-ly" Version="0.0.1" />
-    <PackageReference Include="LZMA-SDK" Version="22.1.1" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Reference Include="ShaderRipper">
-      <HintPath>..\..\..\vendor\shader-ripper\install\ShaderRipper.dll</HintPath>
-    </Reference>
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\Sfm.Common\Sfm.Common.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\sources\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
+    <ProjectReference Include="..\..\..\vendor\shader-ripper\install\src\ShaderRipper\ShaderRipper.csproj" />
   </ItemGroup>
 
 </Project>

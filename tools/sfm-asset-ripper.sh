@@ -6,7 +6,8 @@ repo_root="$(cd -- "$tools_dir/.." && pwd)"
 dotnet_dir="$tools_dir/dotnet"
 common_dir="$dotnet_dir/Sfm.Common"
 vendor_sources="$repo_root/vendor/asset-ripper/sources"
-shader_ripper_dll="$repo_root/vendor/shader-ripper/install/ShaderRipper.dll"
+shader_ripper_proj="$repo_root/vendor/shader-ripper/install/src/ShaderRipper/ShaderRipper.csproj"
+shader_ripper_stamp="$repo_root/vendor/shader-ripper/install/.stamp"
 project_dir="$dotnet_dir/Sfm.AssetRipper"
 project="$project_dir/Sfm.AssetRipper.csproj"
 out_dir="$project_dir/bin/linux/Release/net11.0"
@@ -18,8 +19,8 @@ if [[ ! -f "$vendor_sources/Source/AssetRipper.Export.UnityProjects/AssetRipper.
     exit 1
 fi
 
-if [[ ! -s "$shader_ripper_dll" ]]; then
-    echo "vendor/shader-ripper/install/ShaderRipper.dll is missing. Run: ./vendor/shader-ripper/fetch.sh" >&2
+if [[ ! -s "$shader_ripper_proj" ]]; then
+    echo "vendor/shader-ripper/install/src/ShaderRipper/ShaderRipper.csproj is missing. Run: ./vendor/shader-ripper/fetch.sh" >&2
     exit 1
 fi
 
@@ -32,7 +33,7 @@ needs_build() {
     if [[ -e "$vendor_sources/.git" && "$vendor_sources/.git" -nt "$dll" ]]; then
         return 0
     fi
-    if [[ "$shader_ripper_dll" -nt "$dll" ]]; then
+    if [[ -f "$shader_ripper_stamp" && "$shader_ripper_stamp" -nt "$dll" ]]; then
         return 0
     fi
     return 1

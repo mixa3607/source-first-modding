@@ -6,12 +6,19 @@ repo="https://github.com/StArraySharp/ShaderRipper.git"
 ref="main"
 commit="0d27d0c04721c3e266dab44af0c9446ba1ba602c"
 
-if [[ -e install ]]; then
-    if [[ ! -s install/ShaderRipper.dll ]]; then
-        echo "install/ is incomplete; remove it before rebuilding." >&2
-        exit 1
-    fi
-    echo "install/ already exists; no build needed."
+shopt -s nullglob
+patches=(patches/*.patch)
+shopt -u nullglob
+
+patch_hash=""
+if ((${#patches[@]} > 0)); then
+    patch_hash="$(sha256sum "${patches[@]}" | sha256sum | awk '{print $1}')"
+fi
+expected_stamp="${commit}:${patch_hash}"
+
+if [[ -f install/.stamp && -f install/src/ShaderRipper/ShaderRipper.csproj ]] &&
+   [[ "$(cat install/.stamp)" == "$expected_stamp" ]]; then
+    echo "install/ already up to date at $commit; no fetch needed."
     exit 0
 fi
 
@@ -29,19 +36,18 @@ fi
 work="$(mktemp -d .fetch.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 
-cp -a sources/src "$work/src"
+mkdir -p "$work/src"
+cp -a sources/src/ShaderRipper "$work/src/ShaderRipper"
+cp -a sources/LICENSE sources/LICENSE-EXCEPTION "$work/"
+
 git -C "$work" init -q
-for patch in patches/*.patch; do
-    [[ -f "$patch" ]] || continue
+for patch in "${patches[@]}"; do
     git -C "$work" apply --whitespace=nowarn "$(pwd)/$patch"
 done
+rm -rf "$work/.git"
 
-dotnet build "$work/src/ShaderRipper/ShaderRipper.csproj" \
-    -c Release \
-    -p:ShaderNativeRid=linux-x64 \
-    -o "$work/install"
-
-test -s "$work/install/ShaderRipper.dll"
-cp -a sources/LICENSE sources/LICENSE-EXCEPTION "$work/install/"
-mv -T -- "$work/install" install
-echo "Built ShaderRipper $commit (Linux x64) in $(pwd)/install"
+printf '%s\n' "$expected_stamp" > "$work/.stamp"
+chmod 755 "$work"
+rm -rf install
+mv -T -- "$work" install
+echo "Prepared patched ShaderRipper sources ($commit) in $(pwd)/install"

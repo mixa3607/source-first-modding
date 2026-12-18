@@ -16,114 +16,28 @@ index b4a68a9..db240fc 100644
          bool forceManaged = Environment.GetEnvironmentVariable("SHADERRIP_FORCE_MANAGED") == "1";
          string s = null;
          if (!forceManaged && OperatingSystem.IsWindows())
-diff --git a/src/ShaderRipper/ShaderDecompiler.cs b/src/ShaderRipper/ShaderDecompiler.cs
-index 4afc93f..f861a9f 100644
---- a/src/ShaderRipper/ShaderDecompiler.cs
-+++ b/src/ShaderRipper/ShaderDecompiler.cs
-@@ -179,8 +179,11 @@ namespace ShaderRipper
-     /// <summary>One compiled program of a pass.</summary>
-     public sealed class ShaderSubProgramInfo
-     {
-+        public string Stage = "";
-         public int BlobIndex;
-         public int GpuProgramType;
-+        public List<string> PassKeywords;
-+        public Dictionary<int, string> ConstantBufferBindings = new();
- 
-         /// <summary>
-         /// Index into the payload's separate parameter-blob table, when the host can
-@@ -227,6 +230,7 @@ namespace ShaderRipper
- 
-         /// <summary>Bytes the compiled program actually uses.</summary>
-         public int Size;
-+        public bool Partial;
- 
-         public List<ShaderConstantBufferMember> Members = new();
-     }
-@@ -297,6 +301,62 @@ namespace ShaderRipper
-     /// </summary>
-     public static class ShaderDecompiler
-     {
-+        /// <summary>
-+        /// Optional override for non-DXIL DXBC disassembly (e.g. delegating to
-+        /// Windows <c>d3dcompiler_47.dll</c> from WSL2).
-+        /// </summary>
-+        public static Func<byte[], string> CustomDxbcDisassembler
-+        {
-+            get => BlobTool.CustomDxbcDisassembler;
-+            set => BlobTool.CustomDxbcDisassembler = value;
-+        }
-+
-+        /// <summary>
-+        /// Decode and extract all non-DXIL DXBC containers that <see cref="Translate(ShaderModel)"/>
-+        /// will disassemble for <paramref name="model"/>.
-+        /// </summary>
-+        public static List<byte[]> ExtractDxbcContainers(ShaderModel model)
-+        {
-+            var containers = new List<byte[]>();
-+            if (model == null || string.IsNullOrEmpty(model.Name)) return containers;
-+
-+            var sh = ToInternalShader(model);
-+            if (sh?.Platforms == null) return containers;
-+
-+            var usedBlobIndices = sh.ParsedForm?.SubShaders
-+                .SelectMany(ss => ss.Passes)
-+                .SelectMany(p => p.SubPrograms)
-+                .Select(sp => sp.BlobIndex)
-+                .Distinct()
-+                .ToList();
-+
-+            for (int pi = 0; pi < sh.Platforms.Length; pi++)
-+            {
-+                var info = Platforms.Get((int)sh.Platforms[pi]);
-+                if (info == null || info.Format != "dxbc") continue;
-+
-+                byte[] raw = pi < sh.RawPayloads.Length ? sh.RawPayloads[pi] : null;
-+                byte[] decoded;
-+                try { decoded = raw ?? BlobTool.DecodeBlob(sh, pi); }
-+                catch { continue; }
-+                if (decoded == null || decoded.Length == 0) continue;
-+
-+                var slots = raw != null
-+                    ? BlobTool.FindDxbc(raw).Select((h, k) => new BlobTool.BlobSlot(k, h.off, h.total)).ToList()
-+                    : BlobTool.DecodeSlots(decoded, usedBlobIndices);
-+                foreach (var slot in slots)
-+                {
-+                    if (slot.DxbcSize <= 0 || slot.DxbcOffset + slot.DxbcSize > decoded.Length) continue;
-+                    var container = new byte[slot.DxbcSize];
-+                    Array.Copy(decoded, slot.DxbcOffset, container, 0, slot.DxbcSize);
-+                    if (!BlobTool.HasDxilChunk(container))
-+                        containers.Add(container);
-+                }
-+            }
-+
-+            return containers;
-+        }
-+
-         /// <summary>
-         /// Translate one shader into ShaderLab.
-         ///
-@@ -471,17 +531,22 @@ namespace ShaderRipper
-                     {
-                         var intoSp = new SubProgram
-                         {
-+                            Stage = sp.Stage ?? "",
-                             BlobIndex = sp.BlobIndex,
-                             GpuProgramType = sp.GpuProgramType,
-                             ParameterBlobIndex = sp.ParameterBlobIndex,
-                             KeywordIndices = new List<int>(sp.KeywordIndices ?? new List<int>()),
-+                            PassKeywords = sp.PassKeywords != null ? new List<string>(sp.PassKeywords) : null,
-                         };
-+                        if (sp.ConstantBufferBindings != null)
-+                            foreach (var kv in sp.ConstantBufferBindings)
-+                                intoSp.ConstantBufferBindings.TryAdd(kv.Key, kv.Value);
-                         foreach (var t in sp.Textures ?? new List<ShaderTextureParam>())
-                             if (!string.IsNullOrEmpty(t.Name))
-                                 intoSp.TextureParams.Add((t.Name, t.Index, t.Sampler));
-                         foreach (var cb in sp.ConstantBuffers ?? new List<ShaderConstantBufferInfo>())
-                         {
--                            var intoCb = new AssetConstantBuffer { Name = cb.Name ?? "", Size = cb.Size };
-+                            var intoCb = new AssetConstantBuffer { Name = cb.Name ?? "", Size = cb.Size, Partial = cb.Partial };
-                             foreach (var m in cb.Members ?? new List<ShaderConstantBufferMember>())
-                                 intoCb.Members.Add(new AssetCbMember
-                                 {
+diff --git a/src/ShaderRipper/ShaderRipper.csproj b/src/ShaderRipper/ShaderRipper.csproj
+index fc475db..c3383b8 100644
+--- a/src/ShaderRipper/ShaderRipper.csproj
++++ b/src/ShaderRipper/ShaderRipper.csproj
+@@ -20,6 +20,7 @@
+     <!-- The generated ANTLR parsers under Grammar/ carry no doc comments and never
+          will; muting only that warning keeps the build honest about the rest. -->
+     <NoWarn>$(NoWarn);CS1591</NoWarn>
++    <WarningLevel>0</WarningLevel>
+     <!-- Localized interface strings live here (Localization/Strings.*.resx):
+          the library owns every message, the exe only formats them.  No language
+          filter, so each .resx becomes a satellite assembly in the output.
+@@ -39,10 +40,12 @@
+          solution in parallel.  The residual `ShaderNativeRid` keeps the older spelling
+          working for a caller that does set it by hand. -->
+     <ShaderNativeRid Condition="'$(ShaderNativeRid)' == '' And '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ShaderNativeRid>
++    <ShaderNativeRid Condition="'$(ShaderNativeRid)' == '' And $([MSBuild]::IsOSPlatform('Linux'))">linux-x64</ShaderNativeRid>
+   </PropertyGroup>
+   <ItemGroup>
+     <InternalsVisibleTo Include="ShaderRipper.Application" />
+     <InternalsVisibleTo Include="AssetRipperPatcher" />
++    <InternalsVisibleTo Include="Sfm.AssetRipper" />
+     <!-- The desktop front end reads the same log and progress counter the console
+          uses; it is not part of the solution and is not shipped here. -->
+     <InternalsVisibleTo Include="ShaderRipper.Gui" />

@@ -8,7 +8,9 @@ using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
-using ShaderRipper;
+using ShaderRipper.Data;
+using ShaderRipper.Game;
+using RipperShader = ShaderRipper.Data.Shader;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Shaders;
 
@@ -21,7 +23,7 @@ namespace Sfm.AssetRipper.Pipeline.Modifiers.Shaders;
 internal sealed class ShaderRipperModifier : IRipperPipelineModifier
 {
     private readonly ILogger<ShaderRipperModifier> _logger;
-    private readonly Dictionary<IShader, ShaderModel> _models = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<IShader, RipperShader> _shaders = new(ReferenceEqualityComparer.Instance);
     private Dictionary<string, string> _dxbcDisassembly = new(StringComparer.Ordinal);
     private int _decompiledCount;
     private int _translatedProgramCount;
@@ -45,7 +47,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
         if (OperatingSystem.IsLinux())
         {
             var lookup = _dxbcDisassembly;
-            ShaderDecompiler.CustomDxbcDisassembler = container =>
+            BlobTool.CustomDxbcDisassembler = container =>
             {
                 var hash = ComputeSha256Hex(container);
                 return lookup.TryGetValue(hash, out var asm) ? asm : null;
@@ -61,8 +63,8 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
 
     public void OnExportFinished()
     {
-        ShaderDecompiler.CustomDxbcDisassembler = null;
-        _models.Clear();
+        BlobTool.CustomDxbcDisassembler = null;
+        _shaders.Clear();
         _dxbcDisassembly.Clear();
     }
 
@@ -99,15 +101,15 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 if (asset is not IShader shader || HasDecompiledShaderText(shader))
                     continue;
 
-                var model = ShaderModelBridge.TryBuild(shader);
-                if (model is null)
+                var mapped = ShaderModelBridge.TryBuild(shader);
+                if (mapped is null)
                     continue;
 
-                _owner._models[shader] = model;
+                _owner._shaders[shader] = mapped;
                 if (!OperatingSystem.IsLinux())
                     continue;
 
-                foreach (var container in ShaderDecompiler.ExtractDxbcContainers(model))
+                foreach (var container in ShaderModelBridge.ExtractDxbcContainers(mapped))
                 {
                     totalContainers++;
                     var hash = ComputeSha256Hex(container);
@@ -122,7 +124,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 "Pre-disassembling {Unique} unique DXBC containers ({Total} total across {Shaders} shaders) via Windows d3dcompiler_47.dll...",
                 uniqueBlobs.Count,
                 totalContainers,
-                _owner._models.Count);
+                _owner._shaders.Count);
 
             _owner._dxbcDisassembly = WindowsD3DDisassembler.DisassembleBatch(uniqueBlobs, _owner._logger);
         }
@@ -143,36 +145,37 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
             if (asset is not IShader shader)
                 return false;
 
-            if (_owner._models.TryGetValue(shader, out var model) || (model = ShaderModelBridge.TryBuild(shader)) is not null)
+            if (_owner._shaders.TryGetValue(shader, out var mapped) || (mapped = ShaderModelBridge.TryBuild(shader)) is not null)
             {
                 try
                 {
-                    var result = ShaderDecompiler.Translate(model);
-                    if (result.Ok && !string.IsNullOrEmpty(result.ShaderLab))
+                    var stats = new GameExport.Stats();
+                    var shaderLab = GameExport.TranslateOne(mapped, mapped.Name, stats);
+                    if (!string.IsNullOrEmpty(shaderLab))
                     {
                         using var stream = fileSystem.File.Create(path);
                         using var writer = new StreamWriter(stream, FileOps.Utf8NoBom);
-                        writer.Write(result.ShaderLab);
+                        writer.Write(shaderLab);
 
                         Interlocked.Increment(ref _owner._decompiledCount);
-                        if (result.Translated > 0)
-                            Interlocked.Add(ref _owner._translatedProgramCount, result.Translated);
+                        if (stats.Translated > 0)
+                            Interlocked.Add(ref _owner._translatedProgramCount, stats.Translated);
                         return true;
                     }
 
-                    if (result.Notes.Count > 0)
+                    if (stats.Notes.Count > 0)
                     {
                         _owner._logger.LogDebug(
                             "ShaderRipper declined {Shader}, falling back to dummy exporter: {Notes}",
-                            model.Name,
-                            string.Join("; ", result.Notes));
+                            mapped.Name,
+                            string.Join("; ", stats.Notes));
                     }
                 }
                 catch (Exception ex)
                 {
                     _owner._logger.LogWarning(
                         "ShaderRipper failed on {Shader}, falling back to dummy exporter: {Message}",
-                        model.Name,
+                        mapped.Name,
                         ex.Message);
                 }
             }
