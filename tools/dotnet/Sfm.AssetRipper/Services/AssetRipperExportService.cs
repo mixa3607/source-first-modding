@@ -16,6 +16,7 @@ internal sealed record AssetRipperExportOptions(
     string? UnityProjectDir,
     string? PrimaryContentDir,
     string? GuidBaselineDir,
+    string[] PackageSourceDirs,
     string? LogFilePath,
     bool Overwrite);
 
@@ -69,6 +70,16 @@ internal sealed class AssetRipperExportService
         if (resolvedGuidBaseline is not null && !Directory.Exists(resolvedGuidBaseline))
             throw new DirectoryNotFoundException($"GUID baseline directory does not exist: '{resolvedGuidBaseline}'.");
 
+        var resolvedPackageSources = new string[options.PackageSourceDirs.Length];
+        for (var i = 0; i < options.PackageSourceDirs.Length; i++)
+        {
+            var full = Path.GetFullPath(options.PackageSourceDirs[i]);
+            if (!Directory.Exists(full))
+                throw new DirectoryNotFoundException($"Package source directory does not exist: '{full}'.");
+
+            resolvedPackageSources[i] = full;
+        }
+
         var resolvedLogFile = !string.IsNullOrWhiteSpace(options.LogFilePath) ? Path.GetFullPath(options.LogFilePath) : null;
 
         var sw = Stopwatch.StartNew();
@@ -88,6 +99,7 @@ internal sealed class AssetRipperExportService
                 PrimaryContentDir = resolvedPrimary,
                 UnityProjectDir = resolvedUnity,
                 GuidBaselineDir = resolvedGuidBaseline,
+                PackageSourceDirs = resolvedPackageSources,
                 LogFilePath = resolvedLogFile,
             };
             var context = new RipperPipelineContext(settings, resolvedOptions);

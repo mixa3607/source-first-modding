@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Pipeline\Modifiers\Upm\upm-catalog.json.gz" LogicalName="Sfm.AssetRipper.upm-catalog.json.gz" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Sfm.Common\Sfm.Common.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />

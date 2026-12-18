@@ -142,6 +142,42 @@ index d6610bb..3b60825 100644
  		EventExportPreparationFinished?.Invoke();
  
  		EventExportStarted?.Invoke();
+diff --git a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExporter.cs b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExporter.cs
+index 6dc55d6..7274d9f 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExporter.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExporter.cs
+@@ -9,6 +9,9 @@ namespace AssetRipper.Export.UnityProjects.Scripts;
+ 
+ public class ScriptExporter : IAssetExporter
+ {
++	public static Func<string, AssemblyExportType?>? CustomAssemblyExportTypeResolver { get; set; }
++	public static Func<IMonoScript, MetaPtr?>? CustomScriptPointerResolver { get; set; }
++
+ 	public ScriptExporter(IAssemblyManager assemblyManager, FullConfiguration configuration)
+ 	{
+ 		AssemblyManager = assemblyManager;
+@@ -65,6 +68,10 @@ public class ScriptExporter : IAssetExporter
+ 
+ 	public MetaPtr CreateExportPointer(IMonoScript script)
+ 	{
++		if (CustomScriptPointerResolver?.Invoke(script) is { } customPointer)
++		{
++			return customPointer;
++		}
+ 		return GetExportType(script) switch
+ 		{
+ 			AssemblyExportType.Decompile => new(MonoScriptDecompiledFileID, ScriptHashing.CalculateScriptGuid(script), AssetType.Meta),
+@@ -75,6 +82,10 @@ public class ScriptExporter : IAssetExporter
+ 
+ 	public AssemblyExportType GetExportType(string assemblyName)
+ 	{
++		if (CustomAssemblyExportTypeResolver?.Invoke(assemblyName) is { } customExportType)
++		{
++			return customExportType;
++		}
+ 		if (ReferenceAssemblyDictionary.ContainsKey(assemblyName))
+ 		{
+ 			return AssemblyExportType.Skip;
 diff --git a/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs b/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs
 index bc5b786..9db4a9a 100644
 --- a/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs

@@ -30,6 +30,11 @@ internal static class CommandRegistration
         {
             Description = "Existing Unity project directory whose live .meta GUIDs should be preserved",
         });
+        var packageSourceOpt = command.AddOption(new Option<string[]>("--package-source")
+        {
+            Description = "Directory containing installed UPM packages (e.g. Library/PackageCache or Unity BuiltInPackages) for exact script GUID remapping (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
         var logFileOpt = command.AddOption(new Option<string>("--log-file")
         {
             Description = "Write AssetRipper diagnostic log to this file",
@@ -47,6 +52,7 @@ internal static class CommandRegistration
                     UnityProjectDir: r.GetValue(unityProjectOpt),
                     PrimaryContentDir: r.GetValue(primaryContentOpt),
                     GuidBaselineDir: r.GetValue(guidBaselineOpt),
+                    PackageSourceDirs: r.GetValue(packageSourceOpt) ?? [],
                     LogFilePath: r.GetValue(logFileOpt),
                     Overwrite: r.GetValue(overwriteOpt)),
                 r.GetValue(outputOpt)!));
