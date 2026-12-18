@@ -1,6 +1,6 @@
 # Sfm.AssetRipper
 
-Headless Linux CLI wrapper around the patched [`vendor/asset-ripper/`](../../../vendor/asset-ripper/README.md) and [`vendor/shader-ripper/`](../../../vendor/shader-ripper/README.md) libraries. Replaces the local HTTP/Web GUI automation previously used for Unity asset extraction and owns the repository's `ExportHandler` pipeline modifiers (`deterministic-guids`, `rgbm-lightmap`, `sprite-package`, `shader-ripper`).
+Headless Linux CLI wrapper around the patched [`vendor/asset-ripper/`](../../../vendor/asset-ripper/README.md) and [`vendor/shader-ripper/`](../../../vendor/shader-ripper/README.md) libraries. Replaces the local HTTP/Web GUI automation previously used for Unity asset extraction and owns the repository's `ExportHandler` pipeline modifiers (`asset-deduplication`, `deterministic-guids`, `legacy-fonts`, `rgbm-lightmap`, `sprite-package`, `urp-project-settings`, `shader-ripper`).
 
 ## Usage
 

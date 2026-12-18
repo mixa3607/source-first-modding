@@ -1,0 +1,70 @@
+using AssetRipper.Processing;
+using AssetRipper.SourceGenerated.Classes.ClassID_128;
+using AssetRipper.SourceGenerated.Classes.ClassID_28;
+using Microsoft.Extensions.Logging;
+
+namespace Sfm.AssetRipper.Pipeline.Modifiers;
+
+/// <summary>
+/// Clears dangling runtime-generated atlas references (<c>m_Texture</c> / <c>m_DefaultMaterial</c>)
+/// on dynamic system <see cref="IFont"/> assets (<c>m_FontData</c> empty, <c>m_FontNames</c> non-empty)
+/// so Unity re-renders them dynamically instead of reporting missing font textures.
+/// </summary>
+internal sealed class LegacyFontModifier(ILogger<LegacyFontModifier> logger) : IRipperPipelineModifier
+{
+    private readonly ILogger<LegacyFontModifier> _logger = logger;
+
+    public string Name => "legacy-fonts";
+
+    public bool IsEnabled(RipperPipelineContext context) =>
+        !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
+
+    public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
+        processors.InsertAfter<MainAssetProcessor>(new LegacyFontProcessor(_logger));
+
+    private sealed class LegacyFontProcessor(ILogger logger) : IAssetProcessor
+    {
+        private readonly ILogger _logger = logger;
+
+        public void Process(GameData gameData)
+        {
+            var fixedCount = 0;
+
+            foreach (var font in gameData.GameBundle.FetchAssets().OfType<IFont>())
+            {
+                if (font.FontData.Length > 0 || font.FontNames.Count == 0)
+                    continue;
+
+                // Preserve bitmap/custom fonts that reference a real non-empty texture atlas.
+                if (font.TextureP is ITexture2D tex && tex.Width_C28 > 0 && tex.Height_C28 > 0 &&
+                    !string.Equals(tex.Name.String, "Font Texture", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var changed = false;
+                if (font.Texture.FileID != 0 || font.Texture.PathID != 0)
+                {
+                    font.TextureP = null;
+                    changed = true;
+                }
+
+                if (font.DefaultMaterial.FileID != 0 || font.DefaultMaterial.PathID != 0)
+                {
+                    font.DefaultMaterialP = null;
+                    changed = true;
+                }
+
+                if (changed)
+                    fixedCount++;
+            }
+
+            if (fixedCount > 0)
+            {
+                _logger.LogInformation(
+                    "Cleared dangling runtime atlas references on {Count} dynamic system Font asset(s)",
+                    fixedCount);
+            }
+        }
+    }
+}
