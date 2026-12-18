@@ -154,14 +154,11 @@ internal sealed class UnityBootstrapService(
         }
 
         var excludeMatchers = UnityBootstrapGlob.CompileMatchers(config.ExcludeFiles);
-        var excludeAssetsMatchers = UnityBootstrapGlob.CompileMatchers(config.ExcludeAssets);
-        var assetsSrcDir = Path.Combine(config.ExportedProjectDir, "Assets");
-        var assetsCasePlan = _caseCollisionPlanner.PlanRemaps(assetsSrcDir, excludeAssetsMatchers);
 
         foreach (var sub in (string[])["Assets", "Packages", "ProjectSettings"])
         {
-            IReadOnlyList<string> excludes = sub == "Assets"
-                ? [.. config.ExcludeAssets, .. assetsCasePlan.RsyncExcludes]
+            var excludes = sub == "Assets"
+                ? config.ExcludeAssets
                 : [];
             await SyncDirectoryAsync(
                 Path.Combine(config.ExportedProjectDir, sub),
@@ -171,27 +168,11 @@ internal sealed class UnityBootstrapService(
                 cancellationToken);
         }
 
-        var caseCollisionsResolved = _caseCollisionPlanner.ApplyRemaps(
-            assetsSrcDir,
-            Path.Combine(config.TargetDir, "Assets"),
-            assetsCasePlan.Remaps,
-            config.DryRun);
-        if (caseCollisionsResolved > 0)
-        {
-            _logger.LogInformation("Disambiguated {Count} case-colliding Asset(s) with preserved .meta GUIDs", caseCollisionsResolved);
-            foreach (var remap in assetsCasePlan.Remaps.Where(r => r.InResources))
-                _logger.LogWarning("Case collision inside Resources/: {Src} -> {Dest} (verify Resources.Load path)", remap.SrcRel, remap.DestRel);
-        }
-
         await SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], cancellationToken);
         EnsureUnityScriptExecutable(config.TargetDir, config.DryRun);
 
         var urpCreated = config.UrpMaterialVersion is { } urpVer &&
                          _fixes.EnsureUrpProjectSettings(config.TargetDir, urpVer, config.DryRun);
-
-        var assetScan = _fixes.ScanAndFixAssetTree(config.TargetDir, config.DryRun, config.ExportedProjectDir);
-        var rgbmResult = _fixes.PatchProjectSettingsForRgbmLightmaps(
-            config.TargetDir, config.DryRun, assetScan.RgbmDetected, config.ExportedProjectDir);
 
         var (primaryCopied, primarySkipped) = primarySrc is not null
             ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun, generateMetas: false)
@@ -222,11 +203,8 @@ internal sealed class UnityBootstrapService(
             externalPluginsReplaced.Add(ext.Dest);
         }
 
-        IReadOnlyDictionary<string, string>? ensureIfMissing = assetScan.SpritesDetected
-            ? new Dictionary<string, string>(StringComparer.Ordinal) { [UnityProjectFixesService.SpritePackageName] = UnityProjectFixesService.SpritePackageVersion }
-            : null;
         var manifestResult = _fixes.PatchManifestJson(
-            config.TargetDir, config.ExportedProjectDir, config.Packages, config.DryRun, ensureIfMissing);
+            config.TargetDir, config.ExportedProjectDir, config.Packages, config.DryRun);
 
         var pluginsRemoved = config.RemovePlugins
             .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
@@ -240,10 +218,6 @@ internal sealed class UnityBootstrapService(
             PackagesMerged: manifestResult.Configured,
             PluginsRemoved: pluginsRemoved,
             UrpProjectSettingsCreated: urpCreated,
-            RgbmLightmapSettingsPatched: rgbmResult.Patched,
-            CaseCollisionsResolved: caseCollisionsResolved,
-            CaseCollisions: assetsCasePlan.Remaps,
-            SpritePackageAdded: manifestResult.AddedMissing.Contains(UnityProjectFixesService.SpritePackageName),
             LocalRebinds: localRebinds);
     }
 

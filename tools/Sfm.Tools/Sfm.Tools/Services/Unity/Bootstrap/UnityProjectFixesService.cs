@@ -3,20 +3,13 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using JetBrains.Annotations;
 using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record ManifestPatchResult(int Configured, int Updated, List<string> AddedMissing);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record AssetTreeScanResult(bool RgbmDetected, bool SpritesDetected);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record RgbmLightmapPatchResult(bool RgbmDetected, bool Patched);
+public sealed record ManifestPatchResult(int Configured, int Updated);
 
 public interface IUnityProjectFixesService
 {
@@ -29,47 +22,16 @@ public interface IUnityProjectFixesService
         string targetDir,
         string fallbackManifestDir,
         IReadOnlyDictionary<string, string> packages,
-        bool dryRun,
-        IReadOnlyDictionary<string, string>? ensureIfMissing = null);
-    AssetTreeScanResult ScanAndFixAssetTree(string targetDir, bool dryRun, string? fallbackDir = null);
-    RgbmLightmapPatchResult PatchProjectSettingsForRgbmLightmaps(
-        string targetDir,
-        bool dryRun,
-        bool rgbmDetected,
-        string? fallbackDir = null);
+        bool dryRun);
 }
 
-public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
+public sealed class UnityProjectFixesService : IUnityProjectFixesService
 {
-    public const string SpritePackageName = "com.unity.2d.sprite";
-    public const string SpritePackageVersion = "1.0.0";
-    private const int LightmapHeaderReadBytes = 65_536;
-
-    private static readonly string[] LightmapCandidateSuffixes = [".texture2d", ".asset", ".exr.meta", ".png.meta"];
-    private static readonly string[] TextureMetaSuffixes =
-    [
-        ".png.meta", ".jpg.meta", ".jpeg.meta", ".tga.meta", ".psd.meta",
-        ".tif.meta", ".tiff.meta", ".bmp.meta", ".gif.meta", ".webp.meta",
-        ".exr.meta", ".hdr.meta", ".dds.meta", ".ktx.meta", ".pvr.meta",
-    ];
-
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
-
-    [GeneratedRegex(@"^[ \t]*m_LightmapFormat:[ \t]*2[ \t]*\r?$", RegexOptions.Multiline)]
-    private static partial Regex RgbmLightmapRegex();
-
-    [GeneratedRegex(@"^([ \t]*)m_BuildTargetGroupLightmapEncodingQuality:[ \t]*\[\][ \t]*(\r?)$", RegexOptions.Multiline)]
-    private static partial Regex EmptyLightmapEncodingRegex();
-
-    [GeneratedRegex(@"^TextureImporter:[ \t]*\r?$", RegexOptions.Multiline)]
-    private static partial Regex TextureImporterRegex();
-
-    [GeneratedRegex(@"^[ \t]+textureType:[ \t]*8[ \t]*\r?$", RegexOptions.Multiline)]
-    private static partial Regex SpriteTextureTypeRegex();
 
     private static string DeterministicGuid(string seed) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)).AsSpan(0, 16));
@@ -180,8 +142,7 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
         string targetDir,
         string fallbackManifestDir,
         IReadOnlyDictionary<string, string> packages,
-        bool dryRun,
-        IReadOnlyDictionary<string, string>? ensureIfMissing = null)
+        bool dryRun)
     {
         var manifestPath = Path.Combine(targetDir, "Packages", "manifest.json");
         var targetExists = File.Exists(manifestPath);
@@ -212,20 +173,6 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
             }
         }
 
-        var addedMissing = new List<string>();
-        if (ensureIfMissing is not null)
-        {
-            foreach (var (pkg, version) in ensureIfMissing)
-            {
-                if (!deps.ContainsKey(pkg))
-                {
-                    deps[pkg] = version;
-                    addedMissing.Add(pkg);
-                    updated++;
-                }
-            }
-        }
-
         if (!dryRun && (updated > 0 || !targetExists))
         {
             var sortedDeps = new JsonObject();
@@ -235,87 +182,7 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
             FileOps.WriteAllTextUtf8(manifestPath, root.ToJsonString(ManifestJsonOptions) + "\n");
         }
 
-        return new ManifestPatchResult(packages.Count, updated, addedMissing);
-    }
-
-    public AssetTreeScanResult ScanAndFixAssetTree(string targetDir, bool dryRun, string? fallbackDir = null)
-    {
-        var targetAssetsDir = Path.Combine(targetDir, "Assets");
-        var assetsDir = Directory.Exists(targetAssetsDir)
-            ? targetAssetsDir
-            : dryRun && !string.IsNullOrEmpty(fallbackDir)
-                ? Path.Combine(fallbackDir, "Assets")
-                : targetAssetsDir;
-
-        if (!Directory.Exists(assetsDir))
-            return new AssetTreeScanResult(false, false);
-
-        var rgbmDetected = false;
-        var spritesDetected = false;
-
-        foreach (var filePath in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
-        {
-            var lower = Path.GetFileName(filePath).ToLowerInvariant();
-            var checkLightmap = !rgbmDetected && LightmapCandidateSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
-            var checkSprite = !spritesDetected && TextureMetaSuffixes.Any(s => lower.EndsWith(s, StringComparison.Ordinal));
-            if (checkSprite)
-            {
-                var rel = PathSafety.GetRelativeUnixPath(assetsDir, filePath);
-                if (rel.StartsWith("Editor/", StringComparison.Ordinal) || rel.Contains("/Editor/", StringComparison.Ordinal))
-                    checkSprite = false;
-            }
-
-            if (!checkLightmap && !checkSprite)
-                continue;
-
-            var text = checkSprite ? File.ReadAllText(filePath) : ReadHeadText(filePath);
-            if (checkLightmap && RgbmLightmapRegex().IsMatch(text))
-                rgbmDetected = true;
-            if (checkSprite && TextureImporterRegex().IsMatch(text) && SpriteTextureTypeRegex().IsMatch(text))
-                spritesDetected = true;
-        }
-
-        return new AssetTreeScanResult(rgbmDetected, spritesDetected);
-    }
-
-    public RgbmLightmapPatchResult PatchProjectSettingsForRgbmLightmaps(
-        string targetDir,
-        bool dryRun,
-        bool rgbmDetected,
-        string? fallbackDir = null)
-    {
-        if (!rgbmDetected)
-            return new RgbmLightmapPatchResult(false, false);
-
-        var targetSettingsPath = Path.Combine(targetDir, "ProjectSettings", "ProjectSettings.asset");
-        var readPath = File.Exists(targetSettingsPath)
-            ? targetSettingsPath
-            : dryRun && !string.IsNullOrEmpty(fallbackDir)
-                ? Path.Combine(fallbackDir, "ProjectSettings", "ProjectSettings.asset")
-                : targetSettingsPath;
-
-        if (!File.Exists(readPath))
-            return new RgbmLightmapPatchResult(true, false);
-
-        var content = File.ReadAllText(readPath);
-        if (!EmptyLightmapEncodingRegex().IsMatch(content))
-            return new RgbmLightmapPatchResult(true, false);
-
-        var eol = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var updated = EmptyLightmapEncodingRegex().Replace(
-            content,
-            m =>
-            {
-                var indent = m.Groups[1].Value;
-                var cr = m.Groups[2].Value;
-                return $"{indent}m_BuildTargetGroupLightmapEncodingQuality:{eol}{indent}- m_BuildTarget: Standalone{eol}{indent}  m_EncodingQuality: 1{cr}";
-            },
-            1);
-
-        if (!dryRun)
-            FileOps.WriteAllTextUtf8(targetSettingsPath, updated);
-
-        return new RgbmLightmapPatchResult(true, true);
+        return new ManifestPatchResult(packages.Count, updated);
     }
 
     private static void WriteMetaIfMissing(string assetPath, string seedPrefix, string projectRoot, Func<string, string> buildMeta)
@@ -324,13 +191,5 @@ public sealed partial class UnityProjectFixesService : IUnityProjectFixesService
         if (File.Exists(metaPath)) return;
         var rel = PathSafety.GetRelativeUnixPath(projectRoot, assetPath);
         FileOps.WriteAllTextUtf8(metaPath, buildMeta(DeterministicGuid($"{seedPrefix}:{rel}")));
-    }
-
-    private static string ReadHeadText(string path)
-    {
-        using var stream = File.OpenRead(path);
-        var buffer = new byte[LightmapHeaderReadBytes];
-        var read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
-        return Encoding.UTF8.GetString(buffer, 0, read);
     }
 }

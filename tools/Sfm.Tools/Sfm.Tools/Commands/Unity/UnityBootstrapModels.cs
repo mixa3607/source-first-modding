@@ -16,10 +16,6 @@ internal sealed record BootstrapPrepareResult(
     int PackagesMerged,
     List<string> PluginsRemoved,
     bool UrpProjectSettingsCreated,
-    bool RgbmLightmapSettingsPatched,
-    int CaseCollisionsResolved,
-    List<CaseCollisionRemap> CaseCollisions,
-    bool SpritePackageAdded,
     List<LocalAssemblyRebindReport> LocalRebinds);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]

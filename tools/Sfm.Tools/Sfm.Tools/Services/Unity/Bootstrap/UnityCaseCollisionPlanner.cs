@@ -1,43 +1,30 @@
 using System.Text.RegularExpressions;
-using JetBrains.Annotations;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
 
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record CaseCollisionRemap(
     string SrcRel,
-    string DestRel,
-    bool HasMeta,
-    bool InResources);
+    string DestRel);
 
 public sealed record CaseCollisionPlan(
-    List<CaseCollisionRemap> Remaps,
-    List<string> RsyncExcludes);
+    List<CaseCollisionRemap> Remaps);
 
 public interface IUnityCaseCollisionPlanner
 {
     CaseCollisionPlan PlanRemaps(string srcDir, IReadOnlyList<Regex>? excludeMatchers = null);
-    int ApplyRemaps(string srcDir, string destDir, IReadOnlyList<CaseCollisionRemap> remaps, bool dryRun);
 }
 
-public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlanner
+public sealed class UnityCaseCollisionPlanner : IUnityCaseCollisionPlanner
 {
-    [GeneratedRegex(@"[\\*?\[\]]")]
-    private static partial Regex RsyncWildcardRegex();
-
-    public static string EscapeRsyncLiteralPattern(string relPosix) =>
-        "/" + RsyncWildcardRegex().Replace(relPosix, @"\$&");
-
     public CaseCollisionPlan PlanRemaps(string srcDir, IReadOnlyList<Regex>? excludeMatchers = null)
     {
         if (!Directory.Exists(srcDir))
-            return new CaseCollisionPlan([], []);
+            return new CaseCollisionPlan([]);
 
         var matchers = excludeMatchers ?? [];
-        var metaPaths = new HashSet<string>(StringComparer.Ordinal);
         var assetGroups = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var occupiedLower = new HashSet<string>(StringComparer.Ordinal);
 
@@ -45,10 +32,7 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
         {
             var rel = PathSafety.GetRelativeUnixPath(srcDir, filePath);
             if (rel.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-            {
-                metaPaths.Add(rel);
                 continue;
-            }
 
             if (UnityBootstrapGlob.IsExcluded(rel, matchers))
                 continue;
@@ -65,42 +49,17 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
         }
 
         var remaps = new List<CaseCollisionRemap>();
-        var rsyncExcludes = new List<string>();
-
         foreach (var key in assetGroups.Where(kv => kv.Value.Count > 1).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal))
         {
             var ranked = RankCollidingPaths(srcDir, assetGroups[key]);
             foreach (var srcRel in ranked.Skip(1))
             {
                 var destRel = AllocateDisambiguatedRel(srcRel, occupiedLower);
-                var hasMeta = metaPaths.Contains($"{srcRel}.meta");
-                remaps.Add(new CaseCollisionRemap(srcRel, destRel, hasMeta, IsUnderResources(srcRel)));
-                rsyncExcludes.Add(EscapeRsyncLiteralPattern(srcRel));
-                if (hasMeta)
-                    rsyncExcludes.Add(EscapeRsyncLiteralPattern($"{srcRel}.meta"));
+                remaps.Add(new CaseCollisionRemap(srcRel, destRel));
             }
         }
 
-        return new CaseCollisionPlan(remaps, rsyncExcludes);
-    }
-
-    public int ApplyRemaps(string srcDir, string destDir, IReadOnlyList<CaseCollisionRemap> remaps, bool dryRun)
-    {
-        if (dryRun) return remaps.Count;
-        foreach (var remap in remaps)
-        {
-            FileOps.CopyFileIfChanged(
-                Path.Combine(srcDir, remap.SrcRel.Replace('/', Path.DirectorySeparatorChar)),
-                Path.Combine(destDir, remap.DestRel.Replace('/', Path.DirectorySeparatorChar)));
-            if (remap.HasMeta)
-            {
-                FileOps.CopyFileIfChanged(
-                    Path.Combine(srcDir, $"{remap.SrcRel}.meta".Replace('/', Path.DirectorySeparatorChar)),
-                    Path.Combine(destDir, $"{remap.DestRel}.meta".Replace('/', Path.DirectorySeparatorChar)));
-            }
-        }
-
-        return remaps.Count;
+        return new CaseCollisionPlan(remaps);
     }
 
     private static List<string> RankCollidingPaths(string srcDir, List<string> paths)
@@ -188,12 +147,5 @@ public sealed partial class UnityCaseCollisionPlanner : IUnityCaseCollisionPlann
             if (occupiedLower.Add(candidate.ToLowerInvariant()))
                 return candidate;
         }
-    }
-
-    private static bool IsUnderResources(string relPosix)
-    {
-        var lower = relPosix.ToLowerInvariant();
-        return lower.StartsWith("resources/", StringComparison.Ordinal) ||
-               lower.Contains("/resources/", StringComparison.Ordinal);
     }
 }

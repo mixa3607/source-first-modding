@@ -85,16 +85,19 @@ internal sealed class AssetRipperExportService(
                 _logger.LogInformation("Exporting primary content to {Path}...", resolvedPrimary);
                 Directory.CreateDirectory(resolvedPrimary);
                 settings.ExportRootPath = resolvedPrimary;
+                var primaryFileSystem = new CaseInsensitiveExportFileSystem(resolvedPrimary, _logger);
                 var primaryExporter = PrimaryContentExporter.CreateDefault(gameData, settings);
                 exportHandler.ConfigurePrimaryContent(primaryExporter);
-                primaryExporter.Export(gameData.GameBundle, settings, LocalFileSystem.Instance);
+                primaryExporter.Export(gameData.GameBundle, settings, primaryFileSystem);
             }
 
             if (resolvedUnity is not null)
             {
                 _logger.LogInformation("Exporting Unity project to {Path}...", resolvedUnity);
                 Directory.CreateDirectory(resolvedUnity);
-                exportHandler.Export(gameData, resolvedUnity, LocalFileSystem.Instance);
+                var unityFileSystem = new CaseInsensitiveExportFileSystem(resolvedUnity, _logger);
+                exportHandler.Export(gameData, resolvedUnity, unityFileSystem);
+                context.SetMetric("caseCollisionsResolved", unityFileSystem.CaseCollisionsResolved);
             }
 
             sw.Stop();

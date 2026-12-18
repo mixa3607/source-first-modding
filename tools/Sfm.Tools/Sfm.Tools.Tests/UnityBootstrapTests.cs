@@ -61,20 +61,6 @@ public sealed class UnityBootstrapTests : IDisposable
         var second = fixes.PatchManifestJson(targetDir, exportedDir, packages, dryRun: false);
         Assert.Equal(0, second.Updated);
         Assert.Equal(mtime, File.GetLastWriteTimeUtc(manifestPath));
-
-        var ensureSprite = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [UnityProjectFixesService.SpritePackageName] = UnityProjectFixesService.SpritePackageVersion,
-        };
-        var withSprite = fixes.PatchManifestJson(targetDir, exportedDir, packages, dryRun: false, ensureSprite);
-        Assert.Equal([UnityProjectFixesService.SpritePackageName], withSprite.AddedMissing);
-
-        // Existing custom version must never be overwritten by ensureIfMissing.
-        File.WriteAllText(manifestPath, """{"dependencies":{"com.unity.2d.sprite":"1.0.1","com.unity.modules.ui":"1.0.0"}}""");
-        var keepPinned = fixes.PatchManifestJson(targetDir, exportedDir, new Dictionary<string, string>(), dryRun: false, ensureSprite);
-        Assert.Equal(0, keepPinned.Updated);
-        using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
-        Assert.Equal("1.0.1", doc.RootElement.GetProperty("dependencies").GetProperty(UnityProjectFixesService.SpritePackageName).GetString());
     }
 
     [Fact]
@@ -109,44 +95,10 @@ public sealed class UnityBootstrapTests : IDisposable
     }
 
     [Fact]
-    public void ScanAndFixAssetTreeAndRgbmPatch_DetectLightmapsAndSprites()
-    {
-        var fixes = new UnityProjectFixesService();
-        var root = Path.Combine(_temp, "scan");
-        var scenesDir = Path.Combine(root, "Assets", "Scenes", "Level1");
-        var texDir = Path.Combine(root, "Assets", "Textures");
-        var nestedEditorDir = Path.Combine(root, "Assets", "Plugins", "Editor");
-        var settingsDir = Path.Combine(root, "ProjectSettings");
-        var settingsPath = Path.Combine(settingsDir, "ProjectSettings.asset");
-
-        Directory.CreateDirectory(scenesDir);
-        Directory.CreateDirectory(texDir);
-        Directory.CreateDirectory(nestedEditorDir);
-        Directory.CreateDirectory(settingsDir);
-
-        File.WriteAllText(settingsPath, "PlayerSettings:\n  m_BuildTargetGroupLightmapEncodingQuality: []\n");
-        File.WriteAllText(Path.Combine(nestedEditorDir, "Gizmo.png.meta"), "TextureImporter:\n  textureType: 8\n");
-
-        var baseline = fixes.ScanAndFixAssetTree(root, dryRun: true);
-        Assert.Equal(new AssetTreeScanResult(false, false), baseline);
-
-        File.WriteAllText(Path.Combine(scenesDir, "Lightmap-0.texture2D"), "Texture2D:\n  m_LightmapFormat: 2\n");
-        File.WriteAllText(Path.Combine(texDir, "HudIcon.png.meta"), "TextureImporter:\n  textureType: 8\n");
-
-        var applied = fixes.ScanAndFixAssetTree(root, dryRun: false);
-        Assert.Equal(new AssetTreeScanResult(true, true), applied);
-
-        Assert.Equal(new RgbmLightmapPatchResult(true, true), fixes.PatchProjectSettingsForRgbmLightmaps(root, false, applied.RgbmDetected));
-        Assert.Contains("- m_BuildTarget: Standalone", File.ReadAllText(settingsPath));
-        Assert.Equal(new RgbmLightmapPatchResult(true, false), fixes.PatchProjectSettingsForRgbmLightmaps(root, false, applied.RgbmDetected));
-    }
-
-    [Fact]
-    public void CaseCollisionPlanner_PreservesCollidingGuidsAndMonoBehaviourNames()
+    public void CaseCollisionPlanner_PreservesMonoBehaviourNames()
     {
         var planner = new UnityCaseCollisionPlanner();
         var src = Path.Combine(_temp, "cc-src");
-        var dest = Path.Combine(_temp, "cc-dest");
         Directory.CreateDirectory(Path.Combine(src, "Mesh"));
         Directory.CreateDirectory(Path.Combine(src, "Scripts"));
         Directory.CreateDirectory(Path.Combine(src, "StreamingAssets", "aa"));
@@ -168,14 +120,10 @@ public sealed class UnityBootstrapTests : IDisposable
         var plan = planner.PlanRemaps(src, UnityBootstrapGlob.CompileMatchers(["StreamingAssets/aa"]));
         Assert.Equal(
             [
-                new CaseCollisionRemap("Mesh/water.asset", "Mesh/water__case2.asset", true, false),
-                new CaseCollisionRemap("Scripts/Widget.cs", "Scripts/Widget__case2.cs", true, false),
+                new CaseCollisionRemap("Mesh/water.asset", "Mesh/water__case2.asset"),
+                new CaseCollisionRemap("Scripts/Widget.cs", "Scripts/Widget__case2.cs"),
             ],
             plan.Remaps);
-
-        Assert.Equal(2, planner.ApplyRemaps(src, dest, plan.Remaps, dryRun: false));
-        Assert.Equal("MESH-LOWER", File.ReadAllText(Path.Combine(dest, "Mesh", "water__case2.asset")));
-        Assert.Equal("guid: 22222222222222222222222222222222\n", File.ReadAllText(Path.Combine(dest, "Mesh", "water__case2.asset.meta")));
     }
 
     [Fact]

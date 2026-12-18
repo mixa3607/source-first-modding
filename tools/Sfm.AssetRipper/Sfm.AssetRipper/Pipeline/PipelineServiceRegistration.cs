@@ -7,5 +7,7 @@ internal static class PipelineServiceRegistration
 {
     public static IServiceCollection AddRipperPipelineModifiers(this IServiceCollection services) =>
         services
-            .AddSingleton<IRipperPipelineModifier, AudioQualityModifier>();
+            .AddSingleton<IRipperPipelineModifier, AudioQualityModifier>()
+            .AddSingleton<IRipperPipelineModifier, RgbmLightmapModifier>()
+            .AddSingleton<IRipperPipelineModifier, SpritePackageModifier>();
 }
