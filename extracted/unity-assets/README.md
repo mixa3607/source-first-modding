@@ -6,8 +6,9 @@ Run from the repository root:
 ./extracted/unity-assets/extract.sh
 ```
 
-Requires Bash, Python 3.11+, and the installed Linux x64
-[`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md) tool.
+Requires Bash, Python 3.11+, .NET 11 SDK, and the initialized
+[`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md) submodule (invoked via
+[`tools/sfm-asset-ripper.sh`](../../tools/Sfm.AssetRipper/README.md)).
 Allow roughly 15 GB for both exports and additional space for temporary files.
 The managed heap is capped at 6 GiB; native allocations need additional RAM.
 
@@ -19,7 +20,7 @@ Outputs:
 - `output/unity-project/` — reconstructed Unity project and auxiliary files.
 - `output/unity-assets.sqlite` — searchable SQLite index over scenes, prefabs,
   MonoBehaviours, materials, shaders, settings, and `ResourceManager`.
-- `output/asset-ripper.log` and `output/server.log` — tool diagnostics.
+- `output/asset-ripper.log` — tool diagnostics.
 
 `build_index.py` builds `unity-assets.sqlite` (and can be run directly against
 an existing `output/` directory without re-running AssetRipper). It resolves
@@ -33,9 +34,8 @@ and noisy blocks (`Mesh`, `TerrainData`, `ParticleSystem`, `ES3ReferenceMgr` ID
 tables, TMP glyph tables) are omitted or summarized while retaining `line_start`
 and `line_end` back to `unity-project/`.
 
-Both views share one import. `export.py` starts a private headless AssetRipper
-server on an OS-assigned loopback port and stops it after export.
-The recipe uses a private tool copy and the pinned build's default settings.
+Both views share one import through `tools/sfm-asset-ripper.sh` using the pinned
+AssetRipper libraries and default settings.
 
 The recipe checks for nonempty asset directories. This does not establish
 that every asset exported correctly or that the Unity project builds.

@@ -25,8 +25,16 @@ check_toolchains() {
         else
             fail ".NET 10 SDK not found (installed: $(dotnet --list-sdks 2>/dev/null | awk '{print $1}' | paste -sd, - || echo none))"
         fi
+
+        local net11_sdk
+        net11_sdk="$(dotnet --list-sdks 2>/dev/null | awk '/^11\./ {print $1}' | tail -n 1 || true)"
+        if [[ -n "$net11_sdk" ]]; then
+            ok ".NET 11 SDK ($net11_sdk)"
+        else
+            fail ".NET 11 SDK not found (required by tools/Sfm.AssetRipper)"
+        fi
     else
-        fail "dotnet not found (requires .NET 10 SDK)"
+        fail "dotnet not found (requires .NET 10 and .NET 11 SDKs)"
     fi
 
     if command -v deno >/dev/null 2>&1; then

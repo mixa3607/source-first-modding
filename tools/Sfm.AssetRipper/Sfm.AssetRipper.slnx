@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/Assets/">
+    <File Path="../../.editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="Sfm.AssetRipper/Sfm.AssetRipper.csproj" />
+  </Folder>
+</Solution>
