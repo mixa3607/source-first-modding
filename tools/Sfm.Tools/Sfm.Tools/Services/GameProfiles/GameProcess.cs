@@ -1,9 +1,17 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.GameProfiles;
 
 internal sealed class GameProcess
 {
+    private readonly ILogger<GameProcess> _logger;
+
+    public GameProcess(ILogger<GameProcess> logger)
+    {
+        _logger = logger;
+    }
     public static (string ProcessName, string ExecutableName) NormalizeExeName(string exeName)
     {
         var trimmed = exeName.Trim();
@@ -37,7 +45,7 @@ internal sealed class GameProcess
                            ForEach-Object { $_.Id }
                        exit 0
                        """;
-        var output = WslInterop.RunPowerShell(script);
+        var output = WslInterop.RunPowerShell(script, logger: _logger);
         if (string.IsNullOrEmpty(output))
         {
             return null;
@@ -81,7 +89,7 @@ internal sealed class GameProcess
                        $process.Id
                        exit 0
                        """;
-        var output = WslInterop.RunPowerShell(script);
+        var output = WslInterop.RunPowerShell(script, logger: _logger);
         return string.IsNullOrEmpty(output) ? null : int.Parse(output, CultureInfo.InvariantCulture);
     }
 
@@ -119,6 +127,6 @@ internal sealed class GameProcess
                       $game = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
                       $game.Id
                       """;
-        return int.Parse(WslInterop.RunPowerShell(script), CultureInfo.InvariantCulture);
+        return int.Parse(WslInterop.RunPowerShell(script, logger: _logger), CultureInfo.InvariantCulture);
     }
 }
