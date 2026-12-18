@@ -1,7 +1,0 @@
-*
-!sources/
-!sources/**
-sources/.git
-sources/**/bin/
-sources/**/obj/
-sources/Source/0Bins/
