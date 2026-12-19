@@ -648,31 +648,33 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using Game.Spline;
             using UnityEngine;
 
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
+            namespace Game.World
             {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
 
-                // Mentioning NotImplementedException in a comment must not trigger StubException.
-                public TalkPoint()
+                public class TalkPoint : MonoBehaviour
                 {
-                    var items = new[] { 1, 2 }.Select(x => x + 1).ToList();
-                    foreach (Transform child in transform)
-                    {
-                        _ = child;
-                    }
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
 
-                    var m = Matrix4x4.identity;
-                    m[0] = m[0];
-                    _ = typeof(UnityEngine.Object);
-                    CubicBezierCurve curve = null;
-                    _ = curve.Length;
-                    DoorController door = null;
-                    door.Open();
-                    if (items == null)
-                        throw new NullReferenceException("observed in native");
+                    // Mentioning NotImplementedException in a comment must not trigger StubException.
+                    public TalkPoint()
+                    {
+                        var items = new[] { 1, 2 }.Select(x => x + 1).ToList();
+                        foreach (Transform child in transform)
+                        {
+                            _ = child;
+                        }
+
+                        var m = Matrix4x4.identity;
+                        m[0] = m[0];
+                        _ = typeof(UnityEngine.Object);
+                        CubicBezierCurve curve = null;
+                        _ = curve.Length;
+                        DoorController door = null;
+                        door.Open();
+                        if (items == null)
+                            throw new NullReferenceException("observed in native");
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -760,24 +762,26 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using System;
             using UnityEngine;
 
-            namespace Game.Spline;
-
-            [Serializable]
-            public class SplineNode
+            namespace Game.Spline
             {
-                [SerializeField] private Vector3 position;
-                [SerializeField] private Vector3 direction;
-                [SerializeField] private Vector3 up = Vector3.up;
-                [SerializeField] private Vector2 scale = Vector2.one;
-                [SerializeField] private float roll;
 
-                public Vector3 Position { get => position; set { position = value; Changed?.Invoke(this, EventArgs.Empty); } }
-                [HideInInspector] public event EventHandler Changed;
-
-                public SplineNode(Vector3 position, Vector3 direction)
+                [Serializable]
+                public class SplineNode
                 {
-                    this.position = position;
-                    this.direction = direction;
+                    [SerializeField] private Vector3 position;
+                    [SerializeField] private Vector3 direction;
+                    [SerializeField] private Vector3 up = Vector3.up;
+                    [SerializeField] private Vector2 scale = Vector2.one;
+                    [SerializeField] private float roll;
+
+                    public Vector3 Position { get => position; set { position = value; Changed?.Invoke(this, EventArgs.Empty); } }
+                    [HideInInspector] public event EventHandler Changed;
+
+                    public SplineNode(Vector3 position, Vector3 direction)
+                    {
+                        this.position = position;
+                        this.direction = direction;
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -824,20 +828,22 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using Game.Save;
             using UnityEngine;
 
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
+            namespace Game.World
             {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
-            }
 
-            internal abstract class InternalOverrideProbe : SaveWriter
-            {
-                protected InternalOverrideProbe(SaveSettings settings, bool writeHeaderAndFooter, bool mergeKeys)
-                    : base(settings, writeHeaderAndFooter, mergeKeys) { }
+                public class TalkPoint : MonoBehaviour
+                {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+                }
 
-                {{visibility}} override void WriteNull() { }
+                internal abstract class InternalOverrideProbe : SaveWriter
+                {
+                    protected InternalOverrideProbe(SaveSettings settings, bool writeHeaderAndFooter, bool mergeKeys)
+                        : base(settings, writeHeaderAndFooter, mergeKeys) { }
+
+                    {{visibility}} override void WriteNull() { }
+                }
             }
             """;
 
@@ -872,48 +878,50 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using System.Linq;
             using UnityEngine;
 
-            namespace Game.Save;
-
-            [Serializable]
-            public abstract class SerializableMap<TKey, TVal> : Dictionary<TKey, TVal>, ISerializationCallbackReceiver
+            namespace Game.Save
             {
-                [SerializeField] private List<TKey> _Keys;
-                [SerializeField] private List<TVal> _Values;
 
-                protected abstract bool KeysAreEqual(TKey a, TKey b);
-                protected abstract bool ValuesAreEqual(TVal a, TVal b);
-
-                public void OnBeforeSerialize()
+                [Serializable]
+                public abstract class SerializableMap<TKey, TVal> : Dictionary<TKey, TVal>, ISerializationCallbackReceiver
                 {
-                    _Keys = new List<TKey>();
-                    _Values = new List<TVal>();
-                    foreach (var kv in this)
+                    [SerializeField] private List<TKey> _Keys;
+                    [SerializeField] private List<TVal> _Values;
+
+                    protected abstract bool KeysAreEqual(TKey a, TKey b);
+                    protected abstract bool ValuesAreEqual(TVal a, TVal b);
+
+                    public void OnBeforeSerialize()
                     {
-                        _Keys.Add(kv.Key);
-                        _Values.Add(kv.Value);
+                        _Keys = new List<TKey>();
+                        _Values = new List<TVal>();
+                        foreach (var kv in this)
+                        {
+                            _Keys.Add(kv.Key);
+                            _Values.Add(kv.Value);
+                        }
                     }
-                }
 
-                public void OnAfterDeserialize()
-                {
-                    if (_Keys == null || _Values == null)
-                        return;
-                    Clear();
-                    for (int i = 0; i < _Keys.Count; i++)
-                        Add(_Keys[i], _Values[i]);
-                }
+                    public void OnAfterDeserialize()
+                    {
+                        if (_Keys == null || _Values == null)
+                            return;
+                        Clear();
+                        for (int i = 0; i < _Keys.Count; i++)
+                            Add(_Keys[i], _Values[i]);
+                    }
 
-                public bool ChangeKey(TKey oldKey, TKey newKey)
-                {
-                    if (KeysAreEqual(oldKey, newKey))
-                        return false;
-                    var val = this[oldKey];
-                    Remove(oldKey);
-                    this[newKey] = val;
-                    return true;
-                }
+                    public bool ChangeKey(TKey oldKey, TKey newKey)
+                    {
+                        if (KeysAreEqual(oldKey, newKey))
+                            return false;
+                        var val = this[oldKey];
+                        Remove(oldKey);
+                        this[newKey] = val;
+                        return true;
+                    }
 
-                protected SerializableMap() { }
+                    protected SerializableMap() { }
+                }
             }
             """;
 
@@ -959,15 +967,17 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
 
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
+            namespace Game.World
             {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
 
-                public TalkPoint()
+                public class TalkPoint : MonoBehaviour
                 {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+
+                    public TalkPoint()
+                    {
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1039,17 +1049,19 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
 
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
+            namespace Game.World
             {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
 
-                public TalkPoint()
+                public class TalkPoint : MonoBehaviour
                 {
-                    Talk1Point = null;
-                    _ = 0.25f;
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+
+                    public TalkPoint()
+                    {
+                        Talk1Point = null;
+                        _ = 0.25f;
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1076,20 +1088,22 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
 
-            namespace Demo.Plugin;
-
-            public static class Shims
+            namespace Demo.Plugin
             {
-                public static T FindObjectOfType<T>(bool includeInactive = false, bool sorted = true)
-                    where T : UnityEngine.Object
-                {
-                    return UnityEngine.Object.FindObjectOfType<T>(includeInactive);
-                }
 
-                public static T[] FindObjectsOfType<T>(bool includeInactive = false)
-                    where T : UnityEngine.Object
+                public static class Shims
                 {
-                    return UnityEngine.Object.FindObjectsOfType<T>(includeInactive);
+                    public static T FindObjectOfType<T>(bool includeInactive = false, bool sorted = true)
+                        where T : UnityEngine.Object
+                    {
+                        return UnityEngine.Object.FindObjectOfType<T>(includeInactive);
+                    }
+
+                    public static T[] FindObjectsOfType<T>(bool includeInactive = false)
+                        where T : UnityEngine.Object
+                    {
+                        return UnityEngine.Object.FindObjectsOfType<T>(includeInactive);
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1172,28 +1186,30 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using Demo.Decal.Projectors;
             {{aliasLine}}
 
-            namespace Demo.Decal;
-
-            public class DecalReceiver : MonoBehaviour
+            namespace Demo.Decal
             {
-                public int MaxDecals = 25;
-                public float DepthStep = 0.0001f;
-                internal int receivedAmount;
-                internal float sum;
-                internal float fractionsum = 0.01f;
-                internal float step = 1f;
-                internal EasyDecal LastDecal;
 
-                public void Receive(EasyDecal decal)
+                public class DecalReceiver : MonoBehaviour
                 {
-                    Projector projector = null;
-                    _ = projector;
-                    if (receivedAmount <= MaxDecals)
+                    public int MaxDecals = 25;
+                    public float DepthStep = 0.0001f;
+                    internal int receivedAmount;
+                    internal float sum;
+                    internal float fractionsum = 0.01f;
+                    internal float step = 1f;
+                    internal EasyDecal LastDecal;
+
+                    public void Receive(EasyDecal decal)
                     {
-                        LastDecal = decal;
-                        receivedAmount++;
-                        sum += step;
-                        fractionsum += DepthStep;
+                        Projector projector = null;
+                        _ = projector;
+                        if (receivedAmount <= MaxDecals)
+                        {
+                            LastDecal = decal;
+                            receivedAmount++;
+                            sum += step;
+                            fractionsum += DepthStep;
+                        }
                     }
                 }
             }
@@ -1243,14 +1259,16 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         // 1. Missing [RuntimeInitializeOnLoadMethod] must fail contract check
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
-            namespace Demo.Boot;
-            public class Starter : MonoBehaviour
+            namespace Demo.Boot
             {
-                private static void Init()
+                public class Starter : MonoBehaviour
                 {
-                    GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
-                    GameObject go = Object.Instantiate(original);
-                    go.name = "Starter";
+                    private static void Init()
+                    {
+                        GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
+                        GameObject go = Object.Instantiate(original);
+                        go.name = "Starter";
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1266,15 +1284,17 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         // 2. Wrong enum argument must fail contract check
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
-            namespace Demo.Boot;
-            public class Starter : MonoBehaviour
+            namespace Demo.Boot
             {
-                [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-                private static void Init()
+                public class Starter : MonoBehaviour
                 {
-                    GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
-                    GameObject go = Object.Instantiate(original);
-                    go.name = "Starter";
+                    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+                    private static void Init()
+                    {
+                        GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
+                        GameObject go = Object.Instantiate(original);
+                        go.name = "Starter";
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1290,15 +1310,17 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         // 3. Exact [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)] passes contract check
         await File.WriteAllTextAsync(candidatePath, """
             using UnityEngine;
-            namespace Demo.Boot;
-            public class Starter : MonoBehaviour
+            namespace Demo.Boot
             {
-                [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-                private static void Init()
+                public class Starter : MonoBehaviour
                 {
-                    GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
-                    GameObject go = Object.Instantiate(original);
-                    go.name = "Starter";
+                    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+                    private static void Init()
+                    {
+                        GameObject original = Resources.Load<GameObject>("Demo/Boot/Starter");
+                        GameObject go = Object.Instantiate(original);
+                        go.name = "Starter";
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1337,26 +1359,28 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using System.Collections.Generic;
             using UnityEngine;
 
-            namespace Game.Master;
-
-            {{typeAttr}}
-            public class MissionArea : ScriptableObject
+            namespace Game.Master
             {
-                [SerializeField] private MissionRecord[] records;
-                private Dictionary<int, MissionRecord> dict = new();
-                {{propAttr}} public StageType StageType { get; private set; }
-                public void Initialize()
+
+                {{typeAttr}}
+                public class MissionArea : ScriptableObject
                 {
-                    for (var i = 0; i < records.Length; i++)
+                    [SerializeField] private MissionRecord[] records;
+                    private Dictionary<int, MissionRecord> dict = new();
+                    {{propAttr}} public StageType StageType { get; private set; }
+                    public void Initialize()
                     {
-                        var r = records[i];
-                        r.StageType = StageType;
-                        r.Id = (int)StageType * 10000 + i;
-                        dict[r.Id] = r;
+                        for (var i = 0; i < records.Length; i++)
+                        {
+                            var r = records[i];
+                            r.StageType = StageType;
+                            r.Id = (int)StageType * 10000 + i;
+                            dict[r.Id] = r;
+                        }
                     }
+                    public MissionRecord Get(int id) => dict.TryGetValue(id, out var v) ? v : null;
+                    public Dictionary<int, MissionRecord> GetAll() => dict;
                 }
-                public MissionRecord Get(int id) => dict.TryGetValue(id, out var v) ? v : null;
-                public Dictionary<int, MissionRecord> GetAll() => dict;
             }
             """;
 
@@ -1403,46 +1427,48 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             using Game.Save;
             using UnityEngine;
 
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
+            namespace Game.World
             {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
 
-                public TalkPoint()
+                public class TalkPoint : MonoBehaviour
                 {
-            #if false
-                    Cpp2ILHelpers_Disabled.NoteDecompilerIssue_Disabled("failed to decompile");
-            #endif
-            #if FALSE
-                    // disabled branch
-            #endif
-                    Vector3 pos = Talk1Point.position;
-                    pos.z = 0f;
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
 
-                    Rect r = new Rect(0f, 0f, 10f, 10f);
-                    r.xMin /= 2f;
-                    r.width /= 2f;
-
-                    SaveSettings s = new SaveSettings();
-                    s.encryptionType = EncryptionType.None;
-
-                    if (false)
+                    public TalkPoint()
                     {
+                #if false
+                        Cpp2ILHelpers_Disabled.NoteDecompilerIssue_Disabled("failed to decompile");
+                #endif
+                #if FALSE
+                        // disabled branch
+                #endif
+                        Vector3 pos = Talk1Point.position;
+                        pos.z = 0f;
+
+                        Rect r = new Rect(0f, 0f, 10f, 10f);
+                        r.xMin /= 2f;
+                        r.width /= 2f;
+
+                        SaveSettings s = new SaveSettings();
+                        s.encryptionType = EncryptionType.None;
+
+                        if (false)
+                        {
+                            _ = Talk1Point;
+                        }
+                        while (!true)
+                        {
+                            _ = Talk2Point;
+                        }
+                        return;
                         _ = Talk1Point;
+                        throw new Exception("Decompilation failed: Stack state not settling!");
                     }
-                    while (!true)
-                    {
-                        _ = Talk2Point;
-                    }
-                    return;
-                    _ = Talk1Point;
-                    throw new Exception("Decompilation failed: Stack state not settling!");
-                }
 
-                private void Helper(string a, uint speed) => Helper(a);
-                private void Helper(string a, uint speed = 0u, int extra = 0) { }
+                    private void Helper(string a, uint speed) => Helper(a);
+                    private void Helper(string a, uint speed = 0u, int extra = 0) { }
+                }
             }
             """, TestContext.Current.CancellationToken);
 
@@ -1647,22 +1673,24 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         await File.WriteAllTextAsync(candidatePath, """
             using System;
 
-            namespace Game.Utility;
-
-            public struct MaybeInt
+            namespace Game.Utility
             {
-                public int Value;
 
-                public MaybeInt(int value)
+                public struct MaybeInt
                 {
-                    Value = value;
-                }
+                    public int Value;
 
-                public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+                    public MaybeInt(int value)
+                    {
+                        Value = value;
+                    }
 
-                public int Unsupported()
-                {
-                    throw new NotImplementedException();
+                    public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+
+                    public int Unsupported()
+                    {
+                        throw new NotImplementedException();
+                    }
                 }
             }
             """, TestContext.Current.CancellationToken);
@@ -1678,20 +1706,22 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         await File.WriteAllTextAsync(candidatePath, """
             using System;
 
-            namespace Game.Utility;
-
-            public struct MaybeInt
+            namespace Game.Utility
             {
-                public int Value;
 
-                public MaybeInt(int value)
+                public struct MaybeInt
                 {
-                    Value = value;
+                    public int Value;
+
+                    public MaybeInt(int value)
+                    {
+                        Value = value;
+                    }
+
+                    public static implicit operator MaybeInt(int value) => new MaybeInt(value);
+
+                    public extern int Unsupported();
                 }
-
-                public static implicit operator MaybeInt(int value) => new MaybeInt(value);
-
-                public extern int Unsupported();
             }
             """, TestContext.Current.CancellationToken);
 
@@ -1719,12 +1749,14 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             await File.WriteAllTextAsync(candidatePath, """
                 using UnityEngine;
 
-                namespace Game.World;
-
-                public class DoorController : MonoBehaviour
+                namespace Game.World
                 {
-                    public void Open()
+
+                    public class DoorController : MonoBehaviour
                     {
+                        public void Open()
+                        {
+                        }
                     }
                 }
                 """, TestContext.Current.CancellationToken);
@@ -2215,6 +2247,123 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
 
             Assert.Contains(("Game.Core", "Mode", 1, "Active", 5L), enumRows);
             Assert.Contains(("Game.Core", "Controller.InnerState", 2, "Off", -1L), enumRows);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ReconstructCheckRejectsCSharpNewerThanTargetLangVersion()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-langver-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // File-scoped namespace (C# 10) must be rejected under default C# 9.0 (game.langVersion).
+            var candidatePath = Path.Combine(tempDir, "TalkPoint.cs");
+            File.WriteAllText(candidatePath, """
+                using UnityEngine;
+                namespace Game.World;
+
+                public class TalkPoint : MonoBehaviour
+                {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+                }
+                """);
+
+            var factsPath = Path.Combine(tempDir, "facts.json");
+            File.WriteAllText(factsPath, """
+                {
+                  "schemaVersion": 1,
+                  "fullType": "Game.World.TalkPoint",
+                  "methods": [
+                    { "address": 6442516480, "name": "Game.World.TalkPoint$$.ctor", "size": 16, "callees": [], "strings": [] }
+                  ]
+                }
+                """);
+
+            var failRes = await RunCheckAsync(candidatePath, "Game.World.TalkPoint", factsPath, null, _fixture.RepoRoot);
+            Assert.True(failRes.ExitCode == 1, $"ExitCode={failRes.ExitCode}\nSTDOUT:\n{failRes.StandardOutput}\nSTDERR:\n{failRes.StandardError}");
+            using var failDoc = JsonDocument.Parse(failRes.StandardOutput);
+            var compileErrors = failDoc.RootElement.GetProperty("compileErrors").EnumerateArray().Select(e => e.GetString()!).ToList();
+            Assert.Contains(compileErrors, e => e.Contains("CS8400", StringComparison.Ordinal) || e.Contains("CS8773", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DecompileCommandEmitsTargetLanguageVersionAndCleanCsproj()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-decompile-{Guid.NewGuid():N}");
+        var inDir = Path.Combine(tempDir, "in");
+        var outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(inDir);
+        try
+        {
+            var coreRefs = new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System.Runtime.dll")),
+            };
+
+            var ct = TestContext.Current.CancellationToken;
+            var dllPath = Path.Combine(inDir, "SampleGame.dll");
+            var tree = CSharpSyntaxTree.ParseText("""
+                namespace Sample.Logic
+                {
+                    public class Counter
+                    {
+                        public int Value { get; private set; }
+                        public void Add(int delta) => Value += delta;
+                    }
+                }
+                """, cancellationToken: ct);
+            var comp = CSharpCompilation.Create(
+                "SampleGame", [tree], coreRefs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var emitRes = comp.Emit(dllPath, cancellationToken: ct);
+            Assert.True(emitRes.Success, string.Join("\n", emitRes.Diagnostics));
+
+            var res = await Cli.Wrap("dotnet")
+                .WithArguments([
+                    typeof(Program).Assembly.Location,
+                    "reconstruct",
+                    "decompile",
+                    "--input-dir",
+                    inDir,
+                    "--output-dir",
+                    outDir,
+                    "--reference-dir",
+                    inDir,
+                    "--lang-version",
+                    "8.0",
+                    "--force-library",
+                    "--target-framework",
+                    "net472",
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(ct);
+
+            Assert.True(res.ExitCode == 0, $"STDOUT:\n{res.StandardOutput}\nSTDERR:\n{res.StandardError}");
+
+            var csprojPath = Path.Combine(outDir, "SampleGame", "SampleGame.csproj");
+            Assert.True(File.Exists(csprojPath));
+            var csprojText = File.ReadAllText(csprojPath);
+            Assert.Contains("<OutputType>Library</OutputType>", csprojText);
+            Assert.Contains("<TargetFramework>net472</TargetFramework>", csprojText);
+            Assert.Contains("<LangVersion>8.0</LangVersion>", csprojText);
+
+            var counterCs = Path.Combine(outDir, "SampleGame", "Sample", "Logic", "Counter.cs");
+            Assert.True(File.Exists(counterCs));
+            var parsed = CSharpSyntaxTree.ParseText(File.ReadAllText(counterCs), new CSharpParseOptions(LanguageVersion.CSharp8), cancellationToken: ct);
+            Assert.DoesNotContain(parsed.GetDiagnostics(ct), d => d.Severity == DiagnosticSeverity.Error);
         }
         finally
         {

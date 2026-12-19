@@ -81,17 +81,14 @@ for asm in "${assemblies[@]}"; do
     mkdir -p "$dest"
     cp -a "$baseline_dir/." "$dest/"
 
-    rm -rf "$dest/Cpp2ILInjected" "$dest/Properties"
-    rm -f "$dest"/--f__AnonymousType*.cs "$dest/-PrivateImplementationDetails-.cs" \
-        "$dest/UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs"
-
-    # Retarget <asm>.csproj to Library/net10.0 so the SDK provides modern BCL APIs, and point
+    # Clean compiler/Cpp2IL boilerplate, retarget <asm>.csproj to Library/net10.0, and point
     # non-BCL references at DummyDll/ (IL2CPP) or Managed/ (Mono).
     "$root/tools/sfm-tools.sh" reconstruct retarget-csproj \
         --project "$dest/$asm.csproj" \
         --ref-dir "$ref_dir" \
         --assembly "$asm" \
-        --hint-base-dir "$here/output/$asm" >/dev/null
+        --hint-base-dir "$here/output/$asm" \
+        --clean-generated >/dev/null
 
     if [[ -d "$overrides_dir" ]] && [[ -n "$(ls -A "$overrides_dir")" ]]; then
         cp -a "$overrides_dir/." "$dest/"

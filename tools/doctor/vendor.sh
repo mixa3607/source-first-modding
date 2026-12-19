@@ -49,7 +49,6 @@ check_vendor() {
         check_vendor_install cpp2il required Cpp2IL export_ida_hints.py
     fi
 
-    check_vendor_install ilspy required ilspycmd
     check_vendor_install asset-ripper required Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj
     check_vendor_install shader-ripper required src/ShaderRipper/ShaderRipper.csproj
     check_vendor_install opencode required opencode

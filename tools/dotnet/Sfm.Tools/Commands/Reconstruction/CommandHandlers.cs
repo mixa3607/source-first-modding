@@ -22,6 +22,7 @@ internal sealed class CommandHandlers(
     MonoIlDisassembler monoIlDisassembler,
     GameAssemblyPeInspector peInspector,
     CsprojRetargeter csprojRetargeter,
+    AssemblyDecompiler assemblyDecompiler,
     ILogger<CommandHandlers> logger)
 {
     private readonly RepoManager _repos = repos;
@@ -36,10 +37,12 @@ internal sealed class CommandHandlers(
     private readonly MonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
     private readonly GameAssemblyPeInspector _peInspector = peInspector;
     private readonly CsprojRetargeter _csprojRetargeter = csprojRetargeter;
+    private readonly AssemblyDecompiler _assemblyDecompiler = assemblyDecompiler;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
-        DirectoryInfo? root, string assembly = "Assembly-CSharp", string? backend = null, DirectoryInfo? managedDir = null) =>
+        DirectoryInfo? root, string assembly = "Assembly-CSharp", string? backend = null, DirectoryInfo? managedDir = null,
+        string? langVersion = null) =>
         CommandExecution.RunJson(
             _logger,
             _files,
@@ -58,6 +61,7 @@ internal sealed class CommandHandlers(
 
                 var config = _configResolver.LoadConfig(repoRoot);
                 var resolvedBackend = _configResolver.ResolveScriptingBackend(config, backend);
+                var resolvedLangVersion = _configResolver.ResolveLanguageVersion(config, langVersion);
                 var cacheDir = _configResolver.ResolveReferenceCacheDir(repoRoot);
 
                 if (resolvedBackend == "mono")
@@ -71,7 +75,8 @@ internal sealed class CommandHandlers(
                         Source: source,
                         Assembly: assembly,
                         ManagedDir: resolvedManagedDir,
-                        ReferenceCacheDir: cacheDir));
+                        ReferenceCacheDir: cacheDir,
+                        LanguageVersion: resolvedLangVersion));
                 }
 
                 return _verifier.CheckIl2Cpp(new Il2CppVerificationOptions(
@@ -85,7 +90,8 @@ internal sealed class CommandHandlers(
                     Facts: facts,
                     ExtraFacts: extra,
                     IcfAliases: _configResolver.LoadIcfAliases(config),
-                    UserAssemblies: _configResolver.LoadUserAssemblies(config, assembly)));
+                    UserAssemblies: _configResolver.LoadUserAssemblies(config, assembly),
+                    LanguageVersion: resolvedLangVersion));
             },
             report => report.Passed ? 0 : 1);
 
@@ -136,7 +142,8 @@ internal sealed class CommandHandlers(
         FileInfo project,
         DirectoryInfo refDir,
         string? assembly,
-        DirectoryInfo? hintBaseDir) =>
+        DirectoryInfo? hintBaseDir,
+        bool cleanGenerated) =>
         CommandExecution.RunJson(
             _logger,
             _files,
@@ -146,7 +153,35 @@ internal sealed class CommandHandlers(
                 project.FullName,
                 refDir.FullName,
                 assembly,
-                hintBaseDir?.FullName));
+                hintBaseDir?.FullName,
+                cleanGenerated));
+
+    public int DecompileAssemblies(
+        DirectoryInfo inputDir,
+        DirectoryInfo outputDir,
+        DirectoryInfo[] referenceDirs,
+        string? langVersion,
+        string? targetFramework,
+        bool forceLibrary,
+        DirectoryInfo? hintBaseDir) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Assembly decompilation",
+            () =>
+            {
+                var parsedLang = AssemblyDecompiler.ParseRoslynLanguageVersion(langVersion);
+                var refPaths = referenceDirs.Select(d => d.FullName).ToList();
+                return _assemblyDecompiler.DecompileDirectory(
+                    inputDir.FullName,
+                    outputDir.FullName,
+                    refPaths,
+                    parsedLang,
+                    targetFramework,
+                    forceLibrary,
+                    hintBaseDir?.FullName);
+            });
 
     public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
         DirectoryInfo? root, string assembly = "Assembly-CSharp") =>

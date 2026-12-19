@@ -50,7 +50,8 @@ internal sealed class CandidateVerifier(
             options.Source,
             options.FullType,
             options.Assembly,
-            allowUnsafe: monoFacts.TargetUsesUnsafe);
+            allowUnsafe: monoFacts.TargetUsesUnsafe,
+            languageVersion: options.LanguageVersion);
 
         var (artifacts, _) = _artifactScanner.Scan(
             options.Source,
@@ -96,7 +97,8 @@ internal sealed class CandidateVerifier(
             options.Source,
             options.FullType,
             options.Assembly,
-            allowUnsafe: allowUnsafe);
+            allowUnsafe: allowUnsafe,
+            languageVersion: options.LanguageVersion);
 
         List<NativeMethodFacts>? extraTargetMethods = null;
         if (validatedExtra is not null)

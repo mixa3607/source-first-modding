@@ -71,8 +71,6 @@ for asm in "${assemblies[@]}"; do
         --assembly-name "$asm" \
         --dummy-dll-dir "$ref_dll_dir"
 
-    sed "s|<LangVersion>[^<]*</LangVersion>|<LangVersion>${lang_version}</LangVersion>|" \
-        "$src_dir/$asm.csproj" > "$dest/$asm.csproj"
     test -s "$dest/$asm.csproj"
 done
 

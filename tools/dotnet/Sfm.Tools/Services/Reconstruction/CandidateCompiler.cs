@@ -30,11 +30,12 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
         string sourceText,
         string fullType,
         string assembly = "Assembly-CSharp",
-        bool allowUnsafe = false)
+        bool allowUnsafe = false,
+        LanguageVersion languageVersion = LanguageVersion.CSharp9)
     {
         var metadataName = TypeNameHelper.ToMetadataName(fullType);
         var references = BuildReferences(refDir, cacheDir, metadataName, assembly);
-        var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(LanguageVersion.CSharp14));
+        var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(languageVersion));
         var compilation = CSharpCompilation.Create(
             CandidateAssemblyName,
             [syntaxTree,],

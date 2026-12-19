@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using JetBrains.Annotations;
+using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction.Analysis;
 
@@ -38,11 +39,13 @@ public sealed record Il2CppVerificationOptions(
     NativeFacts? Facts,
     ExtraNativeFacts? ExtraFacts = null,
     IReadOnlyDictionary<string, HashSet<string>>? IcfAliases = null,
-    IReadOnlySet<string>? UserAssemblies = null);
+    IReadOnlySet<string>? UserAssemblies = null,
+    LanguageVersion LanguageVersion = LanguageVersion.CSharp9);
 
 public sealed record MonoVerificationOptions(
     string FullType,
     string Source,
     string Assembly,
     string ManagedDir,
-    string ReferenceCacheDir);
+    string ReferenceCacheDir,
+    LanguageVersion LanguageVersion = LanguageVersion.CSharp9);

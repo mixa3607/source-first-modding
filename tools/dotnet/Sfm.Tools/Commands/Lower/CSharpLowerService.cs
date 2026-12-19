@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Tools.Services.Lowering;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Commands.Lower;
@@ -87,6 +88,16 @@ internal sealed class CSharpLowerService(
 
         var passed = syntaxErrors.Length == 0 && (semanticErrorCount is null or 0);
         var displayVersion = targetVersion.ToDisplayString();
+
+        var sourceCsproj = Path.Combine(fullInput, $"{resolvedAssemblyName}.csproj");
+        if (File.Exists(sourceCsproj))
+        {
+            CsprojRetargeter.CopyWithLangVersion(
+                sourceCsproj,
+                Path.Combine(fullOutput, $"{resolvedAssemblyName}.csproj"),
+                displayVersion);
+        }
+
         _logger.LogInformation(
             "Lowered {Files} C# files ({Modified} modified, {SyntaxErrors} C# {LangVersion} syntax errors) to {OutputDir}",
             csFiles.Count, rewrittenCount, syntaxErrors.Length, displayVersion, fullOutput);

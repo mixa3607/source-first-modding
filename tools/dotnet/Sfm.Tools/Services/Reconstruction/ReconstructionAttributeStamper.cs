@@ -12,20 +12,27 @@ public static class ReconstructionAttributeStamper
     public const string AttributeSource = """
         using System;
 
-        namespace Sfm;
-
-        [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Delegate, Inherited = false)]
-        internal sealed class ReconstructionAttribute : Attribute
+        namespace Sfm
         {
-            public string Model { get; set; } = string.Empty;
-            public string Run { get; set; } = string.Empty;
-            public int Notes { get; set; }
+            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Delegate, Inherited = false)]
+            internal sealed class ReconstructionAttribute : Attribute
+            {
+                public string Model { get; set; } = string.Empty;
+                public string Run { get; set; } = string.Empty;
+                public int Notes { get; set; }
+            }
         }
         """;
 
-    public static string StampAttribute(string source, string fullType, string model, string runId, int notesCount)
+    public static string StampAttribute(
+        string source,
+        string fullType,
+        string model,
+        string runId,
+        int notesCount,
+        LanguageVersion languageVersion = LanguageVersion.CSharp9)
     {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp14);
+        var parseOptions = new CSharpParseOptions(languageVersion);
         var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
         var syntaxErrors = tree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         if (syntaxErrors.Count > 0)

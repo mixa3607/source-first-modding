@@ -15,46 +15,50 @@ namespace Sfm.Tools.Tests;
 public sealed class MonoReconstructionTests
 {
     private const string HelperSource = """
-        namespace Demo;
-
-        public class BaseService
+        namespace Demo
         {
-            public virtual string Compute(float scale) => scale.ToString();
-        }
 
-        public class DerivedService : BaseService
-        {
-            public override string Compute(float scale) => "derived:" + scale;
+            public class BaseService
+            {
+                public virtual string Compute(float scale) => scale.ToString();
+            }
+
+            public class DerivedService : BaseService
+            {
+                public override string Compute(float scale) => "derived:" + scale;
+            }
         }
         """;
 
     private const string TargetSource = """
         using System;
 
-        namespace Demo;
-
-        public class TargetWorker
+        namespace Demo
         {
-            public const char Separator = ':';
-            public struct Pair { public int X; public int Y; }
 
-            public string LastLabel = "";
-            private Pair _pair = new Pair { X = 1, Y = 2 };
-            private DerivedService _service = new DerivedService();
-
-            public int ReadPairX() => _pair.X;
-
-            public string Run()
+            public class TargetWorker
             {
-                try
+                public const char Separator = ':';
+                public struct Pair { public int X; public int Y; }
+
+                public string LastLabel = "";
+                private Pair _pair = new Pair { X = 1, Y = 2 };
+                private DerivedService _service = new DerivedService();
+
+                public int ReadPairX() => _pair.X;
+
+                public string Run()
                 {
-                    int ODOOOQOOOC = 1;
-                    LastLabel = string.Format("{0}:ready{1}", _service.Compute(3.75f), ODOOOQOOOC);
-                    return LastLabel;
-                }
-                catch (InvalidOperationException)
-                {
-                    return "fallback";
+                    try
+                    {
+                        int ODOOOQOOOC = 1;
+                        LastLabel = string.Format("{0}:ready{1}", _service.Compute(3.75f), ODOOOQOOOC);
+                        return LastLabel;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return "fallback";
+                    }
                 }
             }
         }
@@ -118,20 +122,22 @@ public sealed class MonoReconstructionTests
             // 2. Dropping calls, string literal, field write, float constant, and catch handler fails semantic checks.
             var brokenFile = Path.Combine(srcDir, "TargetWorker.broken.cs");
             File.WriteAllText(brokenFile, """
-                namespace Demo;
-
-                public class TargetWorker
+                namespace Demo
                 {
-                    public const char Separator = ':';
-                    public struct Pair { public int X; public int Y; }
 
-                    public string LastLabel = "";
-                    private Pair _pair = new Pair { X = 1, Y = 2 };
-                    private DerivedService _service = new DerivedService();
+                    public class TargetWorker
+                    {
+                        public const char Separator = ':';
+                        public struct Pair { public int X; public int Y; }
 
-                    public int ReadPairX() => _pair.X;
+                        public string LastLabel = "";
+                        private Pair _pair = new Pair { X = 1, Y = 2 };
+                        private DerivedService _service = new DerivedService();
 
-                    public string Run() => "";
+                        public int ReadPairX() => _pair.X;
+
+                        public string Run() => "";
+                    }
                 }
                 """);
             var (brokenCode, brokenJson) = await RunCliJson(

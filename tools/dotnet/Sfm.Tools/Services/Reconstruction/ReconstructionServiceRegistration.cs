@@ -25,5 +25,6 @@ public static class ReconstructionServiceRegistration
             .AddSingleton<MonoFactsVerifier>()
             .AddSingleton<CandidateVerifier>()
             .AddSingleton<ReconstructionTriageAnalyzer>()
-            .AddSingleton<CsprojRetargeter>();
+            .AddSingleton<CsprojRetargeter>()
+            .AddSingleton<AssemblyDecompiler>();
 }

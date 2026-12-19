@@ -1,8 +1,11 @@
 using System.Xml;
 using System.Xml.Linq;
 using JetBrains.Annotations;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction;
 
@@ -23,7 +26,8 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         string projectPath,
         string referenceDir,
         string? assemblyName = null,
-        string? hintBaseDir = null)
+        string? hintBaseDir = null,
+        bool cleanGenerated = false)
     {
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -33,45 +37,24 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         if (!Directory.Exists(fullRefDir))
             throw new DirectoryNotFoundException($"Reference directory not found: '{fullRefDir}'.");
 
+        var projectDir = Path.GetDirectoryName(fullProjectPath)!;
+        if (cleanGenerated)
+            CleanGeneratedSources(projectDir);
+
         var resolvedAssembly = string.IsNullOrWhiteSpace(assemblyName)
             ? Path.GetFileNameWithoutExtension(fullProjectPath)
             : assemblyName.Trim();
         var fullHintBaseDir = Path.GetFullPath(
             string.IsNullOrWhiteSpace(hintBaseDir)
-                ? Path.GetDirectoryName(fullProjectPath)!
+                ? projectDir
                 : hintBaseDir);
 
         var doc = XDocument.Load(fullProjectPath, LoadOptions.None);
         var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{fullProjectPath}'.");
         var ns = root.Name.Namespace;
 
-        var outputTypes = root.Descendants()
-            .Where(e => string.Equals(e.Name.LocalName, "OutputType", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        foreach (var elem in outputTypes)
-            elem.Value = "Library";
-
-        var targetFrameworks = root.Descendants()
-            .Where(e => string.Equals(e.Name.LocalName, "TargetFramework", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        foreach (var elem in targetFrameworks)
-            elem.Value = TargetFramework;
-
-        if (outputTypes.Count == 0 || targetFrameworks.Count == 0)
-        {
-            var propGroup = root.Elements()
-                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase));
-            if (propGroup is null)
-            {
-                propGroup = new XElement(ns + "PropertyGroup");
-                root.AddFirst(propGroup);
-            }
-
-            if (outputTypes.Count == 0)
-                propGroup.Add(new XElement(ns + "OutputType", "Library"));
-            if (targetFrameworks.Count == 0)
-                propGroup.Add(new XElement(ns + "TargetFramework", TargetFramework));
-        }
+        SetOrAddProperty(root, ns, "OutputType", "Library");
+        SetOrAddProperty(root, ns, "TargetFramework", TargetFramework);
 
         foreach (var itemGroup in root.Elements()
                      .Where(e => string.Equals(e.Name.LocalName, "ItemGroup", StringComparison.OrdinalIgnoreCase))
@@ -110,7 +93,49 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
 
         root.Add(refGroup);
 
-        FileOps.WriteAtomic(fullProjectPath, tempPath =>
+        SaveXmlAtomic(fullProjectPath, doc);
+
+        _logger.LogDebug(
+            "Retargeted {Project} ({Assembly}) to {TargetFramework} with {Count} references",
+            fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
+
+        return new CsprojRetargetResult(fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
+    }
+
+    internal static void SetOrAddProperty(XElement root, XNamespace ns, string propertyName, string value)
+    {
+        var existing = root.Descendants()
+            .Where(e => string.Equals(e.Name.LocalName, propertyName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (existing.Count > 0)
+        {
+            foreach (var elem in existing)
+                elem.Value = value;
+            return;
+        }
+
+        var propGroup = root.Elements()
+            .FirstOrDefault(e => string.Equals(e.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase));
+        if (propGroup is null)
+        {
+            propGroup = new XElement(ns + "PropertyGroup");
+            root.AddFirst(propGroup);
+        }
+
+        propGroup.Add(new XElement(ns + propertyName, value));
+    }
+
+    internal static void CopyWithLangVersion(string sourceCsprojPath, string destCsprojPath, string langVersion)
+    {
+        var doc = XDocument.Load(sourceCsprojPath, LoadOptions.None);
+        var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{sourceCsprojPath}'.");
+        SetOrAddProperty(root, root.Name.Namespace, "LangVersion", langVersion);
+        SaveXmlAtomic(destCsprojPath, doc);
+    }
+
+    internal static void SaveXmlAtomic(string path, XDocument doc)
+    {
+        FileOps.WriteAtomic(path, tempPath =>
         {
             using var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
             using var writer = new StreamWriter(stream, FileOps.Utf8NoBom);
@@ -129,12 +154,72 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
 
             writer.Write('\n');
         });
+    }
 
-        _logger.LogDebug(
-            "Retargeted {Project} ({Assembly}) to {TargetFramework} with {Count} references",
-            fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
+    private void CleanGeneratedSources(string projectDir)
+    {
+        var propsDir = Path.Combine(projectDir, "Properties");
+        if (Directory.Exists(propsDir))
+            Directory.Delete(propsDir, recursive: true);
 
-        return new CsprojRetargetResult(fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
+        var removed = 0;
+        foreach (var csFile in RoslynReferenceLoader.EnumerateCSharpFiles(projectDir))
+        {
+            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(csFile));
+            var types = RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(tree.GetRoot()).ToList();
+            if (types.Count == 0)
+                continue;
+
+            if (types.All(t => IsGeneratedBoilerplateType(t.Declaration, t.Namespace, t.Name)))
+            {
+                File.Delete(csFile);
+                removed++;
+            }
+        }
+
+        FileOps.PruneEmptyDirectories(projectDir);
+        if (removed > 0)
+            _logger.LogDebug("Removed {Count} compiler/Cpp2IL-generated source files from {ProjectDir}", removed, projectDir);
+    }
+
+    private static bool IsGeneratedBoilerplateType(MemberDeclarationSyntax decl, string ns, string name)
+    {
+        if (string.Equals(ns, "Cpp2ILInjected", StringComparison.Ordinal) ||
+            ns.StartsWith("Cpp2ILInjected.", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (string.Equals(name, "UnitySourceGeneratedAssemblyMonoScriptTypes_v1", StringComparison.Ordinal))
+            return true;
+
+        if (!TypeNameHelper.IsCompilerGeneratedName(name) &&
+            !name.StartsWith("f__AnonymousType", StringComparison.Ordinal) &&
+            !string.Equals(name, "PrivateImplementationDetails", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return HasCompilerGeneratedAttribute(decl);
+    }
+
+    private static bool HasCompilerGeneratedAttribute(MemberDeclarationSyntax decl)
+    {
+        foreach (var attrList in decl.AttributeLists)
+        {
+            foreach (var attr in attrList.Attributes)
+            {
+                var attrName = attr.Name.ToString();
+                if (attrName is "CompilerGenerated" or "CompilerGeneratedAttribute"
+                    or "System.Runtime.CompilerServices.CompilerGenerated"
+                    or "System.Runtime.CompilerServices.CompilerGeneratedAttribute")
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool IsSkippedReference(string stem, string targetAssembly) =>

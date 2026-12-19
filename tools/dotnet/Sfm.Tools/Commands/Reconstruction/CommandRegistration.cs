@@ -24,6 +24,7 @@ internal static class CommandRegistration
         RegisterMonoIl(command, services);
         RegisterPeInspect(command, services);
         RegisterRetargetCsproj(command, services);
+        RegisterDecompile(command, services);
     }
 
     private static void RegisterCheck(Command parentCommand, IServiceCollection services)
@@ -53,6 +54,10 @@ internal static class CommandRegistration
         {
             Description = "Override Mono Managed/ directory (defaults to datasets.managedDir)",
         });
+        var langVersionOpt = command.AddOption(new Option<string?>("--lang-version")
+        {
+            Description = "Override C# language version (defaults to game.langVersion, or 9.0)",
+        });
         var repoRootOpt = command.AddRepoRootOption("Repository root (defaults to the candidate's enclosing repository)");
 
         command.SetAction<CommandHandlers>(services,
@@ -64,7 +69,8 @@ internal static class CommandRegistration
                 opts.GetValue(repoRootOpt),
                 opts.GetRequiredValue(assemblyOpt),
                 opts.GetValue(backendOpt),
-                opts.GetValue(managedDirOpt)
+                opts.GetValue(managedDirOpt),
+                opts.GetValue(langVersionOpt)
             ));
     }
 
@@ -202,12 +208,66 @@ internal static class CommandRegistration
         {
             Description = "Base directory used to compute relative HintPath values (defaults to the .csproj directory)",
         });
+        var cleanGeneratedOpt = command.AddOption(new Option<bool>("--clean-generated")
+        {
+            Description = "Remove Properties/ and compiler/Cpp2IL-generated boilerplate .cs files via Roslyn syntax inspection",
+        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.RetargetCsproj(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetRequiredValue(refDirOpt),
                 opts.GetValue(assemblyOpt),
+                opts.GetValue(hintBaseDirOpt),
+                opts.GetValue(cleanGeneratedOpt)
+            ));
+    }
+
+    private static void RegisterDecompile(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("decompile",
+            "Decompile managed/Cpp2IL/interop assemblies to C# projects using embedded ICSharpCode.Decompiler");
+
+        var inputDirOpt = command.AddOption(new Option<DirectoryInfo>("--input-dir")
+        {
+            Required = true,
+            Description = "Directory containing *.dll assemblies to decompile",
+        });
+        var outputDirOpt = command.AddOption(new Option<DirectoryInfo>("--output-dir")
+        {
+            Required = true,
+            Description = "Destination directory receiving one subdirectory per assembly",
+        });
+        var refDirOpt = command.AddOption(new Option<DirectoryInfo[]>("--reference-dir")
+        {
+            Description = "Assembly search directory for dependency resolution (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var langVersionOpt = command.AddOption(new Option<string?>("--lang-version")
+        {
+            Description = "Target C# language version for decompiled code and <LangVersion> (defaults to 9.0)",
+        });
+        var targetFrameworkOpt = command.AddOption(new Option<string?>("--target-framework")
+        {
+            Description = "Optional <TargetFramework> override written to generated .csproj files (for example 'net472')",
+        });
+        var forceLibraryOpt = command.AddOption(new Option<bool>("--force-library")
+        {
+            Description = "Force <OutputType>Library</OutputType> in generated .csproj files (needed for Cpp2IL outputs)",
+        });
+        var hintBaseDirOpt = command.AddOption(new Option<DirectoryInfo?>("--hint-base-dir")
+        {
+            Description = "Final output directory base used to compute relative <HintPath> entries when staging in a temp directory",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.DecompileAssemblies(
+                opts.GetRequiredValue(inputDirOpt),
+                opts.GetRequiredValue(outputDirOpt),
+                opts.GetValue(refDirOpt) ?? [],
+                opts.GetValue(langVersionOpt),
+                opts.GetValue(targetFrameworkOpt),
+                opts.GetValue(forceLibraryOpt),
                 opts.GetValue(hintBaseDirOpt)
             ));
     }

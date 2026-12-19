@@ -1,4 +1,6 @@
+using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Common.Services.Config;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Reconstruction.Verification;
 
 namespace Sfm.Tools.Commands.Reconstruction;
@@ -9,6 +11,16 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
 
     public ResolvedConfig LoadConfig(string repoRoot) =>
         _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));
+
+    public LanguageVersion ResolveLanguageVersion(ResolvedConfig config, string? overrideValue = null)
+    {
+        var raw = !string.IsNullOrWhiteSpace(overrideValue)
+            ? overrideValue.Trim()
+            : config.TryBind<string>("game.langVersion", out var configured) && !string.IsNullOrWhiteSpace(configured)
+                ? configured.Trim()
+                : null;
+        return AssemblyDecompiler.ParseRoslynLanguageVersion(raw);
+    }
 
     public string ResolveScriptingBackend(ResolvedConfig config, string? overrideValue = null)
     {

@@ -24,6 +24,7 @@ internal sealed class ReconstructionExporter(
     {
         var config = _configResolver.LoadConfig(repoRoot);
         var scriptingBackend = _configResolver.ResolveScriptingBackend(config);
+        var langVersion = _configResolver.ResolveLanguageVersion(config);
         var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot, scriptingBackend);
         var baselineDir = Path.GetFullPath(Path.Combine(decompiledRoot, assembly));
         if (!Directory.Exists(baselineDir))
@@ -65,7 +66,7 @@ internal sealed class ReconstructionExporter(
             var relativePath = ResolveRelativePath(baselineDir, candidate.Key);
             var source = File.ReadAllText(candidate.ArtifactPath);
             var stamped = ReconstructionAttributeStamper.StampAttribute(
-                source, candidate.Key, candidate.Model, candidate.RunId, notes.Count);
+                source, candidate.Key, candidate.Model, candidate.RunId, notes.Count, langVersion);
 
             var destPath = RunExportHelper.WriteArtifact(overridesDir, relativePath, stamped);
             writtenFiles.Add(destPath);
