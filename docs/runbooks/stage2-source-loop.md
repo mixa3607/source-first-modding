@@ -1,8 +1,8 @@
-# Stage 2 Runbook — Source Loop (`reconstruct` → `polish` → `lower`)
+# Stage 2 Runbook — Source Loop (`reconstruct` → `polish`)
 
 Recover compiling, verified, clean C# sources targeting `game.langVersion` from Stage 1 decompiled outputs before **Hard-Lock #2 (Unity Handoff)**.
 
-Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/dotnet/Sfm.Tools/docs/reconstruct.md`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md), [`tools/dotnet/Sfm.Tools/docs/polish.md`](../../tools/dotnet/Sfm.Tools/docs/polish.md), and [`tools/dotnet/Sfm.Tools/docs/lower.md`](../../tools/dotnet/Sfm.Tools/docs/lower.md).
+Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/dotnet/Sfm.Tools/docs/reconstruct.md`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md), and [`tools/dotnet/Sfm.Tools/docs/polish.md`](../../tools/dotnet/Sfm.Tools/docs/polish.md).
 
 **Prerequisites (`il2cpp` only):** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
 
@@ -11,7 +11,6 @@ Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../.
 > 1. Declare first-party assemblies in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) under `reconstruct.userAssemblies`.
 > 2. **Clean Mono assemblies** can skip `class-reconstruct` and go straight to `./extracted/reconstructed-cs/extract.sh` (plus minimal manual overrides in `overrides/<asm>/` for isolated C# syntax edge cases). **Obfuscated or ILSpy-broken Mono classes** (control-flow flattening, `goto IL_`, ConfuserEx `privatescope` proxies, decompiler failures) can be repaired with the same `class-reconstruct` CLI — it automatically selects the Mono backend (`Managed/*.dll` + CIL disassembly with proxy resolution) and exports overrides cleanly via `sfm-tools reconstruct export`.
 > 3. Optionally run `class-polish` for IL-verified local/parameter renames and XML `<summary>` comments (works on Mono projects out of the box), or run `./extracted/polished-cs/extract.sh` in pass-through mode when `plans/` is absent.
-> 4. Run `./extracted/lowered-cs/extract.sh` to lower ILSpy C# syntax to `game.langVersion` and verify `0` syntax and semantic errors.
 
 ## 1. Choose assembly scope with the operator (`il2cpp`)
 
@@ -35,7 +34,7 @@ Write the selected target assemblies into [`config/reconstruct.yaml`](../../conf
    - If LLM provider setup was deferred in Stage 0, configure `opencode.providers` / `opencode.env` in `game.local.yaml` now (using `sk-replace-me` placeholders so the operator pastes keys directly into the file).
    - Estimate class volume, rough wall time, and token/dollar/quota impact using [`docs/tested-stack.md`](../tested-stack.md) (recommend setting an API spend cap).
    - Recommend an **errors-first policy**: reconstruct artifact-bearing classes first (plus any compile-broken classes caught in Step 4.3), treating already-clean classes as an optional follow-up pass. Polishing entire assemblies is usually cheap enough to run on all files.
-   - **Zero-artifact assemblies**: if a modular `.asmdef` assembly has zero classes to reconstruct, it will not produce a `reconstructed-cs/manifests/<asm>.json` — either wire it directly at Hard-Lock #2 via `localAssemblies` (`sourceDir: extracted/decompiled-cs/output/cpp2il/<asm>`), or run 1 class if you want it passed through `polish` + `lower`.
+   - **Zero-artifact assemblies**: if a modular `.asmdef` assembly has zero classes to reconstruct, it will not produce a `reconstructed-cs/manifests/<asm>.json` — either wire it directly at Hard-Lock #2 via `localAssemblies` (`sourceDir: extracted/decompiled-cs/output/cpp2il/<asm>`), or run 1 class if you want it passed through `polish`.
 
 ## 3. Persist batch configs under `config/runs/`
 
@@ -93,12 +92,6 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
    ./extracted/polished-cs/extract.sh
    ```
    Confirm `passed: true`, `compileErrors: []`, and `ilDiffs: []`.
-5. **Lower to `game.langVersion`**:
-   ```bash
-   rm -rf extracted/lowered-cs/output
-   ./extracted/lowered-cs/extract.sh
-   ```
-   Confirm `passed: true`, `syntaxErrors: 0`, and `semanticErrors: 0`.
 
 ## 5. Scale across remaining assemblies (bottom-up)
 
@@ -111,6 +104,6 @@ Process remaining assemblies **bottom-up by domain dependency** (leaf data/forma
 
 ## 6. Stage 2 exit check
 
-1. Every target assembly compiles cleanly in `extracted/reconstructed-cs/output/`, passes IL-equivalent polishing in `extracted/polished-cs/output/`, and lowers with 0 errors in `extracted/lowered-cs/output/`.
-2. Check off `reconstructed-cs`, `polished-cs`, and `lowered-cs` in [`STATUS.md`](../../STATUS.md).
+1. Every target assembly compiles cleanly in `extracted/reconstructed-cs/output/` and passes IL-equivalent polishing at `game.langVersion` in `extracted/polished-cs/output/`.
+2. Check off `reconstructed-cs` and `polished-cs` in [`STATUS.md`](../../STATUS.md).
 3. Proceed to [Hard-Lock #2: Unity Handoff](unity-handoff.md).

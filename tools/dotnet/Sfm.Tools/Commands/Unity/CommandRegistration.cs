@@ -30,7 +30,7 @@ internal static class CommandRegistration
     private static void RegisterBootstrap(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("bootstrap",
-            "Bootstrap a standalone Unity Editor project (asset sync, lowered script overlay, UPM package resolution, GUID rebinding, and compile verification)");
+            "Bootstrap a standalone Unity Editor project (asset sync, polished script overlay, UPM package resolution, GUID rebinding, and compile verification)");
 
         var phaseOpt = command.AddOption(new Option<string?>("--phase")
         {

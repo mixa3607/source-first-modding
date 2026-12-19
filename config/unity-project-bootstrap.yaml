@@ -5,7 +5,7 @@
 #   packages: { "<upm-package-name>": "<version-or-git-url>" }
 #   localAssemblies:
 #     - name: MyAssembly
-#       sourceDir: null            # optional; defaults to <datasets.loweredRoot>/<name>
+#       sourceDir: null            # optional; defaults to <datasets.polishedRoot>/<name>
 #       destDir: Assets/Scripts/MyAssembly
 #       stubDll: Assets/Plugins/MyAssembly.dll  # optional stub DLL to rebind & remove
 #       references: []             # .asmdef assembly references (never list .dll filenames)

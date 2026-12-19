@@ -7,7 +7,7 @@
 
 - **Distribution**: Windows x64 Standalone Unity **IL2CPP** (`GameAssembly.dll` + `global-metadata.dat`) or **Mono** (`MonoBleedingEdge/` + `<DataDir>/Managed/*.dll`).
 - **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2` IL2CPP `v31.1` and `2022.3.26f1` Mono, C# 9.0, `netstandard2.1`), with `Cpp2IL` recovery canary coverage through **Unity `6000.7`** (`v112`).
-  - [`sfm-tools lower`](../tools/dotnet/Sfm.Tools/docs/lower.md) lowers modern C# syntax to the target `game.langVersion` declared in [`game.yaml`](../game.yaml).
+  - [`sfm-tools reconstruct decompile`](../tools/dotnet/Sfm.Tools/docs/reconstruct.md) and `reconstruct check` target `game.langVersion` declared in [`game.yaml`](../game.yaml) directly via embedded `ICSharpCode.Decompiler` and Roslyn.
   - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `Il2CppDumper`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
 
 ## Native RE and extraction tools
@@ -16,7 +16,7 @@ All extraction tools are pinned by commit or release checksum under `vendor/`:
 
 - **IDA Pro `9.5`** with `ida-mcp` (used by `extracted/ida-db`, `extracted/cpp2il` hints export, and `tools/deno/mcp-reconstruct`).
 - **Cpp2IL recovery fork** ([`vendor/cpp2il`](../vendor/cpp2il/README.md)) with `--output-as dll_il_recovery` and `--ida-hints`.
-- **Il2CppDumper**, **ILSpy (`ilspycmd`)**, **AssetRipper**, **3Dmigoto (`cmd_Decompiler`)**, **Unity Plugins fetcher**, and **OpenCode** (`vendor/opencode/`, pinned Linux x64 release).
+- **Il2CppDumper**, **AssetRipper**, **3Dmigoto (`cmd_Decompiler`)**, **Unity Plugins fetcher**, and **OpenCode** (`vendor/opencode/`, pinned Linux x64 release).
 
 ## Workhorse LLM models and tuning
 
@@ -36,7 +36,7 @@ Any OpenCode-compatible model with reliable tool calling and reasoning support c
 
 ## Recurring Stage 2 reconstruction blind spots
 
-Deterministic Stage 2 gates verify compilation, type/attribute contracts, native facts, IL-equivalent polishing, and syntax lowering — not full semantic equivalence of method bodies. Across real games, surviving defects concentrate in three patterns (targeted during Stage 3a Phase A audit):
+Deterministic Stage 2 gates verify compilation at `game.langVersion`, type/attribute contracts, native facts, and IL-equivalent polishing — not full semantic equivalence of method bodies. Across real games, surviving defects concentrate in three patterns (targeted during Stage 3a Phase A audit):
 
 - **Exception-handler semantics**: Cpp2IL strips native C++ `try`/`catch`/`finally` blocks, but `recovery-report.json` flags `NativeExceptionHandler` methods for `reconstruct triage` / `get_task_context`, and `get_native` appends PE `.pdata` MSVC FH4/FH3 catch funclets automatically. Still verify catch-all `finally` rethrow funclets are not misread as bare `catch {}`.
 - **Subtle LLM body errors**: swapped same-typed struct fields, coalesced multi-field literal bit-offsets, unboxing boxed JSON integers as `(int)` instead of `(int)(long)`, or dropped property setters.

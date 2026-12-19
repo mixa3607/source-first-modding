@@ -21,7 +21,7 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 | --- | --- | --- |
 | **Stage 0 — Baseline** | `original/files/` verified, `game.yaml` + `game.local.yaml` configured, core `vendor/*` installed | [Stage 0: Onboarding](stage0-onboarding.md) |
 | **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `ida-db`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
-| **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs`, `lowered-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
+| **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
 | **Hard-Lock #2 — Unity Handoff** | Freeze Git tag + bootstrapped NTFS Unity repo (`0` compile errors) | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
 | **Stage 3a — Unity Recovery** | Custom shaders, dynamic TMP fonts, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
 | **Stage 3b — Runtime Mods** | BepInEx mod (`IL2CPP` or `Mono`) in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |

@@ -1,12 +1,12 @@
 # `unity` — Unity reverse-engineering, bootstrap, and project repair
 
-Standalone Unity project bootstrapping, Unity asset SQLite indexing (`unity-assets.sqlite`), in-place Unity YAML GUID rebinding, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
+Standalone Unity project bootstrapping, Unity asset SQLite indexing (`unity-assets.sqlite`), in-place Unity YAML GUID rebinding, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics.
 
 ## Commands
 
 ### `unity bootstrap`
 
-Bootstraps a standalone Unity Editor project on Windows NTFS from [`extracted/unity-assets/`](../../../../extracted/unity-assets/README.md), [`extracted/lowered-cs/`](../../../../extracted/lowered-cs/README.md), [`unity-project/template/`](../../../../unity-project/README.md), and [`vendor/unity-plugins/`](../../../../vendor/unity-plugins/README.md), then resolves UPM packages, rebinds stub plugin and shader GUIDs in-process, and verifies clean Unity C# compilation.
+Bootstraps a standalone Unity Editor project on Windows NTFS from [`extracted/unity-assets/`](../../../../extracted/unity-assets/README.md), [`extracted/polished-cs/`](../../../../extracted/polished-cs/README.md), [`unity-project/template/`](../../../../unity-project/README.md), and [`vendor/unity-plugins/`](../../../../vendor/unity-plugins/README.md), then resolves UPM packages, rebinds stub plugin and shader GUIDs in-process, and verifies clean Unity C# compilation.
 
 ```sh
 # All four phases end-to-end (prepare -> resolve-packages -> rebind -> verify-compile)

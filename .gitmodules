@@ -18,10 +18,6 @@
 	path = mods/mixa3607--UnityExplorer/sources
 	url = https://github.com/mixa3607/UnityExplorer.git
 	branch = master
-[submodule "vendor/ilspy/sources"]
-	path = vendor/ilspy/sources
-	url = https://github.com/icsharpcode/ILSpy.git
-	branch = master
 [submodule "vendor/shader-ripper/sources"]
 	path = vendor/shader-ripper/sources
 	url = https://github.com/StArraySharp/ShaderRipper.git

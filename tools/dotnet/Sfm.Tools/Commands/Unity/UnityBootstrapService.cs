@@ -137,10 +137,10 @@ internal sealed class UnityBootstrapService(
             throw new DirectoryNotFoundException($"ExportedProject directory not found: '{config.ExportedProjectDir}'.");
 
         var primarySrc = config.PrimaryAssembly is not null
-            ? Path.Combine(config.LoweredRoot, config.PrimaryAssembly)
+            ? Path.Combine(config.PolishedRoot, config.PrimaryAssembly)
             : null;
         if (primarySrc is not null && !Directory.Exists(primarySrc))
-            throw new DirectoryNotFoundException($"Lowered primary assembly directory not found: '{primarySrc}'.");
+            throw new DirectoryNotFoundException($"Polished primary assembly directory not found: '{primarySrc}'.");
 
         foreach (var ext in config.ExternalPlugins)
         {
@@ -261,7 +261,7 @@ internal sealed class UnityBootstrapService(
     {
         var srcDir = !string.IsNullOrWhiteSpace(spec.SourceDir)
             ? spec.SourceDir
-            : Path.Combine(config.LoweredRoot, spec.Name);
+            : Path.Combine(config.PolishedRoot, spec.Name);
         if (!Directory.Exists(srcDir))
             throw new DirectoryNotFoundException($"Local assembly source directory not found for '{spec.Name}': '{srcDir}'.");
 

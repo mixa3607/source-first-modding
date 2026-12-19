@@ -26,7 +26,7 @@ flowchart LR
     end
 
     subgraph Z2["Stage 2: Source Loop (Replayable)"]
-        recon["reconstructed-cs"] --> polish["polished-cs"] --> lower["lowered-cs"]
+        recon["reconstructed-cs"] --> polish["polished-cs"]
     end
 
     gate{{"Hard-Lock #2: Unity Handoff"}}
@@ -42,12 +42,12 @@ flowchart LR
     orig --> bepinex
     decompiled --> recon
     assets -. index only .-> recon
-    lower --> gate
+    polish --> gate
     assets --> gate
     gate --> unity
     orig --> mods
     bepinex --> mods
-    lower -. reference .-> mods
+    polish -. reference .-> mods
 ```
 
 For the detailed per-dataset dependency graph, see [`extracted/README.md`](../extracted/README.md).
@@ -59,7 +59,7 @@ For the detailed per-dataset dependency graph, see [`extracted/README.md`](../ex
 | **Stage 0 — Baseline** (`original/files`, `manifest.json`, `game.yaml`) | **Hard-Lock #1** (locked from init) | None — immutable root of all downstream data. | Immediately. Game version bumps are not supported; replacing game binaries invalidates addresses, metadata, IDB, asset GUIDs, and overrides. |
 | **Stage 1a — Binary & Code Extraction** (`il2cpp-metadata`, `ida-db`, `cpp2il`, `decompiled-cs`) | **Soft-Lock** once Stage 2 starts | Freely re-runnable before `reconstructed-cs/overrides/` accumulate (for example after updating `vendor/cpp2il`). On `game.scriptingBackend: mono`, only `decompiled-cs` runs (decompiling `original/files/<dataDir>/Managed/*.dll`). | Soft-locks once reconstruction overrides exist (regenerating can shift VAs, file paths, or baseline signatures). Hard-locks at **Hard-Lock #2**. |
 | **Stage 1b — Independent Extracts** (`unity-assets`, `bepinex-libs`) | **Independent Soft-Lock** | `unity-assets` can be regenerated freely until Unity Handoff (`reconstruct` only queries its SQLite index). `bepinex-libs` affects only `mods/` and `decompiled-cs/bepinex-interop`. | `unity-assets` hard-locks at **Hard-Lock #2**. |
-| **Stage 2 — Source Loop** (`reconstructed-cs` -> `polished-cs` -> `lowered-cs`) | **Replayable** until Unity Handoff | Re-reconstruct or edit classes in `reconstructed-cs`, re-materialize `reconstructed-cs/extract.sh`, re-apply or re-polish affected plans in `polished-cs/extract.sh`, and deterministically rebuild `lowered-cs/extract.sh`. | **Hard-Lock #2 (Unity Handoff).** There is no automated merge from `extracted/` back into an active Unity project. |
+| **Stage 2 — Source Loop** (`reconstructed-cs` -> `polished-cs`) | **Replayable** until Unity Handoff | Re-reconstruct or edit classes in `reconstructed-cs`, re-materialize `reconstructed-cs/extract.sh`, and re-apply or re-polish affected plans in `polished-cs/extract.sh`. | **Hard-Lock #2 (Unity Handoff).** There is no automated merge from `extracted/` back into an active Unity project. |
 | **Stage 3a — Unity Project** (`unity-project/sources`) | **Ongoing** | All script, scene, prefab, shader, and asset edits live inside the standalone Unity Git LFS repository. | Main repo only advances the pinned submodule commit pointer in `unity-project/sources`. |
 | **Stage 3b — Runtime Mods & Profiles** (`mods/`, `profiles/`) | **Independent / Ongoing** | Evolves independently on top of `original/files`, `bepinex-libs`, and reference sources; unaffected by Unity Handoff. | Breaks only if Stage 0 (`original/files`) is violated. |
 

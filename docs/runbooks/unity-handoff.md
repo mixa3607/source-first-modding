@@ -11,7 +11,7 @@ Component contracts live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools
 
 Before tagging or bootstrapping, propose a concrete default based on repo layout and project size, and confirm three decisions:
 
-1. **Freeze tag**: Confirm Stage 2 outputs (`reconstructed-cs`, `polished-cs`, `lowered-cs`) are committed and agree on the annotated tag name (e.g. `unity-baseline-v<game.version>`).
+1. **Freeze tag**: Confirm Stage 2 outputs (`reconstructed-cs`, `polished-cs`) are committed and agree on the annotated tag name (e.g. `unity-baseline-v<game.version>`).
 2. **Unity repository topology**:
    - **Option A — Separate repository + pinned Git submodule** (`unity-project/sources` with `update = none` in `.gitmodules`; see [`unity-project/README.md`](../../unity-project/README.md)).
    - **Option B — Orphan branch in the current repository** (e.g. branch `unity-project` initialized in `unityProject.localDir` with the same `origin`, pushed only on explicit operator request).

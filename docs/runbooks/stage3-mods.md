@@ -4,7 +4,7 @@ Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against t
 
 Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), and [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md).
 
-Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b outputs (`mods/BepInEx--BepInEx/output/payload`, `extracted/bepinex-libs/output`) and NTFS `profiles.localDir`. Stage 2 reconstructed C# (`extracted/lowered-cs/`) is optional but strongly recommended for choosing reliable Harmony patch targets.
+Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b outputs (`mods/BepInEx--BepInEx/output/payload`, `extracted/bepinex-libs/output`) and NTFS `profiles.localDir`. Stage 2 reconstructed C# (`extracted/polished-cs/`) is optional but strongly recommended for choosing reliable Harmony patch targets.
 
 ## 1. Verify prerequisites
 
@@ -23,7 +23,7 @@ Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.Temp
 1. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
 2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).
 3. Use `Config.Bind(...)` and subscribe to `SettingChanged` so `Sfm.Mods.ConfigReloader` hot-reloads settings live.
-4. Consult `extracted/lowered-cs/` (or `extracted/decompiled-cs/`) to pick reliable Harmony targets (avoiding inlined methods on `il2cpp`).
+4. Consult `extracted/polished-cs/` (or `extracted/decompiled-cs/`) to pick reliable Harmony targets (avoiding inlined methods on `il2cpp`).
 5. If the mod needs custom Unity assets (AssetBundles), build the bundle in the matching-version Unity project (`unityProject.localDir` from Stage 3a) and include it under the mod's published `BepInEx/plugins/<AssemblyName>/` payload.
 
 ## 3. Build, test, and publish

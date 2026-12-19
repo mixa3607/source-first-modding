@@ -307,7 +307,7 @@ public sealed class PolishTests
     }
 
     [Fact]
-    public async Task PolishAndLowerNormalizeUnsignedBclReferencesInDummyDlls()
+    public async Task PolishNormalizesUnsignedBclReferencesInDummyDlls()
     {
         using var proj = new TempProject();
         var dummyDir = Path.Combine(proj.Root, "DummyDll");
@@ -364,35 +364,8 @@ public sealed class PolishTests
 
         var polishRes = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlan);
         Assert.Equal(0, polishRes.ExitCode);
-        using (var doc = JsonDocument.Parse(polishRes.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-        }
-
-        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-out-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var lowerRes = await Cli.Wrap("dotnet")
-                .WithArguments([
-                    typeof(Program).Assembly.Location,
-                    "lower",
-                    "--input", proj.Root,
-                    "--output", lowerOut,
-                    "--lang-version", "9.0",
-                    "--assembly-name", "Sample",
-                    "--dummy-dll-dir", dummyDir,
-                ])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-            Assert.True(lowerRes.ExitCode == 0, $"lower failed ({lowerRes.ExitCode}): {lowerRes.StandardOutput}\n{lowerRes.StandardError}");
-            using var lowerDoc = JsonDocument.Parse(lowerRes.StandardOutput);
-            Assert.True(lowerDoc.RootElement.GetProperty("passed").GetBoolean());
-        }
-        finally
-        {
-            if (Directory.Exists(lowerOut))
-                Directory.Delete(lowerOut, recursive: true);
-        }
+        using var doc = JsonDocument.Parse(polishRes.StandardOutput);
+        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
     }
 
     [Fact]

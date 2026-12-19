@@ -77,7 +77,7 @@ public sealed record ResolvedUnityBootstrapConfig(
     string UnityVersion,
     string TargetDir,
     string ExportedProjectDir,
-    string LoweredRoot,
+    string PolishedRoot,
     string TemplateDir,
     string? PrimaryAssembly,
     string PrimaryAssemblyDest,
@@ -107,7 +107,7 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
     private static readonly string[][] PathAnchors =
     [
         ["datasets", "exportedProjectDir"],
-        ["datasets", "loweredRoot"],
+        ["datasets", "polishedRoot"],
         ["unityProject", "localDir"],
         ["unityProject", "unityExe"],
         ["unityProjectBootstrap", "targetDir"],
@@ -168,8 +168,8 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
                            ?? throw new ConfigUsageException("Missing required configuration value 'game.unityVersion'.");
         var exportedProjectDir = GetString(merged, "datasets", "exportedProjectDir")
                                  ?? throw new ConfigUsageException("Missing required configuration value 'datasets.exportedProjectDir'.");
-        var loweredRoot = GetString(merged, "datasets", "loweredRoot")
-                          ?? throw new ConfigUsageException("Missing required configuration value 'datasets.loweredRoot'.");
+        var polishedRoot = GetString(merged, "datasets", "polishedRoot")
+                           ?? throw new ConfigUsageException("Missing required configuration value 'datasets.polishedRoot'.");
 
         var section = BindSection<UnityBootstrapSectionConfig>(merged, "unityProjectBootstrap")
                       ?? new UnityBootstrapSectionConfig();
@@ -189,7 +189,7 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
             UnityVersion: unityVersion,
             TargetDir: resolvedTargetDir,
             ExportedProjectDir: exportedProjectDir,
-            LoweredRoot: loweredRoot,
+            PolishedRoot: polishedRoot,
             TemplateDir: string.IsNullOrWhiteSpace(section.TemplateDir)
                 ? Path.Combine(repoRoot, "unity-project", "template")
                 : section.TemplateDir,

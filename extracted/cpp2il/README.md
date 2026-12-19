@@ -22,6 +22,5 @@ Cpp2IL log.
 
 Recovered IL is not the original source and may contain invalid or incomplete
 method bodies. Successful extraction does not establish semantic correctness.
-For C# decompilation, see [Decompiled C#](../decompiled-cs/README.md) and
-[`vendor/ilspy/`](../../vendor/ilspy/README.md).
+For C# decompilation, see [Decompiled C#](../decompiled-cs/README.md).
 Generated assembly hashes may vary between runs.

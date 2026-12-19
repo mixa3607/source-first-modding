@@ -25,7 +25,6 @@ Stage lock rules live in [`docs/workflow.md`](docs/workflow.md); execution gates
 
 - [ ] `extracted/reconstructed-cs`
 - [ ] `extracted/polished-cs`
-- [ ] `extracted/lowered-cs`
 
 ## Hard-Lock #2 — Unity Handoff
 
