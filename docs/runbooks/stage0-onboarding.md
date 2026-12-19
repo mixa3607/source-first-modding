@@ -87,12 +87,12 @@ Run the core Stage 1–2 `fetch.sh` scripts **sequentially** — several invoke 
 
 ```bash
 # For game.scriptingBackend: il2cpp
-for tool in opencode il2cpp-dumper cpp2il ilspy asset-ripper; do
+for tool in opencode il2cpp-dumper cpp2il ilspy asset-ripper shader-ripper; do
     ./vendor/"$tool"/fetch.sh
 done
 
 # For game.scriptingBackend: mono (il2cpp-dumper and cpp2il are not required)
-for tool in opencode ilspy asset-ripper; do
+for tool in opencode ilspy asset-ripper shader-ripper; do
     ./vendor/"$tool"/fetch.sh
 done
 ```

@@ -24,15 +24,27 @@ internal static class CollectionGuidAssigner
     public static CollectionGuidStats Assign(
         List<IExportCollection> collections,
         GuidBaseline? baseline,
-        AddressablesGuidMap? addressables)
+        AddressablesGuidMap? addressables,
+        HashSet<UnityGuid> claimedGuids)
     {
         var entries = new List<CollectionEntry>();
         for (var i = 0; i < collections.Count; i++)
         {
-            if (collections[i] is not ExportCollection ec ||
-                ec.PrimaryAsset is null ||
-                ec is ManagerExportCollection)
+            if (collections[i] is not ExportCollection ec)
+                continue;
+
+            if (ec.PrimaryAsset is null || ec is ManagerExportCollection)
             {
+                try
+                {
+                    if (!ec.GUID.IsZero)
+                        claimedGuids.Add(ec.GUID);
+                }
+                catch (NotSupportedException)
+                {
+                    // Multi-asset wrapper collections without a single GUID throw NotSupportedException.
+                }
+
                 continue;
             }
 
@@ -70,12 +82,13 @@ internal static class CollectionGuidAssigner
         var baselineMatchedCount = 0;
         var addressablesMatchedCount = 0;
 
-        // Pass 0: Claim Addressables catalog GUIDs by OriginalPath across all entries.
+        // Pass 0: Compute intrinsic StatelessGuid for every entry (Addressables catalog GUID or deterministic hash).
         if (addressables is not null)
         {
+            var claimedCatalogGuids = new HashSet<UnityGuid>(claimedGuids);
             foreach (var entry in entries)
             {
-                if (addressables.TryClaimByOriginalPath(entry.Collection, out var aaGuid))
+                if (addressables.TryClaimByOriginalPath(entry.Collection, claimedCatalogGuids, out var aaGuid))
                 {
                     entry.StatelessGuid = aaGuid;
                     entry.FromAddressables = true;
@@ -89,55 +102,6 @@ internal static class CollectionGuidAssigner
                 entry.StatelessGuid = UnityGuid.Md5Hash($"sfm:asset:v1|{entry.PrimaryKey}");
         }
 
-        // Pass 1: Unique assets whose stateless GUID already exists in baseline claim their exact slot first.
-        // This prevents cross-ClassID stealing when two different asset types share the same .asset disk group.
-        var uniqueAssigned = new bool[uniqueGroups.Count];
-        for (var i = 0; i < uniqueGroups.Count; i++)
-        {
-            var entry = uniqueGroups[i];
-            if (baseline is null)
-                continue;
-
-            foreach (var slot in baseline.GetUnclaimedSlots(entry.DiskGroupKey))
-            {
-                if (slot.Guid == entry.StatelessGuid && baseline.TryClaim(slot.Guid))
-                {
-                    entry.AssignedGuid = slot.Guid;
-                    entry.MatchedBaselineSlot = slot.SlotIndex;
-                    entry.Collection.SetGuid(slot.Guid);
-                    uniqueAssigned[i] = true;
-                    baselineMatchedCount++;
-                    break;
-                }
-            }
-        }
-
-        // Pass 2: Remaining unique assets claim exact-path baseline GUIDs (e.g. migrating random GUIDs) or use stateless GUID.
-        for (var i = 0; i < uniqueGroups.Count; i++)
-        {
-            if (uniqueAssigned[i])
-                continue;
-
-            var entry = uniqueGroups[i];
-            UnityGuid guid;
-            if (baseline is not null && baseline.TryClaimExactPath(entry.DiskGroupKey, out var baselineGuid))
-            {
-                guid = baselineGuid;
-                entry.MatchedBaselineSlot = -1;
-                baselineMatchedCount++;
-            }
-            else
-            {
-                guid = entry.StatelessGuid;
-                if (entry.FromAddressables)
-                    addressablesMatchedCount++;
-            }
-
-            entry.AssignedGuid = guid;
-            entry.Collection.SetGuid(guid);
-        }
-
-        // Pass 3: Colliding groups (multiple assets sharing the same PrimaryKey).
         foreach (var group in collidingGroups)
         {
             collidingCount += group.Count;
@@ -168,84 +132,101 @@ internal static class CollectionGuidAssigner
                     entry.StatelessGuid = UnityGuid.Md5Hash(statelessKey);
                 }
             }
+        }
 
-            var assigned = new bool[group.Count];
+        // Pass 1: Reserve exact StatelessGuid matches across the entire baseline first (even if reorganized
+        // to another folder in Unity) so path-based fallbacks in Pass 2/3 cannot steal another asset's GUID.
+        if (baseline is not null)
+        {
+            foreach (var entry in entries)
+            {
+                if (baseline.ContainsGuid(entry.StatelessGuid) && baseline.TryClaim(entry.StatelessGuid))
+                {
+                    entry.AssignedGuid = entry.StatelessGuid;
+                    entry.MatchedBaselineSlot = baseline.TryFindSlotIndex(entry.DiskGroupKey, entry.StatelessGuid);
+                    entry.Collection.SetGuid(entry.StatelessGuid);
+                    entry.IsAssigned = true;
+                    baselineMatchedCount++;
+                }
+            }
+        }
+
+        // Pass 2: Remaining unique assets claim exact-path baseline GUIDs (e.g. pre-SFM random GUIDs) or use StatelessGuid.
+        foreach (var entry in uniqueGroups)
+        {
+            if (entry.IsAssigned)
+                continue;
+
+            UnityGuid guid;
+            if (baseline is not null && baseline.TryClaimExactPath(entry.DiskGroupKey, out var baselineGuid))
+            {
+                guid = baselineGuid;
+                entry.MatchedBaselineSlot = -1;
+                baselineMatchedCount++;
+            }
+            else
+            {
+                guid = AllocateUnique(entry.StatelessGuid, entry.PrimaryKey, claimedGuids);
+                if (entry.FromAddressables && guid == entry.StatelessGuid)
+                    addressablesMatchedCount++;
+            }
+
+            entry.AssignedGuid = guid;
+            entry.Collection.SetGuid(guid);
+            entry.IsAssigned = true;
+        }
+
+        // Pass 3: Remaining colliding assets claim unclaimed baseline slots for their DiskGroupKey or use StatelessGuid.
+        foreach (var group in collidingGroups)
+        {
             if (baseline is not null)
             {
-                var slotsByDiskKey = new Dictionary<string, List<GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
-                var slotLookupByDiskKey = new Dictionary<string, Dictionary<UnityGuid, GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
-
+                var remainingByDiskKey = new Dictionary<string, Queue<GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
                 foreach (var entry in group)
                 {
-                    if (!slotsByDiskKey.ContainsKey(entry.DiskGroupKey))
-                    {
-                        var slots = baseline.GetUnclaimedSlots(entry.DiskGroupKey).ToList();
-                        slotsByDiskKey[entry.DiskGroupKey] = slots;
-                        var lookup = new Dictionary<UnityGuid, GuidBaseline.BaselineSlot>();
-                        foreach (var slot in slots)
-                            lookup.TryAdd(slot.Guid, slot);
-                        slotLookupByDiskKey[entry.DiskGroupKey] = lookup;
-                    }
-                }
+                    if (entry.IsAssigned || remainingByDiskKey.ContainsKey(entry.DiskGroupKey))
+                        continue;
 
-                // Pass 3a: exact stateless GUID matches claim their baseline slot first.
-                for (var i = 0; i < group.Count; i++)
-                {
-                    var candidate = group[i].StatelessGuid;
-                    var slotLookup = slotLookupByDiskKey[group[i].DiskGroupKey];
-                    if (slotLookup.TryGetValue(candidate, out var slot) && baseline.TryClaim(slot.Guid))
-                    {
-                        group[i].AssignedGuid = slot.Guid;
-                        group[i].MatchedBaselineSlot = slot.SlotIndex;
-                        group[i].Collection.SetGuid(slot.Guid);
-                        assigned[i] = true;
-                        baselineMatchedCount++;
-                    }
-                }
-
-                // Pass 3b: remaining items claim any unclaimed baseline slots for their own DiskGroupKey.
-                var remainingByDiskKey = new Dictionary<string, Queue<GuidBaseline.BaselineSlot>>(StringComparer.Ordinal);
-                foreach (var (diskKey, slots) in slotsByDiskKey)
-                {
                     var q = new Queue<GuidBaseline.BaselineSlot>();
-                    foreach (var slot in slots)
+                    foreach (var slot in baseline.GetUnclaimedSlots(entry.DiskGroupKey))
                     {
                         if (baseline.TryClaim(slot.Guid))
                             q.Enqueue(slot);
                     }
 
-                    remainingByDiskKey[diskKey] = q;
+                    remainingByDiskKey[entry.DiskGroupKey] = q;
                 }
 
-                for (var i = 0; i < group.Count; i++)
+                foreach (var entry in group)
                 {
-                    if (assigned[i])
+                    if (entry.IsAssigned)
                         continue;
 
-                    var remainingSlots = remainingByDiskKey[group[i].DiskGroupKey];
+                    var remainingSlots = remainingByDiskKey[entry.DiskGroupKey];
                     if (remainingSlots.Count == 0)
                         continue;
 
                     var slot = remainingSlots.Dequeue();
-                    group[i].AssignedGuid = slot.Guid;
-                    group[i].MatchedBaselineSlot = slot.SlotIndex;
-                    group[i].Collection.SetGuid(slot.Guid);
-                    assigned[i] = true;
+                    entry.AssignedGuid = slot.Guid;
+                    entry.MatchedBaselineSlot = slot.SlotIndex;
+                    entry.Collection.SetGuid(slot.Guid);
+                    entry.IsAssigned = true;
                     baselineMatchedCount++;
                 }
             }
 
-            for (var i = 0; i < group.Count; i++)
+            foreach (var entry in group)
             {
-                if (assigned[i])
+                if (entry.IsAssigned)
                     continue;
 
-                if (group[i].FromAddressables)
+                var guid = AllocateUnique(entry.StatelessGuid, entry.PrimaryKey, claimedGuids);
+                if (entry.FromAddressables && guid == entry.StatelessGuid)
                     addressablesMatchedCount++;
 
-                var guid = group[i].StatelessGuid;
-                group[i].AssignedGuid = guid;
-                group[i].Collection.SetGuid(guid);
+                entry.AssignedGuid = guid;
+                entry.Collection.SetGuid(guid);
+                entry.IsAssigned = true;
             }
         }
 
@@ -259,6 +240,19 @@ internal static class CollectionGuidAssigner
             CollisionGroups: collidingGroups.Count,
             BaselineMatches: baselineMatchedCount,
             AddressablesMatches: addressablesMatchedCount);
+    }
+
+    internal static UnityGuid AllocateUnique(UnityGuid candidate, string seed, HashSet<UnityGuid> claimedGuids)
+    {
+        if (!candidate.IsZero && claimedGuids.Add(candidate))
+            return candidate;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var next = UnityGuid.Md5Hash($"sfm:collision:v1|{seed}|{candidate}|{attempt}");
+            if (!next.IsZero && claimedGuids.Add(next))
+                return next;
+        }
     }
 
     internal static string BuildPrimaryKey(IUnityObjectBase asset)
@@ -371,6 +365,7 @@ internal static class CollectionGuidAssigner
         public string Fingerprint { get; set; } = string.Empty;
         public UnityGuid StatelessGuid { get; set; }
         public bool FromAddressables { get; set; }
+        public bool IsAssigned { get; set; }
         public UnityGuid AssignedGuid { get; set; }
         public int? MatchedBaselineSlot { get; set; }
     }

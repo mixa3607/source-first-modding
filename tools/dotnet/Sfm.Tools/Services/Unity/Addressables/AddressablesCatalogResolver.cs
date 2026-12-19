@@ -208,7 +208,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
 
     private static string StripSubAsset(string internalId)
     {
-        var bracket = internalId.IndexOf('[');
+        var bracket = internalId.LastIndexOf('[');
         return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
     }
 }

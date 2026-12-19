@@ -1,5 +1,6 @@
 using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_128;
+using AssetRipper.SourceGenerated.Enums;
 using Microsoft.Extensions.Logging;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers;
@@ -31,8 +32,13 @@ internal sealed class LegacyFontModifier(ILogger<LegacyFontModifier> logger) : I
 
             foreach (var font in gameData.GameBundle.FetchAssets().OfType<IFont>())
             {
-                if (font.FontData.Length > 0 || font.FontNames.Count == 0)
+                if (font.FontData.Length > 0 ||
+                    font.FontNames.Count == 0 ||
+                    font.CharacterRects.Count > 0 ||
+                    font.ConvertCase != (int)FontTextureCase.Dynamic)
+                {
                     continue;
+                }
 
                 var changed = false;
                 if (font.Texture.FileID != 0 || font.Texture.PathID != 0)

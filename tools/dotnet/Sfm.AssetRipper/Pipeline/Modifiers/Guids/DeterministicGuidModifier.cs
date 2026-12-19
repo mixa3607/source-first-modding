@@ -21,6 +21,7 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
 
     private readonly ILogger<DeterministicGuidModifier> _logger = logger;
     private readonly Dictionary<string, int> _spriteNameCounters = new(StringComparer.Ordinal);
+    private readonly HashSet<UnityGuid> _claimedGuids = [];
     private GuidBaseline? _baseline;
     private AddressablesGuidMap? _addressables;
     private int _sceneGuidCount;
@@ -43,9 +44,10 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
         _spriteIdCount = 0;
         _spriteBaselineCount = 0;
         _audioMixerGuidCount = 0;
+        _claimedGuids.Clear();
 
         _baseline = !string.IsNullOrWhiteSpace(context.Options.GuidBaselineDir)
-            ? GuidBaseline.Load(context.Options.GuidBaselineDir, _logger)
+            ? GuidBaseline.Load(context.Options.GuidBaselineDir, _logger, _claimedGuids)
             : null;
         _addressables = context.Addressables;
 
@@ -73,11 +75,12 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
         _baseline = null;
         _addressables = null;
         _spriteNameCounters.Clear();
+        _claimedGuids.Clear();
     }
 
     private void OnCollectionsCreated(List<IExportCollection> collections)
     {
-        var stats = CollectionGuidAssigner.Assign(collections, _baseline, _addressables);
+        var stats = CollectionGuidAssigner.Assign(collections, _baseline, _addressables, _claimedGuids);
 
         _logger.LogInformation(
             "Assigned deterministic GUIDs to {Total} asset(s) ({Unique} unique, {Colliding} in {Groups} collision group(s), {Baseline} from baseline, {Addressables} from Addressables); scenes={Scenes} (baseline={SceneBaseline}, addressables={SceneAddressables}), audioMixer={AudioMixer}",
@@ -107,13 +110,16 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
             return baselineGuid;
         }
 
-        if (_addressables is not null && _addressables.TryClaimScene(relUnityPath, out var aaGuid))
+        if (_addressables is not null && _addressables.TryClaimScene(relUnityPath, _claimedGuids, out var aaGuid))
         {
             _sceneAddressablesCount++;
             return aaGuid;
         }
 
-        return UnityGuid.Md5Hash($"sfm:scene:v1|{normalizedPath}");
+        return CollectionGuidAssigner.AllocateUnique(
+            UnityGuid.Md5Hash($"sfm:scene:v1|{normalizedPath}"),
+            normalizedPath,
+            _claimedGuids);
     }
 
     private UnityGuid GenerateAudioMixerGuid(IAudioMixer mixer, string subKey)

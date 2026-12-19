@@ -7,7 +7,8 @@ Run from the repository root:
 ```
 
 Requires Bash, Python 3.11+, .NET 11 SDK, and the initialized
-[`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md) submodule (invoked via
+[`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md) and
+[`vendor/shader-ripper/`](../../vendor/shader-ripper/README.md) vendor trees (invoked via
 [`tools/sfm-asset-ripper.sh`](../../tools/dotnet/Sfm.AssetRipper/README.md)).
 Allow roughly 15 GB for both exports and additional space for temporary files.
 The managed heap is capped at 6 GiB; native allocations need additional RAM.

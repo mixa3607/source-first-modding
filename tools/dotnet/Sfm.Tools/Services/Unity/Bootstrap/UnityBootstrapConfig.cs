@@ -68,7 +68,7 @@ public sealed class UnityBootstrapSectionConfig
     public bool RemapShaders { get; set; } = true;
     public List<string>? DummyShaderDirs { get; set; } = ["Assets/Shader"];
     public bool RemapComputes { get; set; }
-    public List<string>? DummyComputeDirs { get; set; } = [];
+    public List<string>? DummyComputeDirs { get; set; } = ["Assets/ComputeShader"];
     public string? Phase { get; set; } = "all";
     public bool DryRun { get; set; }
 }

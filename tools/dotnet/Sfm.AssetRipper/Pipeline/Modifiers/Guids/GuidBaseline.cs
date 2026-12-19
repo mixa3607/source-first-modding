@@ -13,13 +13,19 @@ internal sealed partial class GuidBaseline
     private readonly Dictionary<string, List<BaselineSlot>> _pathGroups = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, string>> _spriteIdsByTexturePath = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _singleSpriteIdByTexturePath = new(StringComparer.Ordinal);
-    private readonly HashSet<UnityGuid> _claimed = [];
+    private readonly HashSet<UnityGuid> _allGuids = [];
+    private readonly HashSet<UnityGuid> _claimed;
+
+    private GuidBaseline(HashSet<UnityGuid> claimed)
+    {
+        _claimed = claimed;
+    }
 
     public int AssetCount => _exactPaths.Count;
 
-    public static GuidBaseline Load(string unityProjectDir, ILogger logger)
+    public static GuidBaseline Load(string unityProjectDir, ILogger logger, HashSet<UnityGuid> claimed)
     {
-        var baseline = new GuidBaseline();
+        var baseline = new GuidBaseline(claimed);
         var rootDir = PathSafety.NormalizeDirectoryPath(unityProjectDir);
         var assetsDir = Path.Combine(rootDir, "Assets");
         if (!Directory.Exists(assetsDir))
@@ -66,6 +72,22 @@ internal sealed partial class GuidBaseline
             rootDir);
 
         return baseline;
+    }
+
+    public bool ContainsGuid(UnityGuid guid) => !guid.IsZero && _allGuids.Contains(guid);
+
+    public int? TryFindSlotIndex(string normalizedGroupPath, UnityGuid guid)
+    {
+        if (!_pathGroups.TryGetValue(normalizedGroupPath, out var slots))
+            return null;
+
+        foreach (var slot in slots)
+        {
+            if (slot.Guid == guid)
+                return slot.SlotIndex;
+        }
+
+        return null;
     }
 
     public bool TryClaimExactPath(string normalizedRelPath, out UnityGuid guid)
@@ -115,6 +137,7 @@ internal sealed partial class GuidBaseline
         Dictionary<string, string>? spriteIds,
         string? singleSpriteId)
     {
+        _allGuids.Add(guid);
         _exactPaths.TryAdd(relAssetLower, guid);
         AddGroupSlot(relAssetLower, new BaselineSlot(guid, SlotIndex: -1));
 
@@ -137,7 +160,7 @@ internal sealed partial class GuidBaseline
 
         if (spriteIds is { Count: > 0 })
             _spriteIdsByTexturePath[relAssetLower] = spriteIds;
-        if (!string.IsNullOrEmpty(singleSpriteId))
+        else if (!string.IsNullOrEmpty(singleSpriteId))
             _singleSpriteIdByTexturePath[relAssetLower] = singleSpriteId;
     }
 

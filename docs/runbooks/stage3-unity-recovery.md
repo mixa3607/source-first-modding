@@ -34,13 +34,12 @@ Confirm `MissingReferenceException` count for font atlases drops to `0`.
 ## 3. Decode Addressables & Localization (if present)
 
 When the game uses `com.unity.addressables` (`original/files/<DataDir>/StreamingAssets/aa/catalog.json`):
-1. Decode and remap GUIDs directly to the path expected by `SfmAddressablesSetup.ApplyManifest`:
+1. Decode the catalog into the manifest path expected by `SfmAddressablesSetup.ApplyManifest` (matched against `<unityProject.localDir>/Assets` by `.meta` GUIDs preserved during Stage 1 export):
    ```bash
    ./tools/sfm-tools.sh unity decode-addressables \
      --catalog "original/files/<DataDir>/StreamingAssets/aa/catalog.json" \
      --project "<unityProject.localDir>" \
-     --out-manifest "<unityProject.localDir>/Logs/sfm-addressables-manifest.json" \
-     --remap-guids
+     --out-manifest "<unityProject.localDir>/Logs/sfm-addressables-manifest.json"
    ```
 2. Apply the manifest via **SFM → Apply Addressables Manifest** in Unity Editor (or headless batchmode `-executeMethod SfmAddressablesSetup.ApplyManifest`) so Addressables groups and Localization tables build cleanly.
 
@@ -97,7 +96,7 @@ Delegate three disjoint read-only audit domains to subagents so the coordinator'
    - Verify TMP settings, fallback font chains, sprite assets, and PostProcessing/URP profiles.
 3. **`ProjectSettings`, `StreamingAssets`, `Resources` & asset importers**:
    - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/` (excluding `aa/` when Addressables are enabled).
-   - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets (including any `inResources: true` case-collision remaps from bootstrap), and dangling GUIDs in active scenes/prefabs.
+   - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets (including any case-collision renames inside `Assets/Resources/` logged in `extracted/unity-assets/output/asset-ripper.log`), and dangling GUIDs in active scenes/prefabs.
    - Check AssetRipper `.png.meta` `platformSettings` for lossy compression on cursors, LUTs, blue noise, and static `Alpha8` TMP SDF atlases (see [`docs/tested-stack.md`](../tested-stack.md#recurring-unity--assetripper-pitfalls)).
    - Copy native x64 plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
 

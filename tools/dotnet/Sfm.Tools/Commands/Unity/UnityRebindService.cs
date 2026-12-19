@@ -60,8 +60,10 @@ internal sealed class UnityRebindService(
     {
         var (projectDir, assetsDir) = _projectFiles.ResolveProjectDirs(options.ProjectDir);
 
-        var doShaders = options.RemapShaders || options.DummyShaderDirs.Count > 0;
-        var doComputes = options.RemapComputes || options.DummyComputeDirs.Count > 0;
+        var dummyShaderDirs = ResolveDummyDirs(options.DummyShaderDirs, options.RemapShaders, Path.Combine(assetsDir, "Shader"));
+        var dummyComputeDirs = ResolveDummyDirs(options.DummyComputeDirs, options.RemapComputes, Path.Combine(assetsDir, "ComputeShader"));
+        var doShaders = options.RemapShaders || dummyShaderDirs.Count > 0;
+        var doComputes = options.RemapComputes || dummyComputeDirs.Count > 0;
 
         // 1. Collect targeted DLL GUIDs (dllGuid -> dllName)
         var dllNameByGuid = _scriptIndexer.CollectTargetDllGuids(
@@ -96,7 +98,7 @@ internal sealed class UnityRebindService(
                     }
                     else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
                     {
-                        _assetIndexer.IndexShaderFile(file, options.DummyShaderDirs, shaderByName);
+                        _assetIndexer.IndexShaderFile(file, dummyShaderDirs, shaderByName);
                     }
                     else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
                     {
@@ -108,12 +110,12 @@ internal sealed class UnityRebindService(
 
         // 3. Build dummy shader / compute GUID maps
         var shaderPlan = doShaders
-            ? _assetIndexer.BuildDummyShaderGuidMap(options.DummyShaderDirs, shaderByName)
+            ? _assetIndexer.BuildDummyShaderGuidMap(dummyShaderDirs, shaderByName)
             : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
         var shaderGuidMap = shaderPlan.GuidMap;
 
         var computePlan = doComputes
-            ? _assetIndexer.BuildDummyComputeGuidMap(options.DummyComputeDirs, computeByStem)
+            ? _assetIndexer.BuildDummyComputeGuidMap(dummyComputeDirs, computeByStem)
             : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
         var computeGuidMap = computePlan.GuidMap;
 
@@ -279,22 +281,39 @@ internal sealed class UnityRebindService(
                 if (seen.Add(full))
                     roots.Add(full);
             }
+
+            if (!string.IsNullOrWhiteSpace(options.UnityDataDir))
+            {
+                var builtIn = Path.Combine(
+                    Path.GetFullPath(options.UnityDataDir), "Resources", "PackageManager", "BuiltInPackages");
+                AddIfExists(builtIn);
+            }
         }
         else
         {
-            AddIfExists(assetsDir);
             AddIfExists(Path.Combine(projectDir, "Library", "PackageCache"));
-        }
+            if (!string.IsNullOrWhiteSpace(options.UnityDataDir))
+            {
+                var builtIn = Path.Combine(
+                    Path.GetFullPath(options.UnityDataDir), "Resources", "PackageManager", "BuiltInPackages");
+                AddIfExists(builtIn);
+            }
 
-        if (!string.IsNullOrWhiteSpace(options.UnityDataDir))
-        {
-            var builtIn = Path.Combine(
-                Path.GetFullPath(options.UnityDataDir), "Resources", "PackageManager", "BuiltInPackages");
-            AddIfExists(builtIn);
+            AddIfExists(assetsDir);
         }
 
         return roots;
     }
+
+    private static IReadOnlyList<string> ResolveDummyDirs(
+        IReadOnlyList<string> explicitDirs,
+        bool remapFlag,
+        string defaultDir) =>
+        explicitDirs.Count > 0
+            ? explicitDirs
+            : remapFlag && Directory.Exists(defaultDir)
+                ? [defaultDir]
+                : [];
 
     private static void DeleteIfExists(string path)
     {

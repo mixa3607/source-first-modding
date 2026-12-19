@@ -48,7 +48,7 @@ Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions 
 - **Non-UPM open-source script packages (`localAssemblies` with `sourceDir`)**: pin by 40-char commit SHA in `vendor/unity-plugins/plugins.yaml`, exclude `Editor/` unless needed, preserve subdirectory layout and upstream `.asmdef` `versionDefines`, and rebind the matching stub DLL.
 - **First-party game assemblies**: use `primaryAssembly: Assembly-CSharp` for single-assembly games, or `primaryAssembly: null` + `localAssemblies` for modular pure-`.asmdef` games.
 - **Zero-ref & BCL-conflicting stubs (`removePlugins`)**: strip `__Generated.dll` and system shim stubs (e.g. `System.Runtime.CompilerServices.Unsafe.dll`) that collide with Unity's BCL.
-- **Engine & asset flags**: configure package resource unpacking (e.g. TMP Essential Resources), shader/compute remapping, `SerializeReference` v1 fix (Unity 2020.3), and URP version as applicable.
+- **Engine & asset flags**: configure package resource unpacking (e.g. TMP Essential Resources) and shader/compute remapping as applicable (`SerializeReference` v1 YAML and `URPProjectSettings.asset` are already emitted during Stage 1 export).
 
 ## 4. Run `unity bootstrap` & reach `0` compile errors
 
@@ -62,7 +62,7 @@ Verify in the JSON summary:
 - `prepare.localRebinds`: `0` unresolved script references across local assemblies (set `allowUnresolved: true` on a `localAssemblies` entry only when stripped/deleted script refs in experimental scenes are confirmed).
 - `rebind.report` / `rebind.relaxedReport`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
 - `verifyCompile.errors`: **`0`**.
-- **NTFS case-collision check**: `unity bootstrap` automatically disambiguates ext4-to-NTFS case-only collisions as `*__case<N>.<ext>` while preserving `.meta` GUIDs; inspect `prepare.caseCollisions` in the JSON summary and review any entry flagged `inResources: true` (since `Resources.Load` resolves by asset path).
+- **NTFS case-collision check**: Stage 1 `Sfm.AssetRipper` automatically disambiguates case-only filename collisions as `*__case<N>.<ext>`; check `extracted/unity-assets/output/asset-ripper.log` for any collision warnings under `Assets/Resources/` (since `Resources.Load` resolves by asset path).
 
 Common first-compile issues to resolve before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).

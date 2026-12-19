@@ -15,7 +15,6 @@ internal sealed class AddressablesGuidMap
         "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
 
     private readonly Dictionary<string, UnityGuid> _byExactPath = new(StringComparer.Ordinal);
-    private readonly HashSet<UnityGuid> _claimedGuids = [];
 
     public static AddressablesGuidMap? LoadFromInputs(IReadOnlyList<string> inputs, ILogger logger)
     {
@@ -58,19 +57,19 @@ internal sealed class AddressablesGuidMap
     public bool HasEntryForCollection(ExportCollection collection) =>
         TryFindByOriginalPath(collection, out _);
 
-    public bool TryClaimScene(string relUnityPath, out UnityGuid guid)
+    public bool TryClaimScene(string relUnityPath, HashSet<UnityGuid> claimedGuids, out UnityGuid guid)
     {
         var normalized = NormalizePath(relUnityPath);
-        if (_byExactPath.TryGetValue(normalized, out guid) && _claimedGuids.Add(guid))
+        if (_byExactPath.TryGetValue(normalized, out guid) && claimedGuids.Add(guid))
             return true;
 
         guid = default;
         return false;
     }
 
-    public bool TryClaimByOriginalPath(ExportCollection collection, out UnityGuid guid)
+    public bool TryClaimByOriginalPath(ExportCollection collection, HashSet<UnityGuid> claimedCatalogGuids, out UnityGuid guid)
     {
-        if (TryFindByOriginalPath(collection, out guid) && _claimedGuids.Add(guid))
+        if (TryFindByOriginalPath(collection, out guid) && claimedCatalogGuids.Add(guid))
             return true;
 
         guid = default;
@@ -223,7 +222,7 @@ internal sealed class AddressablesGuidMap
 
     private static string StripSubAsset(string internalId)
     {
-        var bracket = internalId.IndexOf('[');
+        var bracket = internalId.LastIndexOf('[');
         return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
     }
 

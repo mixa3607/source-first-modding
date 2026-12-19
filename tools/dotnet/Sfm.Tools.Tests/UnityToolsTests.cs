@@ -315,8 +315,8 @@ public sealed class UnityToolsTests : IDisposable
         var dry = await RunUnityCliAsync(
             "rebind",
             "--project", projectDir,
-            "--dummy-shader-dir", dummyShadersDir,
-            "--dummy-compute-dir", dummyComputesDir,
+            "--remap-shaders",
+            "--remap-computes",
             "--dry-run");
         Assert.Equal(0, dry.ExitCode);
         Assert.True(File.Exists(shadowedShader));
@@ -325,8 +325,8 @@ public sealed class UnityToolsTests : IDisposable
         var apply = await RunUnityCliAsync(
             "rebind",
             "--project", projectDir,
-            "--dummy-shader-dir", dummyShadersDir,
-            "--dummy-compute-dir", dummyComputesDir);
+            "--remap-shaders",
+            "--remap-computes");
         Assert.Equal(0, apply.ExitCode);
 
         Assert.False(File.Exists(shadowedShader));
