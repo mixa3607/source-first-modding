@@ -2,37 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.SceneManagement;
-
-public sealed class SfmReflectionProbeSceneFix : IProcessSceneWithReport
-{
-    public int callbackOrder => 0;
-
-    public void OnProcessScene(Scene scene, BuildReport report)
-    {
-        int converted = 0;
-        foreach (var root in scene.GetRootGameObjects())
-        {
-            foreach (var probe in root.GetComponentsInChildren<ReflectionProbe>(true))
-            {
-                if (probe.mode == ReflectionProbeMode.Baked && probe.bakedTexture == null)
-                {
-                    probe.mode = ReflectionProbeMode.Realtime;
-                    probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
-                    probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
-                    converted++;
-                }
-            }
-        }
-
-        if (converted > 0)
-            Debug.Log($"[SfmSceneFix] Scene '{scene.name}': converted {converted} unbaked Baked ReflectionProbe(s) to Realtime OnAwake.");
-    }
-}
 
 public static class SfmBuildTools
 {

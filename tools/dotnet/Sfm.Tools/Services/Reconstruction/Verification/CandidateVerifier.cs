@@ -54,7 +54,6 @@ internal sealed class CandidateVerifier(
             languageVersion: options.LanguageVersion);
 
         var (artifacts, _) = _artifactScanner.Scan(
-            options.Source,
             syntaxTree,
             compilation,
             monoFacts.MethodSizes,
@@ -109,7 +108,6 @@ internal sealed class CandidateVerifier(
 
         var observedExceptions = NativeFacts.CollectObservedExceptions(methods, extraTargetMethods);
         var (artifacts, unresolvedGenericExceptionMethods) = _artifactScanner.Scan(
-            options.Source,
             syntaxTree,
             compilation,
             binaryMeta.MethodSizes,

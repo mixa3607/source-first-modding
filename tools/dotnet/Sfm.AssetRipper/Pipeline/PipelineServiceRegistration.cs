@@ -14,6 +14,8 @@ internal static class PipelineServiceRegistration
             .AddTransient<IRipperPipelineModifier, AssetDeduplicationModifier>()
             .AddTransient<IRipperPipelineModifier, DeterministicGuidModifier>()
             .AddTransient<IRipperPipelineModifier, LegacyFontModifier>()
+            .AddTransient<IRipperPipelineModifier, ReflectionProbeModifier>()
+            .AddTransient<IRipperPipelineModifier, TmpDynamicFontModifier>()
             .AddTransient<IRipperPipelineModifier, RgbmLightmapModifier>()
             .AddTransient<IRipperPipelineModifier, SpritePackageModifier>()
             .AddTransient<IRipperPipelineModifier, UrpProjectSettingsModifier>()

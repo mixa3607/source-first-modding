@@ -162,8 +162,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
             }
 
             // Static artifact & silent corruption patterns
-            var sourceText = tree.GetText().ToString();
-            var artifacts = _artifactScanner.ScanTriagePatterns(sourceText);
+            var artifacts = _artifactScanner.ScanTriagePatterns(tree);
             var artifactHits = 0;
             foreach (var (rule, count) in artifacts)
             {

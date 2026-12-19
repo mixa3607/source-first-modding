@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -28,113 +27,18 @@ public sealed class ArtifactScanner
         public const string EmptyIf = "EmptyIf";
     }
 
-    private static readonly (string Name, Regex Pattern)[] LineRules =
-    [
-        ("Cpp2ILInjected", new Regex(@"\b(?:Cpp2ILInjected|Cpp2ILHelpers)\w*", RegexOptions.Compiled)),
-        (Rules.NoteDecompilerIssue, new Regex(@"\bNoteDecompilerIssue\w*", RegexOptions.Compiled)),
-        (Rules.IlSpyError,
-            new Regex("Error decompiling|ILSpy could not decompile|Abort transformation to avoid stack overflow",
-                RegexOptions.Compiled)),
-        ("ILLabel",
-            new Regex(@"\bgoto\s+IL_[0-9A-Fa-f]+|//\s*IL_[0-9A-Fa-f]+:|\bIL_[0-9A-Fa-f]{4,}\s*:",
-                RegexOptions.Compiled)),
-        ("FindEntry", new Regex(@"\.FindEntry\s*\(", RegexOptions.Compiled)),
-        ("MangledCompilerName", new Regex(@"_003[CE]|_002[1E]|_007C|\bCS_0024", RegexOptions.Compiled)),
-        ("DeadNullThrow", new Regex(@"throw\s+new\s+NullReferenceException\s*\(", RegexOptions.Compiled)),
-        (Rules.MissingMethodThrow, new Regex(@"\bnew\s+MissingMethodException\s*\(", RegexOptions.Compiled)),
-        (Rules.DecompilationFailed,
-            new Regex(@"\bnew\s+(?:System\.)?Exception\s*\(\s*""Decompilation failed:", RegexOptions.Compiled)),
-        (Rules.NullReceiverCall, new Regex(@"\(\([^)\n]+\)null\)\.", RegexOptions.Compiled)),
-        (Rules.UnmanagedMemoryLoad,
-            new Regex(@"Unmanaged memory (?:load|store)", RegexOptions.Compiled)),
-        (Rules.UnsafeArtifact, new Regex(@"\bUnsafe\.As\s*<", RegexOptions.Compiled)),
-        ("SimdZeroArtifact", new Regex(@"(?<![0-9.])0f\s*\*|\*\s*0f(?![0-9A-Za-z_])", RegexOptions.Compiled)),
-        ("BackingFieldArtifact", new Regex(@"__BackingField\b", RegexOptions.Compiled)),
-        ("PropertyAccessorArtifact", new Regex(@"\.(?:get|set)_Item\s*\(", RegexOptions.Compiled)),
-        ("RawIdaPseudocode",
-            new Regex(@"\b(?:__int64|_QWORD|_DWORD|sub_[0-9A-Fa-f]{6,})\b|->fields\.", RegexOptions.Compiled)),
-        ("HardcodedMetadataToken",
-            new Regex(@"\.Resolve(?:Method|Field|Member|Type|Signature)\s*\(\s*(?:0x[0-9A-Fa-f]+|\d+)", RegexOptions.Compiled)),
-        ("UnresolvedMarker",
-            new Regex(@"\b(?:TODO|FIXME)\b|//\s*Unresolved\s*:", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
-    ];
-
-    private static readonly (string Name, Regex Pattern)[] TriageSilentRules =
-    [
-        (Rules.DiscardedOut, new Regex(@"\bout\s+[A-Za-z0-9_.<>]+\s+_\b", RegexOptions.Compiled)),
-        (Rules.PtrDerefCast, new Regex(@"\*\([^)\n]+\*\)\(&", RegexOptions.Compiled)),
-        (Rules.ConstCondBranch,
-            new Regex(@"\bif\s*\(\s*(?:true|false|\(nint\)0\s*[!=]=\s*0|0\s*[!=<>]=\s*0)\s*\)",
-                RegexOptions.Compiled)),
-        (Rules.EmptyIf, new Regex(@"\bif\s*\([^\n]+\)\s*\{\s*\}(?!\s*else\b)", RegexOptions.Compiled)),
-    ];
-
-    private static readonly Regex NullLocalDeclarationRegex = new(
-        @"^\s+([A-Za-z0-9_.<>`\[\]]+)\s+([A-Za-z0-9_]+)\s*=\s*null;$",
-        RegexOptions.Compiled);
-
-    public Dictionary<string, int> ScanTriagePatterns(string sourceText)
+    public Dictionary<string, int> ScanTriagePatterns(SyntaxTree syntaxTree)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        void Increment(string name, int delta = 1)
-        {
-            if (delta <= 0)
-                return;
-            counts[name] = counts.TryGetValue(name, out var existing) ? existing + delta : delta;
-        }
-
-        var lines = sourceText.Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            foreach (var (name, regex) in LineRules)
-            {
-                if (name == "Cpp2ILInjected" &&
-                    (line.Contains("NoteDecompilerIssue", StringComparison.Ordinal) ||
-                     line.TrimStart().StartsWith("using ", StringComparison.Ordinal)))
-                {
-                    continue;
-                }
-
-                if (!regex.IsMatch(line))
-                    continue;
-                Increment(name);
-            }
-
-            foreach (var (name, regex) in TriageSilentRules)
-            {
-                if (regex.IsMatch(line))
-                    Increment(name);
-            }
-
-            if (i < lines.Length - 1)
-            {
-                var nullDecl = NullLocalDeclarationRegex.Match(line);
-                if (nullDecl.Success)
-                {
-                    var varName = Regex.Escape(nullDecl.Groups[2].Value);
-                    var limit = Math.Min(lines.Length, i + 6);
-                    for (var j = i + 1; j < limit; j++)
-                    {
-                        var later = lines[j];
-                        if (Regex.IsMatch(later, $@"\b{varName}\s*=") && !Regex.IsMatch(later, $@"\b{varName}\s*=="))
-                            break;
-                        if (Regex.IsMatch(later, $@"\b{varName}\."))
-                        {
-                            Increment(Rules.NullInitDeref);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
+        var walker = new ArtifactSyntaxWalker(
+            triageMode: true,
+            observedExceptions: null,
+            onHit: (rule, _, _) => counts[rule] = counts.TryGetValue(rule, out var existing) ? existing + 1 : 1);
+        walker.Visit(syntaxTree.GetRoot());
         return counts;
     }
 
     public (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
-        string sourceText,
         SyntaxTree syntaxTree,
         CSharpCompilation compilation,
         Dictionary<string, long> methodSizes,
@@ -149,23 +53,12 @@ public sealed class ArtifactScanner
         var root = syntaxTree.GetRoot();
         var model = compilation.GetSemanticModel(syntaxTree);
 
-        var lines = sourceText.Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            foreach (var (name, regex) in LineRules)
-            {
-                if (!regex.IsMatch(line))
-                    continue;
-                if (name == "DeadNullThrow" && observedExceptions?.Contains("NullReferenceException") == true)
-                    continue;
-
-                if (name == "DeadNullThrow")
-                    RecordEnclosingGenericMethod(root, syntaxTree.GetText().Lines[i].Start, unresolvedGenericExceptionMethods);
-
-                issues.Add(new ArtifactIssue(i + 1, name, line.Trim()));
-            }
-        }
+        var walker = new ArtifactSyntaxWalker(
+            triageMode: false,
+            observedExceptions: observedExceptions,
+            onHit: (rule, line, message) => issues.Add(new ArtifactIssue(line, rule, message)),
+            onGenericExceptionMethod: methodName => unresolvedGenericExceptionMethods.Add(methodName));
+        walker.Visit(root);
 
         // AST check for NotImplementedException / NotSupportedException creation (ignores comments and using aliases)
         foreach (var creation in root.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
@@ -179,7 +72,7 @@ public sealed class ArtifactScanner
             if (observedExceptions?.Contains(typeName) == true)
                 continue;
 
-            var lineNum = creation.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var lineNum = GetLineNumber(creation);
             issues.Add(new ArtifactIssue(lineNum, "StubException", creation.ToString()));
             if (FindEnclosingGenericMethodName(creation) is { } genericMethod)
                 unresolvedGenericExceptionMethods.Add(genericMethod);
@@ -189,8 +82,7 @@ public sealed class ArtifactScanner
         {
             if (!allowUnsafe && token.IsKind(SyntaxKind.UnsafeKeyword))
             {
-                var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                issues.Add(new ArtifactIssue(lineNum, "UnsafeCode",
+                issues.Add(new ArtifactIssue(GetLineNumber(token), "UnsafeCode",
                     "Game classes must not use 'unsafe' blocks or modifiers; reconstruct proper managed types/variables."));
             }
 
@@ -198,8 +90,7 @@ public sealed class ArtifactScanner
                 (TypeNameHelper.HasInvisibleFormatChars(token.ValueText) ||
                  TypeNameHelper.HasHexEscapedFormatChars(token.ValueText)))
             {
-                var lineNum = token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                issues.Add(new ArtifactIssue(lineNum, "ObfuscatedIdentifier",
+                issues.Add(new ArtifactIssue(GetLineNumber(token), "ObfuscatedIdentifier",
                     $"Identifier '{token.ValueText}' is an obfuscator proxy or hex-escaped invisible-Unicode name; inline proxy calls and give obfuscated private helpers clean names."));
             }
         }
@@ -214,10 +105,9 @@ public sealed class ArtifactScanner
             if (HasBackedExternAttribute(symbol))
                 continue;
 
-            var lineNum = decl.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
             var declName = symbol?.Name ?? decl.Kind().ToString();
             issues.Add(new ArtifactIssue(
-                lineNum,
+                GetLineNumber(decl),
                 "UnbackedExternMethod",
                 $"Extern method '{declName}' must have [DllImport] or [MethodImpl(MethodImplOptions.InternalCall)]; reconstruct its managed body instead."));
         }
@@ -243,10 +133,9 @@ public sealed class ArtifactScanner
 
             if (pureNoopMethods.Contains(key) && !IsPureEmptyVoidBody(method))
             {
-                var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 var location = isMono ? "in assembly" : "in GameAssembly.dll";
                 issues.Add(new ArtifactIssue(
-                    lineNum,
+                    GetLineNumber(method),
                     "NonEmptyNativeNoop",
                     $"Method '{mName}' is an empty 'ret' no-op {location}; keep its body empty instead of inventing calls."));
                 continue;
@@ -258,9 +147,8 @@ public sealed class ArtifactScanner
 
             if (IsTrivialStubBody(method, model, observedExceptions))
             {
-                var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 var sizeKind = isMono ? "CIL" : "native";
-                issues.Add(new ArtifactIssue(lineNum, "TrivialStubBody",
+                issues.Add(new ArtifactIssue(GetLineNumber(method), "TrivialStubBody",
                     $"Method '{mName}' has {sizeKind} size {nativeSize} bytes but an empty or trivial constant-return body."));
             }
         }
@@ -270,6 +158,451 @@ public sealed class ArtifactScanner
 
         return (issues, unresolvedGenericExceptionMethods);
     }
+
+    private sealed class ArtifactSyntaxWalker(
+        bool triageMode,
+        IReadOnlySet<string>? observedExceptions,
+        Action<string, int, string> onHit,
+        Action<string>? onGenericExceptionMethod = null) : CSharpSyntaxWalker(SyntaxWalkerDepth.StructuredTrivia)
+    {
+        private readonly bool _triageMode = triageMode;
+        private readonly IReadOnlySet<string>? _observedExceptions = observedExceptions;
+        private readonly Action<string, int, string> _onHit = onHit;
+        private readonly Action<string>? _onGenericExceptionMethod = onGenericExceptionMethod;
+
+        public override void VisitToken(SyntaxToken token)
+        {
+            if (token.IsKind(SyntaxKind.IdentifierToken))
+                InspectIdentifierToken(token, GetLineNumber(token), token.Parent?.ToString().Trim() ?? token.Text);
+
+            base.VisitToken(token);
+        }
+
+        private void InspectIdentifierToken(SyntaxToken token, int lineNum, string message)
+        {
+            var text = token.ValueText;
+            if (text.StartsWith("NoteDecompilerIssue", StringComparison.Ordinal))
+            {
+                _onHit(Rules.NoteDecompilerIssue, lineNum, message);
+            }
+            else if (text.StartsWith("Cpp2ILInjected", StringComparison.Ordinal) ||
+                     text.StartsWith("Cpp2ILHelpers", StringComparison.Ordinal))
+            {
+                if (!_triageMode || !IsIgnoredTriageCpp2IlReference(token))
+                    _onHit("Cpp2ILInjected", lineNum, message);
+            }
+
+            if (HasMangledCompilerMarker(text))
+                _onHit("MangledCompilerName", lineNum, message);
+
+            if (text.EndsWith("__BackingField", StringComparison.Ordinal))
+                _onHit("BackingFieldArtifact", lineNum, message);
+
+            if (text is "__int64" or "_QWORD" or "_DWORD" || IsIdaSubName(text))
+                _onHit("RawIdaPseudocode", lineNum, message);
+        }
+
+        public override void VisitTrivia(SyntaxTrivia trivia)
+        {
+            if (trivia.IsKind(SyntaxKind.DisabledTextTrivia))
+            {
+                var baseLine = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                foreach (var disabledToken in SyntaxFactory.ParseTokens(trivia.ToString()))
+                {
+                    if (disabledToken.IsKind(SyntaxKind.IdentifierToken))
+                        InspectIdentifierToken(disabledToken, baseLine, disabledToken.Text);
+                }
+            }
+            else if (trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) ||
+                trivia.IsKind(SyntaxKind.MultiLineCommentTrivia))
+            {
+                var text = trivia.ToString();
+                if (text.Contains("Error decompiling", StringComparison.Ordinal) ||
+                    text.Contains("ILSpy could not decompile", StringComparison.Ordinal) ||
+                    text.Contains("Abort transformation to avoid stack overflow", StringComparison.Ordinal))
+                {
+                    Report(Rules.IlSpyError, trivia, text.Trim());
+                }
+
+                if (text.Contains("Unmanaged memory load", StringComparison.Ordinal) ||
+                    text.Contains("Unmanaged memory store", StringComparison.Ordinal))
+                {
+                    Report(Rules.UnmanagedMemoryLoad, trivia, text.Trim());
+                }
+
+                if (ContainsIlLabelComment(text))
+                    Report("ILLabel", trivia, text.Trim());
+
+                if (ContainsUnresolvedComment(text))
+                    Report("UnresolvedMarker", trivia, text.Trim());
+            }
+
+            base.VisitTrivia(trivia);
+        }
+
+        public override void VisitGotoStatement(GotoStatementSyntax node)
+        {
+            if (node.Expression is IdentifierNameSyntax id && IsIlLabelName(id.Identifier.ValueText, minHexDigits: 1))
+                Report("ILLabel", node);
+
+            base.VisitGotoStatement(node);
+        }
+
+        public override void VisitLabeledStatement(LabeledStatementSyntax node)
+        {
+            if (IsIlLabelName(node.Identifier.ValueText, minHexDigits: 4))
+                Report("ILLabel", node);
+
+            base.VisitLabeledStatement(node);
+        }
+
+        public override void VisitInvocationExpression(InvocationExpressionSyntax node)
+        {
+            if (node.Expression is MemberAccessExpressionSyntax ma)
+            {
+                var name = ma.Name.Identifier.ValueText;
+                if (name == "FindEntry")
+                    Report("FindEntry", node);
+                else if (name is "get_Item" or "set_Item")
+                    Report("PropertyAccessorArtifact", node);
+                else if (name is "ResolveMethod" or "ResolveField" or "ResolveMember" or "ResolveType" or "ResolveSignature" &&
+                         node.ArgumentList.Arguments.Count > 0 &&
+                         UnwrapParens(node.ArgumentList.Arguments[0].Expression) is LiteralExpressionSyntax lit &&
+                         lit.IsKind(SyntaxKind.NumericLiteralExpression))
+                {
+                    Report("HardcodedMetadataToken", node);
+                }
+            }
+
+            base.VisitInvocationExpression(node);
+        }
+
+        public override void VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+        {
+            if (node.IsKind(SyntaxKind.PointerMemberAccessExpression) &&
+                node.Name.Identifier.ValueText == "fields")
+            {
+                Report("RawIdaPseudocode", node);
+            }
+
+            if (UnwrapParens(node.Expression) is CastExpressionSyntax cast &&
+                UnwrapParens(cast.Expression).IsKind(SyntaxKind.NullLiteralExpression))
+            {
+                Report(Rules.NullReceiverCall, node);
+            }
+
+            if (node.Name is GenericNameSyntax { Identifier.ValueText: "As" } &&
+                ExtractSimpleExpressionName(node.Expression) == "Unsafe")
+            {
+                Report(Rules.UnsafeArtifact, node);
+            }
+
+            base.VisitMemberAccessExpression(node);
+        }
+
+        public override void VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
+        {
+            var simpleType = ExtractSimpleTypeName(node.Type);
+            if (simpleType == "MissingMethodException")
+            {
+                Report(Rules.MissingMethodThrow, node);
+            }
+            else if (simpleType == "Exception" &&
+                     node.ArgumentList is { Arguments.Count: > 0 } args &&
+                     UnwrapParens(args.Arguments[0].Expression) is LiteralExpressionSyntax
+                     {
+                         Token.ValueText: var strVal,
+                     } lit &&
+                     lit.IsKind(SyntaxKind.StringLiteralExpression) &&
+                     strVal.StartsWith("Decompilation failed:", StringComparison.Ordinal))
+            {
+                Report(Rules.DecompilationFailed, node);
+            }
+            else if (simpleType == "NullReferenceException" &&
+                     IsDirectThrowTarget(node) &&
+                     _observedExceptions?.Contains("NullReferenceException") != true)
+            {
+                Report("DeadNullThrow", node);
+                if (FindEnclosingGenericMethodName(node) is { } genericMethod)
+                    _onGenericExceptionMethod?.Invoke(genericMethod);
+            }
+
+            base.VisitObjectCreationExpression(node);
+        }
+
+        public override void VisitBinaryExpression(BinaryExpressionSyntax node)
+        {
+            if (node.IsKind(SyntaxKind.MultiplyExpression) &&
+                (IsZeroFloatLiteral(node.Left) || IsZeroFloatLiteral(node.Right)))
+            {
+                Report("SimdZeroArtifact", node);
+            }
+
+            base.VisitBinaryExpression(node);
+        }
+
+        public override void VisitArgument(ArgumentSyntax node)
+        {
+            if (_triageMode &&
+                node.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) &&
+                node.Expression is DeclarationExpressionSyntax { Designation: DiscardDesignationSyntax })
+            {
+                Report(Rules.DiscardedOut, node);
+            }
+
+            base.VisitArgument(node);
+        }
+
+        public override void VisitPrefixUnaryExpression(PrefixUnaryExpressionSyntax node)
+        {
+            if (_triageMode &&
+                node.IsKind(SyntaxKind.PointerIndirectionExpression) &&
+                UnwrapParens(node.Operand) is CastExpressionSyntax { Type: PointerTypeSyntax, Expression: var castExpr } &&
+                UnwrapParens(castExpr) is PrefixUnaryExpressionSyntax unary &&
+                unary.IsKind(SyntaxKind.AddressOfExpression))
+            {
+                Report(Rules.PtrDerefCast, node);
+            }
+
+            base.VisitPrefixUnaryExpression(node);
+        }
+
+        public override void VisitIfStatement(IfStatementSyntax node)
+        {
+            if (_triageMode)
+            {
+                if (IsConstantBranchCondition(node.Condition))
+                    Report(Rules.ConstCondBranch, node);
+
+                if (node.Else is null && node.Statement is BlockSyntax { Statements.Count: 0 })
+                    Report(Rules.EmptyIf, node);
+            }
+
+            base.VisitIfStatement(node);
+        }
+
+        public override void VisitBlock(BlockSyntax node)
+        {
+            if (_triageMode)
+                ScanNullInitDerefs(node);
+
+            base.VisitBlock(node);
+        }
+
+        private void ScanNullInitDerefs(BlockSyntax block)
+        {
+            var statements = block.Statements;
+            for (var i = 0; i < statements.Count - 1; i++)
+            {
+                if (statements[i] is not LocalDeclarationStatementSyntax localDecl)
+                    continue;
+
+                foreach (var variable in localDecl.Declaration.Variables)
+                {
+                    if (variable.Initializer is null ||
+                        !UnwrapParens(variable.Initializer.Value).IsKind(SyntaxKind.NullLiteralExpression))
+                    {
+                        continue;
+                    }
+
+                    var varName = variable.Identifier.ValueText;
+                    var limit = Math.Min(statements.Count, i + 6);
+                    for (var j = i + 1; j < limit; j++)
+                    {
+                        var later = statements[j];
+                        if (AssignsVariable(later, varName))
+                            break;
+                        if (DereferencesVariable(later, varName))
+                        {
+                            Report(Rules.NullInitDeref, later);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void Report(string rule, SyntaxNode node) =>
+            _onHit(rule, GetLineNumber(node), node.ToString().Trim());
+
+        private void Report(string rule, SyntaxTrivia trivia, string message) =>
+            _onHit(rule, trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1, message);
+
+        private static bool IsIgnoredTriageCpp2IlReference(SyntaxToken token)
+        {
+            for (var cur = token.Parent; cur is not null; cur = cur.Parent)
+            {
+                if (cur is UsingDirectiveSyntax)
+                    return true;
+                if (cur is InvocationExpressionSyntax inv &&
+                    inv.Expression is MemberAccessExpressionSyntax ma &&
+                    ma.Name.Identifier.ValueText.StartsWith("NoteDecompilerIssue", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasMangledCompilerMarker(string text) =>
+            text.Contains("_003C", StringComparison.Ordinal) ||
+            text.Contains("_003E", StringComparison.Ordinal) ||
+            text.Contains("_0021", StringComparison.Ordinal) ||
+            text.Contains("_002E", StringComparison.Ordinal) ||
+            text.Contains("_007C", StringComparison.Ordinal) ||
+            text.StartsWith("CS_0024", StringComparison.Ordinal);
+
+        private static bool IsIdaSubName(string text)
+        {
+            if (text.Length < 10 || !text.StartsWith("sub_", StringComparison.Ordinal))
+                return false;
+
+            for (var i = 4; i < text.Length; i++)
+            {
+                if (!Uri.IsHexDigit(text[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsIlLabelName(string text, int minHexDigits)
+        {
+            if (text.Length < 3 + minHexDigits || !text.StartsWith("IL_", StringComparison.Ordinal))
+                return false;
+
+            for (var i = 3; i < text.Length; i++)
+            {
+                if (!Uri.IsHexDigit(text[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool ContainsIlLabelComment(string commentText)
+        {
+            var span = commentText.AsSpan().TrimStart();
+            if (!span.StartsWith("//", StringComparison.Ordinal))
+                return false;
+            span = span[2..].TrimStart();
+            if (!span.StartsWith("IL_", StringComparison.Ordinal))
+                return false;
+            var i = 3;
+            while (i < span.Length && Uri.IsHexDigit(span[i]))
+                i++;
+            return i > 3 && i < span.Length && span[i] == ':';
+        }
+
+        private static bool ContainsUnresolvedComment(string commentText)
+        {
+            var span = commentText.AsSpan().TrimStart();
+            if (span.StartsWith("//", StringComparison.Ordinal))
+            {
+                var afterSlashes = span[2..].TrimStart();
+                if (afterSlashes.StartsWith("Unresolved", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rest = afterSlashes["Unresolved".Length..].TrimStart();
+                    if (rest.Length > 0 && rest[0] == ':')
+                        return true;
+                }
+            }
+
+            return ContainsWholeWordIgnoreCase(span, "TODO") || ContainsWholeWordIgnoreCase(span, "FIXME");
+        }
+
+        private static bool ContainsWholeWordIgnoreCase(ReadOnlySpan<char> text, string word)
+        {
+            var start = 0;
+            while (start <= text.Length - word.Length)
+            {
+                var idx = text[start..].IndexOf(word, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0)
+                    return false;
+                var abs = start + idx;
+                var beforeOk = abs == 0 || !IsWordChar(text[abs - 1]);
+                var afterIdx = abs + word.Length;
+                var afterOk = afterIdx >= text.Length || !IsWordChar(text[afterIdx]);
+                if (beforeOk && afterOk)
+                    return true;
+                start = abs + 1;
+            }
+
+            return false;
+        }
+
+        private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+        private static bool IsDirectThrowTarget(ObjectCreationExpressionSyntax node)
+        {
+            SyntaxNode? cur = node;
+            while (cur.Parent is ParenthesizedExpressionSyntax)
+                cur = cur.Parent;
+            return cur.Parent is ThrowStatementSyntax or ThrowExpressionSyntax;
+        }
+
+        private static bool IsZeroFloatLiteral(ExpressionSyntax expr) =>
+            UnwrapParens(expr) is LiteralExpressionSyntax lit &&
+            lit.IsKind(SyntaxKind.NumericLiteralExpression) &&
+            lit.Token.Text is "0f" or "0F";
+
+        private static bool IsConstantBranchCondition(ExpressionSyntax condition)
+        {
+            var expr = UnwrapParens(condition);
+            if (expr.IsKind(SyntaxKind.TrueLiteralExpression) || expr.IsKind(SyntaxKind.FalseLiteralExpression))
+                return true;
+
+            if (expr is BinaryExpressionSyntax bin &&
+                bin.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+                    or SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanOrEqualExpression &&
+                IsZeroOrNintZero(bin.Left) &&
+                IsZeroOrNintZero(bin.Right))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsZeroOrNintZero(ExpressionSyntax expr)
+        {
+            var inner = UnwrapParens(expr);
+            if (inner is CastExpressionSyntax { Type: IdentifierNameSyntax { Identifier.ValueText: "nint" }, Expression: var ce })
+                inner = UnwrapParens(ce);
+            return inner is LiteralExpressionSyntax lit &&
+                   lit.IsKind(SyntaxKind.NumericLiteralExpression) &&
+                   lit.Token.Text == "0";
+        }
+
+        private static bool AssignsVariable(StatementSyntax stmt, string varName) =>
+            stmt.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                .Any(a => a.Left is IdentifierNameSyntax id && string.Equals(id.Identifier.ValueText, varName, StringComparison.Ordinal));
+
+        private static bool DereferencesVariable(StatementSyntax stmt, string varName) =>
+            stmt.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+                .Any(ma => ma.Expression is IdentifierNameSyntax id && string.Equals(id.Identifier.ValueText, varName, StringComparison.Ordinal));
+
+        private static string? ExtractSimpleExpressionName(ExpressionSyntax expr) => expr switch
+        {
+            IdentifierNameSyntax id => id.Identifier.ValueText,
+            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+            _ => null,
+        };
+    }
+
+    private static ExpressionSyntax UnwrapParens(ExpressionSyntax expr)
+    {
+        while (expr is ParenthesizedExpressionSyntax paren)
+            expr = paren.Expression;
+        return expr;
+    }
+
+    private static int GetLineNumber(SyntaxNode node) =>
+        node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+
+    private static int GetLineNumber(SyntaxToken token) =>
+        token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 
     private static void ScanDisabledPreprocessorBlocks(SyntaxNode root, List<ArtifactIssue> issues)
     {
@@ -289,9 +622,7 @@ public sealed class ArtifactScanner
 
     private static bool IsConstantFalseDirectiveCondition(ExpressionSyntax condition)
     {
-        while (condition is ParenthesizedExpressionSyntax paren)
-            condition = paren.Expression;
-
+        condition = UnwrapParens(condition);
         return condition switch
         {
             LiteralExpressionSyntax lit =>
@@ -300,7 +631,23 @@ public sealed class ArtifactScanner
                 string.Equals(id.Identifier.ValueText, "FALSE", StringComparison.OrdinalIgnoreCase) ||
                 id.Identifier.ValueText == "0",
             PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var op } =>
-                op.ToString().Trim('(', ')', ' ') is "true" or "TRUE" or "1",
+                IsConstantTrueDirectiveCondition(op),
+            _ => false,
+        };
+    }
+
+    private static bool IsConstantTrueDirectiveCondition(ExpressionSyntax condition)
+    {
+        condition = UnwrapParens(condition);
+        return condition switch
+        {
+            LiteralExpressionSyntax lit =>
+                lit.IsKind(SyntaxKind.TrueLiteralExpression) || lit.Token.ValueText == "1",
+            IdentifierNameSyntax id =>
+                string.Equals(id.Identifier.ValueText, "TRUE", StringComparison.OrdinalIgnoreCase) ||
+                id.Identifier.ValueText == "1",
+            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var op } =>
+                IsConstantFalseDirectiveCondition(op),
             _ => false,
         };
     }
@@ -322,13 +669,6 @@ public sealed class ArtifactScanner
         }
 
         return null;
-    }
-
-    private static void RecordEnclosingGenericMethod(SyntaxNode root, int position, HashSet<string> target)
-    {
-        var token = root.FindToken(position);
-        if (token.Parent is not null && FindEnclosingGenericMethodName(token.Parent) is { } methodName)
-            target.Add(methodName);
     }
 
     private static bool IsPureEmptyVoidBody(MethodDeclarationSyntax method)

@@ -200,7 +200,7 @@ public static class SfmProjectAudit
                 Debug.LogError($"[SfmAudit] ERROR Scene '{scene.name}' has {sceneMissing} missing script(s)");
             }
 
-            Debug.Log($"[SfmAudit] Scene '{scene.name}': missingScripts={sceneMissing}, badRendererShaders={sceneBadRenderers}, unbakedProbes(autoFixedOnBuild)={sceneUnbakedProbes}");
+            Debug.Log($"[SfmAudit] Scene '{scene.name}': missingScripts={sceneMissing}, badRendererShaders={sceneBadRenderers}, unbakedProbes={sceneUnbakedProbes}");
         }
 
         Debug.Log($"[SfmAudit] Summary: scenes={scenes.Length}, missingScripts={totalMissing}, badRenderers={totalBadRenderers}, unbakedProbes={totalUnbakedProbes}, hardErrors={hardErrors}");
