@@ -15,7 +15,6 @@ namespace Sfm.Tools.Commands.Unity;
 internal sealed class UnityBootstrapService(
     IUnityBootstrapConfigLoader configLoader,
     IUnityProjectFixesService fixes,
-    IUnityCaseCollisionPlanner caseCollisionPlanner,
     IUnityPackageUnpacker packageUnpacker,
     UnityRebindService rebindService,
     IUnityCompileLogParser compileLogParser,
@@ -30,7 +29,6 @@ internal sealed class UnityBootstrapService(
 
     private readonly IUnityBootstrapConfigLoader _configLoader = configLoader;
     private readonly IUnityProjectFixesService _fixes = fixes;
-    private readonly IUnityCaseCollisionPlanner _caseCollisionPlanner = caseCollisionPlanner;
     private readonly IUnityPackageUnpacker _packageUnpacker = packageUnpacker;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
@@ -222,8 +220,6 @@ internal sealed class UnityBootstrapService(
         bool dryRun,
         bool generateMetas)
     {
-        var casePlan = _caseCollisionPlanner.PlanRemaps(srcDir, excludeMatchers);
-        var remapMap = casePlan.Remaps.ToDictionary(r => r.SrcRel, r => r.DestRel, StringComparer.Ordinal);
         var copied = 0;
         var skipped = 0;
 
@@ -236,14 +232,7 @@ internal sealed class UnityBootstrapService(
                 continue;
             }
 
-            var destRel = remapMap.GetValueOrDefault(rel, rel);
-            if (rel.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) &&
-                remapMap.TryGetValue(rel[..^5], out var mappedAsset))
-            {
-                destRel = $"{mappedAsset}.meta";
-            }
-
-            var destFile = Path.Combine(destRoot, destRel.Replace('/', Path.DirectorySeparatorChar));
+            var destFile = Path.Combine(destRoot, rel.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
             {
                 var destParent = Path.GetDirectoryName(destFile);

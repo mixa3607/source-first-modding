@@ -95,38 +95,6 @@ public sealed class UnityBootstrapTests : IDisposable
     }
 
     [Fact]
-    public void CaseCollisionPlanner_PreservesMonoBehaviourNames()
-    {
-        var planner = new UnityCaseCollisionPlanner();
-        var src = Path.Combine(_temp, "cc-src");
-        Directory.CreateDirectory(Path.Combine(src, "Mesh"));
-        Directory.CreateDirectory(Path.Combine(src, "Scripts"));
-        Directory.CreateDirectory(Path.Combine(src, "StreamingAssets", "aa"));
-
-        File.WriteAllText(Path.Combine(src, "Mesh", "Water.asset"), "MESH-UPPER");
-        File.WriteAllText(Path.Combine(src, "Mesh", "Water.asset.meta"), "guid: 11111111111111111111111111111111\n");
-        File.WriteAllText(Path.Combine(src, "Mesh", "water.asset"), "MESH-LOWER");
-        File.WriteAllText(Path.Combine(src, "Mesh", "water.asset.meta"), "guid: 22222222222222222222222222222222\n");
-
-        File.WriteAllText(Path.Combine(src, "Scripts", "Widget.cs"), "public static class WidgetHelper {}");
-        File.WriteAllText(Path.Combine(src, "Scripts", "Widget.cs.meta"), "guid: 33333333333333333333333333333333\n");
-        File.WriteAllText(Path.Combine(src, "Scripts", "widget.cs"), "using UnityEngine;\npublic class widget : MonoBehaviour {}");
-        File.WriteAllText(Path.Combine(src, "Scripts", "widget.cs.meta"), "guid: 44444444444444444444444444444444\n");
-
-        // Collisions inside excluded StreamingAssets/aa must be ignored.
-        File.WriteAllText(Path.Combine(src, "StreamingAssets", "aa", "Cat.bin"), "A");
-        File.WriteAllText(Path.Combine(src, "StreamingAssets", "aa", "cat.bin"), "B");
-
-        var plan = planner.PlanRemaps(src, UnityBootstrapGlob.CompileMatchers(["StreamingAssets/aa"]));
-        Assert.Equal(
-            [
-                new CaseCollisionRemap("Mesh/water.asset", "Mesh/water__case2.asset"),
-                new CaseCollisionRemap("Scripts/Widget.cs", "Scripts/Widget__case2.cs"),
-            ],
-            plan.Remaps);
-    }
-
-    [Fact]
     public async Task UnityBootstrapCli_SupportsConfigOverlaysAndDryRunOnFreshTarget()
     {
         var repoRoot = Path.Combine(_temp, "fake-repo");

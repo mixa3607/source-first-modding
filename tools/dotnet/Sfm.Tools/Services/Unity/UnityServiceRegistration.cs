@@ -24,7 +24,6 @@ public static class UnityServiceRegistration
             .AddSingleton<IUnityShaderHlslAnnotator, UnityShaderHlslAnnotator>()
             .AddSingleton<IUnityBootstrapConfigLoader, UnityBootstrapConfigLoader>()
             .AddSingleton<IUnityProjectFixesService, UnityProjectFixesService>()
-            .AddSingleton<IUnityCaseCollisionPlanner, UnityCaseCollisionPlanner>()
             .AddSingleton<IUnityPackageUnpacker, UnityPackageUnpacker>()
             .AddSingleton<IUnityPluginFetcher, UnityPluginFetcher>();
 }
