@@ -8,19 +8,23 @@ internal sealed class BepInExConfigDocument
 
     private readonly List<string> _lines;
     private readonly string _newline;
-    private readonly Dictionary<BepInExConfigKey, string> _entries;
+    private readonly Dictionary<BepInExConfigKey, (List<int> LineIndices, string Value)> _entries;
+    private readonly Dictionary<string, int> _sectionInsertIndex;
 
     private BepInExConfigDocument(
         List<string> lines,
         string newline,
-        Dictionary<BepInExConfigKey, string> entries)
+        Dictionary<BepInExConfigKey, (List<int> LineIndices, string Value)> entries,
+        Dictionary<string, int> sectionInsertIndex)
     {
         _lines = lines;
         _newline = newline;
         _entries = entries;
+        _sectionInsertIndex = sectionInsertIndex;
     }
 
-    public static BepInExConfigDocument Empty() => new([], "\r\n", new Dictionary<BepInExConfigKey, string>());
+    public static BepInExConfigDocument Empty() =>
+        new([], "\r\n", new Dictionary<BepInExConfigKey, (List<int>, string)>(), new Dictionary<string, int>(StringComparer.Ordinal));
 
     public static BepInExConfigDocument Parse(string content)
     {
@@ -37,12 +41,13 @@ internal sealed class BepInExConfigDocument
             lines.RemoveAt(lines.Count - 1);
         }
 
-        var entries = new Dictionary<BepInExConfigKey, string>();
+        var entries = new Dictionary<BepInExConfigKey, (List<int> LineIndices, string Value)>();
+        var sectionInsertIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var currentSection = string.Empty;
 
-        foreach (var rawLine in lines)
+        for (var i = 0; i < lines.Count; i++)
         {
-            var trimmed = rawLine.Trim();
+            var trimmed = lines[i].Trim();
             if (trimmed.Length == 0 || trimmed.StartsWith('#'))
             {
                 continue;
@@ -51,6 +56,7 @@ internal sealed class BepInExConfigDocument
             if (trimmed.StartsWith('[') && trimmed.EndsWith(']') && trimmed.Length >= 2)
             {
                 currentSection = trimmed[1..^1];
+                sectionInsertIndex[currentSection] = i + 1;
                 continue;
             }
 
@@ -62,10 +68,21 @@ internal sealed class BepInExConfigDocument
 
             var key = trimmed[..eqIndex].Trim();
             var value = trimmed[(eqIndex + 1)..].Trim();
-            entries[new BepInExConfigKey(currentSection, key)] = value;
+            var configKey = new BepInExConfigKey(currentSection, key);
+            if (!entries.TryGetValue(configKey, out var existing))
+            {
+                existing = ([], value);
+            }
+
+            existing.LineIndices.Add(i);
+            entries[configKey] = (existing.LineIndices, value);
+            if (currentSection.Length > 0)
+            {
+                sectionInsertIndex[currentSection] = i + 1;
+            }
         }
 
-        return new BepInExConfigDocument(lines, newline, entries);
+        return new BepInExConfigDocument(lines, newline, entries, sectionInsertIndex);
     }
 
     public static void ValidateDefinition(string section, string key)
@@ -91,7 +108,7 @@ internal sealed class BepInExConfigDocument
     {
         foreach (var (key, value) in desired)
         {
-            if (!_entries.TryGetValue(key, out var current) || !string.Equals(current, value, StringComparison.Ordinal))
+            if (!_entries.TryGetValue(key, out var current) || !string.Equals(current.Value, value, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -102,73 +119,20 @@ internal sealed class BepInExConfigDocument
 
     public string Apply(IReadOnlyList<KeyValuePair<BepInExConfigKey, string>> desiredOrdered)
     {
-        var desiredLookup = new Dictionary<BepInExConfigKey, string>(desiredOrdered.Count);
-        foreach (var (key, value) in desiredOrdered)
-        {
-            desiredLookup[key] = value;
-        }
-
         var result = new List<string>(_lines);
-        var updatedKeys = new HashSet<BepInExConfigKey>();
-        var sectionInsertIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-        var currentSection = string.Empty;
-
-        for (var i = 0; i < result.Count; i++)
-        {
-            var trimmed = result[i].Trim();
-            if (trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            if (trimmed.StartsWith('#'))
-            {
-                if (currentSection.Length > 0)
-                {
-                    sectionInsertIndex[currentSection] = i + 1;
-                }
-
-                continue;
-            }
-
-            if (trimmed.StartsWith('[') && trimmed.EndsWith(']') && trimmed.Length >= 2)
-            {
-                currentSection = trimmed[1..^1];
-                sectionInsertIndex[currentSection] = i + 1;
-                continue;
-            }
-
-            var eqIndex = trimmed.IndexOf('=');
-            if (eqIndex < 0)
-            {
-                if (currentSection.Length > 0)
-                {
-                    sectionInsertIndex[currentSection] = i + 1;
-                }
-
-                continue;
-            }
-
-            var key = trimmed[..eqIndex].Trim();
-            var configKey = new BepInExConfigKey(currentSection, key);
-            if (desiredLookup.TryGetValue(configKey, out var desiredValue))
-            {
-                result[i] = $"{key} = {desiredValue}";
-                updatedKeys.Add(configKey);
-            }
-
-            if (currentSection.Length > 0)
-            {
-                sectionInsertIndex[currentSection] = i + 1;
-            }
-        }
-
         var missingBySection = new List<(string Section, List<(string Key, string Value)> Items)>();
         var sectionIndexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+
         foreach (var (configKey, value) in desiredOrdered)
         {
-            if (updatedKeys.Contains(configKey))
+            if (_entries.TryGetValue(configKey, out var existing))
             {
+                var line = $"{configKey.Key} = {value}";
+                foreach (var idx in existing.LineIndices)
+                {
+                    result[idx] = line;
+                }
+
                 continue;
             }
 
@@ -187,10 +151,9 @@ internal sealed class BepInExConfigDocument
 
         foreach (var (section, items) in missingBySection)
         {
-            if (sectionInsertIndex.TryGetValue(section, out var insertIndex))
+            if (_sectionInsertIndex.TryGetValue(section, out var insertIndex))
             {
-                var linesToInsert = items.Select(item => $"{item.Key} = {item.Value}").ToList();
-                existingSectionInserts.Add((insertIndex, linesToInsert));
+                existingSectionInserts.Add((insertIndex, items.Select(item => $"{item.Key} = {item.Value}").ToList()));
             }
             else
             {

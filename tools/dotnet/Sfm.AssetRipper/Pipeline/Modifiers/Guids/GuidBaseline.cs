@@ -3,6 +3,8 @@ using AssetRipper.Primitives;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Addressables;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 
@@ -176,6 +178,13 @@ internal sealed partial class GuidBaseline
     private static bool IsTextureAssetPath(string relAssetLower) =>
         TextureExtensions.Any(ext => relAssetLower.EndsWith($".{ext}", StringComparison.Ordinal));
 
+    private static readonly YamlScalarNode KeyGuid = new("guid");
+    private static readonly YamlScalarNode KeyFolderAsset = new("folderAsset");
+    private static readonly YamlScalarNode KeySpriteSheet = new("spriteSheet");
+    private static readonly YamlScalarNode KeySprites = new("sprites");
+    private static readonly YamlScalarNode KeySpriteId = new("spriteID");
+    private static readonly YamlScalarNode KeyName = new("name");
+
     private static bool TryParseMetaFile(
         string metaPath,
         bool parseSprites,
@@ -189,12 +198,82 @@ internal sealed partial class GuidBaseline
         spriteIds = null;
         singleSpriteId = null;
 
+        if (!parseSprites)
+            return TryParseMetaHeaderFast(metaPath, out guid, out isFolder);
+
+        var stream = new YamlStream();
+        try
+        {
+            using var reader = File.OpenText(metaPath);
+            stream.Load(reader);
+        }
+        catch (YamlException)
+        {
+            return false;
+        }
+
+        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root)
+            return false;
+
+        if (!TryGetScalar(root, KeyGuid, out var hex) || !AddressablesCatalogData.IsValidGuidHex(hex.AsSpan()))
+            return false;
+
+        guid = UnityGuid.Parse(hex);
+
+        if (TryGetScalar(root, KeyFolderAsset, out var folderVal) &&
+            (folderVal.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+             folderVal.Equals("true", StringComparison.OrdinalIgnoreCase)))
+        {
+            isFolder = true;
+            return true;
+        }
+
+        foreach (var (_, importerNode) in root.Children)
+        {
+            if (importerNode is not YamlMappingNode importer ||
+                !importer.Children.TryGetValue(KeySpriteSheet, out var ssNode) ||
+                ssNode is not YamlMappingNode spriteSheet)
+            {
+                continue;
+            }
+
+            if (TryGetScalar(spriteSheet, KeySpriteId, out var singleId) &&
+                AddressablesCatalogData.IsValidGuidHex(singleId.AsSpan()))
+            {
+                singleSpriteId = singleId;
+            }
+
+            if (spriteSheet.Children.TryGetValue(KeySprites, out var spritesNode) &&
+                spritesNode is YamlSequenceNode spritesSeq)
+            {
+                foreach (var item in spritesSeq.Children)
+                {
+                    if (item is not YamlMappingNode spriteMap)
+                        continue;
+                    if (!TryGetScalar(spriteMap, KeyName, out var spriteName) || string.IsNullOrEmpty(spriteName))
+                        continue;
+                    if (!TryGetScalar(spriteMap, KeySpriteId, out var spriteId) ||
+                        !AddressablesCatalogData.IsValidGuidHex(spriteId.AsSpan()))
+                    {
+                        continue;
+                    }
+
+                    spriteIds ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    spriteIds.TryAdd(spriteName, spriteId);
+                }
+            }
+
+            break;
+        }
+
+        return true;
+    }
+
+    private static bool TryParseMetaHeaderFast(string metaPath, out UnityGuid guid, out bool isFolder)
+    {
+        guid = default;
+        isFolder = false;
         var hasGuid = false;
-        var inSpriteSheet = false;
-        var spriteSheetIndent = 0;
-        var inSpritesSection = false;
-        var spritesIndent = 0;
-        string? currentSpriteName = null;
         var lineNumber = 0;
 
         foreach (var rawLine in File.ReadLines(metaPath))
@@ -226,100 +305,23 @@ internal sealed partial class GuidBaseline
                 continue;
             }
 
-            // For non-texture .meta files, guid and folderAsset always appear in the header.
-            if (!parseSprites && hasGuid && lineNumber >= 4)
+            if (hasGuid && lineNumber >= 4)
                 return true;
-
-            if (!parseSprites)
-                continue;
-
-            var trimmed = line.TrimStart();
-            if (trimmed.IsEmpty)
-                continue;
-
-            var indent = line.Length - trimmed.Length;
-
-            if (!inSpriteSheet)
-            {
-                if (trimmed.TrimEnd().Equals("spriteSheet:", StringComparison.Ordinal))
-                {
-                    inSpriteSheet = true;
-                    spriteSheetIndent = indent;
-                }
-
-                continue;
-            }
-
-            if (indent <= spriteSheetIndent)
-            {
-                inSpriteSheet = false;
-                inSpritesSection = false;
-                currentSpriteName = null;
-                continue;
-            }
-
-            if (inSpritesSection)
-            {
-                // Exit sprites list once indentation returns to or above sprites: (except list items at spritesIndent).
-                if (indent < spritesIndent || (indent == spritesIndent && !trimmed.StartsWith("- ", StringComparison.Ordinal)))
-                {
-                    inSpritesSection = false;
-                    currentSpriteName = null;
-                }
-                else
-                {
-                    var item = trimmed;
-                    if (item.StartsWith("- ", StringComparison.Ordinal))
-                    {
-                        currentSpriteName = null;
-                        item = item[2..].TrimStart();
-                    }
-
-                    if (item.StartsWith("name:", StringComparison.Ordinal))
-                    {
-                        currentSpriteName = UnquoteYamlScalar(item["name:".Length..].Trim());
-                    }
-                    else if (currentSpriteName is not null && item.StartsWith("spriteID:", StringComparison.Ordinal))
-                    {
-                        var id = UnquoteYamlScalar(item["spriteID:".Length..].Trim());
-                        if (AddressablesCatalogData.IsValidGuidHex(id.AsSpan()))
-                        {
-                            spriteIds ??= new Dictionary<string, string>(StringComparer.Ordinal);
-                            spriteIds.TryAdd(currentSpriteName, id);
-                        }
-                    }
-
-                    continue;
-                }
-            }
-
-            if (trimmed.TrimEnd().Equals("sprites:", StringComparison.Ordinal))
-            {
-                inSpritesSection = true;
-                spritesIndent = indent;
-                currentSpriteName = null;
-            }
-            else if (singleSpriteId is null && trimmed.StartsWith("spriteID:", StringComparison.Ordinal))
-            {
-                // SpriteMode.Single stores its SpriteID directly on spriteSheet.spriteID.
-                var id = UnquoteYamlScalar(trimmed["spriteID:".Length..].Trim());
-                if (AddressablesCatalogData.IsValidGuidHex(id.AsSpan()))
-                    singleSpriteId = id;
-            }
         }
 
         return hasGuid;
     }
 
-    private static string UnquoteYamlScalar(ReadOnlySpan<char> value)
+    private static bool TryGetScalar(YamlMappingNode map, YamlScalarNode key, out string value)
     {
-        if (value.Length >= 2 &&
-            ((value[0] == '\'' && value[^1] == '\'') || (value[0] == '"' && value[^1] == '"')))
+        if (map.Children.TryGetValue(key, out var node) && node is YamlScalarNode { Value: { } val })
         {
-            return value[1..^1].ToString();
+            value = val;
+            return true;
         }
 
-        return value.ToString();
+        value = string.Empty;
+        return false;
     }
 
     [GeneratedRegex(@"^(.+)_(\d+)$")]

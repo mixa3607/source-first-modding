@@ -3,6 +3,7 @@ using System.Text;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mono;
@@ -182,35 +183,17 @@ public static class MonoDeclarationFormatter
     {
         if (constant.Value is null)
             return "null";
-        var bytes = constant.Value.Data;
-        return constant.Type switch
+
+        return constant.Value.InterpretData(constant.Type) switch
         {
-            ElementType.Boolean => bytes.Length >= 1 && bytes[0] != 0 ? "true" : "false",
-            ElementType.Char => bytes.Length >= 2 ? FormatCharConstant(BitConverter.ToChar(bytes, 0)) : "'\\0'",
-            ElementType.I1 => bytes.Length >= 1 ? ((sbyte)bytes[0]).ToString() : "0",
-            ElementType.U1 => bytes.Length >= 1 ? bytes[0].ToString() : "0",
-            ElementType.I2 => bytes.Length >= 2 ? BitConverter.ToInt16(bytes, 0).ToString() : "0",
-            ElementType.U2 => bytes.Length >= 2 ? BitConverter.ToUInt16(bytes, 0).ToString() : "0",
-            ElementType.I4 => bytes.Length >= 4 ? BitConverter.ToInt32(bytes, 0).ToString() : "0",
-            ElementType.U4 => bytes.Length >= 4 ? BitConverter.ToUInt32(bytes, 0).ToString() : "0",
-            ElementType.I8 => bytes.Length >= 8 ? BitConverter.ToInt64(bytes, 0).ToString() : "0",
-            ElementType.U8 => bytes.Length >= 8 ? BitConverter.ToUInt64(bytes, 0).ToString() : "0",
-            ElementType.R4 => bytes.Length >= 4 ? BitConverter.ToSingle(bytes, 0).ToString("G9", CultureInfo.InvariantCulture) : "0",
-            ElementType.R8 => bytes.Length >= 8 ? BitConverter.ToDouble(bytes, 0).ToString("G17", CultureInfo.InvariantCulture) : "0",
-            ElementType.String => $"\"{Encoding.Unicode.GetString(bytes)}\"",
-            _ => "0",
+            null => "null",
+            bool b => b ? "true" : "false",
+            char c => SymbolDisplay.FormatLiteral(c, quote: true),
+            string s => SymbolDisplay.FormatLiteral(s, quote: true),
+            float f => f.ToString("G9", CultureInfo.InvariantCulture),
+            double d => d.ToString("G17", CultureInfo.InvariantCulture),
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            var other => other.ToString() ?? "0",
         };
     }
-
-    private static string FormatCharConstant(char ch) => ch switch
-    {
-        '\0' => "'\\0'",
-        '\'' => "'\\''",
-        '\\' => "'\\\\'",
-        '\n' => "'\\n'",
-        '\r' => "'\\r'",
-        '\t' => "'\\t'",
-        _ when char.IsControl(ch) => $"'\\u{(int)ch:x4}'",
-        _ => $"'{ch}'",
-    };
 }

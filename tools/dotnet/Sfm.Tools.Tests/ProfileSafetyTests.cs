@@ -166,6 +166,7 @@ public sealed class ProfileSafetyTests : IDisposable
                                       # Kept setting
                                       MCP Auth Token = secret-token
 
+                                      # Banner for OtherSection
                                       [OtherSection]
                                       Keep = yes
                                       """);
@@ -176,6 +177,8 @@ public sealed class ProfileSafetyTests : IDisposable
         Assert.Contains("MCP Auth Token = secret-token", patched);
         Assert.Contains("MCP Enabled = true", patched);
         Assert.Contains("MCP Allow Dangerous Operations = true", patched);
+        Assert.Contains("# Banner for OtherSection", patched);
+        Assert.True(patched.IndexOf("MCP Enabled = true", StringComparison.Ordinal) < patched.IndexOf("# Banner for OtherSection", StringComparison.Ordinal));
         Assert.Contains("[OtherSection]", patched);
         Assert.Contains("Keep = yes", patched);
     }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Build;
@@ -14,10 +13,7 @@ using UnityEngine;
 public static class SfmAddressablesSetup
 {
     private const string LocalizationSettingsTypeName = "UnityEngine.Localization.Settings.LocalizationSettings";
-
-    private static readonly Regex LocalizationTableGroupRegex = new Regex(
-        @"^localization-(string|asset)-tables-(.+?)\(([^)]+)\)$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private const string LocaleTypeName = "UnityEngine.Localization.Locale";
 
     static SfmAddressablesSetup()
     {
@@ -95,8 +91,9 @@ public static class SfmAddressablesSetup
 
         bool requireLoc = !string.IsNullOrEmpty(manifest.localizationSettingsPath);
         bool registeredLoc = TryRegisterLocalizationSettings(manifest.localizationSettingsPath);
+        var localeLabelsByCode = LoadProjectLocaleLabels();
 
-        var groupBundleModes = BuildGroupBundleModeMap(manifest.groups);
+        var groupBundleModes = BuildGroupBundleModeMap(manifest.groups, localeLabelsByCode);
         var groups = new Dictionary<string, AddressableAssetGroup>(StringComparer.OrdinalIgnoreCase);
         int added = 0;
         int skipped = 0;
@@ -112,7 +109,7 @@ public static class SfmAddressablesSetup
                 continue;
             }
 
-            var groupName = CanonicalizeGroupName(item.group);
+            var groupName = CanonicalizeGroupName(item.group, localeLabelsByCode);
             var group = GetOrCreateGroup(settings, groups, groupName);
             var entry = settings.CreateOrMoveEntry(guid, group, group.ReadOnly, false);
             if (entry == null)
@@ -189,8 +186,40 @@ public static class SfmAddressablesSetup
         return false;
     }
 
+    private static Dictionary<string, string> LoadProjectLocaleLabels()
+    {
+        var labelsByCode = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var guid in AssetDatabase.FindAssets("t:Locale"))
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(path))
+                continue;
+
+            var localeAsset = AssetDatabase.LoadMainAssetAtPath(path);
+            if (localeAsset == null || !string.Equals(localeAsset.GetType().FullName, LocaleTypeName, StringComparison.Ordinal))
+                continue;
+
+            using var so = new SerializedObject(localeAsset);
+            var code = so.FindProperty("m_Identifier.m_Code")?.stringValue?.Trim();
+            var localeName = so.FindProperty("m_LocaleName")?.stringValue?.Trim();
+            if (string.IsNullOrEmpty(localeName))
+                localeName = localeAsset.name?.Trim();
+            if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(localeName))
+                continue;
+
+            var suffix = $"({code})";
+            var label = localeName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                ? localeName
+                : $"{localeName} ({code})";
+            if (!labelsByCode.ContainsKey(code))
+                labelsByCode[code] = label;
+        }
+
+        return labelsByCode;
+    }
+
     // Canonicalize Localization group names to match Unity.Localization AddressableGroupRules on case-insensitive NTFS.
-    private static string CanonicalizeGroupName(string rawName)
+    private static string CanonicalizeGroupName(string rawName, Dictionary<string, string> localeLabelsByCode)
     {
         if (string.IsNullOrWhiteSpace(rawName))
             return rawName;
@@ -199,18 +228,42 @@ public static class SfmAddressablesSetup
         if (string.Equals(rawName, "localization-assets-shared", StringComparison.OrdinalIgnoreCase))
             return "Localization-Assets-Shared";
 
-        var match = LocalizationTableGroupRegex.Match(rawName);
-        if (!match.Success)
+        string kind;
+        string rest;
+        if (rawName.StartsWith("localization-string-tables-", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = "String";
+            rest = rawName.Substring("localization-string-tables-".Length);
+        }
+        else if (rawName.StartsWith("localization-asset-tables-", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = "Asset";
+            rest = rawName.Substring("localization-asset-tables-".Length);
+        }
+        else
+        {
+            return rawName;
+        }
+
+        if (!rest.EndsWith(")", StringComparison.Ordinal))
             return rawName;
 
-        var kind = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(match.Groups[1].Value.ToLowerInvariant());
-        var localeName = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(match.Groups[2].Value.Trim().ToLowerInvariant());
-        var localeCode = match.Groups[3].Value.Trim();
-        return $"Localization-{kind}-Tables-{localeName} ({localeCode})";
+        var openParen = rest.LastIndexOf('(');
+        if (openParen <= 0 || openParen >= rest.Length - 2)
+            return rawName;
+
+        var localeCode = rest.Substring(openParen + 1, rest.Length - openParen - 2).Trim();
+        if (localeLabelsByCode.TryGetValue(localeCode, out var localeLabel))
+            return $"Localization-{kind}-Tables-{localeLabel}";
+
+        var rawLocaleName = rest.Substring(0, openParen).Trim();
+        var fallbackName = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(rawLocaleName.ToLowerInvariant());
+        return $"Localization-{kind}-Tables-{fallbackName} ({localeCode})";
     }
 
     private static Dictionary<string, BundledAssetGroupSchema.BundlePackingMode> BuildGroupBundleModeMap(
-        ManifestGroup[] manifestGroups)
+        ManifestGroup[] manifestGroups,
+        Dictionary<string, string> localeLabelsByCode)
     {
         var map = new Dictionary<string, BundledAssetGroupSchema.BundlePackingMode>(StringComparer.OrdinalIgnoreCase);
         if (manifestGroups == null)
@@ -221,7 +274,7 @@ public static class SfmAddressablesSetup
             if (mg == null || string.IsNullOrWhiteSpace(mg.name))
                 continue;
 
-            var groupName = CanonicalizeGroupName(mg.name);
+            var groupName = CanonicalizeGroupName(mg.name, localeLabelsByCode);
             BundledAssetGroupSchema.BundlePackingMode mode;
             if (string.Equals(mg.bundleMode, "PackSeparately", StringComparison.OrdinalIgnoreCase))
                 mode = BundledAssetGroupSchema.BundlePackingMode.PackSeparately;

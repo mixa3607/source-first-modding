@@ -129,14 +129,13 @@ internal sealed class CommandHandlers(
 
     public int InspectPe(
         FileInfo gameAssembly,
-        string[] funcletAddresses,
-        string[] constantSpecs) =>
+        string[] funcletAddresses) =>
         CommandExecution.RunJson(
             _logger,
             _files,
             _serializer,
             "PE image inspection",
-            () => _peInspector.Inspect(gameAssembly.FullName, funcletAddresses, constantSpecs));
+            () => _peInspector.Inspect(gameAssembly.FullName, funcletAddresses));
 
     public int RetargetCsproj(
         FileInfo project,

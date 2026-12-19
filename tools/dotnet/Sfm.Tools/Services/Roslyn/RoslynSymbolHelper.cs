@@ -100,9 +100,7 @@ public static class RoslynSymbolHelper
             .ToList();
         if (external.Count > 0 && external.Count == resolvedSymbols.Count)
         {
-            return !external.Any(ext =>
-                IsPubliclyAccessibleType(ext) &&
-                HasAccessibleMethod(ext, targetSymbol, methodPart));
+            return !external.Any(ext => HasAccessibleMethod(compilation, ext, targetSymbol, methodPart));
         }
 
         return false;
@@ -156,33 +154,23 @@ public static class RoslynSymbolHelper
         return current.OfType<INamedTypeSymbol>().ToList();
     }
 
-    public static bool IsPubliclyAccessibleType(INamedTypeSymbol type)
-    {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.DeclaredAccessibility != Accessibility.Public)
-                return false;
-        }
-
-        return true;
-    }
-
-    public static bool HasAccessibleMethod(
+    private static bool HasAccessibleMethod(
+        CSharpCompilation compilation,
         INamedTypeSymbol extSymbol,
         INamedTypeSymbol? targetSymbol,
         string methodPart)
     {
-        var canAccessProtected = DerivesFrom(targetSymbol, extSymbol);
+        var within = (ISymbol?)targetSymbol ?? compilation.Assembly;
+        if (!compilation.IsSymbolAccessibleWithin(extSymbol, within))
+            return false;
+
+        var throughType = targetSymbol is not null ? extSymbol : null;
         for (var current = extSymbol; current is not null; current = current.BaseType)
         {
             foreach (var m in current.GetMembers(methodPart).OfType<IMethodSymbol>())
             {
-                if (m.DeclaredAccessibility == Accessibility.Public ||
-                    (canAccessProtected && m.DeclaredAccessibility is Accessibility.Protected
-                        or Accessibility.ProtectedOrInternal))
-                {
+                if (compilation.IsSymbolAccessibleWithin(m, within, m.IsStatic ? null : throughType))
                     return true;
-                }
             }
         }
 
@@ -221,14 +209,4 @@ public static class RoslynSymbolHelper
         }
     }
 
-    public static bool DerivesFrom(INamedTypeSymbol? derived, INamedTypeSymbol baseType)
-    {
-        for (var current = derived; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, baseType.OriginalDefinition))
-                return true;
-        }
-
-        return false;
-    }
 }

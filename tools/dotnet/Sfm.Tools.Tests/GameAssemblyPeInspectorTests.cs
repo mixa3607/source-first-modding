@@ -8,21 +8,7 @@ namespace Sfm.Tools.Tests;
 public sealed class GameAssemblyPeInspectorTests
 {
     [Fact]
-    public void DescribeTypedValue_RespectsExplicitWidthsAndShortSectionTails()
-    {
-        var buf = new byte[16];
-        BinaryPrimitives.WriteSingleLittleEndian(buf.AsSpan(0, 4), 1.5f);
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4, 4), 0x7fc00000u); // NaN in trailing bytes
-        Assert.Equal("float(1.5f)", GameAssemblyPeInspector.DescribeTypedValue(buf.AsSpan(0, 4), "flt"));
-
-        var shortBuf = new byte[8];
-        BinaryPrimitives.WriteDoubleLittleEndian(shortBuf, 3.25);
-        Assert.Equal("double(3.25)", GameAssemblyPeInspector.DescribeTypedValue(shortBuf, "dbl"));
-        Assert.Equal("double(3.25)", GameAssemblyPeInspector.DescribeTypedValue(shortBuf, "xmmword"));
-    }
-
-    [Fact]
-    public void Inspect_ParsesFh4ChainedUnwindFh3FuncletsAndReadOnlyConstants()
+    public void Inspect_ParsesFh4ChainedUnwindAndFh3Funclets()
     {
         var dir = Directory.CreateTempSubdirectory("sfm-pe-inspect-").FullName;
         try
@@ -33,8 +19,7 @@ public sealed class GameAssemblyPeInspectorTests
             var inspector = new GameAssemblyPeInspector();
             var report = inspector.Inspect(
                 pePath,
-                ["0x180001000", "0x180001100", "0x180001200", "0x180001300"],
-                ["0x180003190:flt", "0x1800031a0:xmmword"]);
+                ["0x180001000", "0x180001100", "0x180001200", "0x180001300"]);
 
             Assert.Equal(0x180000000UL, report.ImageBase);
             Assert.Equal(0x180004000UL, report.ImageEnd);
@@ -52,8 +37,6 @@ public sealed class GameAssemblyPeInspectorTests
             Assert.Empty(fh3.Continuations);
 
             Assert.Empty(report.Funclets["0x180001300"]);
-            Assert.Equal("float(1.5f)", report.Constants["0x180003190:flt"]);
-            Assert.Equal("float3(1.0f, 2.0f, 3.0f)", report.Constants["0x1800031a0:xmmword"]);
         }
         finally
         {

@@ -12,8 +12,7 @@ public sealed record CatchFuncletInfo(ulong Address, List<ulong> Continuations);
 public sealed record PeInspectReport(
     ulong ImageBase,
     ulong ImageEnd,
-    Dictionary<string, List<CatchFuncletInfo>> Funclets,
-    Dictionary<string, string?> Constants);
+    Dictionary<string, List<CatchFuncletInfo>> Funclets);
 
 public sealed class GameAssemblyPeInspector
 {
@@ -25,8 +24,7 @@ public sealed class GameAssemblyPeInspector
 
     public PeInspectReport Inspect(
         string gameAssemblyPath,
-        IReadOnlyList<string> funcletAddresses,
-        IReadOnlyList<string> constantSpecs)
+        IReadOnlyList<string> funcletAddresses)
     {
         var fullPath = Path.GetFullPath(gameAssemblyPath);
         if (!File.Exists(fullPath))
@@ -54,26 +52,14 @@ public sealed class GameAssemblyPeInspector
             }
         }
 
-        var constants = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var spec in constantSpecs)
-        {
-            var (rawAddress, kind) = ParseConstantSpec(spec);
-            var va = ParseHexAddress(rawAddress, imageBase, imageEnd);
-            var normalizedKind = string.IsNullOrWhiteSpace(kind) ? null : kind.ToLowerInvariant();
-            var key = normalizedKind is null ? FormatHex(va) : $"{FormatHex(va)}:{normalizedKind}";
-            if (!constants.ContainsKey(key))
-                constants[key] = DescribeConstant(stream, headers, imageBase, imageEnd, va, normalizedKind);
-        }
-
-        return new PeInspectReport(imageBase, imageEnd, funclets, constants);
+        return new PeInspectReport(imageBase, imageEnd, funclets);
     }
 
     internal static int ReadRvaInto(
         FileStream stream,
         PEHeaders headers,
         uint rva,
-        Span<byte> destination,
-        bool requireReadOnly = false)
+        Span<byte> destination)
     {
         if (destination.IsEmpty || rva > int.MaxValue)
             return 0;
@@ -83,9 +69,6 @@ public sealed class GameAssemblyPeInspector
             return 0;
 
         var section = headers.SectionHeaders[sectionIndex];
-        if (requireReadOnly && (section.SectionCharacteristics & SectionCharacteristics.MemWrite) != 0)
-            return 0;
-
         var offset = rva - (uint)section.VirtualAddress;
         if (offset >= (uint)section.VirtualSize || offset >= (uint)section.SizeOfRawData)
             return 0;
@@ -97,93 +80,6 @@ public sealed class GameAssemblyPeInspector
 
         stream.Position = section.PointerToRawData + offset;
         return stream.ReadAtLeast(destination[..toRead], toRead, throwOnEndOfStream: false);
-    }
-
-    public static string DescribeTypedValue(ReadOnlySpan<byte> value, string? kind = null)
-    {
-        if (value.IsEmpty)
-            throw new ArgumentException("Value buffer cannot be empty.", nameof(value));
-
-        var normalizedKind = kind?.ToLowerInvariant();
-        if (normalizedKind == "byte") return $"uint8({value[0]})";
-        if (normalizedKind == "word" && value.Length >= 2) return $"uint16({BinaryPrimitives.ReadUInt16LittleEndian(value)})";
-
-        if (normalizedKind == "flt" && value.Length >= 4)
-        {
-            var f = BinaryPrimitives.ReadSingleLittleEndian(value);
-            if (float.IsFinite(f)) return $"float({FormatFloatLiteral(f)})";
-            return $"uint32({FormatHex(BinaryPrimitives.ReadUInt32LittleEndian(value))})";
-        }
-
-        if (normalizedKind == "dword" && value.Length >= 4)
-        {
-            var u32 = BinaryPrimitives.ReadUInt32LittleEndian(value);
-            var i32 = BinaryPrimitives.ReadInt32LittleEndian(value);
-            if (i32 is >= 0 and < 0x10000) return $"int({i32})";
-            var floatText = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value));
-            if (floatText is not null) return $"float({floatText})";
-            return $"uint32({FormatHex(u32)})";
-        }
-
-        if (normalizedKind == "dbl" && value.Length >= 8)
-        {
-            var d = BinaryPrimitives.ReadDoubleLittleEndian(value);
-            if (double.IsFinite(d)) return $"double({FormatDouble12(d)})";
-            return $"uint64(0x{BinaryPrimitives.ReadUInt64LittleEndian(value):x})";
-        }
-
-        if (normalizedKind == "qword" && value.Length >= 8)
-        {
-            var d = BinaryPrimitives.ReadDoubleLittleEndian(value);
-            if (IsLikelyDouble(d)) return $"double({FormatDouble12(d)})";
-            var u64 = BinaryPrimitives.ReadUInt64LittleEndian(value);
-            return u64 <= 0xffff ? $"uint64({u64})" : $"uint64(0x{u64:x})";
-        }
-
-        if (value.Length >= 16)
-        {
-            var a = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value));
-            var b = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value[4..]));
-            var c = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value[8..]));
-            var d = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value[12..]));
-            if (a is not null && b is not null && c is not null && d is not null)
-            {
-                if (a == b && a == c && a == d) return $"float({a})";
-                var nonZero = (a != "0.0f" ? 1 : 0) + (b != "0.0f" ? 1 : 0) + (c != "0.0f" ? 1 : 0) + (d != "0.0f" ? 1 : 0);
-                if (nonZero == 1 && a != "0.0f") return $"float({a})";
-                if (nonZero <= 3 && d == "0.0f") return $"float3({a}, {b}, {c})";
-                return $"float4({a}, {b}, {c}, {d})";
-            }
-        }
-
-        if (value.Length >= 8)
-        {
-            var dbl = BinaryPrimitives.ReadDoubleLittleEndian(value);
-            if (IsLikelyDouble(dbl)) return $"double({FormatDouble12(dbl)})";
-        }
-
-        if (value.Length >= 4)
-        {
-            var i32 = BinaryPrimitives.ReadInt32LittleEndian(value);
-            if (i32 is >= 0 and < 0x10000) return $"int({i32})";
-            if (value.Length < 16)
-            {
-                var floatText = FormatLikelyFloat32(BinaryPrimitives.ReadSingleLittleEndian(value));
-                if (floatText is not null) return $"float({floatText})";
-            }
-
-            return $"uint32({FormatHex(BinaryPrimitives.ReadUInt32LittleEndian(value))})";
-        }
-
-        if (value.Length >= 2) return $"uint16({BinaryPrimitives.ReadUInt16LittleEndian(value)})";
-        return $"uint8({value[0]})";
-    }
-
-    private static (string Address, string? Kind) ParseConstantSpec(string spec)
-    {
-        var colon = spec.IndexOf(':');
-        if (colon < 0) return (spec.Trim(), null);
-        return (spec[..colon].Trim(), spec[(colon + 1)..].Trim());
     }
 
     private static ulong ParseHexAddress(string input, ulong imageBase, ulong imageEnd)
@@ -200,37 +96,6 @@ public sealed class GameAssemblyPeInspector
     }
 
     private static string FormatHex(ulong address) => $"0x{address:x}";
-
-    private static int ConstantWidth(string? kind) =>
-        kind switch
-        {
-            "byte" => 1,
-            "word" => 2,
-            "dword" or "flt" => 4,
-            "qword" or "dbl" => 8,
-            _ => 16,
-        };
-
-    private static string? DescribeConstant(
-        FileStream stream,
-        PEHeaders headers,
-        ulong imageBase,
-        ulong imageEnd,
-        ulong address,
-        string? normalizedKind)
-    {
-        if (address < imageBase || address >= imageEnd) return null;
-        var rva = (uint)(address - imageBase);
-        var requested = ConstantWidth(normalizedKind);
-        var exactWidth = normalizedKind is "byte" or "word" or "dword" or "flt" or "qword" or "dbl";
-        Span<byte> buffer = stackalloc byte[16];
-
-        var bytesRead = ReadRvaInto(stream, headers, rva, buffer[..requested], requireReadOnly: true);
-        if (bytesRead == 0 || (exactWidth && bytesRead < requested))
-            return null;
-
-        return DescribeTypedValue(buffer[..bytesRead], normalizedKind);
-    }
 
     private static byte[] ReadExceptionTable(FileStream stream, PEHeaders headers, PEHeader peHeader)
     {
@@ -480,27 +345,4 @@ public sealed class GameAssemblyPeInspector
         return raw >>> Fh4CompressedShift[low];
     }
 
-    private static bool IsNegativeZero(double value) =>
-        value == 0.0 && double.IsNegative(value);
-
-    private static bool IsLikelyDouble(double d) =>
-        double.IsFinite(d) && !IsNegativeZero(d) && Math.Abs(d) > 1e-12 && Math.Abs(d) < 1e12;
-
-    private static string FormatFloatLiteral(float value)
-    {
-        if (float.IsInteger(value) && MathF.Abs(value) < 1e15f)
-            return $"{value.ToString("0", CultureInfo.InvariantCulture)}.0f";
-        return $"{value.ToString("G9", CultureInfo.InvariantCulture)}f";
-    }
-
-    private static string? FormatLikelyFloat32(float value)
-    {
-        if (!float.IsFinite(value)) return null;
-        if (value == 0.0f && float.IsNegative(value)) return null;
-        if (value != 0.0f && (MathF.Abs(value) < 1e-6f || MathF.Abs(value) > 1e9f)) return null;
-        return FormatFloatLiteral(value);
-    }
-
-    private static string FormatDouble12(double value) =>
-        value.ToString("G12", CultureInfo.InvariantCulture);
 }

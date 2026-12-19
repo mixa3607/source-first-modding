@@ -1,7 +1,8 @@
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
-using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Roslyn;
 using Sfm.Tools.Services.Unity.Project;
 
 namespace Sfm.Tools.Services.Unity.Index;
@@ -15,14 +16,8 @@ internal readonly record struct UnityScriptRow(
     string FullName,
     string ScriptPath);
 
-internal static partial class UnityPluginTypeReader
+internal static class UnityPluginTypeReader
 {
-    [GeneratedRegex(@"^\s*namespace\s+([A-Za-z0-9_.]+)", RegexOptions.Multiline)]
-    private static partial Regex NamespaceRegex();
-
-    [GeneratedRegex(@"^\s*(?:(?:public|internal|private|protected|abstract|sealed|static|partial|new|unsafe|readonly|ref)\s+)*(?:class|struct)\s+([A-Za-z0-9_]+)", RegexOptions.Multiline)]
-    private static partial Regex TypeDeclRegex();
-
     public static (List<UnityScriptRow> Rows, Dictionary<(string Guid, long FileId), string> Lookup) CollectScripts(
         string exportedProjectRoot,
         IReadOnlyDictionary<string, string> metaGuids,
@@ -34,6 +29,7 @@ internal static partial class UnityPluginTypeReader
         var scriptsDir = Path.Combine(exportedProjectRoot, "Assets", "Scripts");
         if (Directory.Exists(scriptsDir))
         {
+            var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
             var seenCsGuids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var cs in Directory.EnumerateFiles(scriptsDir, "*.cs", SearchOption.AllDirectories)
                          .OrderBy(p => p, StringComparer.Ordinal))
@@ -46,11 +42,8 @@ internal static partial class UnityPluginTypeReader
                 var slash = relFromScripts.IndexOf('/');
                 var asm = slash > 0 ? relFromScripts[..slash] : relFromScripts;
 
-                var txt = File.ReadAllText(cs);
-                var nsMatch = NamespaceRegex().Match(txt);
-                var ns = nsMatch.Success ? nsMatch.Groups[1].Value : string.Empty;
-                var typeMatch = TypeDeclRegex().Match(txt);
-                var cls = typeMatch.Success ? typeMatch.Groups[1].Value : Path.GetFileNameWithoutExtension(cs);
+                var stem = Path.GetFileNameWithoutExtension(cs);
+                var (ns, cls) = ParsePrimaryScriptType(File.ReadAllText(cs), stem, parseOptions);
                 var full = string.IsNullOrEmpty(ns) ? cls : $"{ns}.{cls}";
 
                 rows.Add(new UnityScriptRow(guid, UnityMonoScriptId.ScriptFileId, asm, ns, cls, full, rel));
@@ -94,6 +87,23 @@ internal static partial class UnityPluginTypeReader
         }
 
         return (rows, lookup);
+    }
+
+    private static (string Namespace, string Name) ParsePrimaryScriptType(
+        string sourceText,
+        string fallbackStem,
+        CSharpParseOptions parseOptions)
+    {
+        var root = CSharpSyntaxTree.ParseText(sourceText, parseOptions).GetRoot();
+        (string Namespace, string Name)? first = null;
+        foreach (var (_, ns, name, _) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(root))
+        {
+            if (string.Equals(name, fallbackStem, StringComparison.Ordinal))
+                return (ns, name);
+            first ??= (ns, name);
+        }
+
+        return first ?? (string.Empty, fallbackStem);
     }
 
     public static List<(string Namespace, string Name)> ReadDotNetTypeDefs(string dllPath)

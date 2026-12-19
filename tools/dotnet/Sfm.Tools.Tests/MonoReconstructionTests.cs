@@ -8,6 +8,8 @@ using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using System.Text;
+using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Roslyn;
 using Xunit;
 
@@ -213,6 +215,24 @@ public sealed class MonoReconstructionTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void FormatFieldDeclaration_EscapesStringAndCharConstants()
+    {
+        var module = new ModuleDefinition("ConstTest.dll", KnownCorLibs.SystemRuntime_v8_0_0_0);
+        var raw = "a\"b\\c\nd";
+        var field = new FieldDefinition(
+            "Escaped",
+            FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal,
+            module.CorLibTypeFactory.String)
+        {
+            Constant = new Constant(ElementType.String, new DataBlobSignature(Encoding.Unicode.GetBytes(raw))),
+        };
+
+        Assert.Equal(
+            """public const string Escaped = "a\"b\\c\nd";""",
+            MonoDeclarationFormatter.FormatFieldDeclaration(field, isEnum: false));
     }
 
     private static async Task<(int ExitCode, JsonElement Json)> RunCliJson(params string[] args)

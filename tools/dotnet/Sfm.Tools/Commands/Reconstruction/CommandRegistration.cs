@@ -159,7 +159,7 @@ internal static class CommandRegistration
     private static void RegisterPeInspect(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("pe-inspect",
-            "Read PE image bounds, MSVC x64 FH3/FH4 catch funclets, and read-only typed constants from GameAssembly.dll");
+            "Read PE image bounds and MSVC x64 FH3/FH4 catch funclets from GameAssembly.dll");
 
         var gameAssemblyOpt = command.AddOption(new Option<FileInfo>("--game-assembly")
         {
@@ -171,17 +171,11 @@ internal static class CommandRegistration
             Description = "Virtual address (or RVA) to inspect for MSVC catch funclets (repeatable)",
             AllowMultipleArgumentsPerToken = false,
         });
-        var constOpt = command.AddOption(new Option<string[]>("--const")
-        {
-            Description = "Read-only constant query formatted as <hex> or <hex>:<kind> (repeatable)",
-            AllowMultipleArgumentsPerToken = false,
-        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.InspectPe(
                 opts.GetRequiredValue(gameAssemblyOpt),
-                opts.GetValue(funcletVaOpt) ?? [],
-                opts.GetValue(constOpt) ?? []
+                opts.GetValue(funcletVaOpt) ?? []
             ));
     }
 
