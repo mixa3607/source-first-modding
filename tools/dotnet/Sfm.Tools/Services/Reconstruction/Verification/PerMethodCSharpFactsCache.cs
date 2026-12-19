@@ -10,15 +10,11 @@ internal sealed class PerMethodCSharpFactsCache(
     CSharpCompilation compilation,
     SyntaxTree syntaxTree,
     SemanticModel model,
-    string shadowedFullName,
-    string strippedTarget,
     bool includeUnityKnownConstants = true)
 {
     private readonly CSharpCompilation _compilation = compilation;
     private readonly SyntaxTree _syntaxTree = syntaxTree;
     private readonly SemanticModel _model = model;
-    private readonly string _shadowedFullName = shadowedFullName;
-    private readonly string _strippedTarget = strippedTarget;
     private readonly bool _includeUnityKnownConstants = includeUnityKnownConstants;
     private readonly Dictionary<IMethodSymbol, CSharpFactsBag> _methodFactsCache = new(SymbolEqualityComparer.Default);
 
@@ -89,7 +85,7 @@ internal sealed class PerMethodCSharpFactsCache(
             var node = declRef.GetSyntax();
             if (node.SyntaxTree != _syntaxTree) continue;
             CSharpFactExtractor.CollectFromNode(
-                node, _model, _compilation, _shadowedFullName, _strippedTarget, bag, null, _includeUnityKnownConstants);
+                node, _model, _compilation, bag, null, _includeUnityKnownConstants);
         }
 
         // Constructors also execute field/property initializers declared on their containing type.
@@ -111,7 +107,7 @@ internal sealed class PerMethodCSharpFactsCache(
                             if (v.Initializer is not null)
                             {
                                 CSharpFactExtractor.CollectFromNode(
-                                    v.Initializer, _model, _compilation, _shadowedFullName, _strippedTarget, bag, null,
+                                    v.Initializer, _model, _compilation, bag, null,
                                     _includeUnityKnownConstants);
                             }
                         }
@@ -121,7 +117,7 @@ internal sealed class PerMethodCSharpFactsCache(
                              pds.Modifiers.Any(SyntaxKind.StaticKeyword) == wantStatic)
                     {
                         CSharpFactExtractor.CollectFromNode(
-                            pds.Initializer, _model, _compilation, _shadowedFullName, _strippedTarget, bag, null,
+                            pds.Initializer, _model, _compilation, bag, null,
                             _includeUnityKnownConstants);
                     }
                 }

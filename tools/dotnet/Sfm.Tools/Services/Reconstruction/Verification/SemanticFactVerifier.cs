@@ -27,7 +27,6 @@ internal sealed class SemanticFactVerifier
             return;
 
         var strippedTarget = TypeNameHelper.StripGenericArgs(fullType);
-        var shadowedFullName = CandidateCompiler.GetShadowedFullName(fullType);
 
         if (!methods.Any(m => m.FieldAccesses.Length > 0 || m.FloatConstants.Length > 0 || m.CatchCount > 0))
         {
@@ -38,21 +37,19 @@ internal sealed class SemanticFactVerifier
                 syntaxTree.GetRoot(),
                 model,
                 compilation,
-                shadowedFullName,
-                strippedTarget,
                 new CSharpFactsBag(),
                 calledExternalMethods);
             return;
         }
 
-        var layout = new Il2CppFieldLayout(index, assembly, CandidateCompiler.CandidateAssemblyName);
+        var layout = new Il2CppFieldLayout(index, assembly);
         var bindingsByVa = layout.LoadMethodBindings(fullType);
-        var baseClassVas = layout.LoadBaseMethodVas(targetSymbol, shadowedFullName, strippedTarget);
+        var baseClassVas = layout.LoadBaseMethodVas(targetSymbol);
 
         var ctx = BuildContext(
             index, layout, targetSymbol, compilation, syntaxTree, extraCalleeFacts,
             calledExternalMethods, mismatches, warnings, assembly, userAssemblies,
-            shadowedFullName, strippedTarget);
+            strippedTarget);
 
         foreach (var native in methods)
         {
@@ -96,11 +93,10 @@ internal sealed class SemanticFactVerifier
         List<string> warnings,
         string assembly,
         IReadOnlySet<string>? userAssemblies,
-        string shadowedFullName,
         string strippedTarget)
     {
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        RoslynSymbolHelper.CollectTypeTree(targetSymbol, shadowedFullName, strippedTarget, ownTypeTree);
+        RoslynSymbolHelper.CollectTypeTree(targetSymbol, ownTypeTree);
 
         var ownMangledInst = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         var ownMangledStatic = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
@@ -115,9 +111,9 @@ internal sealed class SemanticFactVerifier
         var baseUserTypes = new HashSet<string>(StringComparer.Ordinal);
         for (var bt = targetSymbol.BaseType; bt is not null && bt.SpecialType != SpecialType.System_Object; bt = bt.BaseType)
         {
-            if (!IsTargetAssemblyOrCandidate(bt, assembly))
+            if (!IsTargetAssembly(bt, assembly))
                 break;
-            var btFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(bt, shadowedFullName, strippedTarget);
+            var btFull = RoslynSymbolHelper.FormatDotFullName(bt);
             baseUserTypes.Add(btFull);
             var mangled = Il2CppNameHelper.MangleIl2CppName(btFull);
             ownMangledInst.TryAdd(mangled + "_o", bt);
@@ -134,7 +130,7 @@ internal sealed class SemanticFactVerifier
         var root = syntaxTree.GetRoot();
         var classWideCs = new CSharpFactsBag();
         CSharpFactExtractor.CollectFromNode(
-            root, model, compilation, shadowedFullName, strippedTarget, classWideCs, calledExternalMethods);
+            root, model, compilation, classWideCs, calledExternalMethods);
 
         var classWideInlined = new InlinedFactsBag();
         if (extraCalleeFacts is not null)
@@ -144,7 +140,7 @@ internal sealed class SemanticFactVerifier
         }
 
         var methodFactsCache = new PerMethodCSharpFactsCache(
-            compilation, syntaxTree, model, shadowedFullName, strippedTarget, includeUnityKnownConstants: true);
+            compilation, syntaxTree, model, includeUnityKnownConstants: true);
 
         return new SemanticVerificationContext
         {
@@ -153,7 +149,6 @@ internal sealed class SemanticFactVerifier
             Compilation = compilation,
             Assembly = assembly,
             UserAssemblies = userAssemblies,
-            ShadowedFullName = shadowedFullName,
             StrippedTarget = strippedTarget,
             OwnTypeTree = ownTypeTree,
             OwnMangledInst = ownMangledInst,
@@ -258,7 +253,7 @@ internal sealed class SemanticFactVerifier
             if (isClassInstance && fa.Offset < 0x10)
                 continue; // Il2CppObject header (klass/monitor)
 
-            var ownerFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(ownerSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+            var ownerFull = RoslynSymbolHelper.FormatDotFullName(ownerSym);
             var fieldLayout = fa.IsStatic ? ctx.GetStaticLayout(ownerSym) : ctx.GetInstanceLayout(ownerSym);
             if (fieldLayout.Count == 0)
                 continue;
@@ -343,7 +338,7 @@ internal sealed class SemanticFactVerifier
         if (otherHits.Count <= 1)
             return;
 
-        var otherFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(otherSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+        var otherFull = RoslynSymbolHelper.FormatDotFullName(otherSym);
         var checkBag = perMethodCs ?? ctx.ClassWideCs;
         if (!otherHits.Any(f => HasField(checkBag.FieldWrites, otherFull, f.DeclaringFullType, f.LogicalName)))
             return;
@@ -581,12 +576,8 @@ internal sealed class SemanticFactVerifier
         return false;
     }
 
-    private static bool IsTargetAssemblyOrCandidate(INamedTypeSymbol type, string assembly)
-    {
-        var asm = type.ContainingAssembly?.Name;
-        return string.Equals(asm, assembly, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(asm, CandidateCompiler.CandidateAssemblyName, StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsTargetAssembly(INamedTypeSymbol type, string assembly) =>
+        string.Equals(type.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsForeignArg0Type(
         string? arg0Type,
@@ -598,7 +589,7 @@ internal sealed class SemanticFactVerifier
         if (ctx.OwnMangledInst.ContainsKey(arg0Type))
             return false;
 
-        var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(declSym, ctx.ShadowedFullName, ctx.StrippedTarget);
+        var declFull = RoslynSymbolHelper.FormatDotFullName(declSym);
         var declMangledPrefix = Il2CppNameHelper.MangleIl2CppName(declFull) + "_";
         return !arg0Type.StartsWith(declMangledPrefix, StringComparison.Ordinal);
     }

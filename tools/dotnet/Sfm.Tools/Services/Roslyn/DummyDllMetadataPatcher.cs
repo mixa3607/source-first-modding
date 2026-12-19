@@ -6,45 +6,16 @@ namespace Sfm.Tools.Services.Roslyn;
 
 internal static class DummyDllMetadataPatcher
 {
-    // Bump whenever any DummyDll metadata repair or stripped-type shim changes behavior.
-    public const string PatcherVersion = "v8";
+    // Bump whenever any DummyDll metadata repair changes behavior.
+    public const string PatcherVersion = "v9";
 
-    public static bool PatchProjectReference(ModuleDefinition module)
+    public static bool PatchReference(ModuleDefinition module)
     {
-        var modified = ApplyCoreMetadataRepairs(module, hideCpp2IlInjected: false, normalizeBclRefs: true);
-        modified |= ApplyStrippedTypeShims(module, includeBclAwaiterShims: false);
-        return modified;
-    }
-
-    public static bool PatchCandidateReference(ModuleDefinition module)
-    {
-        var modified = ApplyCoreMetadataRepairs(module, hideCpp2IlInjected: true, normalizeBclRefs: false);
-        modified |= ApplyStrippedTypeShims(module, includeBclAwaiterShims: true);
-        return modified;
-    }
-
-    // Generic Cpp2IL / Il2CppDumper metadata repairs independent of a specific game.
-    private static bool ApplyCoreMetadataRepairs(
-        ModuleDefinition module,
-        bool hideCpp2IlInjected,
-        bool normalizeBclRefs)
-    {
-        var modified = hideCpp2IlInjected && HideDuplicateInjectedHelpers(module);
+        var modified = HideDuplicateInjectedHelpers(module);
         modified |= RestoreMissingDefaultMembers(module);
-        if (normalizeBclRefs)
-            modified |= NormalizeBclAssemblyReferences(module);
+        modified |= NormalizeBclAssemblyReferences(module);
         modified |= RestoreStrippedAttributePropertyGetters(module);
-        return modified;
-    }
-
-    // Isolated shims for Unity/BCL types or attributes commonly stripped by IL2CPP bytecode stripping.
-    private static bool ApplyStrippedTypeShims(ModuleDefinition module, bool includeBclAwaiterShims)
-    {
-        var modified = RestoreMissingExtensionAttributes(module);
         modified |= RestoreStrippedUnityTypes(module);
-        modified |= RestoreStrippedMethodImplAttribute(module);
-        if (includeBclAwaiterShims)
-            modified |= RestoreStrippedBclTypes(module);
         return modified;
     }
 
@@ -176,55 +147,6 @@ internal static class DummyDllMetadataPatcher
         return modified;
     }
 
-    private static bool RestoreMissingExtensionAttributes(ModuleDefinition module)
-    {
-        var enumerableType = module.FindTopLevelType("System.Linq", "Enumerable");
-        if (enumerableType is null)
-            return false;
-
-        var modified = false;
-        ICustomAttributeType? extCtor = null;
-        ICustomAttributeType GetExtensionCtor()
-        {
-            if (extCtor is not null)
-                return extCtor;
-            var factory = module.CorLibTypeFactory;
-            var attrRef = factory.CorLibScope.CreateTypeReference(
-                "System.Runtime.CompilerServices", "ExtensionAttribute");
-            extCtor = attrRef.CreateMemberReference(".ctor", MethodSignature.CreateInstance(factory.Void));
-            return extCtor;
-        }
-
-        const string extensionAttrName = "System.Runtime.CompilerServices.ExtensionAttribute";
-
-        if (module.Assembly is not null && !module.Assembly.HasCustomAttribute(extensionAttrName))
-        {
-            module.Assembly.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
-            modified = true;
-        }
-
-        if (!enumerableType.HasCustomAttribute(extensionAttrName))
-        {
-            enumerableType.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
-            modified = true;
-        }
-
-        foreach (var method in enumerableType.Methods)
-        {
-            if (!method.IsPublic || !method.IsStatic || method.Parameters.Count == 0)
-                continue;
-            if (method.Name?.Value is "Empty" or "Range" or "Repeat" or ".cctor")
-                continue;
-            if (method.HasCustomAttribute(extensionAttrName))
-                continue;
-
-            method.CustomAttributes.Add(new CustomAttribute(GetExtensionCtor(), new CustomAttributeSignature()));
-            modified = true;
-        }
-
-        return modified;
-    }
-
     private static bool RestoreStrippedUnityTypes(ModuleDefinition module)
     {
         if (!string.Equals(module.Assembly?.Name, "UnityEngine.CoreModule", StringComparison.OrdinalIgnoreCase))
@@ -242,162 +164,6 @@ internal static class DummyDllMetadataPatcher
             baseType);
         module.TopLevelTypes.Add(projector);
         return true;
-    }
-
-    private static bool RestoreStrippedBclTypes(ModuleDefinition module)
-    {
-        if (!string.Equals(module.Assembly?.Name, "mscorlib", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var actionType = module.FindTopLevelType("System", "Action");
-        if (actionType is null)
-            return false;
-
-        var notifyCompletion = module.FindTopLevelType("System.Runtime.CompilerServices", "INotifyCompletion");
-
-        var modified = false;
-        if (notifyCompletion is null)
-        {
-            notifyCompletion = new TypeDefinition(
-                "System.Runtime.CompilerServices",
-                "INotifyCompletion",
-                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
-            var onCompletedSig = MethodSignature.CreateInstance(
-                module.CorLibTypeFactory.Void,
-                [actionType.ToTypeSignature(),]);
-            notifyCompletion.Methods.Add(new MethodDefinition(
-                "OnCompleted",
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract |
-                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
-                onCompletedSig));
-            module.TopLevelTypes.Add(notifyCompletion);
-            modified = true;
-        }
-
-        var criticalNotify = module.FindTopLevelType("System.Runtime.CompilerServices", "ICriticalNotifyCompletion");
-        if (criticalNotify is not null &&
-            !criticalNotify.Interfaces.Any(i =>
-                string.Equals(i.Interface?.FullName, "System.Runtime.CompilerServices.INotifyCompletion",
-                    StringComparison.Ordinal)))
-        {
-            criticalNotify.Interfaces.Add(new InterfaceImplementation(notifyCompletion));
-            modified = true;
-        }
-
-        foreach (var awaiter in module.TopLevelTypes.Where(t =>
-                     string.Equals(t.Namespace, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-                     (string.Equals(t.Name, "TaskAwaiter", StringComparison.Ordinal) ||
-                      string.Equals(t.Name, "TaskAwaiter`1", StringComparison.Ordinal))))
-        {
-            if (awaiter.Methods.Any(m => string.Equals(m.Name, "OnCompleted", StringComparison.Ordinal)))
-                continue;
-            var onCompletedSig = MethodSignature.CreateInstance(
-                module.CorLibTypeFactory.Void,
-                [actionType.ToTypeSignature(),]);
-            awaiter.Methods.Add(new MethodDefinition(
-                "OnCompleted",
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final |
-                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
-                onCompletedSig));
-            modified = true;
-        }
-
-        return modified;
-    }
-
-    private static bool RestoreStrippedMethodImplAttribute(ModuleDefinition module)
-    {
-        if (!string.Equals(module.Assembly?.Name, "mscorlib", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        const string ns = "System.Runtime.CompilerServices";
-        var modified = false;
-        var factory = module.CorLibTypeFactory;
-
-        var optionsType = module.FindTopLevelType(ns, "MethodImplOptions");
-        if (optionsType is null)
-        {
-            var enumBase = module.FindTopLevelType("System", "Enum");
-            if (enumBase is null)
-                return false;
-
-            optionsType = new TypeDefinition(
-                ns,
-                "MethodImplOptions",
-                TypeAttributes.Public | TypeAttributes.Sealed,
-                enumBase);
-            optionsType.Fields.Add(new FieldDefinition(
-                "value__",
-                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RuntimeSpecialName,
-                new FieldSignature(factory.Int32)));
-
-            var optionsSig = new FieldSignature(optionsType.ToTypeSignature());
-            (string Name, int Value)[] entries =
-            [
-                ("Unmanaged", 4),
-                ("NoInlining", 8),
-                ("ForwardRef", 16),
-                ("Synchronized", 32),
-                ("NoOptimization", 64),
-                ("PreserveSig", 128),
-                ("AggressiveInlining", 256),
-                ("AggressiveOptimization", 512),
-                ("InternalCall", 4096),
-            ];
-            foreach (var (name, value) in entries)
-            {
-                var field = new FieldDefinition(
-                    name,
-                    FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
-                    optionsSig)
-                {
-                    Constant = Constant.FromValue(value),
-                };
-                optionsType.Fields.Add(field);
-            }
-
-            module.TopLevelTypes.Add(optionsType);
-            modified = true;
-        }
-
-        var attrType = module.FindTopLevelType(ns, "MethodImplAttribute");
-        if (attrType is null)
-        {
-            var attributeBase = module.FindTopLevelType("System", "Attribute");
-            if (attributeBase is null)
-                return modified;
-
-            attrType = new TypeDefinition(
-                ns,
-                "MethodImplAttribute",
-                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
-                attributeBase);
-
-            const MethodAttributes ctorAttrs =
-                MethodAttributes.Public | MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName;
-            var optionsSig = optionsType.ToTypeSignature();
-            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void)));
-            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void, [optionsSig,])));
-            attrType.Methods.Add(new MethodDefinition(".ctor", ctorAttrs, MethodSignature.CreateInstance(factory.Void, [factory.Int16,])));
-
-            var getter = new MethodDefinition(
-                "get_Value",
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-                MethodSignature.CreateInstance(optionsSig));
-            attrType.Methods.Add(getter);
-            var prop = new PropertyDefinition(
-                "Value",
-                PropertyAttributes.None,
-                PropertySignature.CreateInstance(optionsSig));
-            prop.Semantics.Add(new MethodSemantics(getter, MethodSemanticsAttributes.Getter));
-            attrType.Properties.Add(prop);
-
-            module.TopLevelTypes.Add(attrType);
-            modified = true;
-        }
-
-        return modified;
     }
 
     private static ICustomAttributeType ResolveDefaultMemberCtor(ModuleDefinition module)

@@ -85,7 +85,6 @@ public static class RoslynSymbolHelper
         string typePart,
         string methodPart,
         string assembly,
-        string candidateAssemblyName,
         out List<INamedTypeSymbol> resolvedSymbols)
     {
         resolvedSymbols = [];
@@ -97,8 +96,7 @@ public static class RoslynSymbolHelper
 
         resolvedSymbols = ResolveTypeSymbols(compilation, typePart);
         var external = resolvedSymbols
-            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(s.ContainingAssembly?.Name, candidateAssemblyName, StringComparison.OrdinalIgnoreCase))
+            .Where(s => !string.Equals(s.ContainingAssembly?.Name, assembly, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (external.Count > 0 && external.Count == resolvedSymbols.Count)
         {
@@ -116,38 +114,17 @@ public static class RoslynSymbolHelper
         string targetFullType,
         string typePart,
         string methodPart,
-        string assembly,
-        string candidateAssemblyName) =>
+        string assembly) =>
         IsInaccessibleExternalCall(
-            compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, candidateAssemblyName, out _);
-
-    public static string NormalizeShadowedTypeFull(
-        INamedTypeSymbol type,
-        string shadowedFullName,
-        string strippedTarget)
-    {
-        var raw = FormatDotFullName(type);
-        if (!string.IsNullOrEmpty(shadowedFullName))
-        {
-            if (string.Equals(raw, shadowedFullName, StringComparison.Ordinal))
-                return strippedTarget;
-            if (raw.StartsWith(shadowedFullName + ".", StringComparison.Ordinal))
-                return strippedTarget + raw[shadowedFullName.Length..];
-        }
-
-        return raw;
-    }
+            compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, out _);
 
     public static void CollectTypeTree(
         INamedTypeSymbol root,
-        string shadowedFullName,
-        string strippedTarget,
         Dictionary<string, INamedTypeSymbol> map)
     {
-        var full = NormalizeShadowedTypeFull(root, shadowedFullName, strippedTarget);
-        map[full] = root;
+        map[FormatDotFullName(root)] = root;
         foreach (var nested in root.GetTypeMembers())
-            CollectTypeTree(nested, shadowedFullName, strippedTarget, map);
+            CollectTypeTree(nested, map);
     }
 
     public static List<INamedTypeSymbol> ResolveTypeSymbols(CSharpCompilation compilation, string typePart)

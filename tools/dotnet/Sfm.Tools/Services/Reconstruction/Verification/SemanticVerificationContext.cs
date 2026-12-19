@@ -68,7 +68,6 @@ internal sealed class SemanticVerificationContext
     public required CSharpCompilation Compilation { get; init; }
     public required string Assembly { get; init; }
     public required IReadOnlySet<string>? UserAssemblies { get; init; }
-    public required string ShadowedFullName { get; init; }
     public required string StrippedTarget { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnTypeTree { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnMangledInst { get; init; }
@@ -94,7 +93,7 @@ internal sealed class SemanticVerificationContext
     {
         if (!_instLayoutCache.TryGetValue(s, out var l))
         {
-            l = Layout.BuildInstanceLayout(s, ShadowedFullName, StrippedTarget);
+            l = Layout.BuildInstanceLayout(s);
             _instLayoutCache[s] = l;
         }
 
@@ -105,7 +104,7 @@ internal sealed class SemanticVerificationContext
     {
         if (!_staticLayoutCache.TryGetValue(s, out var l))
         {
-            l = Layout.BuildStaticLayout(s, ShadowedFullName, StrippedTarget);
+            l = Layout.BuildStaticLayout(s);
             _staticLayoutCache[s] = l;
         }
 
@@ -169,6 +168,8 @@ internal sealed class SemanticVerificationContext
     private Dictionary<string, INamedTypeSymbol> BuildUserTypeMangledIndex()
     {
         var index = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+        if (IsUserAssembly(Compilation.Assembly.Name, Assembly, UserAssemblies))
+            IndexNamespaceTypes(Compilation.Assembly.GlobalNamespace, index);
         foreach (var refAsm in Compilation.SourceModule.ReferencedAssemblySymbols)
         {
             if (!IsUserAssembly(refAsm.Name, Assembly, UserAssemblies))
@@ -190,7 +191,7 @@ internal sealed class SemanticVerificationContext
 
     private static void IndexTypeRecursive(INamedTypeSymbol type, Dictionary<string, INamedTypeSymbol> index)
     {
-        var full = RoslynSymbolHelper.NormalizeShadowedTypeFull(type, "", "");
+        var full = RoslynSymbolHelper.FormatDotFullName(type);
         index.TryAdd(Il2CppNameHelper.MangleIl2CppName(full), type);
 
         foreach (var nested in type.GetTypeMembers())

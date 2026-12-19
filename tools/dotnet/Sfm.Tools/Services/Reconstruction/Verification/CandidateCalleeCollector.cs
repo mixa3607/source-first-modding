@@ -11,7 +11,6 @@ internal static class CandidateCalleeCollector
     public static void Collect(
         SyntaxNode root,
         SemanticModel model,
-        string shadowedFullName,
         string strippedFullType,
         HashSet<string> referencedCallees,
         HashSet<string> stringLiterals,
@@ -20,7 +19,7 @@ internal static class CandidateCalleeCollector
     {
         void RecordCalleeKey(IMethodSymbol sym, bool recordExternal)
         {
-            var tName = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym.ContainingType, shadowedFullName, strippedFullType);
+            var tName = RoslynSymbolHelper.FormatDotFullName(sym.ContainingType);
             var mName = sym.Name;
             if (string.IsNullOrEmpty(tName) || string.IsNullOrEmpty(mName))
                 return;
@@ -34,7 +33,7 @@ internal static class CandidateCalleeCollector
 
         bool IsTargetType(IMethodSymbol sym)
         {
-            var normalized = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym.ContainingType, shadowedFullName, strippedFullType);
+            var normalized = RoslynSymbolHelper.FormatDotFullName(sym.ContainingType);
             return string.Equals(normalized, strippedFullType, StringComparison.Ordinal) ||
                    normalized.StartsWith(strippedFullType + ".", StringComparison.Ordinal);
         }
@@ -90,8 +89,6 @@ internal static class CandidateCalleeCollector
                 return;
             }
 
-            // When target class is shadowed, external methods taking the target type fail overload resolution (CS1503)
-            // and appear in CandidateSymbols instead of Symbol.
             foreach (var cand in info.CandidateSymbols)
                 AddSymbol(cand, isBaseCall);
         }

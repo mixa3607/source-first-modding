@@ -29,20 +29,17 @@ public sealed class Il2CppFieldLayout
     private readonly Il2CppIndex _index;
     private readonly string _assembly;
     private readonly string _assemblyImage;
-    private readonly string? _candidateAssemblyName;
     private readonly Dictionary<string, int> _structSizeCache = new(StringComparer.Ordinal);
 
     private sealed record RawFieldRow(string Name, string TypeName, int Offset, bool IsStatic, bool IsConst, bool IsPrivate, bool IsInternal);
 
     public Il2CppFieldLayout(
         Il2CppIndex index,
-        string assembly = "Assembly-CSharp",
-        string? candidateAssemblyName = null)
+        string assembly = "Assembly-CSharp")
     {
         _index = index;
         _assembly = assembly;
         _assemblyImage = $"{assembly}.dll";
-        _candidateAssemblyName = candidateAssemblyName;
     }
 
     public Dictionary<long, List<NativeMethodBinding>> LoadMethodBindings(string fullType)
@@ -79,19 +76,16 @@ public sealed class Il2CppFieldLayout
         return result;
     }
 
-    public HashSet<long> LoadBaseMethodVas(INamedTypeSymbol targetSymbol, string shadowedFullName, string strippedTarget)
+    public HashSet<long> LoadBaseMethodVas(INamedTypeSymbol targetSymbol)
     {
         var vas = new HashSet<long>();
         for (var bt = targetSymbol.BaseType; bt is not null && bt.SpecialType != SpecialType.System_Object; bt = bt.BaseType)
         {
             var asm = bt.ContainingAssembly?.Name;
-            if (!string.Equals(asm, _assembly, StringComparison.OrdinalIgnoreCase) &&
-                !IsCandidateAssembly(asm))
-            {
+            if (!string.Equals(asm, _assembly, StringComparison.OrdinalIgnoreCase))
                 break;
-            }
 
-            var btFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(bt, shadowedFullName, strippedTarget);
+            var btFull = RoslynSymbolHelper.FormatDotFullName(bt);
             var typeRec = _index.FindType(btFull, _assemblyImage);
             if (typeRec is null) continue;
 
@@ -102,17 +96,15 @@ public sealed class Il2CppFieldLayout
         return vas;
     }
 
-    public List<Il2CppFieldSlot> BuildInstanceLayout(INamedTypeSymbol sym, string shadowedFullName, string strippedTarget)
+    public List<Il2CppFieldSlot> BuildInstanceLayout(INamedTypeSymbol sym)
     {
         var rawEntries = new List<(RawFieldRow Raw, string DeclaringFull, string Image, IFieldSymbol? RoslynField, INamedTypeSymbol DeclaringSym)>();
         var seen = new HashSet<(int Offset, string Name)>();
 
         for (var cur = sym; cur is not null && cur.SpecialType != SpecialType.System_Object; cur = cur.BaseType)
         {
-            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(cur, shadowedFullName, strippedTarget);
-            var preferImage = cur.ContainingAssembly?.Name is { Length: > 0 } an
-                ? (IsCandidateAssembly(an) ? _assemblyImage : an + ".dll")
-                : null;
+            var declFull = RoslynSymbolHelper.FormatDotFullName(cur);
+            var preferImage = cur.ContainingAssembly?.Name is { Length: > 0 } an ? an + ".dll" : null;
             var typeRec = _index.FindType(declFull, preferImage);
             if (typeRec is null) continue;
 
@@ -132,12 +124,10 @@ public sealed class Il2CppFieldLayout
         return FinalizeLayout(rawEntries, sym);
     }
 
-    public List<Il2CppFieldSlot> BuildStaticLayout(INamedTypeSymbol sym, string shadowedFullName, string strippedTarget)
+    public List<Il2CppFieldSlot> BuildStaticLayout(INamedTypeSymbol sym)
     {
-        var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(sym, shadowedFullName, strippedTarget);
-        var preferImage = sym.ContainingAssembly?.Name is { Length: > 0 } an
-            ? (IsCandidateAssembly(an) ? _assemblyImage : an + ".dll")
-            : null;
+        var declFull = RoslynSymbolHelper.FormatDotFullName(sym);
+        var preferImage = sym.ContainingAssembly?.Name is { Length: > 0 } an ? an + ".dll" : null;
         var typeRec = _index.FindType(declFull, preferImage);
         if (typeRec is null) return [];
 
@@ -205,10 +195,6 @@ public sealed class Il2CppFieldLayout
 
         return false;
     }
-
-    private bool IsCandidateAssembly(string? assemblyName) =>
-        _candidateAssemblyName is not null &&
-        string.Equals(assemblyName, _candidateAssemblyName, StringComparison.OrdinalIgnoreCase);
 
     private static (int Size, int Align) EstimateFieldLayout(ITypeSymbol type)
     {

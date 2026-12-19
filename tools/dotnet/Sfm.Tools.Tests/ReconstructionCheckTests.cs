@@ -1992,34 +1992,108 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     }
 
     [Fact]
-    public void PatchCandidateReference_RestoresStrippedMethodImplAttributeInMscorlib()
+    public void CandidateCompiler_UsesRealBclAndNetModuleWithoutShadowing()
     {
-        var assembly = new AssemblyDefinition("mscorlib", new Version(4, 0, 0, 0));
-        var module = new ModuleDefinition("mscorlib.dll");
-        assembly.Modules.Add(module);
-        var objType = new TypeDefinition("System", "Object", TypeAttributes.Public | TypeAttributes.Class);
-        var valueType = new TypeDefinition("System", "ValueType", TypeAttributes.Public | TypeAttributes.Abstract, objType);
-        module.TopLevelTypes.Add(objType);
-        module.TopLevelTypes.Add(valueType);
-        module.TopLevelTypes.Add(new TypeDefinition("System", "Enum", TypeAttributes.Public | TypeAttributes.Abstract, valueType));
-        module.TopLevelTypes.Add(new TypeDefinition("System", "Attribute", TypeAttributes.Public | TypeAttributes.Abstract, objType));
+        var tempDir = Directory.CreateTempSubdirectory("sfm-cand-netmod-");
+        try
+        {
+            var refDir = Path.Combine(tempDir.FullName, "refs");
+            var cacheDir = Path.Combine(tempDir.FullName, "cache");
+            Directory.CreateDirectory(refDir);
+            Directory.CreateDirectory(cacheDir);
 
-        Assert.True(DummyDllMetadataPatcher.PatchCandidateReference(module));
+            // Create a stripped mscorlib.dll (no MethodImplAttribute, no LINQ, no TaskAwaiter) to prove
+            // CandidateCompiler resolves BCL types from real .NET reference assemblies instead of shimming mscorlib.
+            var strippedMscorlib = new AssemblyDefinition("mscorlib", new Version(4, 0, 0, 0));
+            var strippedMscorlibMod = new ModuleDefinition("mscorlib.dll");
+            strippedMscorlib.Modules.Add(strippedMscorlibMod);
+            strippedMscorlibMod.TopLevelTypes.Add(new TypeDefinition("System", "Object", TypeAttributes.Public | TypeAttributes.Class));
+            strippedMscorlibMod.Write(Path.Combine(refDir, "mscorlib.dll"));
 
-        var optionsType = module.TopLevelTypes.Single(t => t.FullName == "System.Runtime.CompilerServices.MethodImplOptions");
-        var aggressive = optionsType.Fields.Single(f => f.Name == "AggressiveInlining");
-        Assert.NotNull(aggressive.Constant?.Value);
-        Assert.Equal(ElementType.I4, aggressive.Constant.Type);
-        Assert.Equal(256, BitConverter.ToInt32(aggressive.Constant.Value.Data, 0));
+            // Compile a real Assembly-CSharp.dll containing Target, SubTarget : Target, and internal Other referencing Target.
+            var bclRefs = Sfm.Tools.Services.Roslyn.RoslynReferenceLoader.ResolveBclReferenceAssemblies()
+                .Select(p => MetadataReference.CreateFromFile(p))
+                .ToList();
+            var baselineComp = CSharpCompilation.Create(
+                "Assembly-CSharp",
+                [CSharpSyntaxTree.ParseText("""
+                    namespace Demo
+                    {
+                        public class Target
+                        {
+                            private int _secret = 7;
+                            public int ReadSecret(Target other) => other._secret;
+                        }
 
-        var attrType = module.TopLevelTypes.Single(t => t.FullName == "System.Runtime.CompilerServices.MethodImplAttribute");
-        Assert.Contains(attrType.Methods, m =>
-            m.Name == ".ctor" &&
-            m.Parameters.Count == 1 &&
-            m.Parameters[0].ParameterType.FullName == "System.Runtime.CompilerServices.MethodImplOptions");
-        Assert.Contains(attrType.Properties, p => p.Name == "Value");
+                        public class SubTarget : Target { }
 
-        Assert.False(DummyDllMetadataPatcher.PatchCandidateReference(module));
+                        internal static class Other
+                        {
+                            public static Target Instance = new Target();
+                            public static SubTarget Sub = new SubTarget();
+                            internal static Target Echo(Target t) => t;
+                        }
+                    }
+                    """, cancellationToken: TestContext.Current.CancellationToken)],
+                bclRefs,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var emitRes = baselineComp.Emit(
+                Path.Combine(refDir, "Assembly-CSharp.dll"),
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(emitRes.Success, string.Join("\n", emitRes.Diagnostics));
+
+            var compiler = new Sfm.Tools.Services.Reconstruction.CandidateCompiler(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<Sfm.Tools.Services.Reconstruction.CandidateCompiler>.Instance);
+
+            var validCandidate = """
+                using System.Linq;
+                using System.Runtime.CompilerServices;
+                using System.Threading.Tasks;
+
+                namespace Demo
+                {
+                    public class Target
+                    {
+                        private int _secret = 7;
+
+                        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                        public async Task<int> RunAsync()
+                        {
+                            await Task.Yield();
+                            Target t = Other.Echo(Other.Instance);
+                            Target sub = Other.Sub;
+                            int sum = new[] { t._secret, sub._secret }.Sum();
+                            return sum;
+                        }
+                    }
+                }
+                """;
+
+            var (_, _, okErrors) = compiler.Compile(refDir, cacheDir, validCandidate, "Demo.Target");
+            Assert.Empty(okErrors);
+
+            // Real type mismatch involving Target must NOT be suppressed.
+            var badCandidate = """
+                namespace Demo
+                {
+                    public class Target
+                    {
+                        public int Broken()
+                        {
+                            int x = Other.Instance;
+                            return x;
+                        }
+                    }
+                }
+                """;
+
+            var (_, _, badErrors) = compiler.Compile(refDir, cacheDir, badCandidate, "Demo.Target");
+            Assert.Contains(badErrors, e => e.Contains("CS0029", StringComparison.Ordinal));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
     }
 
     private async Task<string> RunExportAsync(

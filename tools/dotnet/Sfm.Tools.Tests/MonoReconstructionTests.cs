@@ -87,11 +87,11 @@ public sealed class MonoReconstructionTests
                   managedDir: original/files/Demo_Data/Managed
                 """);
 
-            var bclRefs = CollectBclRefs();
+            var bclRefs = Sfm.Tools.Services.Roslyn.RoslynReferenceLoader.ResolveBclReferenceAssemblies().ToList();
             foreach (var bclPath in bclRefs)
             {
                 var name = Path.GetFileName(bclPath);
-                if (name is "System.Runtime.dll" or "System.Private.CoreLib.dll" or "mscorlib.dll" or "netstandard.dll")
+                if (name is "System.Runtime.dll" or "mscorlib.dll" or "netstandard.dll")
                     File.Copy(bclPath, Path.Combine(managedDir, name), overwrite: true);
             }
 
@@ -114,7 +114,7 @@ public sealed class MonoReconstructionTests
                 "--type", "Demo.TargetWorker",
                 "--assembly", "Assembly-CSharp",
                 "--repo-root", tempDir);
-            Assert.Equal(0, cleanCode);
+            Assert.True(cleanCode == 0, $"Expected exit 0, got {cleanCode}: {cleanJson}");
             Assert.True(cleanJson.GetProperty("passed").GetBoolean());
             // .ctor, ReadPairX (ldflda read must NOT demand stfld), Run (interpolated string -> "{0}:ready{1}"), and 97779.
             Assert.Equal(4, cleanJson.GetProperty("nativeCoverage").GetProperty("checkedMethods").GetInt32());
@@ -227,22 +227,6 @@ public sealed class MonoReconstructionTests
         Assert.True(start >= 0, $"Expected JSON output (exit={result.ExitCode}), stdout={stdout}, stderr={result.StandardError}");
         using var doc = JsonDocument.Parse(stdout[start..]);
         return (result.ExitCode, doc.RootElement.Clone());
-    }
-
-    private static List<string> CollectBclRefs()
-    {
-        var tpa = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-        return tpa
-            .Where(File.Exists)
-            .Where(p =>
-            {
-                var name = Path.GetFileName(p);
-                return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
-                       name.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
-                       name.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
-            })
-            .ToList();
     }
 
     private static void CompileSyntheticMonoAssembly(string outputPath, List<string> bclPaths, params string[] sources)

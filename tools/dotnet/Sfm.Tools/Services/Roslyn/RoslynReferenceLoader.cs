@@ -9,7 +9,7 @@ internal static class RoslynReferenceLoader
     public static MetadataReference LoadPatchedProjectReference(string dllPath)
     {
         var module = ModuleDefinition.FromFile(dllPath);
-        if (!DummyDllMetadataPatcher.PatchProjectReference(module))
+        if (!DummyDllMetadataPatcher.PatchReference(module))
             return MetadataReference.CreateFromFile(dllPath);
 
         using var ms = new MemoryStream();

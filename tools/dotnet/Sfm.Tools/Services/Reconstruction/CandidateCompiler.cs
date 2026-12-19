@@ -1,28 +1,17 @@
 using System.Security.Cryptography;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
-using AsmResolver.PE.DotNet.Metadata.Tables;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
-using Sfm.Tools.Services.Roslyn;
 using Sfm.Common.Services;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction;
 
 internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
 {
-    public const string CandidateAssemblyName = "ReconstructCandidate";
-    public const string ShadowedNamespace = "__TargetShadowed";
-    public const string ShadowedTypePrefix = "__Shadowed_";
-
     private readonly ILogger<CandidateCompiler> _logger = logger;
-
-    public static string GetShadowedFullName(string fullType)
-    {
-        var shortName = TypeNameHelper.GetShortName(TypeNameHelper.StripGenericArgs(fullType));
-        return $"{ShadowedNamespace}.{ShadowedTypePrefix}{shortName}";
-    }
 
     public (CSharpCompilation Compilation, SyntaxTree Tree, List<string> CompileErrors) Compile(
         string refDir,
@@ -37,7 +26,7 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
         var references = BuildReferences(refDir, cacheDir, metadataName, assembly);
         var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(languageVersion));
         var compilation = CSharpCompilation.Create(
-            CandidateAssemblyName,
+            assembly,
             [syntaxTree,],
             references,
             new CSharpCompilationOptions(
@@ -47,83 +36,18 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
                 assemblyIdentityComparer: DesktopAssemblyIdentityComparer.Default));
 
         var errors = new List<string>();
-        var shortMetadataName = TypeNameHelper.GetShortName(metadataName);
-        var shadowedTypeName = $"{ShadowedTypePrefix}{shortMetadataName}";
-        var shadowedSimpleName = shadowedTypeName.Contains('`')
-            ? shadowedTypeName[..shadowedTypeName.IndexOf('`')]
-            : shadowedTypeName;
-        var shadowedPrefix = $"{ShadowedNamespace}.{shadowedSimpleName}";
-        SemanticModel? semanticModel = null;
-
         foreach (var diag in compilation.GetDiagnostics())
         {
             if (diag.Severity != DiagnosticSeverity.Error)
                 continue;
 
-            var msg = diag.GetMessage();
-            if (diag.Id is "CS0266" or "CS0029" or "CS0030" or "CS1503" or "CS0019" or "CS1593" or "CS1662" or "CS0411")
-            {
-                if (msg.Contains(shadowedPrefix, StringComparison.Ordinal) ||
-                    msg.Contains(shadowedSimpleName, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (diag.Id is "CS0029" or "CS0266" && diag.Location.IsInSource)
-                {
-                    semanticModel ??= compilation.GetSemanticModel(syntaxTree);
-                    if (InvolvesShadowedHierarchy(semanticModel, syntaxTree, diag.Location.SourceSpan, shadowedTypeName))
-                        continue;
-                }
-            }
-
             var span = diag.Location.GetLineSpan();
             var lineNum = span.IsValid ? span.StartLinePosition.Line + 1 : 0;
             var colNum = span.IsValid ? span.StartLinePosition.Character + 1 : 0;
-            errors.Add($"line {lineNum}:{colNum} {diag.Id}: {msg}");
+            errors.Add($"line {lineNum}:{colNum} {diag.Id}: {diag.GetMessage()}");
         }
 
         return (compilation, syntaxTree, errors);
-    }
-
-    private static bool InvolvesShadowedHierarchy(
-        SemanticModel model,
-        SyntaxTree tree,
-        Microsoft.CodeAnalysis.Text.TextSpan span,
-        string shadowedTypeName)
-    {
-        var node = tree.GetRoot().FindNode(span, getInnermostNodeForTie: true);
-        for (var current = node; current is not null; current = current.Parent)
-        {
-            var info = model.GetTypeInfo(current);
-            if (ReferencesShadowedType(info.Type, shadowedTypeName) ||
-                ReferencesShadowedType(info.ConvertedType, shadowedTypeName))
-            {
-                return true;
-            }
-
-            if (current is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax)
-                break;
-        }
-
-        return false;
-    }
-
-    private static bool ReferencesShadowedType(ITypeSymbol? type, string shadowedTypeName)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            if (string.Equals(current.MetadataName, shadowedTypeName, StringComparison.Ordinal) &&
-                string.Equals(current.ContainingNamespace?.ToDisplayString(), ShadowedNamespace, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            if (current.ContainingType is not null && ReferencesShadowedType(current.ContainingType, shadowedTypeName))
-                return true;
-        }
-
-        return false;
     }
 
     private List<MetadataReference> BuildReferences(
@@ -139,18 +63,28 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
         cacheDir = Path.Combine(cacheDir, $"{DummyDllMetadataPatcher.PatcherVersion}-{typeof(ModuleDefinition).Assembly.GetName().Version}");
         Directory.CreateDirectory(cacheDir);
         var cachedNames = Directory.GetFiles(cacheDir).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
+
         var refs = new List<MetadataReference>();
+        var loadedAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var bclPath in RoslynReferenceLoader.ResolveBclReferenceAssemblies())
+        {
+            var full = Path.GetFullPath(bclPath);
+            var asmName = Path.GetFileNameWithoutExtension(full);
+            if (!string.Equals(asmName, assembly, StringComparison.OrdinalIgnoreCase) && loadedAssemblyNames.Add(asmName))
+                refs.Add(MetadataReference.CreateFromFile(full));
+        }
 
         foreach (var dllPath in Directory.EnumerateFiles(refDir, "*.dll"))
         {
             var fileName = Path.GetFileName(dllPath);
-            using var source = File.OpenRead(dllPath);
-            var stamp = Convert.ToHexString(SHA256.HashData(source));
             var stem = Path.GetFileNameWithoutExtension(fileName);
 
             if (string.Equals(fileName, targetImage, StringComparison.OrdinalIgnoreCase))
             {
-                var baseName = $"{assembly}.ivt.{stamp}.dll";
+                using var targetSource = File.OpenRead(dllPath);
+                var targetStamp = Convert.ToHexString(SHA256.HashData(targetSource));
+                var baseName = $"{assembly}.base.{targetStamp}.dll";
                 var basePath = Path.Combine(cacheDir, baseName);
                 ModuleDefinition module;
                 if (cachedNames.Contains(baseName))
@@ -160,18 +94,24 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
                 else
                 {
                     module = ModuleDefinition.FromFile(dllPath);
-                    GrantInternalsVisibility(module, CandidateAssemblyName);
-                    DummyDllMetadataPatcher.PatchCandidateReference(module);
+                    DummyDllMetadataPatcher.PatchReference(module);
+                    ClearMethodBodies(module);
                     WriteReference(module, basePath);
                 }
 
-                ShadowTargetType(module, targetFullType, targetImage);
+                StripTargetTypeToNetModule(module, targetFullType, targetImage);
                 using var ms = new MemoryStream();
                 module.Write(ms);
-                refs.Add(MetadataReference.CreateFromImage(ms.ToArray()));
+                refs.Add(ModuleMetadata.CreateFromImage(ms.ToArray()).GetReference());
+                loadedAssemblyNames.Add(stem);
                 continue;
             }
 
+            if (stem.StartsWith("System.Private.", StringComparison.OrdinalIgnoreCase) || !loadedAssemblyNames.Add(stem))
+                continue;
+
+            using var source = File.OpenRead(dllPath);
+            var stamp = Convert.ToHexString(SHA256.HashData(source));
             var cachedDllName = $"{stem}.{stamp}.dll";
             var cachedDll = Path.Combine(cacheDir, cachedDllName);
             var unchangedName = $"{stem}.{stamp}.orig";
@@ -189,7 +129,7 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
             }
 
             var otherModule = ModuleDefinition.FromFile(dllPath);
-            var modified = DummyDllMetadataPatcher.PatchCandidateReference(otherModule);
+            var modified = DummyDllMetadataPatcher.PatchReference(otherModule);
 
             if (modified)
             {
@@ -219,63 +159,217 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
     private static void WriteReference(ModuleDefinition module, string path) =>
         FileOps.WriteAtomic(path, module.Write);
 
-    private static void ShadowTargetType(ModuleDefinition module, string fullType, string targetImage)
+    private static void ClearMethodBodies(ModuleDefinition module)
     {
-        foreach (var t in module.TopLevelTypes)
+        module.ManagedEntryPoint = null;
+        foreach (var type in module.GetAllTypes())
         {
-            if (!string.Equals(t.FullName, fullType, StringComparison.Ordinal))
-                continue;
-
-            t.Namespace = ShadowedNamespace;
-            t.Name = $"{ShadowedTypePrefix}{t.Name}";
-            // A C# class always has access to its own private members on other instances of itself
-            // (e.g. singleton references like AssetReferencer.Instance.MAction.actions).
-            ExposeTargetOwnMembers(t);
-            return;
+            foreach (var method in type.Methods)
+                method.CilMethodBody = null;
         }
-
-        throw new InvalidDataException($"Type '{fullType}' not found in recovered {targetImage}.");
     }
 
-    private static void ExposeTargetOwnMembers(TypeDefinition type)
+    /// <summary>
+    /// Converts the target assembly module into a compile-time <c>.netmodule</c> belonging to the same
+    /// Roslyn compilation, removes <paramref name="fullType"/>, and redirects all in-module references
+    /// to <paramref name="fullType"/> (and its nested types) to <see cref="TypeReference"/>s resolved
+    /// against the compilation's source module.
+    /// </summary>
+    private static void StripTargetTypeToNetModule(ModuleDefinition module, string fullType, string targetImage)
     {
-        foreach (var f in type.Fields)
+        var target = module.TopLevelTypes.FirstOrDefault(t => string.Equals(t.FullName, fullType, StringComparison.Ordinal));
+        if (target is null)
+            throw new InvalidDataException($"Type '{fullType}' not found in recovered {targetImage}.");
+
+        var selfModuleRef = new ModuleReference(module.Name);
+        module.ModuleReferences.Add(selfModuleRef);
+
+        var typeMap = new Dictionary<ITypeDefOrRef, ITypeDefOrRef>();
+        BuildTypeReferenceMap(module, target, selfModuleRef, typeMap);
+
+        ITypeDefOrRef RewriteTypeDefOrRef(ITypeDefOrRef td) => td switch
         {
-            if (TypeNameHelper.IsCompilerGeneratedName(f.Name?.Value))
-                continue;
-            f.Attributes = (f.Attributes & ~FieldAttributes.FieldAccessMask) | FieldAttributes.Public;
+            TypeSpecification ts when ts.Signature is not null => new TypeSpecification(RewriteSignature(ts.Signature)),
+            _ when typeMap.TryGetValue(td, out var mapped) => mapped,
+            _ => td,
+        };
+
+        TypeSignature RewriteSignature(TypeSignature sig) => sig switch
+        {
+            TypeDefOrRefSignature t => new TypeDefOrRefSignature(RewriteTypeDefOrRef(t.Type), t.IsValueType),
+            SzArrayTypeSignature a => new SzArrayTypeSignature(RewriteSignature(a.BaseType)),
+            ArrayTypeSignature a => RewriteArraySignature(a),
+            ByReferenceTypeSignature b => new ByReferenceTypeSignature(RewriteSignature(b.BaseType)),
+            PointerTypeSignature p => new PointerTypeSignature(RewriteSignature(p.BaseType)),
+            PinnedTypeSignature p => new PinnedTypeSignature(RewriteSignature(p.BaseType)),
+            CustomModifierTypeSignature c => new CustomModifierTypeSignature(
+                RewriteTypeDefOrRef(c.ModifierType), c.IsRequired, RewriteSignature(c.BaseType)),
+            GenericInstanceTypeSignature g => new GenericInstanceTypeSignature(
+                RewriteTypeDefOrRef(g.GenericType), g.IsValueType, g.TypeArguments.Select(RewriteSignature).ToArray()),
+            FunctionPointerTypeSignature fp => new FunctionPointerTypeSignature(RewriteMethodSignature(fp.Signature)),
+            _ => sig,
+        };
+
+        ArrayTypeSignature RewriteArraySignature(ArrayTypeSignature a)
+        {
+            var next = new ArrayTypeSignature(RewriteSignature(a.BaseType));
+            foreach (var d in a.Dimensions)
+                next.Dimensions.Add(d);
+            return next;
         }
 
-        foreach (var m in type.Methods)
+        MethodSignature RewriteMethodSignature(MethodSignature sig)
         {
-            if (TypeNameHelper.IsCompilerGeneratedName(m.Name?.Value))
-                continue;
-            m.Attributes = (m.Attributes & ~MethodAttributes.MemberAccessMask) | MethodAttributes.Public;
+            var next = new MethodSignature(
+                sig.Attributes,
+                RewriteSignature(sig.ReturnType),
+                sig.ParameterTypes.Select(RewriteSignature))
+            {
+                GenericParameterCount = sig.GenericParameterCount,
+            };
+            foreach (var sentinel in sig.SentinelParameterTypes)
+                next.SentinelParameterTypes.Add(RewriteSignature(sentinel));
+            return next;
         }
 
+        IMethodDefOrRef RewriteMethodDefOrRef(IMethodDefOrRef mref)
+        {
+            if (mref is MethodDefinition md && md.DeclaringType is not null &&
+                typeMap.TryGetValue(md.DeclaringType, out var mappedOwner) && md.Signature is not null)
+            {
+                return new MemberReference(mappedOwner, md.Name, RewriteMethodSignature(md.Signature));
+            }
+
+            if (mref is MemberReference mr)
+            {
+                if (mr.Parent is ITypeDefOrRef parentTd)
+                    mr.Parent = RewriteTypeDefOrRef(parentTd);
+                if (mr.Signature is MethodSignature ms)
+                    mr.Signature = RewriteMethodSignature(ms);
+            }
+
+            return mref;
+        }
+
+        void RewriteCustomAttributes(IHasCustomAttribute owner)
+        {
+            foreach (var ca in owner.CustomAttributes)
+            {
+                if (ca.Constructor is IMethodDefOrRef ctor && RewriteMethodDefOrRef(ctor) is ICustomAttributeType rewritten)
+                    ca.Constructor = rewritten;
+            }
+        }
+
+        RewriteCustomAttributes(module);
+
+        foreach (var type in module.GetAllTypes())
+        {
+            if (typeMap.ContainsKey(type))
+                continue;
+
+            if (type.BaseType is not null)
+                type.BaseType = RewriteTypeDefOrRef(type.BaseType);
+
+            foreach (var iface in type.Interfaces)
+            {
+                if (iface.Interface is not null)
+                    iface.Interface = RewriteTypeDefOrRef(iface.Interface);
+            }
+
+            foreach (var gp in type.GenericParameters)
+            {
+                RewriteCustomAttributes(gp);
+                foreach (var constraint in gp.Constraints)
+                {
+                    if (constraint.Constraint is not null)
+                        constraint.Constraint = RewriteTypeDefOrRef(constraint.Constraint);
+                }
+            }
+
+            RewriteCustomAttributes(type);
+
+            foreach (var field in type.Fields)
+            {
+                if (field.Signature is not null)
+                    field.Signature.FieldType = RewriteSignature(field.Signature.FieldType);
+                RewriteCustomAttributes(field);
+            }
+
+            foreach (var prop in type.Properties)
+            {
+                if (prop.Signature is not null)
+                {
+                    prop.Signature.ReturnType = RewriteSignature(prop.Signature.ReturnType);
+                    for (var i = 0; i < prop.Signature.ParameterTypes.Count; i++)
+                        prop.Signature.ParameterTypes[i] = RewriteSignature(prop.Signature.ParameterTypes[i]);
+                }
+
+                RewriteCustomAttributes(prop);
+            }
+
+            foreach (var ev in type.Events)
+            {
+                if (ev.EventType is not null)
+                    ev.EventType = RewriteTypeDefOrRef(ev.EventType);
+                RewriteCustomAttributes(ev);
+            }
+
+            foreach (var method in type.Methods)
+            {
+                method.CilMethodBody = null;
+                if (method.Signature is not null)
+                {
+                    method.Signature.ReturnType = RewriteSignature(method.Signature.ReturnType);
+                    for (var i = 0; i < method.Signature.ParameterTypes.Count; i++)
+                        method.Signature.ParameterTypes[i] = RewriteSignature(method.Signature.ParameterTypes[i]);
+                }
+
+                foreach (var gp in method.GenericParameters)
+                {
+                    RewriteCustomAttributes(gp);
+                    foreach (var constraint in gp.Constraints)
+                    {
+                        if (constraint.Constraint is not null)
+                            constraint.Constraint = RewriteTypeDefOrRef(constraint.Constraint);
+                    }
+                }
+
+                foreach (var paramDef in method.ParameterDefinitions)
+                    RewriteCustomAttributes(paramDef);
+
+                RewriteCustomAttributes(method);
+            }
+
+            for (var i = 0; i < type.MethodImplementations.Count; i++)
+            {
+                var impl = type.MethodImplementations[i];
+                if (impl.Declaration is null)
+                    continue;
+                var rewrittenDecl = RewriteMethodDefOrRef(impl.Declaration);
+                if (!ReferenceEquals(rewrittenDecl, impl.Declaration))
+                    type.MethodImplementations[i] = new MethodImplementation(rewrittenDecl, impl.Body);
+            }
+        }
+
+        for (var i = module.ExportedTypes.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(module.ExportedTypes[i].FullName, fullType, StringComparison.Ordinal))
+                module.ExportedTypes.RemoveAt(i);
+        }
+
+        module.TopLevelTypes.Remove(target);
+        module.Assembly?.Modules.Remove(module);
+    }
+
+    private static void BuildTypeReferenceMap(
+        ModuleDefinition module,
+        TypeDefinition type,
+        IResolutionScope scope,
+        Dictionary<ITypeDefOrRef, ITypeDefOrRef> map)
+    {
+        var typeRef = new TypeReference(module, scope, type.DeclaringType is null ? type.Namespace : null, type.Name);
+        map[type] = typeRef;
         foreach (var nested in type.NestedTypes)
-        {
-            if (TypeNameHelper.IsCompilerGeneratedName(nested.Name?.Value))
-                continue;
-            nested.Attributes = (nested.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.NestedPublic;
-            ExposeTargetOwnMembers(nested);
-        }
-    }
-
-    private static void GrantInternalsVisibility(ModuleDefinition module, string friendAssemblyName)
-    {
-        // The candidate represents code in Assembly-CSharp. Grant friend assembly access instead of
-        // widening internal members to public, so internal overrides preserve original visibility.
-        if (module.Assembly is null)
-            return;
-
-        var factory = module.CorLibTypeFactory;
-        var attrRef = factory.CorLibScope.CreateTypeReference(
-            "System.Runtime.CompilerServices", "InternalsVisibleToAttribute");
-        var ctorRef = attrRef.CreateMemberReference(
-            ".ctor", MethodSignature.CreateInstance(factory.Void, [factory.String,]));
-        var sig = new CustomAttributeSignature(
-            new CustomAttributeArgument(factory.String, friendAssemblyName));
-        module.Assembly.CustomAttributes.Add(new CustomAttribute(ctorRef, sig));
+            BuildTypeReferenceMap(module, nested, typeRef, map);
     }
 }

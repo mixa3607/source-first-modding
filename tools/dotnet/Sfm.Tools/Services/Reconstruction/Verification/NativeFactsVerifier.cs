@@ -32,7 +32,6 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         // Collect all invoked methods / accessed properties / events across the candidate class
         // (class-wide transitive check naturally handles inlined methods such as Update -> OnClickDecide -> Close).
         var strippedFullType = TypeNameHelper.StripGenericArgs(fullType);
-        var shadowedFullName = CandidateCompiler.GetShadowedFullName(fullType);
         var referencedCallees = new HashSet<string>(StringComparer.Ordinal);
         var stringLiterals = new HashSet<string>(StringComparer.Ordinal);
         var calledExternalMethods = new HashSet<(string FullType, string MethodName, int ParamCount)>();
@@ -40,7 +39,6 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         CandidateCalleeCollector.Collect(
             root,
             model,
-            shadowedFullName,
             strippedFullType,
             referencedCallees,
             stringLiterals,
@@ -152,8 +150,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         }
 
         if (RoslynSymbolHelper.IsInaccessibleExternalCall(
-                compilation, targetSymbol, targetFullType, typePart, methodPart, assembly,
-                CandidateCompiler.CandidateAssemblyName, out var resolvedSymbols))
+                compilation, targetSymbol, targetFullType, typePart, methodPart, assembly, out var resolvedSymbols))
         {
             return true;
         }

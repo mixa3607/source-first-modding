@@ -43,8 +43,6 @@ public static class CSharpFactExtractor
         SyntaxNode rootNode,
         SemanticModel model,
         CSharpCompilation compilation,
-        string shadowedFullName,
-        string strippedTarget,
         CSharpFactsBag target,
         HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods,
         bool includeUnityKnownConstants = true)
@@ -90,7 +88,7 @@ public static class CSharpFactExtractor
         foreach (var opRoot in opRoots)
         {
             foreach (var op in opRoot.DescendantsAndSelf())
-                ProcessOperation(op, compilation, shadowedFullName, strippedTarget, target, classExternalMethods, includeUnityKnownConstants);
+                ProcessOperation(op, compilation, target, classExternalMethods, includeUnityKnownConstants);
         }
 
         foreach (var fieldDecl in rootNode.DescendantNodesAndSelf().OfType<FieldDeclarationSyntax>())
@@ -172,8 +170,6 @@ public static class CSharpFactExtractor
     private static void ProcessOperation(
         IOperation op,
         CSharpCompilation compilation,
-        string shadowedFullName,
-        string strippedTarget,
         CSharpFactsBag target,
         HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods,
         bool includeUnityKnownConstants)
@@ -195,7 +191,7 @@ public static class CSharpFactExtractor
                 foreach (var f in fi.InitializedFields)
                 {
                     if (f.IsConst) continue;
-                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(f.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.FormatDotFullName(f.ContainingType);
                     target.FieldWrites.Add((tFull, f.Name));
                 }
 
@@ -204,7 +200,7 @@ public static class CSharpFactExtractor
             case IPropertyInitializerOperation pi:
                 foreach (var p in pi.InitializedProperties)
                 {
-                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(p.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.FormatDotFullName(p.ContainingType);
                     target.FieldWrites.Add((tFull, p.Name));
                 }
 
@@ -213,7 +209,7 @@ public static class CSharpFactExtractor
             case IFieldReferenceOperation fr:
                 if (!fr.Field.IsConst)
                 {
-                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(fr.Field.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.FormatDotFullName(fr.Field.ContainingType);
                     var logicalName = fr.Field.IsImplicitlyDeclared && fr.Field.AssociatedSymbol is IPropertySymbol assocProp
                         ? assocProp.Name
                         : fr.Field.Name;
@@ -227,15 +223,15 @@ public static class CSharpFactExtractor
             case IPropertyReferenceOperation pr:
             {
                 var prop = pr.Property;
-                var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(prop.ContainingType, shadowedFullName, strippedTarget);
+                var tFull = RoslynSymbolHelper.FormatDotFullName(prop.ContainingType);
                 var (isRead, isWrite) = ClassifyMemberUsage(pr, prop.Type.IsValueType);
                 if (isRead) target.FieldReads.Add((tFull, prop.Name));
                 if (isWrite) target.FieldWrites.Add((tFull, prop.Name));
 
                 if (isRead && prop.GetMethod is { } gm)
-                    RecordMethodCall(gm, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                    RecordMethodCall(gm, compilation, target, classExternalMethods);
                 if (isWrite && prop.SetMethod is { } sm)
-                    RecordMethodCall(sm, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                    RecordMethodCall(sm, compilation, target, classExternalMethods);
 
                 if (includeUnityKnownConstants)
                     UnityKnownConstants.RecordPropertyConstants(tFull, prop.Name, target);
@@ -244,7 +240,7 @@ public static class CSharpFactExtractor
 
             case IEventReferenceOperation er:
             {
-                var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(er.Event.ContainingType, shadowedFullName, strippedTarget);
+                var tFull = RoslynSymbolHelper.FormatDotFullName(er.Event.ContainingType);
                 var (isRead, isWrite) = ClassifyMemberUsage(er, isValueType: false);
                 if (isRead || er.Parent is IEventAssignmentOperation)
                     target.FieldReads.Add((tFull, er.Event.Name));
@@ -256,31 +252,31 @@ public static class CSharpFactExtractor
             case IEventAssignmentOperation ea:
                 if (ea.EventReference is IEventReferenceOperation evRef)
                 {
-                    var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(evRef.Event.ContainingType, shadowedFullName, strippedTarget);
+                    var tFull = RoslynSymbolHelper.FormatDotFullName(evRef.Event.ContainingType);
                     target.FieldReads.Add((tFull, evRef.Event.Name));
                     target.FieldWrites.Add((tFull, evRef.Event.Name));
                     if (ea.Adds && evRef.Event.AddMethod is { } am)
-                        RecordMethodCall(am, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                        RecordMethodCall(am, compilation, target, classExternalMethods);
                     if (!ea.Adds && evRef.Event.RemoveMethod is { } rm)
-                        RecordMethodCall(rm, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                        RecordMethodCall(rm, compilation, target, classExternalMethods);
                 }
 
                 break;
 
             case IInvocationOperation inv:
-                RecordMethodCall(inv.TargetMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                RecordMethodCall(inv.TargetMethod, compilation, target, classExternalMethods);
                 if (includeUnityKnownConstants)
                     UnityKnownConstants.RecordCallConstants(inv, target);
                 break;
 
             case IBinaryOperation bin when bin.OperatorMethod is { } binOpMethod:
-                RecordMethodCall(binOpMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                RecordMethodCall(binOpMethod, compilation, target, classExternalMethods);
                 if (includeUnityKnownConstants)
                     UnityKnownConstants.RecordMethodConstants(binOpMethod, target);
                 break;
 
             case IUnaryOperation un when un.OperatorMethod is { } unOpMethod:
-                RecordMethodCall(unOpMethod, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                RecordMethodCall(unOpMethod, compilation, target, classExternalMethods);
                 if (includeUnityKnownConstants)
                     UnityKnownConstants.RecordMethodConstants(unOpMethod, target);
                 break;
@@ -288,7 +284,7 @@ public static class CSharpFactExtractor
             case IObjectCreationOperation objCreate:
                 if (objCreate.Constructor is { } ctor)
                 {
-                    RecordMethodCall(ctor, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                    RecordMethodCall(ctor, compilation, target, classExternalMethods);
                     if (includeUnityKnownConstants)
                         UnityKnownConstants.RecordCtorConstants(ctor, target);
                 }
@@ -296,7 +292,7 @@ public static class CSharpFactExtractor
                 break;
 
             case IMethodReferenceOperation mref:
-                RecordMethodCall(mref.Method, compilation, shadowedFullName, strippedTarget, target, classExternalMethods);
+                RecordMethodCall(mref.Method, compilation, target, classExternalMethods);
                 break;
         }
     }
@@ -304,12 +300,10 @@ public static class CSharpFactExtractor
     private static void RecordMethodCall(
         IMethodSymbol m,
         CSharpCompilation compilation,
-        string shadowedFullName,
-        string strippedTarget,
         CSharpFactsBag target,
         HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods)
     {
-        if (SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, compilation.Assembly))
+        if (SymbolEqualityComparer.Default.Equals(m.ContainingModule, compilation.SourceModule))
         {
             target.CalledOwnMethods.Add(m.OriginalDefinition);
             return;
@@ -318,7 +312,7 @@ public static class CSharpFactExtractor
         if (m.ContainingType is null)
             return;
 
-        var tFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(m.ContainingType, shadowedFullName, strippedTarget);
+        var tFull = RoslynSymbolHelper.FormatDotFullName(m.ContainingType);
         if (!string.IsNullOrEmpty(tFull) && !string.IsNullOrEmpty(m.Name))
         {
             var entry = (tFull, m.Name, m.OriginalDefinition.Parameters.Length);

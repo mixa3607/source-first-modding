@@ -24,14 +24,12 @@ internal sealed class MonoFactsVerifier
             return (mismatches, warnings);
 
         var strippedFullType = TypeNameHelper.StripGenericArgs(facts.FullType);
-        var shadowedFullName = CandidateCompiler.GetShadowedFullName(facts.FullType);
 
         var referencedCallees = new HashSet<string>(StringComparer.Ordinal);
         var stringLiterals = new HashSet<string>(StringComparer.Ordinal);
         CandidateCalleeCollector.Collect(
             root,
             model,
-            shadowedFullName,
             strippedFullType,
             referencedCallees,
             stringLiterals,
@@ -39,18 +37,18 @@ internal sealed class MonoFactsVerifier
 
         // Build candidate type tree and auto-property / event lookup index
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        RoslynSymbolHelper.CollectTypeTree(targetSymbol, shadowedFullName, strippedFullType, ownTypeTree);
+        RoslynSymbolHelper.CollectTypeTree(targetSymbol, ownTypeTree);
         var memberAccessors = OwnMemberAccessorIndex.Build(ownTypeTree);
 
         // Class-wide C# facts via CSharpFactExtractor
         var classWideCs = new CSharpFactsBag();
         CSharpFactExtractor.CollectFromNode(
-            root, model, compilation, shadowedFullName, strippedFullType, classWideCs, null,
+            root, model, compilation, classWideCs, null,
             includeUnityKnownConstants: false);
 
         // Per-method C# facts cache with BFS inlining (depth 3) and constructor field/property initializers
         var methodFactsCache = new PerMethodCSharpFactsCache(
-            compilation, syntaxTree, model, shadowedFullName, strippedFullType, includeUnityKnownConstants: false);
+            compilation, syntaxTree, model, includeUnityKnownConstants: false);
 
         var checkedCallees = new HashSet<string>(StringComparer.Ordinal);
         var checkedStrings = new HashSet<string>(StringComparer.Ordinal);
@@ -74,8 +72,7 @@ internal sealed class MonoFactsVerifier
                 referencedCallees,
                 isExempt: normalized => RoslynSymbolHelper.IsInaccessibleExternalCall(
                     compilation, targetSymbol, strippedFullType,
-                    normalized.TypePart, normalized.MethodPart, assembly,
-                    CandidateCompiler.CandidateAssemblyName),
+                    normalized.TypePart, normalized.MethodPart, assembly),
                 evidenceKind: "CIL",
                 methodLabel: methodLabel,
                 mismatches);
@@ -196,8 +193,6 @@ internal sealed class MonoFactsVerifier
                 root,
                 model,
                 ownTypeTree,
-                shadowedFullName,
-                strippedFullType,
                 methodFactsCache,
                 matchedCandidateSymbols,
                 classWideCs,
@@ -213,8 +208,6 @@ internal sealed class MonoFactsVerifier
         SyntaxNode root,
         SemanticModel model,
         Dictionary<string, INamedTypeSymbol> ownTypeTree,
-        string shadowedFullName,
-        string strippedFullType,
         PerMethodCSharpFactsCache methodFactsCache,
         HashSet<IMethodSymbol> matchedCandidateSymbols,
         CSharpFactsBag classWideCs,
@@ -263,7 +256,7 @@ internal sealed class MonoFactsVerifier
             if (methodSym.DeclaredAccessibility != Accessibility.Private)
                 continue;
 
-            var declFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(methodSym.ContainingType, shadowedFullName, strippedFullType);
+            var declFull = RoslynSymbolHelper.FormatDotFullName(methodSym.ContainingType);
             var bodyRoot = (SyntaxNode?)methodDecl.Body ?? methodDecl.ExpressionBody!;
             var usedParams = new HashSet<IParameterSymbol>(SymbolEqualityComparer.Default);
             foreach (var id in bodyRoot.DescendantNodes().OfType<IdentifierNameSyntax>())
