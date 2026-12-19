@@ -1,0 +1,99 @@
+diff --git a/Source/AssetRipper.Import/Structure/Assembly/Serializable/SerializableStructure.cs b/Source/AssetRipper.Import/Structure/Assembly/Serializable/SerializableStructure.cs
+index c482d4a..e1996b2 100644
+--- a/Source/AssetRipper.Import/Structure/Assembly/Serializable/SerializableStructure.cs
++++ b/Source/AssetRipper.Import/Structure/Assembly/Serializable/SerializableStructure.cs
+@@ -69,6 +69,12 @@ public sealed class SerializableStructure : UnityAssetBase, IDeepCloneable
+ 
+ 	public override void WalkEditor(AssetWalker walker)
+ 	{
++		if (Type == ManagedReferenceTypes.Registry && Fields.Length == 2 && Fields[0].AsInt32 == 1)
++		{
++			WalkManagedReferencesRegistryV1(walker);
++			return;
++		}
++
+ 		if (walker.EnterAsset(this))
+ 		{
+ 			bool hasEmittedFirstField = false;
+@@ -95,6 +101,81 @@ public sealed class SerializableStructure : UnityAssetBase, IDeepCloneable
+ 			walker.ExitAsset(this);
+ 		}
+ 	}
++
++	private void WalkManagedReferencesRegistryV1(AssetWalker walker)
++	{
++		if (!walker.EnterAsset(this))
++		{
++			return;
++		}
++
++		SerializableType.Field versionField = Type.Fields[0];
++		if (walker.EnterField(this, versionField.Name))
++		{
++			Fields[0].WalkEditor(walker, versionField);
++			walker.ExitField(this, versionField.Name);
++		}
++
++		IUnityAssetBase[] entries = Fields[1].AsAssetArray;
++		foreach (IUnityAssetBase rawEntry in entries)
++		{
++			if (rawEntry is not SerializableStructure entry || !entry.TryGetIndex(ManagedReferenceTypes.ReferenceIdFieldName, out int ridIndex))
++			{
++				continue;
++			}
++
++			long rid = entry.Fields[ridIndex].AsInt64;
++			string hexKey = rid is >= int.MinValue and <= uint.MaxValue
++				? unchecked((uint)rid).ToString("x8", System.Globalization.CultureInfo.InvariantCulture)
++				: unchecked((ulong)rid).ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
++
++			walker.DivideAsset(this);
++			if (walker.EnterField(this, hexKey))
++			{
++				WalkReferencedObjectWithoutRid(walker, entry, ridIndex);
++				walker.ExitField(this, hexKey);
++			}
++		}
++
++		walker.ExitAsset(this);
++	}
++
++	private static void WalkReferencedObjectWithoutRid(AssetWalker walker, SerializableStructure entry, int ridIndex)
++	{
++		if (!walker.EnterAsset(entry))
++		{
++			return;
++		}
++
++		bool hasEmittedFirstField = false;
++		for (int i = 0; i < entry.Fields.Length; i++)
++		{
++			if (i == ridIndex)
++			{
++				continue;
++			}
++
++			SerializableType.Field etalon = entry.Type.Fields[i];
++			if (entry.IsAvailable(etalon))
++			{
++				if (hasEmittedFirstField)
++				{
++					walker.DivideAsset(entry);
++				}
++				else
++				{
++					hasEmittedFirstField = true;
++				}
++				if (walker.EnterField(entry, etalon.Name))
++				{
++					entry.Fields[i].WalkEditor(walker, etalon);
++					walker.ExitField(entry, etalon.Name);
++				}
++			}
++		}
++
++		walker.ExitAsset(entry);
++	}
+ 	//For now, only the editor version is implemented.
+ 	public override void WalkRelease(AssetWalker walker) => WalkEditor(walker);
+ 	public override void WalkStandard(AssetWalker walker) => WalkEditor(walker);

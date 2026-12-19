@@ -1,0 +1,15 @@
+diff --git a/Source/AssetRipper.Export.UnityProjects/Audio/AudioExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/Audio/AudioExportCollection.cs
+index 3417637..ffa4e96 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Audio/AudioExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Audio/AudioExportCollection.cs
+@@ -21,6 +21,10 @@ public class AudioExportCollection : AssetExportCollection<IAudioClip>
+ 			settings.CompressionFormat = Asset.CompressionFormat;
+ 			settings.LoadType = Asset.LoadType;
+ 			settings.PreloadAudioData = Asset.PreloadAudioData;
++			if (settings.CompressionFormat == (int)AssetRipper.SourceGenerated.Enums.AudioCompressionFormat.Vorbis && settings.Quality == 0f)
++			{
++				settings.Quality = 0.75f;
++			}
+ 		}
+ 		importer.Format = Asset.Format;
+ 		importer.LoadInBackground = Asset.LoadInBackground;

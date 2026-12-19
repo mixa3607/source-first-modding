@@ -1,0 +1,56 @@
+diff --git a/Source/AssetRipper.Export.Modules.Textures/TextureConverter.cs b/Source/AssetRipper.Export.Modules.Textures/TextureConverter.cs
+index cf9b585..4d91480 100644
+--- a/Source/AssetRipper.Export.Modules.Textures/TextureConverter.cs
++++ b/Source/AssetRipper.Export.Modules.Textures/TextureConverter.cs
+@@ -183,7 +183,7 @@ public static class TextureConverter
+ 	private static bool TryConvertToBitmap(Options options, byte[] data, out DirectBitmap bitmap) => options.UsesTextureFormat
+ 		? options.TextureFormat switch
+ 		{
+-			TextureFormat.Alpha8 => TryConvertToBitmap<ColorA<byte>, byte>(options, data, out bitmap),
++			TextureFormat.Alpha8 => TryConvertAlphaToWhiteRgba(options, data, out bitmap),
+ 			TextureFormat.ARGB4444 => TryConvertToBitmap<ColorARGB16, byte>(options, data, out bitmap),
+ 			TextureFormat.RGB24 => TryConvertToBitmap<ColorRGB<byte>, byte>(options, data, out bitmap),
+ 			TextureFormat.RGBA32 => TryConvertToBitmap<ColorRGBA<byte>, byte>(options, data, out bitmap),
+@@ -218,9 +218,27 @@ public static class TextureConverter
+ 		}
+ 		: options.GraphicsFormat switch
+ 		{
++			GraphicsFormat.A8_UNorm => TryConvertAlphaToWhiteRgba(options, data, out bitmap),
+ 			_ => TryConvertToBitmap<ColorRGBA<byte>, byte>(options, data, out bitmap),
+ 		};
+ 
++	private static bool TryConvertAlphaToWhiteRgba(Options options, byte[] data, out DirectBitmap bitmap)
++	{
++		if (!TryConvertToBitmap<ColorRGBA<byte>, byte>(options, data, out bitmap))
++		{
++			return false;
++		}
++
++		Span<byte> bits = bitmap.Bits;
++		for (int i = 0; i + 3 < bits.Length; i += 4)
++		{
++			bits[i] = 255;
++			bits[i + 1] = 255;
++			bits[i + 2] = 255;
++		}
++		return true;
++	}
++
+ 	private static bool TryConvertToBitmap<TColor, TChannelValue>(Options options, byte[] data, out DirectBitmap bitmap)
+ 		where TColor : unmanaged, IColor<TChannelValue>
+ 		where TChannelValue : unmanaged
+diff --git a/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs b/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs
+index bc5b786..9db4a9a 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Textures/TextureAssetExporter.cs
+@@ -40,6 +40,10 @@ public class TextureAssetExporter : BinaryAssetExporter
+ 	public override bool Export(IExportContainer container, IUnityObjectBase asset, string path, FileSystem fileSystem)
+ 	{
+ 		ITexture2D texture = (ITexture2D)asset;
++		if (texture.Width_C28 <= 0 || texture.Height_C28 <= 0)
++		{
++			return false;
++		}
+ 		if (!texture.CheckAssetIntegrity())
+ 		{
+ 			Logger.Log(LogType.Warning, LogCategory.Export, $"Can't export '{texture.Name}' because resources file '{texture.StreamData_C28?.Path}' hasn't been found");

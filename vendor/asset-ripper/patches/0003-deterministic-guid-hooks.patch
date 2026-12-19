@@ -1,0 +1,167 @@
+diff --git a/Source/AssetRipper.Assets/Collections/SceneDefinition.cs b/Source/AssetRipper.Assets/Collections/SceneDefinition.cs
+index bc5f773..85f4eba 100644
+--- a/Source/AssetRipper.Assets/Collections/SceneDefinition.cs
++++ b/Source/AssetRipper.Assets/Collections/SceneDefinition.cs
+@@ -2,6 +2,8 @@
+ 
+ public sealed class SceneDefinition
+ {
++	public static Func<string, UnityGuid>? CustomGuidGenerator { get; set; }
++
+ 	private readonly List<AssetCollection> collections = new();
+ 
+ 	private SceneDefinition()
+@@ -16,11 +18,12 @@ public sealed class SceneDefinition
+ 	/// <returns></returns>
+ 	public static SceneDefinition FromName(string name, UnityGuid guid = default)
+ 	{
++		string path = $"Assets/Scenes/{name}";
+ 		return new()
+ 		{
+ 			Name = name,
+-			Path = $"Assets/Scenes/{name}",
+-			GUID = guid.IsZero ? UnityGuid.NewGuid() : guid,
++			Path = path,
++			GUID = guid.IsZero ? (CustomGuidGenerator?.Invoke(path) ?? UnityGuid.NewGuid()) : guid,
+ 		};
+ 	}
+ 
+@@ -36,7 +39,7 @@ public sealed class SceneDefinition
+ 		{
+ 			Name = System.IO.Path.GetFileName(path),
+ 			Path = path,
+-			GUID = guid.IsZero ? UnityGuid.NewGuid() : guid,
++			GUID = guid.IsZero ? (CustomGuidGenerator?.Invoke(path) ?? UnityGuid.NewGuid()) : guid,
+ 		};
+ 	}
+ 
+diff --git a/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
+index 1983553..c683efc 100644
+--- a/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
+@@ -31,6 +31,9 @@ namespace AssetRipper.Export.UnityProjects;
+ public abstract class ExportCollection : IExportCollection
+ {
+ 	public virtual UnityGuid GUID => throw new NotSupportedException();
++	public virtual IUnityObjectBase? PrimaryAsset => null;
++	public virtual string? PrimaryExportExtension => null;
++	public virtual void SetGuid(UnityGuid guid) => throw new NotSupportedException();
+ 
+ 	protected static void ExportMeta(IExportContainer container, Meta meta, string filePath, FileSystem fileSystem)
+ 	{
+diff --git a/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
+index 5e9f5ca..18c6ec5 100644
+--- a/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
+@@ -75,7 +75,11 @@ public class AssetExportCollection<T> : ExportCollection where T : IUnityObjectB
+ 		return importer;
+ 	}
+ 
+-	public override UnityGuid GUID { get; } = UnityGuid.NewGuid();
++	private UnityGuid guid = UnityGuid.NewGuid();
++	public override UnityGuid GUID => guid;
++	public override IUnityObjectBase PrimaryAsset => Asset;
++	public override string PrimaryExportExtension => GetExportExtension(Asset);
++	public override void SetGuid(UnityGuid value) => guid = value;
+ 	public override IAssetExporter AssetExporter { get; }
+ 	public override AssetCollection File => Asset.Collection;
+ 	public override IEnumerable<IUnityObjectBase> Assets
+diff --git a/Source/AssetRipper.Export.UnityProjects/ProjectExporter.cs b/Source/AssetRipper.Export.UnityProjects/ProjectExporter.cs
+index d6610bb..3b60825 100644
+--- a/Source/AssetRipper.Export.UnityProjects/ProjectExporter.cs
++++ b/Source/AssetRipper.Export.UnityProjects/ProjectExporter.cs
+@@ -8,6 +8,7 @@ namespace AssetRipper.Export.UnityProjects;
+ public sealed partial class ProjectExporter
+ {
+ 	public event Action? EventExportPreparationStarted;
++	public event Action<List<IExportCollection>>? EventCollectionsCreated;
+ 	public event Action? EventExportPreparationFinished;
+ 	public event Action? EventExportStarted;
+ 	public event Action<int, int>? EventExportProgressUpdated;
+@@ -75,6 +76,7 @@ public sealed partial class ProjectExporter
+ 	{
+ 		EventExportPreparationStarted?.Invoke();
+ 		List<IExportCollection> collections = CreateCollections(fileCollection);
++		EventCollectionsCreated?.Invoke(collections);
+ 		EventExportPreparationFinished?.Invoke();
+ 
+ 		EventExportStarted?.Invoke();
+diff --git a/Source/AssetRipper.Processing/AudioMixers/AudioMixerProcessor.cs b/Source/AssetRipper.Processing/AudioMixers/AudioMixerProcessor.cs
+index 8824c73..c1cdd26 100644
+--- a/Source/AssetRipper.Processing/AudioMixers/AudioMixerProcessor.cs
++++ b/Source/AssetRipper.Processing/AudioMixers/AudioMixerProcessor.cs
+@@ -25,6 +25,8 @@ namespace AssetRipper.Processing.AudioMixers;
+ 
+ public sealed class AudioMixerProcessor : IAssetProcessor
+ {
++	public static Func<IAudioMixer, string, UnityGuid>? CustomGuidGenerator { get; set; }
++
+ 	private static Utf8String ViewName { get; } = new("View");
+ 
+ 	//Many uses of IAudioMixerGroupController should be IAudioMixerGroup.
+@@ -58,7 +60,7 @@ public sealed class AudioMixerProcessor : IAssetProcessor
+ 		ProcessedAssetCollection virtualFile,
+ 		IReadOnlyDictionary<UnityGuid, IAudioMixerGroup> groupGuidMap)
+ 	{
+-		GuidIndexTable indexToGuid = new();
++		GuidIndexTable indexToGuid = new(index => CustomGuidGenerator?.Invoke(mixer, $"param:{index}") ?? UnityGuid.NewGuid());
+ 		List<IAudioMixerGroupController> groups = new();
+ 
+ 		ProcessAudioMixerGroups(mixer, indexToGuid, groups, groupGuidMap);
+@@ -176,7 +178,7 @@ public sealed class AudioMixerProcessor : IAssetProcessor
+ 			{
+ 				IAudioMixerEffectController effect = virtualFile.CreateAudioMixerEffectController();
+ 				effect.HideFlagsE = HideFlags.HideInHierarchy | HideFlags.HideInInspector;
+-				effect.EffectID.CopyValues(UnityGuid.NewGuid());
++				effect.EffectID.CopyValues(CustomGuidGenerator?.Invoke(mixer, $"attenuation:{group.GroupID}") ?? UnityGuid.NewGuid());
+ 				effect.EffectName = "Attenuation";
+ 				effect.MainAsset = mixer;
+ 
+diff --git a/Source/AssetRipper.Processing/AudioMixers/GuidIndexTable.cs b/Source/AssetRipper.Processing/AudioMixers/GuidIndexTable.cs
+index 2a8740e..1eda5ae 100644
+--- a/Source/AssetRipper.Processing/AudioMixers/GuidIndexTable.cs
++++ b/Source/AssetRipper.Processing/AudioMixers/GuidIndexTable.cs
+@@ -5,9 +5,11 @@ namespace AssetRipper.Processing.AudioMixers;
+ internal readonly struct GuidIndexTable
+ {
+ 	private readonly Dictionary<uint, UnityGuid> table = new();
++	private readonly Func<uint, UnityGuid>? guidGenerator;
+ 
+-	public GuidIndexTable()
++	public GuidIndexTable(Func<uint, UnityGuid>? guidGenerator = null)
+ 	{
++		this.guidGenerator = guidGenerator;
+ 	}
+ 
+ 	public UnityGuid this[uint index] => table[index];
+@@ -24,7 +26,7 @@ internal readonly struct GuidIndexTable
+ 		}
+ 		else
+ 		{
+-			guid = UnityGuid.NewGuid();
++			guid = guidGenerator?.Invoke(index) ?? UnityGuid.NewGuid();
+ 			table.Add(index, guid);
+ 		}
+ 		return guid;
+diff --git a/Source/AssetRipper.SourceGenerated.Extensions/SpriteMetaDataExtensions.cs b/Source/AssetRipper.SourceGenerated.Extensions/SpriteMetaDataExtensions.cs
+index 5fff813..e032166 100644
+--- a/Source/AssetRipper.SourceGenerated.Extensions/SpriteMetaDataExtensions.cs
++++ b/Source/AssetRipper.SourceGenerated.Extensions/SpriteMetaDataExtensions.cs
+@@ -18,6 +18,8 @@ namespace AssetRipper.SourceGenerated.Extensions;
+ 
+ public static class SpriteMetaDataExtensions
+ {
++	public static Func<ISprite, ISpriteAtlas?, string>? CustomSpriteIdGenerator { get; set; }
++
+ 	public static SpriteAlignment GetAlignment(this ISpriteMetaData data)
+ 	{
+ 		return (SpriteAlignment)data.Alignment;
+@@ -64,7 +66,7 @@ public static class SpriteMetaDataExtensions
+ 			}
+ 
+ 			// NOTE: sprite ID is generated by sprite binary content, but we just generate a random value
+-			instance.SpriteID = Guid.NewGuid().ToString("N");
++			instance.SpriteID = CustomSpriteIdGenerator?.Invoke(sprite, atlas) ?? Guid.NewGuid().ToString("N");
+ 
+ 			instance.SetBoneGeometry(sprite);
+ 		}

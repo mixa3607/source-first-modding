@@ -1,0 +1,34 @@
+diff --git a/Source/AssetRipper.IO.Files/FileSystem.cs b/Source/AssetRipper.IO.Files/FileSystem.cs
+index 262fa8a..153221d 100644
+--- a/Source/AssetRipper.IO.Files/FileSystem.cs
++++ b/Source/AssetRipper.IO.Files/FileSystem.cs
+@@ -126,16 +126,12 @@ public partial class FileSystem
+ 	/// <returns></returns>
+ 	private static string GetInvalidFileNameChars()
+ 	{
+-		char[] defaultBadCharacters = System.IO.Path.GetInvalidFileNameChars();
+-		string result = new string(defaultBadCharacters);
+-		if (defaultBadCharacters.Contains(':'))
++		HashSet<char> chars = [.. System.IO.Path.GetInvalidFileNameChars()];
++		foreach (char c in "\"<>|:*?\\/")
+ 		{
+-			return result;
+-		}
+-		else
+-		{
+-			return result + ':';
++			chars.Add(c);
+ 		}
++		return new string([.. chars]);
+ 	}
+ 
+ 	private static Regex FileNameRegex { get; } = CreateFileNameRegex();
+@@ -160,7 +156,7 @@ public partial class FileSystem
+ 
+ 	private static Regex CreatePathRegex()
+ 	{
+-		string invalidChars = new string(System.IO.Path.GetInvalidFileNameChars().Except(['\\', '/']).ToArray());
++		string invalidChars = new string(GetInvalidFileNameChars().Except(['\\', '/']).ToArray());
+ 		string escapedChars = Regex.Escape(invalidChars);
+ 		// Updated regex to include commas, square brackets, and ASCII control characters
+ 		return new Regex($@"[{escapedChars},\[\]\x00-\x1F]", RegexOptions.Compiled);
