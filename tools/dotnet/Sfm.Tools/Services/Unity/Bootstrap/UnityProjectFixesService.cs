@@ -17,7 +17,6 @@ public interface IUnityProjectFixesService
     void WriteCsMetaIfMissing(string projectRoot, string csPath);
     void WriteAsmdefMetaIfMissing(string projectRoot, string asmdefPath);
     bool RemovePluginAndMeta(string targetDir, string relDll, bool dryRun);
-    bool EnsureUrpProjectSettings(string targetDir, int materialVersion, bool dryRun);
     ManifestPatchResult PatchManifestJson(
         string targetDir,
         string fallbackManifestDir,
@@ -108,34 +107,6 @@ public sealed class UnityProjectFixesService : IUnityProjectFixesService
         }
 
         return removed;
-    }
-
-    public bool EnsureUrpProjectSettings(string targetDir, int materialVersion, bool dryRun)
-    {
-        var settingsPath = Path.Combine(targetDir, "ProjectSettings", "URPProjectSettings.asset");
-        if (File.Exists(settingsPath)) return false;
-        if (!dryRun)
-        {
-            FileOps.WriteAllTextUtf8(settingsPath, $$"""
-                %YAML 1.1
-                %TAG !u! tag:unity3d.com,2011:
-                --- !u!114 &1
-                MonoBehaviour:
-                  m_ObjectHideFlags: 61
-                  m_CorrespondingSourceObject: {fileID: 0}
-                  m_PrefabInstance: {fileID: 0}
-                  m_PrefabAsset: {fileID: 0}
-                  m_GameObject: {fileID: 0}
-                  m_Enabled: 1
-                  m_EditorHideFlags: 0
-                  m_Script: {fileID: 11500000, guid: 247994e1f5a72c2419c26a37e9334c01, type: 3}
-                  m_Name: 
-                  m_EditorClassIdentifier: 
-                  m_LastMaterialVersion: {{materialVersion}}
-                """ + "\n");
-        }
-
-        return true;
     }
 
     public ManifestPatchResult PatchManifestJson(

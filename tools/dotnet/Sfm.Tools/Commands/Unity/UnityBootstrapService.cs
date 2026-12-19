@@ -18,7 +18,6 @@ internal sealed class UnityBootstrapService(
     IUnityCaseCollisionPlanner caseCollisionPlanner,
     IUnityPackageUnpacker packageUnpacker,
     UnityRebindService rebindService,
-    UnitySerializeRefFixService serializeRefFixService,
     IUnityCompileLogParser compileLogParser,
     ILogger<UnityBootstrapService> logger)
 {
@@ -34,7 +33,6 @@ internal sealed class UnityBootstrapService(
     private readonly IUnityCaseCollisionPlanner _caseCollisionPlanner = caseCollisionPlanner;
     private readonly IUnityPackageUnpacker _packageUnpacker = packageUnpacker;
     private readonly UnityRebindService _rebindService = rebindService;
-    private readonly UnitySerializeRefFixService _serializeRefFixService = serializeRefFixService;
     private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly ILogger<UnityBootstrapService> _logger = logger;
 
@@ -170,9 +168,6 @@ internal sealed class UnityBootstrapService(
         await SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], cancellationToken);
         EnsureUnityScriptExecutable(config.TargetDir, config.DryRun);
 
-        var urpCreated = config.UrpMaterialVersion is { } urpVer &&
-                         _fixes.EnsureUrpProjectSettings(config.TargetDir, urpVer, config.DryRun);
-
         var (primaryCopied, primarySkipped) = primarySrc is not null
             ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun, generateMetas: false)
             : (0, 0);
@@ -216,7 +211,6 @@ internal sealed class UnityBootstrapService(
             ExternalPluginsReplaced: externalPluginsReplaced,
             PackagesMerged: manifestResult.Configured,
             PluginsRemoved: pluginsRemoved,
-            UrpProjectSettingsCreated: urpCreated,
             LocalRebinds: localRebinds);
     }
 
@@ -366,7 +360,7 @@ internal sealed class UnityBootstrapService(
         if (config.DryRun && !Directory.Exists(Path.Combine(config.TargetDir, "Assets")))
         {
             _logger.LogInformation("Skipping rebind scan in dry-run (target Assets/ not yet synced).");
-            return new BootstrapRebindPhaseResult(unpackedResources, null, null, [], null);
+            return new BootstrapRebindPhaseResult(unpackedResources, null, null, []);
         }
 
         var resolvedUnityData = !string.IsNullOrEmpty(unityDataDir) && Directory.Exists(unityDataDir) ? unityDataDir : null;
@@ -384,7 +378,7 @@ internal sealed class UnityBootstrapService(
 
         var dummyShaderDirs = config.RemapShaders ? ResolveExistingDirs(config.TargetDir, config.DummyShaderDirs) : [];
         var dummyComputeDirs = config.RemapComputes ? ResolveExistingDirs(config.TargetDir, config.DummyComputeDirs) : [];
-        var hasAssetRemaps = dummyShaderDirs.Count > 0 || config.DedupDummyShaders || dummyComputeDirs.Count > 0;
+        var hasAssetRemaps = dummyShaderDirs.Count > 0 || dummyComputeDirs.Count > 0;
         var runRelaxedOnly = strictMetas.Count == 0 && relaxedMetas.Count > 0;
 
         UnityRebindResult? primaryReport = null;
@@ -396,8 +390,7 @@ internal sealed class UnityBootstrapService(
                 dllMetaPaths: runRelaxedOnly ? relaxedMetas : strictMetas,
                 unityDataDir: resolvedUnityData,
                 dummyShaderDirs: dummyShaderDirs,
-                dummyComputeDirs: dummyComputeDirs,
-                dedupDummyShaders: config.DedupDummyShaders));
+                dummyComputeDirs: dummyComputeDirs));
 
             if (!runRelaxedOnly && primaryReport.ScriptsUnresolved > 0)
                 throw new InvalidOperationException($"UPM plugin rebind failed ({primaryReport.ScriptsUnresolved} unresolved reference(s)).");
@@ -417,11 +410,7 @@ internal sealed class UnityBootstrapService(
             .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
             .ToList();
 
-        var serializeRefFix = config.FixSerializeRefV1
-            ? _serializeRefFixService.Fix(new UnitySerializeRefFixOptions(config.TargetDir, config.DryRun))
-            : null;
-
-        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved, serializeRefFix);
+        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved);
     }
 
     private async Task<BootstrapCompileLogReport> RunVerifyCompilePhaseAsync(
@@ -454,8 +443,7 @@ internal sealed class UnityBootstrapService(
         IReadOnlyList<string>? sourceDirs = null,
         string? unityDataDir = null,
         IReadOnlyList<string>? dummyShaderDirs = null,
-        IReadOnlyList<string>? dummyComputeDirs = null,
-        bool dedupDummyShaders = false) =>
+        IReadOnlyList<string>? dummyComputeDirs = null) =>
         new(
             ProjectDir: projectDir,
             DllMetaPaths: dllMetaPaths ?? [],
@@ -467,7 +455,6 @@ internal sealed class UnityBootstrapService(
             DummyShaderDirs: dummyShaderDirs ?? [],
             RemapComputes: dummyComputeDirs is { Count: > 0 },
             DummyComputeDirs: dummyComputeDirs ?? [],
-            DedupDummyShaders: dedupDummyShaders,
             DryRun: dryRun);
 
     private static void EnsureUnityScriptExecutable(string targetDir, bool dryRun)

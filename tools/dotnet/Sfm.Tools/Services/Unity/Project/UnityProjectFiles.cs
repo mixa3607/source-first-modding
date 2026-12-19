@@ -9,8 +9,6 @@ public interface IUnityProjectFiles
 {
     IReadOnlySet<string> AllYamlExtensions { get; }
 
-    IReadOnlySet<string> SerializeRefExtensions { get; }
-
     (string ProjectDir, string AssetsDir) ResolveProjectDirs(string projectDir);
 
     IEnumerable<string> EnumerateSourceAssets(string rootDir);
@@ -21,8 +19,6 @@ public interface IUnityProjectFiles
         IReadOnlySet<string> extensions,
         bool dryRun,
         Action<string, UnityYamlFile> visitor);
-
-    void DeleteFileSafely(string projectDir, string fullPath);
 }
 
 internal sealed class UnityProjectFiles : IUnityProjectFiles
@@ -38,14 +34,7 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture",
     };
 
-    private static readonly HashSet<string> SerializeRefExtensionSet = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".asset", ".prefab", ".unity",
-    };
-
     public IReadOnlySet<string> AllYamlExtensions => AllYamlExtensionSet;
-
-    public IReadOnlySet<string> SerializeRefExtensions => SerializeRefExtensionSet;
 
     public (string ProjectDir, string AssetsDir) ResolveProjectDirs(string projectDir)
     {
@@ -105,15 +94,6 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         var content = yaml.ToYamlString();
         var encoding = yaml.HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom;
         FileOps.WriteAtomic(fullPath, tmp => File.WriteAllText(tmp, content, encoding));
-    }
-
-    public void DeleteFileSafely(string projectDir, string fullPath)
-    {
-        if (!File.Exists(fullPath) && !PathSafety.IsSymbolicLink(fullPath))
-            return;
-
-        ValidateProjectPath(projectDir, fullPath);
-        File.Delete(fullPath);
     }
 
     // Skip binary .asset blobs and heavy pure-geometry/baked Unity YAML assets

@@ -15,7 +15,6 @@ internal sealed class CommandHandlers(
     IUnityCompileLogParser compileLogParser,
     UnityRebindService rebindService,
     UnityShaderExtractService shaderExtractService,
-    UnitySerializeRefFixService serializeRefFixService,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
     IUnityPluginFetcher pluginFetcher,
@@ -27,7 +26,6 @@ internal sealed class CommandHandlers(
     private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
-    private readonly UnitySerializeRefFixService _serializeRefFixService = serializeRefFixService;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
     private readonly IUnityPluginFetcher _pluginFetcher = pluginFetcher;
@@ -101,14 +99,6 @@ internal sealed class CommandHandlers(
             "Unity shader extraction",
             () => _shaderExtractService.ExtractAsync(options, cancellationToken),
             result => result.ParseErrors == 0 && result.DecompiledFailed == 0 ? 0 : 1);
-
-    public int FixSerializeRefs(UnitySerializeRefFixOptions options) =>
-        CommandExecution.RunJson(
-            _logger,
-            _files,
-            _serializer,
-            "Unity SerializeReference repair",
-            () => _serializeRefFixService.Fix(options));
 
     public int DecodeAddressables(UnityAddressablesDecodeOptions options) =>
         CommandExecution.RunJson(

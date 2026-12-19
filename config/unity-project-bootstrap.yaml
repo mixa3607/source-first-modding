@@ -32,6 +32,3 @@ unityProjectBootstrap:
   rebindPlugins: []
   removePlugins: []
   unpackPackageResources: []
-  dedupDummyShaders: false
-  fixSerializeRefV1: false
-  urpMaterialVersion: null

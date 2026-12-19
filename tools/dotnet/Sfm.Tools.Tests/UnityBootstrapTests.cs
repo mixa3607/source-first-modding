@@ -166,8 +166,7 @@ public sealed class UnityBootstrapTests : IDisposable
             unityProjectBootstrap:
               packages:
                 com.unity.addressables: "1.19.4"
-              dedupDummyShaders: true
-              fixSerializeRefV1: true
+              remapComputes: false
             """);
 
         var yamlOverlay = Path.Combine(overlaysDir, "layer1.yaml");
@@ -176,7 +175,7 @@ public sealed class UnityBootstrapTests : IDisposable
             yamlOverlay,
             """
             unityProjectBootstrap:
-              urpMaterialVersion: 4
+              remapComputes: true
               packages:
                 com.unity.cinemachine: "2.7.8"
             """);
@@ -185,7 +184,7 @@ public sealed class UnityBootstrapTests : IDisposable
         var loader = new UnityBootstrapConfigLoader(new RepoConfigService(new RepoManager()));
         var loaded = loader.Load(repoRoot, [yamlOverlay, jsonOverlay], phaseOverride: "prepare", dryRunOverride: true, targetDirOverride: targetDir);
         Assert.Null(loaded.PrimaryAssembly);
-        Assert.Equal(4, loaded.UrpMaterialVersion);
+        Assert.True(loaded.RemapComputes);
 
         var result = await Cli.Wrap("dotnet")
             .WithArguments([
@@ -209,7 +208,6 @@ public sealed class UnityBootstrapTests : IDisposable
         Assert.True(summary.RootElement.GetProperty("dryRun").GetBoolean());
         Assert.Equal(fakeUnityExe, summary.RootElement.GetProperty("unityExe").GetString());
         Assert.Equal(2, summary.RootElement.GetProperty("prepare").GetProperty("packagesMerged").GetInt32());
-        Assert.True(summary.RootElement.GetProperty("prepare").GetProperty("urpProjectSettingsCreated").GetBoolean());
     }
 
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)

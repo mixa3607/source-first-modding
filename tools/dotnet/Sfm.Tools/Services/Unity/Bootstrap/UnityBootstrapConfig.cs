@@ -67,11 +67,8 @@ public sealed class UnityBootstrapSectionConfig
     public List<UnpackPackageResourceSpec>? UnpackPackageResources { get; set; } = [];
     public bool RemapShaders { get; set; } = true;
     public List<string>? DummyShaderDirs { get; set; } = ["Assets/Shader"];
-    public bool DedupDummyShaders { get; set; }
     public bool RemapComputes { get; set; }
     public List<string>? DummyComputeDirs { get; set; } = [];
-    public bool FixSerializeRefV1 { get; set; }
-    public int? UrpMaterialVersion { get; set; }
     public string? Phase { get; set; } = "all";
     public bool DryRun { get; set; }
 }
@@ -115,11 +112,8 @@ public sealed record ResolvedUnityBootstrapConfig(
     IReadOnlyList<UnpackPackageResourceSpec> UnpackPackageResources,
     bool RemapShaders,
     IReadOnlyList<string> DummyShaderDirs,
-    bool DedupDummyShaders,
     bool RemapComputes,
     IReadOnlyList<string> DummyComputeDirs,
-    bool FixSerializeRefV1,
-    int? UrpMaterialVersion,
     string? UnityExe,
     UnityBootstrapPhase Phase,
     bool DryRun);
@@ -285,11 +279,8 @@ public sealed class UnityBootstrapConfigLoader(IRepoConfigService configService)
             UnpackPackageResources: unpackResources,
             RemapShaders: section.RemapShaders,
             DummyShaderDirs: (section.DummyShaderDirs ?? []).Select(p => p.Trim().Replace('\\', '/')).ToList(),
-            DedupDummyShaders: section.DedupDummyShaders,
             RemapComputes: section.RemapComputes,
             DummyComputeDirs: (section.DummyComputeDirs ?? []).Select(p => p.Trim().Replace('\\', '/')).ToList(),
-            FixSerializeRefV1: section.FixSerializeRefV1,
-            UrpMaterialVersion: section.UrpMaterialVersion,
             UnityExe: string.IsNullOrWhiteSpace(unityProject?.UnityExe) ? null : unityProject.UnityExe.Trim(),
             Phase: ParsePhase(phaseOverride ?? section.Phase ?? "all"),
             DryRun: dryRunOverride ?? section.DryRun);

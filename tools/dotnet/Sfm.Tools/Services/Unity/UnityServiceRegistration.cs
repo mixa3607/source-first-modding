@@ -5,7 +5,6 @@ using Sfm.Tools.Services.Unity.Bootstrap;
 using Sfm.Tools.Services.Unity.Plugins;
 using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Services.Unity.Shaders;
-using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity;
 
@@ -14,7 +13,6 @@ public static class UnityServiceRegistration
     public static IServiceCollection AddUnityServices(this IServiceCollection services) =>
         services
             .AddSingleton<IUnityCompileLogParser, UnityCompileLogParser>()
-            .AddSingleton<IUnitySerializeRefConverter, UnitySerializeRefConverter>()
             .AddSingleton<IUnityProjectFiles, UnityProjectFiles>()
             .AddSingleton<IUnityScriptIndexer, UnityScriptIndexer>()
             .AddSingleton<IUnityAssetIndexer, UnityAssetIndexer>()

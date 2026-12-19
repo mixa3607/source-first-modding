@@ -15,7 +15,6 @@ internal sealed record BootstrapPrepareResult(
     List<string> ExternalPluginsReplaced,
     int PackagesMerged,
     List<string> PluginsRemoved,
-    bool UrpProjectSettingsCreated,
     List<LocalAssemblyRebindReport> LocalRebinds);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
@@ -28,8 +27,7 @@ internal sealed record BootstrapRebindPhaseResult(
     List<UnpackUnityPackageResult> UnpackedResources,
     UnityRebindResult? Report,
     UnityRebindResult? RelaxedReport,
-    List<string> PluginsRemoved,
-    UnitySerializeRefFixResult? SerializeRefFix);
+    List<string> PluginsRemoved);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapCompileLogReport(

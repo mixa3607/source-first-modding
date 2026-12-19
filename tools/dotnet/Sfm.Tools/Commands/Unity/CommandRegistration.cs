@@ -12,19 +12,17 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<UnityRebindService>()
             .AddSingleton<UnityShaderExtractService>()
-            .AddSingleton<UnitySerializeRefFixService>()
             .AddSingleton<UnityAddressablesDecodeService>()
             .AddSingleton<UnityBootstrapService>()
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity project bootstrap, plugin acquisition, GUID rebinding, shader extraction, YAML repair, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
         RegisterFetchPlugins(command, services);
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
-        RegisterFixSerializeRefs(command, services);
         RegisterDecodeAddressables(command, services);
     }
 
@@ -133,10 +131,6 @@ internal static class CommandRegistration
             Description = "Directory containing dummy ComputeShader .asset + .asset.meta files to remap (repeatable; implies --remap-computes)",
             AllowMultipleArgumentsPerToken = false,
         });
-        var dedupDummyShadersOpt = command.AddOption(new Option<bool>("--dedup-dummy-shaders")
-        {
-            Description = "Deduplicate duplicate AssetRipper DummyShader .shader files sharing the same Shader \"Name\", remapping refs and deleting duplicates",
-        });
         var dryRunOpt = AddDryRunOption(command, "Report planned GUID rewrites without modifying any files on disk");
         var failOnUnresolvedOpt = command.AddOption(new Option<bool>("--fail-on-unresolved")
         {
@@ -156,7 +150,6 @@ internal static class CommandRegistration
                     DummyShaderDirs: opts.GetValue(dummyShaderDirOpt) ?? [],
                     RemapComputes: opts.GetValue(remapComputesOpt),
                     DummyComputeDirs: opts.GetValue(dummyComputeDirOpt) ?? [],
-                    DedupDummyShaders: opts.GetValue(dedupDummyShadersOpt),
                     DryRun: opts.GetValue(dryRunOpt)),
                 failOnUnresolved: opts.GetValue(failOnUnresolvedOpt)));
     }
@@ -213,20 +206,6 @@ internal static class CommandRegistration
                 OutDir: opts.GetRequiredValue(outDirOpt).FullName,
                 NamePrefixes: opts.GetValue(namePrefixOpt) ?? [],
                 DecompilerPath: opts.GetValue(decompilerOpt)?.FullName), ct));
-    }
-
-    private static void RegisterFixSerializeRefs(Command parentCommand, IServiceCollection services)
-    {
-        var command = parentCommand.AddCommand("fix-serialize-refs",
-            "Convert Unity 2021.2+ RefIds/- rid blocks inside references: version: 1 YAML assets to Unity 2020.3 native 8-hex-digit keys");
-
-        var projectOpt = AddProjectOption(command);
-        var dryRunOpt = AddDryRunOption(command, "Report planned YAML conversions without modifying any files on disk");
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.FixSerializeRefs(new UnitySerializeRefFixOptions(
-                ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
-                DryRun: opts.GetValue(dryRunOpt))));
     }
 
     private static void RegisterDecodeAddressables(Command parentCommand, IServiceCollection services)

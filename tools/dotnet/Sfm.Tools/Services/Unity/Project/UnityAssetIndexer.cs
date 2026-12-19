@@ -4,10 +4,6 @@ using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Project;
 
-public sealed record DummyShaderDedupPlan(
-    Dictionary<string, string> GuidRemaps,
-    List<string> DuplicateShaderFiles);
-
 public interface IUnityAssetIndexer
 {
     void IndexShaderFile(
@@ -24,17 +20,12 @@ public interface IUnityAssetIndexer
     Dictionary<string, string> BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
         Dictionary<string, string> computeByStem);
-
-    DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir);
 }
 
 internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
 {
     [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex ShaderNameRegex();
-
-    [GeneratedRegex(@"_\d+$")]
-    private static partial Regex NumericSuffixRegex();
 
     private static string? TryReadShaderName(string shaderFilePath) =>
         TryInspectShader(shaderFilePath, out var shaderName, out _) ? shaderName : null;
@@ -74,58 +65,6 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         IReadOnlyList<string> dummyComputeDirs,
         Dictionary<string, string> computeByStem) =>
         BuildDummyGuidMap(dummyComputeDirs, "compute", "*.asset", Path.GetFileNameWithoutExtension, computeByStem);
-
-    public DummyShaderDedupPlan BuildDummyShaderDedupPlan(string projectDir, string assetsDir)
-    {
-        var byName = new Dictionary<string, List<(string FullPath, string RelPath, string Guid)>>(StringComparer.Ordinal);
-
-        foreach (var shaderFile in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
-                     .OrderBy(p => p, StringComparer.Ordinal))
-        {
-            if (!TryInspectShader(shaderFile, out var name, out var isDummy) || !isDummy)
-                continue;
-
-            var guid = UnityMetaFileHelper.TryReadGuid(shaderFile + ".meta");
-            if (guid is null)
-                continue;
-
-            var relPath = PathSafety.GetRelativeUnixPath(projectDir, shaderFile);
-            if (!byName.TryGetValue(name, out var list))
-            {
-                list = [];
-                byName[name] = list;
-            }
-
-            list.Add((shaderFile, relPath, guid));
-        }
-
-        var guidRemaps = new Dictionary<string, string>(StringComparer.Ordinal);
-        var duplicatesToDelete = new List<string>();
-
-        foreach (var group in byName.Values)
-        {
-            if (group.Count <= 1)
-                continue;
-
-            var ordered = group
-                .OrderBy(item => NumericSuffixRegex().IsMatch(Path.GetFileNameWithoutExtension(item.FullPath)) ? 1 : 0)
-                .ThenBy(item => Path.GetFileName(item.FullPath).Length)
-                .ThenBy(item => item.RelPath.Length)
-                .ThenBy(item => item.RelPath, StringComparer.Ordinal)
-                .ToList();
-
-            var canonical = ordered[0];
-            for (var i = 1; i < ordered.Count; i++)
-            {
-                var dup = ordered[i];
-                if (!string.Equals(dup.Guid, canonical.Guid, StringComparison.Ordinal))
-                    guidRemaps[dup.Guid] = canonical.Guid;
-                duplicatesToDelete.Add(dup.FullPath);
-            }
-        }
-
-        return new DummyShaderDedupPlan(guidRemaps, duplicatesToDelete);
-    }
 
     private static Dictionary<string, string> BuildDummyGuidMap(
         IReadOnlyList<string> dummyDirs,

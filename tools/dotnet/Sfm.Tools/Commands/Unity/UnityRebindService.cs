@@ -18,7 +18,6 @@ internal sealed record UnityRebindOptions(
     IReadOnlyList<string> DummyShaderDirs,
     bool RemapComputes,
     IReadOnlyList<string> DummyComputeDirs,
-    bool DedupDummyShaders,
     bool DryRun);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
@@ -42,7 +41,6 @@ internal sealed record UnityRebindResult(
     int ScriptsUnresolved,
     int ShadersRemapped,
     int ComputesRemapped,
-    int DummyShadersDeduplicated,
     Dictionary<string, int> ScriptsRemappedByDll,
     List<UnityRebindUnresolvedSample> UnresolvedSamples);
 
@@ -63,16 +61,15 @@ internal sealed class UnityRebindService(
 
         var doShaders = options.RemapShaders || options.DummyShaderDirs.Count > 0;
         var doComputes = options.RemapComputes || options.DummyComputeDirs.Count > 0;
-        var doDedup = options.DedupDummyShaders;
 
         // 1. Collect targeted DLL GUIDs (dllGuid -> dllName)
         var dllNameByGuid = _scriptIndexer.CollectTargetDllGuids(
             options.DllMetaPaths, options.DllMetaDirs, options.ExcludeDlls);
 
-        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes && !doDedup)
+        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes)
         {
             throw new InvalidDataException(
-                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, --remap-computes/--dummy-compute-dir, or --dedup-dummy-shaders.");
+                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, or --remap-computes/--dummy-compute-dir.");
         }
 
         // 2. Index .cs, .shader, and .compute sources across resolved source roots
@@ -108,7 +105,7 @@ internal sealed class UnityRebindService(
             }
         }
 
-        // 3. Build dummy shader / compute GUID maps and optional dummy shader dedup plan
+        // 3. Build dummy shader / compute GUID maps
         var shaderGuidMap = doShaders
             ? _assetIndexer.BuildDummyShaderGuidMap(options.DummyShaderDirs, shaderByName)
             : new Dictionary<string, string>(StringComparer.Ordinal);
@@ -116,18 +113,6 @@ internal sealed class UnityRebindService(
         var computeGuidMap = doComputes
             ? _assetIndexer.BuildDummyComputeGuidMap(options.DummyComputeDirs, computeByStem)
             : new Dictionary<string, string>(StringComparer.Ordinal);
-
-        var dedupPlan = doDedup
-            ? _assetIndexer.BuildDummyShaderDedupPlan(projectDir, assetsDir)
-            : new DummyShaderDedupPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
-
-        foreach (var (dupGuid, canonicalGuid) in dedupPlan.GuidRemaps)
-        {
-            // Resolve transitive remap if the canonical dummy shader is also being remapped to a real shader.
-            var targetGuid = shaderGuidMap.TryGetValue(canonicalGuid, out var realGuid) ? realGuid : canonicalGuid;
-            if (!string.Equals(dupGuid, targetGuid, StringComparison.Ordinal))
-                shaderGuidMap.TryAdd(dupGuid, targetGuid);
-        }
 
         // 4. Scan and rewrite YAML assets in <project>/Assets and <project>/ProjectSettings
         var scriptsRemapped = 0;
@@ -213,18 +198,8 @@ internal sealed class UnityRebindService(
         var filesScanned = batchStats.FilesScanned;
         var filesModified = batchStats.FilesModified;
 
-        // 5. Delete duplicate dummy .shader and .shader.meta files when applying
-        if (!options.DryRun)
-        {
-            foreach (var dupShader in dedupPlan.DuplicateShaderFiles)
-            {
-                _projectFiles.DeleteFileSafely(projectDir, dupShader);
-                _projectFiles.DeleteFileSafely(projectDir, dupShader + ".meta");
-            }
-        }
-
         _logger.LogInformation(
-            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}, dummyShadersDeduped={Deduped}",
+            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}",
             options.DryRun ? "dry-run" : "apply",
             projectDir,
             dllNameByGuid.Count,
@@ -234,8 +209,7 @@ internal sealed class UnityRebindService(
             scriptsRemapped,
             scriptsUnresolved,
             shadersRemapped,
-            computesRemapped,
-            dedupPlan.DuplicateShaderFiles.Count);
+            computesRemapped);
 
         if (scriptsUnresolved > 0)
         {
@@ -258,7 +232,6 @@ internal sealed class UnityRebindService(
             ScriptsUnresolved: scriptsUnresolved,
             ShadersRemapped: shadersRemapped,
             ComputesRemapped: computesRemapped,
-            DummyShadersDeduplicated: dedupPlan.DuplicateShaderFiles.Count,
             ScriptsRemappedByDll: remappedByDll
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
