@@ -4,12 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { CheckReport } from "../reconstruct/checker.ts";
 import { createCSharpReference } from "../reconstruct/csharp.ts";
 import { isAddress } from "../reconstruct/game_image.ts";
-import {
-  cleanHexRays,
-  collectDataSymbolRefs,
-  emptyHexRaysHelpers,
-  resolveHexRaysHelpers,
-} from "../reconstruct/hexrays.ts";
+import { annotateStringLiterals, emptyHexRaysHelpers, resolveHexRaysHelpers } from "../reconstruct/hexrays.ts";
 import { createStallTracker } from "../reconstruct/mcp_tools.ts";
 import { createMonoIndex } from "../reconstruct/mono_index.ts";
 import { loadRecoveryReport } from "../reconstruct/recovery_report.ts";
@@ -38,166 +33,123 @@ Deno.test("C# lookup searches code queries with leading dots or regex punctuatio
   }
 });
 
-Deno.test("cleanHexRays preserves commented assignments, decodes hex _mm_shuffle_ps, and strips inline write barriers", () => {
-  const raw = [
-    "void __fastcall Foo(void *a1)",
-    "{",
-    "  float v1; // xmm0_4",
-    "  void (__fastcall *v2)(void *); // rax",
-    "",
-    "  v1 = flt_180001000; // initial value",
-    "  do {",
-    "    _m_prefetchw(a1);",
-    "    _InterlockedCompareExchange64(a1, 1, 0);",
-    "  } while ( v1 != 0 );",
-    "  v3 = _mm_shuffle_ps(a, b, 0xE4);",
-    "}",
-  ].join("\n");
+Deno.test("hexrays Python Ctree package prunes boilerplate, decodes SSE/constants, matches vtables, and strips hdrlines", async () => {
+  const scriptsDir = join(import.meta.dirname!, "..", "reconstruct", "scripts");
+  const probe = `
+import struct, sys, types
+sys.path.insert(0, ${JSON.stringify(scriptsDir)})
+from hexrays import ast_utils, cleaner, constants, ctree_passes
 
-  const cleaned = cleanHexRays(
-    raw,
-    () => undefined,
-    (address, kind) => (address === 0x180001000 && kind === "flt" ? "float(1.5f)" : null),
-  );
+hr = types.SimpleNamespace(
+    cot_cast=1, cot_lnot=2, cot_eq=3, cot_ne=4, cot_obj=5, cot_num=6,
+    cot_call=7, cot_helper=8, cot_asg=9, cot_var=10, cot_memptr=11, cot_memref=12,
+    cit_block=20, cit_if=21, cit_expr=22, cit_do=23, cit_empty=24, cit_try=25,
+)
+names = {
+    0x180001110: "sub_180001110",
+    0x180001200: "il2cpp_runtime_class_init",
+    0x180001300: "il2cpp_class_is_assignable_from",
+    0x180002000: "flt_180002000",
+    0x180002010: "xmmword_180002010",
+}
+idc = types.SimpleNamespace(get_name=lambda ea: names.get(ea, ""))
 
-  assertFalse(cleaned.includes("float v1; // xmm0_4"));
-  assertFalse(cleaned.includes("void (__fastcall *v2)"));
-  assertStringIncludes(cleaned, "v1 = flt_180001000 /* float(1.5f) */; // initial value");
-  assertFalse(cleaned.includes("do {"));
-  assertFalse(cleaned.includes("_m_prefetchw"));
-  assertStringIncludes(cleaned, "/* sse.lanes imm=228: (a.x, a.y, b.z, b.w) */");
+num = lambda v: types.SimpleNamespace(op=hr.cot_num, n=types.SimpleNamespace(_value=v))
+obj = lambda ea: types.SimpleNamespace(op=hr.cot_obj, obj_ea=ea)
+var = lambda idx: types.SimpleNamespace(op=hr.cot_var, v=types.SimpleNamespace(idx=idx))
+helper = lambda name: types.SimpleNamespace(op=hr.cot_helper, helper=name)
+call = lambda callee, *args: types.SimpleNamespace(op=hr.cot_call, x=callee, a=list(args))
+expr_stmt = lambda e: types.SimpleNamespace(op=hr.cit_expr, cexpr=e)
+block = lambda *stmts: types.SimpleNamespace(op=hr.cit_block, cblock=list(stmts))
+if_stmt = lambda cond, then_b, else_b=None: types.SimpleNamespace(
+    op=hr.cit_if, cif=types.SimpleNamespace(expr=cond, ithen=then_b, ielse=else_b)
+)
+
+# 1. Metadata init guard, cctor check, and GC write barrier pruned; real if (v5 != 0) preserved
+meta_if = if_stmt(
+    types.SimpleNamespace(op=hr.cot_eq, x=obj(0x182000001), y=num(0)),
+    block(
+        expr_stmt(call(obj(0x180001110))),
+        expr_stmt(types.SimpleNamespace(op=hr.cot_asg, x=obj(0x182000001), y=num(1))),
+    ),
+)
+cctor_if = if_stmt(
+    types.SimpleNamespace(op=hr.cot_eq, x=var(1), y=num(0)),
+    block(expr_stmt(call(obj(0x180001200)))),
+)
+gc_if = if_stmt(
+    types.SimpleNamespace(op=hr.cot_ne, x=obj(0x182000010), y=num(0)),
+    block(
+        expr_stmt(call(helper("_m_prefetchw"), var(0))),
+        expr_stmt(call(helper("_InterlockedCompareExchange64"), var(0), num(1), num(0))),
+    ),
+)
+real_if = if_stmt(
+    types.SimpleNamespace(op=hr.cot_ne, x=var(5), y=num(0)),
+    block(expr_stmt(types.SimpleNamespace(op=hr.cot_memptr, x=var(5), m=24))),
+)
+kept = ctree_passes.prune_block_statements(
+    [meta_if, cctor_if, gc_if, real_if],
+    {"metadataInit": "sub_180001110", "gcWriteBarrierGlobals": [0x182000010]},
+    hr,
+    idc,
+)
+assert kept == [real_if], f"Unexpected kept statements: {kept}"
+
+# 2. SSE shuffle and unpacklo lane decoding directly from cot_num AST
+shuf = call(helper("_mm_shuffle_ps"), var(1), var(2), num(0xE4))
+assert ctree_passes.describe_sse_call(shuf, hr, idc) == "/* sse.lanes imm=228: (a.x, a.y, b.z, b.w) */"
+unpack_zero = call(helper("_mm_unpacklo_ps"), var(1), num(0))
+assert ctree_passes.describe_sse_call(unpack_zero, hr, idc) == "/* sse.lanes: (a.x, 0, a.y, 0) */"
+
+# 3. Read-only .rdata constant decoding from cot_obj
+mem = {
+    0x180002000: struct.pack("<f", 1.5),
+    0x180002010: struct.pack("<4f", 1.0, 0.0, 0.0, 0.0),
+}
+ida_bytes = types.SimpleNamespace(get_bytes=lambda ea, sz: mem.get(ea, b"")[:sz])
+ida_seg = types.SimpleNamespace(SEGPERM_WRITE=2, getseg=lambda ea: types.SimpleNamespace(perm=4))
+fake_cfunc = types.SimpleNamespace(body=block(expr_stmt(obj(0x180002000)), expr_stmt(obj(0x180002010))))
+ro = constants.collect_ro_constants(fake_cfunc, 0x180000000, 0x181000000, hr, ida_bytes, ida_seg, idc)
+assert "1.5f" in ro["flt_180002000"], ro
+assert ro["xmmword_180002010"] == "xmm(1f, 0f, 0f, 0f)", ro
+
+# 4. Vtable call AST matching (exact receiver match required)
+def mk_vtable(recv_var, arg0_var, slot_field):
+    klass = types.SimpleNamespace(op=hr.cot_memptr, x=recv_var, member_name="klass")
+    vtable = types.SimpleNamespace(op=hr.cot_memptr, x=klass, member_name="vtable")
+    slot = types.SimpleNamespace(op=hr.cot_memref, x=vtable, member_name=slot_field)
+    mptr = types.SimpleNamespace(op=hr.cot_memref, x=slot, member_name="methodPtr")
+    meth = types.SimpleNamespace(op=hr.cot_memref, x=slot, member_name="method")
+    return call(types.SimpleNamespace(op=hr.cot_cast, x=mptr), arg0_var, var(9), meth)
+
+assert ctree_passes.match_vtable_call(mk_vtable(var(1), var(1), "_66_set_text"), hr) == ("66", "set_text", 1)
+assert ctree_passes.match_vtable_call(mk_vtable(var(1), var(2), "_5_Ping"), hr) is None
+
+# 5. cit_try catch counting via AST
+try_insn = types.SimpleNamespace(
+    op=hr.cit_try,
+    ctry=types.SimpleNamespace(
+        body=block(),
+        catch=[types.SimpleNamespace(body=block(expr_stmt(call(obj(0x180001300)))))],
+    ),
+)
+assert ctree_passes.count_il2cpp_catches(types.SimpleNamespace(body=block(try_insn)), hr, idc) == 1
+
+# 6. hdrlines preamble stripping
+stripped = cleaner.strip_hdrlines(["void Foo()", "{", "  int v1; // eax", "", "  return;", "}"], 4)
+assert stripped == ["void Foo()", "{", "", "  return;", "}"], stripped
+`;
+
+  const result = await new Deno.Command("python3", { args: ["-c", probe] }).output();
+  const stderr = new TextDecoder().decode(result.stderr);
+  assertEquals(result.code, 0, stderr);
 });
 
-Deno.test("cleanHexRays applies configurable helpers and degrades cleanly when helpers are empty", () => {
-  const raw = [
-    "void __fastcall Foo(void *a1)",
-    "{",
-    "  if ( byte_182000001 == 0 )",
-    "  {",
-    "    sub_180001110(&TypeInfo);",
-    "    byte_182000001 = 1;",
-    "  }",
-    "  if ( dword_182000010 != 0 )",
-    "  {",
-    "    _m_prefetchw(a1);",
-    "    _InterlockedCompareExchange64(a1, 1, 0);",
-    "  }",
-    "  sub_180002220(a1);",
-    "  sub_180002230(a1);",
-    "}",
-  ].join("\n");
-
-  const withHelpers = cleanHexRays(raw, () => undefined, () => null, {
-    metadataInit: "sub_180001110",
-    nullReference: "sub_180002220",
-    indexOutOfRange: "sub_180002230",
-    gcWriteBarrierGlobals: [0x182000010],
-  });
-  assertFalse(withHelpers.includes("sub_180001110"));
-  assertFalse(withHelpers.includes("dword_182000010"));
-  assertStringIncludes(withHelpers, "/* throw NullRef */;");
-  assertStringIncludes(withHelpers, "/* throw IndexOutOfRange */;");
-
-  const withoutHelpers = cleanHexRays(raw, () => undefined, () => null);
-  assertStringIncludes(withoutHelpers, "sub_180001110");
-  assertStringIncludes(withoutHelpers, "sub_180002220");
-  assertStringIncludes(withoutHelpers, "sub_180002230");
-});
-
-Deno.test("cleanHexRays preserves real if (vN != 0) logic containing write barriers while stripping pure hoisted barriers", () => {
-  const raw = [
-    "void __fastcall AssignTarget(void *a1, void *v5, int v12)",
-    "{",
-    "  if ( v5 != 0 )",
-    "  {",
-    "    *(_QWORD *)(v5 + 24) = a1;",
-    "    do {",
-    "      _m_prefetchw(v5);",
-    "      _InterlockedCompareExchange64(v5, 1, 0);",
-    "    } while ( v1 != 0 );",
-    "  }",
-    "  if ( v12 != 0 )",
-    "  {",
-    "    v13 = qword_182000020;",
-    "    _m_prefetchw(v13);",
-    "    do {",
-    "      v14 = *v13;",
-    "    } while ( v14 != _InterlockedCompareExchange64(v13, v14 | 1, v14) );",
-    "  }",
-    "  if ( !v9 )",
-    "  {",
-    "    v15 = ((unsigned __int64)a1 >> 18) & 0x7FFF;",
-    "    v16 = ((unsigned __int64)a1 >> 12) & 0x3F;",
-    "    v17 = &qword_1815E5780[v15];",
-    "    _m_prefetchw(v17);",
-    "    do",
-    "      v18 = *v17;",
-    "    while ( v18 != _InterlockedCompareExchange64(v17, *v17 | (1LL << v16), *v17) );",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const cleaned = cleanHexRays(raw, () => undefined, () => null);
-  assertStringIncludes(cleaned, "if ( v5 != 0 )");
-  assertStringIncludes(cleaned, "*(_QWORD *)(v5 + 24) = a1;");
-  assertFalse(cleaned.includes("if ( v12 != 0 )"));
-  assertFalse(cleaned.includes("if ( !v9 )"));
-  assertFalse(cleaned.includes("qword_1815E5780"));
-  assertFalse(cleaned.includes("_m_prefetchw"));
-  assertFalse(cleaned.includes("_InterlockedCompareExchange64"));
-});
-
-Deno.test("cleanHexRays collapses multiline IL2CPP vtable calls while preserving casts, unknown slot indices, and non-standard calls", () => {
-  const raw = [
-    "void __fastcall Refresh(void *this, void *v9, void *v11, void *other)",
-    "{",
-    "  ((void (__fastcall *)(TMPro_TextMeshProUGUI_o *, System_String_o *, const MethodInfo *))rewardRp->klass->vtable._66_set_text.methodPtr)(",
-    "    a1: rewardRp,",
-    "    a2: StringLiteral_42,",
-    "    a3: rewardRp->klass->vtable._66_set_text.method);",
-    "  ((void (__fastcall *)(DroneMissionBase_o *, const MethodInfo *))activeMission->klass->vtable._13_Reset.methodPtr)(",
-    "    a1: activeMission,",
-    "    a2: activeMission->klass->vtable._13_Reset.method);",
-    "  if ( ((unsigned int (__fastcall *)(MemberInfo_o *, const MethodInfo *))v11->klass->vtable._6_unknown.methodPtr)(",
-    "         a1: v11,",
-    "         a2: v11->klass->vtable._6_unknown.method) != 32",
-    "    && ((unsigned int (__fastcall *)(MemberInfo_o *, const MethodInfo *))v11->klass->vtable._8_unknown.methodPtr)(",
-    "         v11,",
-    "         v11->klass->vtable._8_unknown.method) != 128 )",
-    "  {",
-    "    v14 = (System_String_o *)((__int64 (__fastcall *)(TMPro_TextMeshProUGUI_o *, const MethodInfo *))v9->klass->vtable._65_get_text.methodPtr)(",
-    "                               a1: v9,",
-    "                               a2: v9->klass->vtable._65_get_text.method);",
-    "  }",
-    "  if ( (((void (__fastcall *)(TMPro_TextMeshProUGUI_o *, System_String_o *, const MethodInfo *))description->klass->vtable._66_set_text.methodPtr)(",
-    "          a1: description,",
-    "          a2: ((System_String_o *(__fastcall *)(TMPro_TextMeshProUGUI_o *, const MethodInfo *))v9->klass->vtable._65_get_text.methodPtr)(",
-    "                a1: v9,",
-    "                a2: v9->klass->vtable._65_get_text.method),",
-    "          a3: description->klass->vtable._66_set_text.method),",
-    "        v9 == nullptr) )",
-    "    return;",
-    "  methodPtr = memberInfo->klass->vtable._7_unknown.methodPtr;",
-    "  ((void (__fastcall *)(void *, const MethodInfo *))v9->klass->vtable._5_Ping.methodPtr)(",
-    "    a1: other,",
-    "    a2: v9->klass->vtable._5_Ping.method);",
-    "}",
-  ].join("\n");
-
-  const cleaned = cleanHexRays(
-    raw,
-    (id) => (id === 42 ? "Hello, world" : undefined),
-    () => null,
-  );
-
-  assertStringIncludes(cleaned, '  rewardRp->set_text(StringLiteral_42 /* "Hello, world" */);');
-  assertStringIncludes(cleaned, "  activeMission->Reset();");
-  assertStringIncludes(cleaned, "  if ( v11->vtable_6_unknown() != 32\n    && v11->vtable_8_unknown() != 128 )");
-  assertStringIncludes(cleaned, "    v14 = (System_String_o *)v9->get_text();");
-  assertStringIncludes(cleaned, "  if ( (description->set_text(v9->get_text()),\n        v9 == nullptr) )");
-  assertStringIncludes(cleaned, "  methodPtr = memberInfo->klass->vtable._7_unknown.methodPtr;");
-  // Mismatched receiver argument (`other` vs `v9`) must stay uncollapsed.
-  assertStringIncludes(cleaned, "v9->klass->vtable._5_Ping.methodPtr");
+Deno.test("annotateStringLiterals skips already-annotated literals and annotates unresolved ones", () => {
+  const input = 'Foo(StringLiteral_1 /* "already" */, StringLiteral_2);';
+  const out = annotateStringLiterals(input, (id) => (id === 2 ? "hello" : "other"));
+  assertEquals(out, 'Foo(StringLiteral_1 /* "already" */, StringLiteral_2 /* "hello" */);');
 });
 
 Deno.test("loadRecoveryReport rolls nested state machines and generics into top-level summaries and degrades cleanly when missing", async () => {
@@ -340,14 +292,6 @@ Deno.test("isAddress rejects alphabetic identifiers and accepts 64-bit hex addre
   assert(isAddress("0x00000001804b1680"));
   assert(isAddress("1804b1680"));
   assert(isAddress("0x10"));
-});
-
-Deno.test("collectDataSymbolRefs extracts unique address/kind pairs from Hex-Rays pseudocode", () => {
-  const refs = collectDataSymbolRefs("v1 = flt_180003190 + xmmword_1800031A0 + flt_180003190;");
-  assertEquals(refs, [
-    { address: 0x180003190, kind: "flt" },
-    { address: 0x1800031a0, kind: "xmmword" },
-  ]);
 });
 
 function makeCheckReport(passed: boolean, compileCount: number, semanticCount = 0): CheckReport {

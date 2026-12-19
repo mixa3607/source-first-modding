@@ -2,14 +2,8 @@ import { formatError } from "../cli.ts";
 import type { NativeQuery, ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import { createChecker } from "./checker.ts";
 import { openEvidence } from "./evidence.ts";
-import { type CatchFuncletInfo, formatAddress, readGameImage } from "./game_image.ts";
-import {
-  annotateDisassembly,
-  cleanHexRays,
-  collectDataSymbolRefs,
-  type DataSymbolRef,
-  type HexRaysHelpers,
-} from "./hexrays.ts";
+import { formatAddress, readGameImage } from "./game_image.ts";
+import { annotateDisassembly, annotateStringLiterals, type HexRaysHelpers } from "./hexrays.ts";
 import { openIdaSession } from "./ida.ts";
 
 export interface Il2CppBackendOptions {
@@ -68,8 +62,6 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
     return cached;
   }
 
-  const hexraysHelpers = ida.hexraysHelpers;
-
   async function disassembleFunclet(address: number, fHex: string, errorPrefix: string): Promise<string | null> {
     try {
       const fDis = await ida.disassemble(address, 0, 80);
@@ -105,23 +97,11 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
         }
         seen.add(address);
         sections.push(`### ${label} @ ${hex}`);
-        let prefetchedFunclets: CatchFuncletInfo[] | undefined;
         if (mode !== "disasm") {
           try {
-            const code = await ida.decompile(address);
-            if (raw) {
-              sections.push(`${code.name}\n\`\`\`c\n${code.text}\n\`\`\``);
-            } else {
-              const nativeInfo = await image.inspectNative(address, collectDataSymbolRefs(code.text));
-              prefetchedFunclets = nativeInfo.funclets;
-              const body = cleanHexRays(
-                code.text,
-                evidence.resolveStringLiteral,
-                nativeInfo.describeConstant,
-                hexraysHelpers,
-              );
-              sections.push(`${code.name}\n\`\`\`c\n${body}\n\`\`\``);
-            }
+            const code = await ida.decompile(address, raw);
+            const body = raw ? code.text : annotateStringLiterals(code.text, evidence.resolveStringLiteral);
+            sections.push(`${code.name}\n\`\`\`c\n${body}\n\`\`\``);
           } catch (error) {
             sections.push(`Hex-Rays could not decompile ${hex}: ${formatError(error)}`);
           }
@@ -144,30 +124,19 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
             sections.push(`Could not disassemble ${hex}: ${formatError(error)}`);
           }
         }
-        const funclets = prefetchedFunclets ?? await image.findCatchFunclets(address);
+        const funclets = await image.findCatchFunclets(address);
         if (funclets.length > 0) {
           const decompiledFunclets = mode !== "disasm"
             ? await Promise.all(
               funclets.map(async (funclet) => {
                 try {
-                  return { funclet, code: await ida.decompile(funclet.address) };
+                  return { funclet, code: await ida.decompile(funclet.address, raw) };
                 } catch {
                   return { funclet, code: null };
                 }
               }),
             )
             : funclets.map((funclet) => ({ funclet, code: null }));
-
-          let describeFuncletConstant: ((address: number, kind?: string) => string | null) | undefined;
-          if (mode !== "disasm" && !raw) {
-            const allRefs: DataSymbolRef[] = [];
-            for (const entry of decompiledFunclets) {
-              if (entry.code) allRefs.push(...collectDataSymbolRefs(entry.code.text));
-            }
-            if (allRefs.length > 0) {
-              describeFuncletConstant = await image.describeConstants(allRefs);
-            }
-          }
 
           for (const { funclet, code: fCode } of decompiledFunclets) {
             const fHex = formatAddress(funclet.address);
@@ -176,12 +145,7 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
               : "";
             sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
             if (fCode) {
-              const fBody = raw ? fCode.text : cleanHexRays(
-                fCode.text,
-                evidence.resolveStringLiteral,
-                describeFuncletConstant ?? (() => null),
-                hexraysHelpers,
-              );
+              const fBody = raw ? fCode.text : annotateStringLiterals(fCode.text, evidence.resolveStringLiteral);
               sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
             } else {
               const errorPrefix = mode !== "disasm"

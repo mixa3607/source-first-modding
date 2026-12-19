@@ -75,6 +75,41 @@ const loadIdaScript = memoizeAsync(
   (fileName) => fileName,
 );
 
+const hexraysPackageModules = [
+  "__init__.py",
+  "ast_utils.py",
+  "constants.py",
+  "ctree_passes.py",
+  "cleaner.py",
+] as const;
+
+async function buildHexRaysBootstrapScript(): Promise<string> {
+  const sources: Record<string, string> = {};
+  for (const fileName of hexraysPackageModules) {
+    sources[fileName] = await loadIdaScript(join("hexrays", fileName));
+  }
+  return `
+def run(db):
+    import sys, types
+    sources = ${JSON.stringify(sources)}
+    pkg = types.ModuleType("sfm_hexrays")
+    pkg.__path__ = []
+    pkg.__package__ = "sfm_hexrays"
+    sys.modules["sfm_hexrays"] = pkg
+    exec(compile(sources["__init__.py"], "sfm_hexrays/__init__.py", "exec"), pkg.__dict__)
+    for fname in ("ast_utils.py", "constants.py", "ctree_passes.py", "cleaner.py"):
+        mod_short = fname[:-3]
+        mod_full = f"sfm_hexrays.{mod_short}"
+        mod = types.ModuleType(mod_full)
+        mod.__package__ = "sfm_hexrays"
+        mod.__file__ = f"sfm_hexrays/{fname}"
+        sys.modules[mod_full] = mod
+        setattr(pkg, mod_short, mod)
+        exec(compile(sources[fname], mod.__file__, "exec"), mod.__dict__)
+    return True
+`;
+}
+
 async function buildIdaScript(fileName: string, params: Record<string, unknown>): Promise<string> {
   const source = await loadIdaScript(fileName);
   const preamble = `import json as _sfm_json\nPARAMS = _sfm_json.loads(${JSON.stringify(JSON.stringify(params))})\n`;
@@ -205,10 +240,13 @@ def run(db):
     }
   }
 
+  await run(await buildHexRaysBootstrapScript(), z.literal(true), 15);
+
   const decompile = memoizeAsync(
-    (address: number) =>
-      run(
-        `
+    (address: number, raw = false) =>
+      raw
+        ? run(
+          `
 def run(db):
     import ida_funcs
     ea = ${address}
@@ -218,10 +256,25 @@ def run(db):
     name = db.functions.get_name(func) if func else None
     return {"name": name or hex(ea), "text": "\\n".join(db.pseudocode.get_text(ea))}
 `,
-        nativeText,
-        60,
-      ),
-    (address) => String(address),
+          nativeText,
+          60,
+        )
+        : run(
+          `
+def run(db):
+    import sfm_hexrays.cleaner as _cleaner
+    return _cleaner.decompile_clean(
+        db,
+        ${address},
+        ${image.base},
+        ${image.end},
+        ${JSON.stringify(hexraysHelpers)},
+    )
+`,
+          nativeText,
+          60,
+        ),
+    (address, raw = false) => `${address}:${raw ? "raw" : "clean"}`,
   );
 
   const disassemble = memoizeAsync(

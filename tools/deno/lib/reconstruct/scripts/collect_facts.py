@@ -27,16 +27,21 @@ RDATA_AUTO_PREFIXES = ("dword_", "qword_", "xmmword_", "flt_", "dbl_")
 def clean_type_name(t):
     if t is None:
         return ""
-    s = str(t).strip()
+    cur = t
+    while hasattr(cur, "is_ptr") and cur.is_ptr():
+        pointed = cur.get_pointed_object()
+        if pointed is None:
+            break
+        cur = pointed
+    if hasattr(cur, "get_type_name"):
+        named = cur.get_type_name()
+        if named:
+            return str(named)
+    s = str(cur).strip()
     for prefix in ("const ", "volatile ", "struct ", "class ", "union "):
         while s.startswith(prefix):
             s = s[len(prefix) :].strip()
-    while s.endswith("*") or s.endswith(" "):
-        s = s[:-1]
-    for prefix in ("const ", "volatile ", "struct ", "class ", "union "):
-        while s.startswith(prefix):
-            s = s[len(prefix) :].strip()
-    return s
+    return s.rstrip("* ")
 
 
 def pointed_type(t):
@@ -460,13 +465,42 @@ def _dedup_float_constants(float_constants):
     return out
 
 
-def _count_catches(cfunc, ida_lines):
+def _count_catches(cfunc, ida_hexrays, idc):
+    """Count IL2CPP catch handlers via Hex-Rays cit_try/cit_catch Ctree AST nodes."""
+    cit_try = getattr(ida_hexrays, "cit_try", None)
+    if cit_try is None:
+        return 0
     catch_count = 0
-    plines = [ida_lines.tag_remove(sl.line) for sl in cfunc.get_pseudocode()]
-    for pi, pl in enumerate(plines):
-        if "catch ( Il2CppExceptionWrapper" in pl:
-            if any("il2cpp_class_is_assignable_from" in s for s in plines[pi : pi + 15]):
-                catch_count += 1
+
+    class CatchFinder(ida_hexrays.ctree_visitor_t):
+        def __init__(self):
+            super().__init__(ida_hexrays.CV_FAST)
+
+        def visit_insn(self, insn):
+            nonlocal catch_count
+            if insn.op == cit_try and getattr(insn, "ctry", None) is not None:
+                for catch in getattr(insn.ctry, "catch", None) or ():
+                    found = False
+
+                    class CallChecker(ida_hexrays.ctree_visitor_t):
+                        def __init__(self):
+                            super().__init__(ida_hexrays.CV_FAST)
+
+                        def visit_expr(self, expr):
+                            nonlocal found
+                            if expr.op == ida_hexrays.cot_call and get_call_name(expr, ida_hexrays, idc) == "il2cpp_class_is_assignable_from":
+                                found = True
+                                return 1
+                            return 0
+
+                    body = getattr(catch, "body", None)
+                    if body is not None:
+                        CallChecker().apply_to(body, None)
+                    if found:
+                        catch_count += 1
+            return 0
+
+    CatchFinder().apply_to(cfunc.body, None)
     return catch_count
 
 
@@ -554,7 +588,7 @@ def _extract_ctree(ea, ctx):
 
     ctree_error = None
     try:
-        catch_count = _count_catches(cfunc, ida_lines)
+        catch_count = _count_catches(cfunc, ida_hexrays, idc)
     except Exception as exc:
         catch_count = 0
         ctree_error = f"catch scan failed for {hex(ea)}: {type(exc).__name__}: {exc}"
