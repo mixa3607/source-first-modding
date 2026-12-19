@@ -125,14 +125,6 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         propGroup.Add(new XElement(ns + propertyName, value));
     }
 
-    internal static void CopyWithLangVersion(string sourceCsprojPath, string destCsprojPath, string langVersion)
-    {
-        var doc = XDocument.Load(sourceCsprojPath, LoadOptions.None);
-        var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{sourceCsprojPath}'.");
-        SetOrAddProperty(root, root.Name.Namespace, "LangVersion", langVersion);
-        SaveXmlAtomic(destCsprojPath, doc);
-    }
-
     internal static void SaveXmlAtomic(string path, XDocument doc)
     {
         FileOps.WriteAtomic(path, tempPath =>

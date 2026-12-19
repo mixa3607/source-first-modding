@@ -48,8 +48,7 @@ internal sealed class SemanticFactVerifier
 
         var ctx = BuildContext(
             index, layout, targetSymbol, compilation, syntaxTree, extraCalleeFacts,
-            calledExternalMethods, mismatches, warnings, assembly, userAssemblies,
-            strippedTarget);
+            calledExternalMethods, mismatches, warnings, assembly, userAssemblies);
 
         foreach (var native in methods)
         {
@@ -92,8 +91,7 @@ internal sealed class SemanticFactVerifier
         List<string> mismatches,
         List<string> warnings,
         string assembly,
-        IReadOnlySet<string>? userAssemblies,
-        string strippedTarget)
+        IReadOnlySet<string>? userAssemblies)
     {
         var ownTypeTree = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         RoslynSymbolHelper.CollectTypeTree(targetSymbol, ownTypeTree);
@@ -149,7 +147,6 @@ internal sealed class SemanticFactVerifier
             Compilation = compilation,
             Assembly = assembly,
             UserAssemblies = userAssemblies,
-            StrippedTarget = strippedTarget,
             OwnTypeTree = ownTypeTree,
             OwnMangledInst = ownMangledInst,
             OwnMangledStatic = ownMangledStatic,

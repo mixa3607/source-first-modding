@@ -6,7 +6,9 @@ using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
 using Xunit;
 
@@ -2011,7 +2013,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             strippedMscorlibMod.Write(Path.Combine(refDir, "mscorlib.dll"));
 
             // Compile a real Assembly-CSharp.dll containing Target, SubTarget : Target, and internal Other referencing Target.
-            var bclRefs = Sfm.Tools.Services.Roslyn.RoslynReferenceLoader.ResolveBclReferenceAssemblies()
+            var bclRefs = RoslynReferenceLoader.ResolveBclReferenceAssemblies()
                 .Select(p => MetadataReference.CreateFromFile(p))
                 .ToList();
             var baselineComp = CSharpCompilation.Create(
@@ -2042,8 +2044,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                 cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(emitRes.Success, string.Join("\n", emitRes.Diagnostics));
 
-            var compiler = new Sfm.Tools.Services.Reconstruction.CandidateCompiler(
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<Sfm.Tools.Services.Reconstruction.CandidateCompiler>.Instance);
+            var compiler = new CandidateCompiler(NullLogger<CandidateCompiler>.Instance);
 
             var validCandidate = """
                 using System.Linq;

@@ -68,7 +68,6 @@ internal sealed class SemanticVerificationContext
     public required CSharpCompilation Compilation { get; init; }
     public required string Assembly { get; init; }
     public required IReadOnlySet<string>? UserAssemblies { get; init; }
-    public required string StrippedTarget { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnTypeTree { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnMangledInst { get; init; }
     public required Dictionary<string, INamedTypeSymbol> OwnMangledStatic { get; init; }

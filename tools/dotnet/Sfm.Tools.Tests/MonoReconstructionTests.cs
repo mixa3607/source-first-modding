@@ -8,6 +8,7 @@ using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Sfm.Tools.Services.Roslyn;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -87,7 +88,7 @@ public sealed class MonoReconstructionTests
                   managedDir: original/files/Demo_Data/Managed
                 """);
 
-            var bclRefs = Sfm.Tools.Services.Roslyn.RoslynReferenceLoader.ResolveBclReferenceAssemblies().ToList();
+            var bclRefs = RoslynReferenceLoader.ResolveBclReferenceAssemblies().ToList();
             foreach (var bclPath in bclRefs)
             {
                 var name = Path.GetFileName(bclPath);
