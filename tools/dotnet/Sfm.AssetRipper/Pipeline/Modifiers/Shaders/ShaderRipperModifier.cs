@@ -109,7 +109,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 if (asset is not IShader shader || HasDecompiledShaderText(shader))
                     continue;
 
-                var mapped = ShaderModelBridge.TryBuild(shader);
+                var mapped = SerializedShaderMapper.TryBuild(shader);
                 if (mapped is null)
                     continue;
 
@@ -117,7 +117,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 if (!OperatingSystem.IsLinux())
                     continue;
 
-                foreach (var container in ShaderModelBridge.ExtractDxbcContainers(mapped))
+                foreach (var container in DxbcBlobExtractor.ExtractContainers(mapped))
                 {
                     totalContainers++;
                     var hash = ComputeSha256Hex(container);
@@ -153,7 +153,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
             if (asset is not IShader shader)
                 return false;
 
-            if (_owner._shaders.TryGetValue(shader, out var mapped) || (mapped = ShaderModelBridge.TryBuild(shader)) is not null)
+            if (_owner._shaders.TryGetValue(shader, out var mapped) || (mapped = SerializedShaderMapper.TryBuild(shader)) is not null)
             {
                 try
                 {
