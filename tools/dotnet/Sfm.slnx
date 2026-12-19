@@ -11,6 +11,7 @@
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Sfm.AssetRipper/Sfm.AssetRipper.csproj" />
+    <Project Path="Sfm.D3DDisassembler/Sfm.D3DDisassembler.csproj" />
     <Project Path="Sfm.Tools/Sfm.Tools.csproj" />
   </Folder>
   <Folder Name="/Vendor/">

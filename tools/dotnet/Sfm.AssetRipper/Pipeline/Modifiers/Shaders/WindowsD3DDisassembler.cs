@@ -1,109 +1,39 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Sfm.Common.Services;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Shaders;
 
 /// <summary>
 /// Disassembles a deduplicated batch of DXBC containers via Windows
-/// <c>C:\Windows\System32\d3dcompiler_47.dll</c> using a single
-/// <see cref="WslInterop.RunPowerShellAsync"/> call and temp binary files.
+/// <c>d3dcompiler_47.dll</c> — directly in-process on Windows, or over binary stdin/stdout
+/// pipes through the compiled <c>Sfm.D3DDisassembler.exe</c> helper under WSL2.
 /// </summary>
 internal static class WindowsD3DDisassembler
 {
-    private const string WorkerCSharp = """
-        using System;
-        using System.IO;
-        using System.Runtime.InteropServices;
+    private const string HelperExeName = "Sfm.D3DDisassembler.exe";
 
-        public static class SfmD3DBatchDisassembler
-        {
-            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-            private delegate IntPtr GetBufferPointerFn(IntPtr self);
+    [ComImport]
+    [Guid("8BA5FB08-5195-40e2-AC58-0D989C3A0102")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ID3DBlob
+    {
+        [PreserveSig]
+        IntPtr GetBufferPointer();
 
-            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-            private delegate UIntPtr GetBufferSizeFn(IntPtr self);
+        [PreserveSig]
+        UIntPtr GetBufferSize();
+    }
 
-            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-            private delegate uint ReleaseFn(IntPtr self);
-
-            [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Ansi, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
-            private static extern int D3DDisassemble(
-                IntPtr pSrcData,
-                UIntPtr srcDataSize,
-                uint flags,
-                [MarshalAs(UnmanagedType.LPStr)] string szComments,
-                out IntPtr ppDisassembly);
-
-            public static void Run(string inputPath, string outputPath)
-            {
-                using (var br = new BinaryReader(File.OpenRead(inputPath)))
-                using (var bw = new BinaryWriter(File.Create(outputPath)))
-                {
-                    int count = br.ReadInt32();
-                    bw.Write(count);
-
-                    for (int i = 0; i < count; i++)
-                    {
-                        int len = br.ReadInt32();
-                        byte[] buf = br.ReadBytes(len);
-                        IntPtr blob = IntPtr.Zero;
-                        GCHandle handle = GCHandle.Alloc(buf, GCHandleType.Pinned);
-                        int hr;
-                        try
-                        {
-                            hr = D3DDisassemble(handle.AddrOfPinnedObject(), (UIntPtr)buf.Length, 0u, "// ", out blob);
-                        }
-                        finally
-                        {
-                            handle.Free();
-                        }
-
-                        if (hr != 0 || blob == IntPtr.Zero)
-                        {
-                            bw.Write(hr != 0 ? hr : -1);
-                            bw.Write(0);
-                            continue;
-                        }
-
-                        IntPtr vtbl = Marshal.ReadIntPtr(blob);
-                        var getPtr = (GetBufferPointerFn)Marshal.GetDelegateForFunctionPointer(
-                            Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size), typeof(GetBufferPointerFn));
-                        var getSize = (GetBufferSizeFn)Marshal.GetDelegateForFunctionPointer(
-                            Marshal.ReadIntPtr(vtbl, 4 * IntPtr.Size), typeof(GetBufferSizeFn));
-                        var release = (ReleaseFn)Marshal.GetDelegateForFunctionPointer(
-                            Marshal.ReadIntPtr(vtbl, 2 * IntPtr.Size), typeof(ReleaseFn));
-
-                        try
-                        {
-                            IntPtr ptr = getPtr(blob);
-                            int textLen = checked((int)(ulong)getSize(blob));
-                            if (ptr == IntPtr.Zero || textLen <= 0)
-                            {
-                                bw.Write(hr);
-                                bw.Write(0);
-                            }
-                            else
-                            {
-                                byte[] textBytes = new byte[textLen];
-                                Marshal.Copy(ptr, textBytes, 0, textLen);
-                                while (textLen > 0 && textBytes[textLen - 1] == 0)
-                                    textLen--;
-                                bw.Write(hr);
-                                bw.Write(textLen);
-                                bw.Write(textBytes, 0, textLen);
-                            }
-                        }
-                        finally
-                        {
-                            release(blob);
-                        }
-                    }
-                }
-            }
-        }
-        """;
+    [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Ansi, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+    private static extern int D3DDisassemble(
+        byte[] pSrcData,
+        UIntPtr srcDataSize,
+        uint flags,
+        [MarshalAs(UnmanagedType.LPStr)] string szComments,
+        out ID3DBlob? ppDisassembly);
 
     public static Dictionary<string, string> DisassembleBatch(
         IReadOnlyDictionary<string, byte[]> uniqueBlobs,
@@ -115,83 +45,171 @@ internal static class WindowsD3DDisassembler
 
         var entries = uniqueBlobs.ToList();
         var sw = Stopwatch.StartNew();
-        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-d3d-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
+        var failed = OperatingSystem.IsWindows()
+            ? DisassembleInProcess(entries, results)
+            : DisassembleViaHelper(entries, results, logger);
 
-        try
+        sw.Stop();
+        logger.LogInformation(
+            "Disassembled {Succeeded}/{Total} unique DXBC containers via Windows d3dcompiler_47.dll ({Failed} failed) in {DurationMs} ms",
+            results.Count,
+            entries.Count,
+            failed,
+            sw.ElapsedMilliseconds);
+
+        return results;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int DisassembleInProcess(
+        List<KeyValuePair<string, byte[]>> entries,
+        Dictionary<string, string> results)
+    {
+        var failed = 0;
+        foreach (var (key, blob) in entries)
         {
-            var inputPath = Path.Combine(tempDir, "in.bin");
-            var outputPath = Path.Combine(tempDir, "out.bin");
-
-            using (var bw = new BinaryWriter(File.Create(inputPath)))
+            var hr = D3DDisassemble(blob, (UIntPtr)blob.Length, 0u, "// ", out var disasmBlob);
+            if (hr != 0 || disasmBlob is null)
             {
-                bw.Write(entries.Count);
-                foreach (var (_, blob) in entries)
-                {
-                    bw.Write(blob.Length);
-                    bw.Write(blob);
-                }
+                failed++;
+                continue;
             }
 
-            var winInputPath = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(inputPath));
-            var winOutputPath = WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(outputPath));
-
-            var script = $$"""
-                $cs = @'
-                {{WorkerCSharp}}
-                '@
-                $null = Add-Type -TypeDefinition $cs -Language CSharp
-                [SfmD3DBatchDisassembler]::Run('{{winInputPath}}', '{{winOutputPath}}')
-                """;
-
-            var psResult = WslInterop.RunPowerShellAsync(script, timeout: TimeSpan.FromMinutes(5))
-                .GetAwaiter()
-                .GetResult();
-            if (!string.IsNullOrWhiteSpace(psResult.StandardError))
-                logger.LogWarning("d3dcompiler_47.dll PowerShell stderr: {Stderr}", psResult.StandardError.TrimEnd());
-
-            var failed = 0;
-            using (var br = new BinaryReader(File.OpenRead(outputPath)))
+            try
             {
-                var count = br.ReadInt32();
-                if (count != entries.Count)
+                var ptr = disasmBlob.GetBufferPointer();
+                var textLen = checked((int)disasmBlob.GetBufferSize());
+                if (ptr != IntPtr.Zero && textLen > 0)
                 {
-                    throw new InvalidDataException(
-                        $"d3dcompiler_47.dll batch count mismatch: expected {entries.Count}, got {count}.");
-                }
-
-                for (var i = 0; i < count; i++)
-                {
-                    var hr = br.ReadInt32();
-                    var textLen = br.ReadInt32();
-                    var textBytes = textLen > 0 ? br.ReadBytes(textLen) : [];
-                    if (hr == 0 && textBytes.Length > 0)
+                    var textBytes = new byte[textLen];
+                    Marshal.Copy(ptr, textBytes, 0, textLen);
+                    while (textLen > 0 && textBytes[textLen - 1] == 0)
+                        textLen--;
+                    var text = Encoding.UTF8.GetString(textBytes, 0, textLen).Replace("\0", string.Empty, StringComparison.Ordinal);
+                    if (!string.IsNullOrEmpty(text))
                     {
-                        var text = Encoding.UTF8.GetString(textBytes).Replace("\0", string.Empty, StringComparison.Ordinal);
-                        if (!string.IsNullOrEmpty(text))
-                        {
-                            results[entries[i].Key] = text;
-                            continue;
-                        }
+                        results[key] = text;
+                        continue;
                     }
-
-                    failed++;
                 }
+
+                failed++;
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(disasmBlob);
+            }
+        }
+
+        return failed;
+    }
+
+    private static int DisassembleViaHelper(
+        List<KeyValuePair<string, byte[]>> entries,
+        Dictionary<string, string> results,
+        ILogger logger)
+    {
+        var helperPath = Path.Combine(AppContext.BaseDirectory, HelperExeName);
+        if (!File.Exists(helperPath))
+            throw new FileNotFoundException($"Missing Windows D3D disassembler helper: '{helperPath}'.", helperPath);
+
+        EnsureExecutableOnUnix(helperPath);
+
+        var psi = new ProcessStartInfo(helperPath)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = Directory.Exists("/mnt/c") ? "/mnt/c" : Environment.CurrentDirectory,
+        };
+
+        using var process = Process.Start(psi)
+                            ?? throw new InvalidOperationException($"Failed to start '{helperPath}'.");
+
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        var stdinStream = process.StandardInput.BaseStream;
+        var writeTask = Task.Run(() =>
+        {
+            using var bw = new BinaryWriter(stdinStream, Encoding.UTF8, leaveOpen: false);
+            bw.Write(entries.Count);
+            foreach (var (_, blob) in entries)
+            {
+                bw.Write(blob.Length);
+                bw.Write(blob);
             }
 
-            sw.Stop();
-            logger.LogInformation(
-                "Disassembled {Succeeded}/{Total} unique DXBC containers via Windows d3dcompiler_47.dll ({Failed} failed) in {DurationMs} ms",
-                results.Count,
-                entries.Count,
-                failed,
-                sw.ElapsedMilliseconds);
+            bw.Flush();
+        });
 
-            return results;
-        }
-        finally
+        var failed = 0;
+        using (var br = new BinaryReader(process.StandardOutput.BaseStream, Encoding.UTF8, leaveOpen: true))
         {
-            FileOps.TryDeleteDirectory(tempDir);
+            var count = br.ReadInt32();
+            if (count != entries.Count)
+            {
+                throw new InvalidDataException(
+                    $"d3dcompiler_47.dll batch count mismatch: expected {entries.Count}, got {count}.");
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var hr = br.ReadInt32();
+                var textLen = br.ReadInt32();
+                var textBytes = textLen > 0 ? ReadExact(process.StandardOutput.BaseStream, textLen) : [];
+                if (hr == 0 && textBytes.Length > 0)
+                {
+                    var text = Encoding.UTF8.GetString(textBytes).Replace("\0", string.Empty, StringComparison.Ordinal);
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        results[entries[i].Key] = text;
+                        continue;
+                    }
+                }
+
+                failed++;
+            }
         }
+
+        writeTask.GetAwaiter().GetResult();
+        if (!process.WaitForExit((int)TimeSpan.FromMinutes(5).TotalMilliseconds))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException($"{HelperExeName} timed out after 5 minutes.");
+        }
+
+        var stderr = stderrTask.GetAwaiter().GetResult();
+        if (!string.IsNullOrWhiteSpace(stderr))
+            logger.LogWarning("{Helper} stderr: {Stderr}", HelperExeName, stderr.TrimEnd());
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"{HelperExeName} exited with code {process.ExitCode}: {stderr.TrimEnd()}");
+
+        return failed;
+    }
+
+    private static void EnsureExecutableOnUnix(string path)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+
+        var mode = File.GetUnixFileMode(path);
+        if ((mode & UnixFileMode.UserExecute) == 0)
+            File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+    }
+
+    private static byte[] ReadExact(Stream stream, int length)
+    {
+        var buffer = new byte[length];
+        var offset = 0;
+        while (offset < length)
+        {
+            var read = stream.Read(buffer, offset, length - offset);
+            if (read <= 0)
+                throw new EndOfStreamException($"Expected {length} bytes from {HelperExeName}, got {offset}.");
+            offset += read;
+        }
+
+        return buffer;
     }
 }

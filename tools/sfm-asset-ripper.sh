@@ -5,6 +5,7 @@ tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$tools_dir/.." && pwd)"
 dotnet_dir="$tools_dir/dotnet"
 common_dir="$dotnet_dir/Sfm.Common"
+d3d_dir="$dotnet_dir/Sfm.D3DDisassembler"
 asset_ripper_proj="$repo_root/vendor/asset-ripper/install/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj"
 asset_ripper_stamp="$repo_root/vendor/asset-ripper/install/.stamp"
 shader_ripper_proj="$repo_root/vendor/shader-ripper/install/src/ShaderRipper/ShaderRipper.csproj"
@@ -27,8 +28,8 @@ fi
 
 needs_build() {
     [[ ! -f "$dll" || ! -f "$release_stamp" || "$dll" -nt "$release_stamp" ]] && return 0
-    [[ -n "$(find "$project_dir" "$common_dir" "$dotnet_dir/Directory.Build.props" \
-        \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" \) -prune -o \
+    [[ -n "$(find "$project_dir" "$common_dir" "$d3d_dir" "$dotnet_dir/Directory.Build.props" \
+        \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" -o -path "$d3d_dir/bin" -o -path "$d3d_dir/obj" \) -prune -o \
         -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \
         -newer "$dll" -print -quit 2>/dev/null)" ]] && return 0
     if [[ -f "$asset_ripper_stamp" && "$asset_ripper_stamp" -nt "$dll" ]]; then
