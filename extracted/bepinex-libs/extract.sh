@@ -63,8 +63,7 @@ YAML
 
 sync_result="$work/sync.json"
 "$root/tools/sfm-tools.sh" profile sync "$profile" -o "$sync_result" >/dev/null
-run_dir="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("runDir") or "")' "$sync_result")"
-if [[ -z "$run_dir" || ! -d "$run_dir" ]]; then
+if ! run_dir="$(jq -er '.runDir | strings | select(length > 0)' "$sync_result")" || [[ ! -d "$run_dir" ]]; then
     echo "Failed to resolve profile runDir from $sync_result" >&2
     exit 1
 fi
@@ -93,7 +92,11 @@ while true; do
         fi
     fi
 
-    if ! "$root/tools/sfm-tools.sh" profile status "$profile" 2>/dev/null | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("status") == "Running" else 1)'; then
+    if ! status_json="$("$root/tools/sfm-tools.sh" profile status "$profile" 2>/dev/null)"; then
+        echo "Failed to query profile status for $profile." >&2
+        exit 1
+    fi
+    if ! jq -e '.status == "Running"' >/dev/null <<<"$status_json"; then
         echo "Game exited before BepInEx completed initialization." >&2
         exit 1
     fi

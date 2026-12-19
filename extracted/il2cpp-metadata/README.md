@@ -6,7 +6,7 @@ Run from the repository root:
 ./extracted/il2cpp-metadata/extract.sh
 ```
 
-Requires Bash, Python 3.11+, and the installed self-contained
+Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), and the installed self-contained
 [`vendor/il2cpp-dumper/`](../../vendor/il2cpp-dumper/README.md) tool.
 
 Inputs:
@@ -19,10 +19,11 @@ Inputs:
 `il2cpp.sqlite`, `DummyDll/`, and `extract.log`. Dummy DLLs describe structure,
 not recovered method implementations.
 
-`build_index.py` builds `il2cpp.sqlite` from `dump.cs`, `script.json`, and
-`stringliteral.json` (with FTS5 tables `fts_types`, `fts_script_methods`,
-`fts_dump_methods`, `fts_strings`, and `function_ranges` for address lookup).
-It can also be run directly against an existing `output/` directory.
+`./tools/sfm-tools.sh reconstruct il2cpp-index --input-dir extracted/il2cpp-metadata/output`
+builds `il2cpp.sqlite` from `dump.cs`, `script.json`, and `stringliteral.json`
+(with FTS5 tables `fts_types`, `fts_script_methods`, `fts_dump_methods`,
+`fts_strings`, and `function_ranges` for address lookup) and can be run directly
+against an existing `output/` directory.
 
 The recipe uses a private tool copy and checks for nonempty main outputs.
 Generated assembly hashes may vary between runs.

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sfm.Common.Services.Addressables;
 using Sfm.Tools.Services.Unity.Addressables;
 using Sfm.Tools.Services.Unity.Bootstrap;
+using Sfm.Tools.Services.Unity.Index;
 using Sfm.Tools.Services.Unity.Plugins;
 using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Services.Unity.Shaders;
@@ -24,5 +25,6 @@ public static class UnityServiceRegistration
             .AddSingleton<IUnityBootstrapConfigLoader, UnityBootstrapConfigLoader>()
             .AddSingleton<IUnityProjectFixesService, UnityProjectFixesService>()
             .AddSingleton<IUnityPackageUnpacker, UnityPackageUnpacker>()
-            .AddSingleton<IUnityPluginFetcher, UnityPluginFetcher>();
+            .AddSingleton<IUnityPluginFetcher, UnityPluginFetcher>()
+            .AddSingleton<IUnityAssetIndexService, UnityAssetIndexService>();
 }

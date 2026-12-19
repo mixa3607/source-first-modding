@@ -6,7 +6,7 @@ Run from the repository root:
 ./extracted/unity-assets/extract.sh
 ```
 
-Requires Bash, Python 3.11+, .NET 11 SDK, and the initialized
+Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), .NET 11 SDK, and the initialized
 [`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md) and
 [`vendor/shader-ripper/`](../../vendor/shader-ripper/README.md) vendor trees (invoked via
 [`tools/sfm-asset-ripper.sh`](../../tools/dotnet/Sfm.AssetRipper/README.md)).
@@ -23,8 +23,8 @@ Outputs:
   MonoBehaviours, materials, shaders, settings, and `ResourceManager`.
 - `output/asset-ripper.log` — tool diagnostics.
 
-`build_index.py` builds `unity-assets.sqlite` (and can be run directly against
-an existing `output/` directory without re-running AssetRipper). It resolves
+`./tools/sfm-tools.sh unity index` builds `unity-assets.sqlite` (and can be run
+directly against an existing `output/` directory without re-running AssetRipper). It resolves
 `.meta` GUIDs and `m_Script` references (`.cs` scripts and `Plugins/*.dll`
 types), computes full `GameObject` hierarchy paths, indexes resolved
 `asset_refs`, `resources`, `shaders` (omitting compiled shader

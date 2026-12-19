@@ -105,6 +105,63 @@ public readonly record struct UnityObjectRef(long FileId, string? Guid = null, i
             }
         }
     }
+
+    public static IEnumerable<UnityObjectRefPathMatch> FindAllWithPaths(
+        YamlNode root,
+        IReadOnlySet<string>? skipKeys = null)
+    {
+        var results = new List<UnityObjectRefPathMatch>();
+        var keyStack = new List<string>(8);
+        CollectWithPaths(root, keyStack, skipKeys, results);
+        return results;
+    }
+
+    private static void CollectWithPaths(
+        YamlNode node,
+        List<string> keyStack,
+        IReadOnlySet<string>? skipKeys,
+        List<UnityObjectRefPathMatch> results)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                if (TryRead(mapping, out var reference))
+                {
+                    var start = Math.Max(0, keyStack.Count - 3);
+                    var path = keyStack.Count == 0
+                        ? string.Empty
+                        : string.Join('.', keyStack.GetRange(start, keyStack.Count - start));
+                    results.Add(new UnityObjectRefPathMatch(path, reference));
+                    return;
+                }
+
+                foreach (var (keyNode, valueNode) in mapping.Children)
+                {
+                    if (keyNode is YamlScalarNode { Value: { } key })
+                    {
+                        if (skipKeys is not null && skipKeys.Contains(key))
+                            continue;
+
+                        keyStack.Add(key);
+                        CollectWithPaths(valueNode, keyStack, skipKeys, results);
+                        keyStack.RemoveAt(keyStack.Count - 1);
+                    }
+                    else
+                    {
+                        CollectWithPaths(valueNode, keyStack, skipKeys, results);
+                    }
+                }
+
+                break;
+
+            case YamlSequenceNode sequence:
+                foreach (var item in sequence.Children)
+                    CollectWithPaths(item, keyStack, skipKeys, results);
+                break;
+        }
+    }
 }
 
 public readonly record struct UnityObjectRefMatch(YamlMappingNode Node, UnityObjectRef Reference);
+
+public readonly record struct UnityObjectRefPathMatch(string FieldPath, UnityObjectRef Reference);

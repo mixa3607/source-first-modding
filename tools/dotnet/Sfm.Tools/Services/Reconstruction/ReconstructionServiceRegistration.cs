@@ -11,6 +11,7 @@ public static class ReconstructionServiceRegistration
 {
     public static IServiceCollection AddReconstructionServices(this IServiceCollection services) =>
         services
+            .AddSingleton<IIl2CppMetadataIndexBuilder, Il2CppMetadataIndexBuilder>()
             .AddSingleton<IMonoMetadataIndexBuilder, MonoMetadataIndexBuilder>()
             .AddSingleton<IMonoIlDisassembler, MonoIlDisassembler>()
             .AddSingleton<IMonoCilFactExtractor, MonoCilFactExtractor>()
@@ -25,5 +26,6 @@ public static class ReconstructionServiceRegistration
             .AddSingleton<MonoContractVerifier>()
             .AddSingleton<MonoFactsVerifier>()
             .AddSingleton<ICandidateVerifier, CandidateVerifier>()
-            .AddSingleton<IReconstructionTriageAnalyzer, ReconstructionTriageAnalyzer>();
+            .AddSingleton<IReconstructionTriageAnalyzer, ReconstructionTriageAnalyzer>()
+            .AddSingleton<ICsprojRetargeter, CsprojRetargeter>();
 }

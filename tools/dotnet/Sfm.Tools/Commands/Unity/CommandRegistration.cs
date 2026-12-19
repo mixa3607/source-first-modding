@@ -20,6 +20,7 @@ internal static class CommandRegistration
             "Unity project bootstrap, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
         RegisterFetchPlugins(command, services);
+        RegisterIndex(command, services);
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
@@ -81,6 +82,38 @@ internal static class CommandRegistration
                 opts.GetValue(manifestOpt),
                 opts.GetValue(installRootOpt),
                 ct));
+    }
+
+    private static void RegisterIndex(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("index",
+            "Build unity-assets.sqlite from AssetRipper outputs (unity-project and primary-content)");
+
+        var dataDirOpt = command.AddOption(new Option<DirectoryInfo?>("--data-dir")
+        {
+            Description = "Directory containing unity-project/ and primary-content/ (defaults to <repoRoot>/extracted/unity-assets/output)",
+        });
+        var outputOpt = command.AddOption(new Option<FileInfo?>("--output")
+        {
+            Description = "Destination SQLite database path (defaults to <data-dir>/unity-assets.sqlite)",
+        });
+        var il2CppDbOpt = command.AddOption(new Option<FileInfo?>("--il2cpp-db")
+        {
+            Description = "Optional il2cpp.sqlite for fast plugin type lookup (defaults to datasets.il2cppDatabase; falls back to PE metadata)",
+        });
+        var noIl2CppDbOpt = command.AddOption(new Option<bool>("--no-il2cpp-db")
+        {
+            Description = "Disable il2cpp.sqlite lookup and always read plugin types from PE metadata",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.BuildAssetIndex(
+                opts.GetValue(dataDirOpt),
+                opts.GetValue(outputOpt),
+                opts.GetValue(il2CppDbOpt),
+                opts.GetValue(noIl2CppDbOpt),
+                opts.GetValue(repoRootOpt)));
     }
 
     private static void RegisterRebind(Command parentCommand, IServiceCollection services)

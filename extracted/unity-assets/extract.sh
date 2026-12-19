@@ -31,12 +31,7 @@ do
     fi
 done
 
-il2cpp_db_args=()
-if il2cpp_rel="$("$root/tools/sfm-tools.sh" config get datasets.il2cppDatabase 2>/dev/null)" && [[ -n "$il2cpp_rel" ]]; then
-    il2cpp_db="$([[ "$il2cpp_rel" = /* ]] && printf '%s' "$il2cpp_rel" || printf '%s/%s' "$root" "$il2cpp_rel")"
-    il2cpp_db_args=(--il2cpp-db "$il2cpp_db")
-fi
-python3 build_index.py "$work/data" "${il2cpp_db_args[@]}"
+"$root/tools/sfm-tools.sh" unity index --data-dir "$work/data" --repo-root "$root"
 test -s "$work/data/unity-assets.sqlite"
 mv "$work/data" "$here/output"
 echo "Unity assets extracted to $here/output"

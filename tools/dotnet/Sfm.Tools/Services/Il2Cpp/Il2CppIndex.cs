@@ -34,15 +34,6 @@ public readonly record struct Il2CppAssemblyTypeSummary(
 
 public sealed class Il2CppIndex : IDisposable
 {
-    private static readonly string[] RequiredTables =
-    [
-        "types",
-        "fields",
-        "dump_methods",
-        "script_methods",
-        "function_ranges",
-    ];
-
     private readonly SqliteConnection _connection;
     private readonly Dictionary<string, IReadOnlyList<Il2CppTypeRow>> _typeResolveCache = new(StringComparer.Ordinal);
     private readonly Dictionary<long, IReadOnlyList<Il2CppFieldRow>> _fieldsCache = new();
@@ -492,7 +483,7 @@ public sealed class Il2CppIndex : IDisposable
         while (r.Read())
             present.Add(r.GetString(0));
 
-        var missing = RequiredTables.Where(t => !present.Contains(t)).ToList();
+        var missing = Il2CppSchema.RequiredTables.Where(t => !present.Contains(t)).ToList();
         if (missing.Count > 0)
         {
             throw new InvalidDataException(

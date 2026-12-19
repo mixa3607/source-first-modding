@@ -6,8 +6,8 @@ Run from the repository root:
 ./extracted/ida-db/extract.sh
 ```
 
-Requires Bash, Python 3.11+, [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md),
-and **IDA Pro 9.5**'s built-in MCP server (`ida-mcp`, endpoint from `mcp.idaPro.url` in [`game.yaml`](../../game.yaml) / `game.local.yaml`, overridable via `IDA_MCP_URL`) with the repository
+Requires Bash, Deno 2.9+ ([`tools/deno/ida-db/`](../../tools/deno/ida-db/README.md)), [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md),
+and **IDA Pro 9.5**'s built-in MCP server (`ida-mcp`, endpoint from `mcp.idaPro.url` in [`game.yaml`](../../game.yaml) / `game.local.yaml`) with the repository
 disk mounted at the same absolute path.
 
 Inputs:

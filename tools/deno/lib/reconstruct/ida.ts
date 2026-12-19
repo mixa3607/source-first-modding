@@ -1,15 +1,11 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { basename, join } from "@std/path";
 import { z } from "zod";
 import { memoizeAsync } from "../cache.ts";
 import { Semaphore } from "../concurrency.ts";
+import { callIdaTool, connectIdaMcpClient, executeIdaPython, idaDatabaseLeaseSchema } from "../ida_mcp.ts";
 import type { ReconstructLogger } from "./backend.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers, resolveHexRaysHelpers } from "./hexrays.ts";
 
-const databaseLease = z.object({ instance_id: z.string().min(1) });
-const pythonResponse = z.object({ result: z.unknown().optional(), stderr: z.string().nullish() });
 const nativeText = z.object({ name: z.string(), text: z.string().min(1) });
 const nativeDisassembly = z.object({
   name: z.string(),
@@ -94,27 +90,27 @@ export async function openIdaSession(
   options: OpenIdaSessionOptions = {},
 ) {
   await using startup = new AsyncDisposableStack();
-  const client = new Client({ name: "sfm-reconstruction-ida", version: "1" });
-  startup.defer(async () => {
-    try {
-      await client.close();
-    } catch {
-      // Best-effort client cleanup so disposal errors do not mask earlier failures.
-    }
-  });
   const semaphore = new Semaphore(1);
+  let client: Awaited<ReturnType<typeof connectIdaMcpClient>>;
   let instanceId: string;
 
   try {
-    await client.connect(new StreamableHTTPClientTransport(url), { timeout: 15_000 });
+    client = await connectIdaMcpClient(url, { name: "sfm-reconstruction-ida", version: "1" }, 15_000);
+    startup.defer(async () => {
+      try {
+        await client.close();
+      } catch {
+        // Best-effort client cleanup so disposal errors do not mask earlier failures.
+      }
+    });
     const path = join(workDir, basename(source));
     await Deno.copyFile(source, path);
-    const result = await call(client, "open_database", { path, set_current: false }, 180_000);
-    instanceId = databaseLease.parse(result).instance_id;
+    const result = await callIdaTool(client, "open_database", { path, set_current: false }, 180_000);
+    instanceId = idaDatabaseLeaseSchema.parse(result).instance_id;
     startup.defer(async () => {
       const permit = await semaphore.tryAcquire(closeWaitMs);
       try {
-        await call(client, "close_database", { instance_id: instanceId }, closeTimeoutMs);
+        await callIdaTool(client, "close_database", { instance_id: instanceId }, closeTimeoutMs);
       } finally {
         permit?.[Symbol.dispose]();
       }
@@ -126,17 +122,7 @@ export async function openIdaSession(
 
   function run<T>(code: string, schema: z.ZodType<T>, seconds: number): Promise<T> {
     return semaphore.run(async () => {
-      const response = await call(client, "execute_python", {
-        instance_id: instanceId,
-        code,
-        timeout: seconds,
-      }, (seconds + 30) * 1000);
-      const { result, stderr } = pythonResponse.parse(response);
-      if (
-        stderr && (/Traceback \(most recent call last\):/.test(stderr) || /^[A-Za-z_][A-Za-z0-9_]*Error:/m.test(stderr))
-      ) {
-        throw new Error(`IDA Python failed: ${stderr.trim()}`);
-      }
+      const { result } = await executeIdaPython(client, instanceId, code, seconds, (seconds + 30) * 1000);
       return schema.parse(result);
     });
   }
@@ -284,17 +270,4 @@ def run(db):
     collectFacts,
     [Symbol.asyncDispose]: () => lease.disposeAsync(),
   };
-}
-
-async function call(client: Client, name: string, args: Record<string, unknown>, timeout: number): Promise<unknown> {
-  const response = await client.callTool({ name, arguments: args }, CallToolResultSchema, {
-    timeout,
-  }) as CallToolResult;
-  const text: string | undefined = response.content.find((item: { type: string }) => item.type === "text")?.text;
-  if (response.isError) {
-    throw new Error(`IDA ${name} failed: ${text ?? JSON.stringify(response.structuredContent)}`);
-  }
-  if (response.structuredContent) return response.structuredContent;
-  if (text) return JSON.parse(text);
-  throw new Error(`IDA ${name} returned no data`);
 }

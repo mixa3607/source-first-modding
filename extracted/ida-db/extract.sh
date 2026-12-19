@@ -26,7 +26,6 @@ done
 
 game_assembly_rel="$("$root/tools/sfm-tools.sh" config get datasets.gameAssembly)"
 game_assembly="$([[ "$game_assembly_rel" = /* ]] && printf '%s' "$game_assembly_rel" || printf '%s/%s' "$root" "$game_assembly_rel")"
-ida_mcp_url="${IDA_MCP_URL:-$("$root/tools/sfm-tools.sh" config get mcp.idaPro.url)}"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
@@ -34,11 +33,14 @@ trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction ret
 cp "$game_assembly" "$work/GameAssembly.dll"
 mkdir -p "$work/data"
 
-IDA_MCP_URL="$ida_mcp_url" python3 "$here/build_idb.py" \
-    "$work/GameAssembly.dll" \
-    "$il2cpp_dir/script.json" \
-    "$il2cpp_dir/il2cpp.h" \
-    "$il2cpp_dir/dump.cs" > "$work/extract.log" 2>&1
+deno run --config "$root/tools/deno/deno.json" \
+    --allow-read --allow-net --allow-env --allow-run \
+    "$root/tools/deno/ida-db/cli.ts" \
+    --set "idaDb.binary=$work/GameAssembly.dll" \
+    --set "idaDb.scriptJson=$il2cpp_dir/script.json" \
+    --set "idaDb.il2cppH=$il2cpp_dir/il2cpp.h" \
+    --set "idaDb.dumpCs=$il2cpp_dir/dump.cs" \
+    --set "idaDb.helperScript=$here/apply_il2cpp.py" > "$work/extract.log" 2>&1
 
 test -s "$work/GameAssembly.dll.i64"
 mv "$work/GameAssembly.dll.i64" "$work/data/GameAssembly.dll.i64"

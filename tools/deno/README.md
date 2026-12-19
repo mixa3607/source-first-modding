@@ -12,6 +12,7 @@ Components:
 - [Class Polish CLI](class-polish/README.md) — parallel OpenCode IL-verified cross-class polish batch runner.
 - [Docs Check CLI](docs-check/README.md) — validates repository Markdown files (Mermaid syntax, relative links, heading
   anchors, reference links, code fences, and YAML frontmatter).
+- [IDA DB Builder CLI](ida-db/README.md) — orchestrates headless IDA Pro 9.5 `.i64` database creation over `ida-mcp`.
 
 ## Verification
 

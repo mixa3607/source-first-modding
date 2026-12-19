@@ -20,9 +20,11 @@ internal static class CommandRegistration
         RegisterCheck(command, services);
         RegisterExport(command, services);
         RegisterTriage(command, services);
+        RegisterIl2CppIndex(command, services);
         RegisterMonoIndex(command, services);
         RegisterMonoIl(command, services);
         RegisterPeInspect(command, services);
+        RegisterRetargetCsproj(command, services);
     }
 
     private static void RegisterCheck(Command parentCommand, IServiceCollection services)
@@ -64,6 +66,28 @@ internal static class CommandRegistration
                 opts.GetRequiredValue(assemblyOpt),
                 opts.GetValue(backendOpt),
                 opts.GetValue(managedDirOpt)
+            ));
+    }
+
+    private static void RegisterIl2CppIndex(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("il2cpp-index",
+            "Build il2cpp.sqlite from Il2CppDumper outputs (dump.cs, script.json, stringliteral.json)");
+
+        var inputDirOpt = command.AddOption(new Option<DirectoryInfo>("--input-dir")
+        {
+            Required = true,
+            Description = "Directory containing Il2CppDumper outputs (dump.cs, script.json, optional stringliteral.json)",
+        });
+        var outputOpt = command.AddOption(new Option<FileInfo?>("--output")
+        {
+            Description = "Destination SQLite database path (defaults to <input-dir>/il2cpp.sqlite)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.BuildIl2CppIndex(
+                opts.GetRequiredValue(inputDirOpt),
+                opts.GetValue(outputOpt)
             ));
     }
 
@@ -153,6 +177,45 @@ internal static class CommandRegistration
                 opts.GetRequiredValue(gameAssemblyOpt),
                 opts.GetValue(funcletVaOpt) ?? [],
                 opts.GetValue(constOpt) ?? []
+            ));
+    }
+
+    private static void RegisterRetargetCsproj(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("retarget-csproj",
+            "Retarget a decompiled .csproj to Library/net10.0 and rewrite non-BCL assembly references");
+
+        var projectOpt = command.AddOption(new Option<FileInfo>("--project")
+        {
+            Required = true,
+            Description = "Path to the .csproj file to update in place",
+        });
+        var refDirOpt = command.AddOption(new Option<DirectoryInfo>("--ref-dir")
+        {
+            Required = true,
+            Description = "Directory containing non-BCL reference *.dll files (DummyDll/ or Managed/)",
+        });
+        var assemblyOpt = command.AddOption(new Option<string?>("--assembly")
+        {
+            Description = "Target assembly name to exclude from references (defaults to .csproj file stem)",
+        });
+        var hintBaseDirOpt = command.AddOption(new Option<DirectoryInfo?>("--hint-base-dir")
+        {
+            Description = "Base directory used to compute relative HintPath values (defaults to the .csproj directory)",
+        });
+        var tfmOpt = command.AddOption(new Option<string>("--target-framework")
+        {
+            DefaultValueFactory = _ => "net10.0",
+            Description = "TargetFramework moniker to write (defaults to net10.0)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.RetargetCsproj(
+                opts.GetRequiredValue(projectOpt),
+                opts.GetRequiredValue(refDirOpt),
+                opts.GetValue(assemblyOpt),
+                opts.GetValue(hintBaseDirOpt),
+                opts.GetRequiredValue(tfmOpt)
             ));
     }
 

@@ -52,8 +52,7 @@ if [[ "$scripting_backend" == "mono" ]]; then
             assemblies+=("$asm")
             seen_assemblies["$asm"]=1
         fi
-    done < <("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct --format json 2>/dev/null \
-        | python3 -c 'import json,sys; [print(x) for x in json.load(sys.stdin)]' 2>/dev/null || true)
+    done < <("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct 2>/dev/null || true)
 fi
 if [[ "${#assemblies[@]}" -eq 0 ]]; then
     echo "No manifests found under $here/manifests/." >&2
@@ -82,41 +81,11 @@ for asm in "${assemblies[@]}"; do
 
     # Retarget <asm>.csproj to Library/net10.0 so the SDK provides modern BCL APIs, and point
     # non-BCL references at DummyDll/ (IL2CPP) or Managed/ (Mono).
-    python3 - "$dest/$asm.csproj" "$here/output/$asm" "$ref_dir" "$asm" <<'PY'
-import os
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-csproj_path = Path(sys.argv[1])
-final_asm_dir = Path(sys.argv[2])
-ref_dir = Path(sys.argv[3])
-asm = sys.argv[4]
-tree = ET.parse(csproj_path)
-root = tree.getroot()
-
-for elem in root.iter("OutputType"):
-    elem.text = "Library"
-for elem in root.iter("TargetFramework"):
-    elem.text = "net10.0"
-
-for ig in list(root.findall("ItemGroup")):
-    if ig.findall("Reference"):
-        root.remove(ig)
-
-ref_group = ET.SubElement(root, "ItemGroup")
-for dll in sorted(ref_dir.glob("*.dll")):
-    stem = dll.stem
-    if stem in {asm, "mscorlib", "netstandard", "System"} or stem.startswith(("System.", "Mono.")):
-        continue
-    ref = ET.SubElement(ref_group, "Reference", Include=stem)
-    hint = ET.SubElement(ref, "HintPath")
-    hint.text = os.path.relpath(dll, final_asm_dir).replace(os.sep, "/")
-
-ET.indent(tree, space="  ")
-tree.write(csproj_path, encoding="utf-8", xml_declaration=False)
-csproj_path.write_text(csproj_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-PY
+    "$root/tools/sfm-tools.sh" reconstruct retarget-csproj \
+        --project "$dest/$asm.csproj" \
+        --ref-dir "$ref_dir" \
+        --assembly "$asm" \
+        --hint-base-dir "$here/output/$asm" >/dev/null
 
     if [[ -d "$overrides_dir" ]] && [[ -n "$(ls -A "$overrides_dir")" ]]; then
         cp -a "$overrides_dir/." "$dest/"

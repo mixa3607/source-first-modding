@@ -106,14 +106,14 @@ public sealed class UnityYamlFile
             return new UnityYamlFile(string.Empty, [], newLine, false, hasBom);
 
         var lines = SplitLines(text);
-        var headerMatches = new List<(int LineIndex, string RawHeader)>();
+        var headerMatches = new List<(int LineIndex, string RawHeader, int ClassId, long FileId)>();
 
         for (var i = 0; i < lines.Count; i++)
         {
             if (lines[i].StartsWith("---", StringComparison.Ordinal) &&
-                UnityYamlParser.IsDocumentHeader(lines[i]))
+                UnityYamlParser.TryParseDocumentHeader(lines[i], out var classId, out var fileId))
             {
-                headerMatches.Add((i, lines[i]));
+                headerMatches.Add((i, lines[i], classId, fileId));
             }
         }
 
@@ -129,7 +129,7 @@ public sealed class UnityYamlFile
 
             return new UnityYamlFile(
                 string.Empty,
-                [new UnityYamlDocument(rawHeader: null, rawBody: string.Join(newLine, lines))],
+                [new UnityYamlDocument(rawHeader: null, rawBody: string.Join(newLine, lines), lineStart: 1, lineEnd: Math.Max(1, lines.Count))],
                 newLine,
                 hasTrailingNewLine,
                 hasBom);
@@ -143,14 +143,14 @@ public sealed class UnityYamlFile
         var docs = new List<UnityYamlDocument>(headerMatches.Count);
         for (var i = 0; i < headerMatches.Count; i++)
         {
-            var (headerLineIndex, rawHeader) = headerMatches[i];
+            var (headerLineIndex, rawHeader, classId, fileId) = headerMatches[i];
             var bodyStart = headerLineIndex + 1;
             var bodyEnd = i + 1 < headerMatches.Count ? headerMatches[i + 1].LineIndex : lines.Count;
             var rawBody = bodyEnd > bodyStart
                 ? string.Join(newLine, lines.GetRange(bodyStart, bodyEnd - bodyStart))
                 : null;
 
-            docs.Add(new UnityYamlDocument(rawHeader, rawBody));
+            docs.Add(new UnityYamlDocument(rawHeader, rawBody, classId, fileId, lineStart: headerLineIndex + 1, lineEnd: bodyEnd));
         }
 
         return new UnityYamlFile(preamble, docs, newLine, hasTrailingNewLine, hasBom);

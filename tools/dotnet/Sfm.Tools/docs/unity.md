@@ -43,6 +43,15 @@ Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendo
 ./tools/sfm-tools.sh unity fetch-plugins --manifest path/to/plugins.yaml --install-root path/to/install
 ```
 
+### `unity index`
+
+Builds `unity-assets.sqlite` from [`Sfm.AssetRipper`](../../Sfm.AssetRipper/README.md) outputs (`unity-project/ExportedProject/` and `primary-content/Assets/`), resolving `.meta` GUIDs, `.cs` and `Plugins/*.dll` `MonoScript` IDs (`il2cpp.sqlite` when configured via `datasets.il2cppDatabase`, falling back to PE `TypeDef` metadata + MD4 `fileID`), `GameObject` hierarchies, `asset_refs`, `resources`, `shaders`, `settings`, views (`v_gameobjects`, `v_components`, `v_monobehaviours`, `v_refs`), and FTS5 tables (`fts_assets`, `fts_gameobjects`, `fts_components`, `fts_shaders`).
+
+```sh
+./tools/sfm-tools.sh unity index
+./tools/sfm-tools.sh unity index --data-dir extracted/unity-assets/output [--output /path/to/unity-assets.sqlite] [--il2cpp-db /path/to/il2cpp.sqlite | --no-il2cpp-db]
+```
+
 ### `unity rebind`
 
 Rewrites Unity YAML asset references in-place inside `<project>/Assets`:

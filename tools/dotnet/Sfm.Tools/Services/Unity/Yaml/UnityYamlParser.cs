@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
@@ -7,10 +8,21 @@ namespace Sfm.Tools.Services.Unity.Yaml;
 
 internal static partial class UnityYamlParser
 {
-    [GeneratedRegex(@"^---[ \t]+!u!\d+[ \t]+&-?\d+(?:[ \t]+.*)?$")]
+    [GeneratedRegex(@"^---[ \t]+!u!(-?\d+)[ \t]+&(-?\d+)(?:[ \t]+.*)?$")]
     private static partial Regex UnityDocHeaderRegex();
 
-    public static bool IsDocumentHeader(string line) => UnityDocHeaderRegex().IsMatch(line);
+    public static bool TryParseDocumentHeader(string line, out int classId, out long fileId)
+    {
+        classId = 0;
+        fileId = 0;
+
+        var match = UnityDocHeaderRegex().Match(line);
+        if (!match.Success)
+            return false;
+
+        return int.TryParse(match.Groups[1].ValueSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out classId) &&
+               long.TryParse(match.Groups[2].ValueSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out fileId);
+    }
 
     public static YamlMappingNode ParseBody(string rawBody)
     {
@@ -82,7 +94,9 @@ internal static partial class UnityYamlParser
         while (!parser.TryConsume<MappingEnd>(out _))
         {
             var key = ReadNode(parser);
-            var value = ReadNode(parser);
+            var value = parser.Accept<MappingEnd>(out _)
+                ? new YamlScalarNode(string.Empty)
+                : ReadNode(parser);
             // Unity YAML occasionally contains duplicate keys; last value wins.
             mapping.Children[key] = value;
         }

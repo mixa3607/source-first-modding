@@ -37,7 +37,9 @@ mkdir "$work/data"
 for file in dump.cs script.json stringliteral.json il2cpp.h DummyDll/UnityEngine.CoreModule.dll; do
     test -s "$work/data/$file"
 done
-python3 "$here/build_index.py" "$work/data" >> "$work/extract.log" 2>&1
+"$root/tools/sfm-tools.sh" reconstruct il2cpp-index \
+    --input-dir "$work/data" \
+    --output "$work/data/il2cpp.sqlite" >> "$work/extract.log" 2>&1
 test -s "$work/data/il2cpp.sqlite"
 mv "$work/extract.log" "$work/data/extract.log"
 mv "$work/data" "$here/output"

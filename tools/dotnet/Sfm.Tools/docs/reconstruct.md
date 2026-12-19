@@ -42,13 +42,15 @@ Outputs a JSON report with method coverage to `stdout`. Exit codes:
 - `1` — candidate failed one or more checks.
 - `2` — check could not complete (for example, missing assembly or invalid native facts).
 
-## `reconstruct mono-index`, `reconstruct mono-il` & `reconstruct pe-inspect`
+## `reconstruct il2cpp-index`, `reconstruct mono-index`, `reconstruct mono-il`, `reconstruct pe-inspect` & `reconstruct retarget-csproj`
 
-Support commands used by [mcp-reconstruct](../../../deno/mcp-reconstruct/README.md):
+Support commands used by Stage 1/2 extraction recipes and [mcp-reconstruct](../../../deno/mcp-reconstruct/README.md):
 
+- `reconstruct il2cpp-index --input-dir <dir> [--output <path.sqlite>]` — builds `il2cpp.sqlite` from `Il2CppDumper` outputs (`dump.cs`, `script.json`, and optional `stringliteral.json`), including `function_ranges` and FTS5 tables (`fts_types`, `fts_script_methods`, `fts_dump_methods`, `fts_strings`).
 - `reconstruct mono-index --managed-dir <dir> --output <path.sqlite> [--assembly Assembly-CSharp]` — builds a temporary SQLite index of types, fields, methods, and target-assembly `ldstr` literals from `Managed/*.dll`.
 - `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
 - `reconstruct pe-inspect --game-assembly <path> [--funclet-va <hex>]... [--const <hex>[:kind]]...` — reads PE image bounds (`imageBase`, `imageEnd`), MSVC x64 FH3/FH4 catch funclets, and read-only typed constants from `GameAssembly.dll` via streaming `PEReader`.
+- `reconstruct retarget-csproj --project <csproj> --ref-dir <dir> [--assembly <name>] [--hint-base-dir <dir>] [--target-framework net10.0]` — updates a decompiled `.csproj` in place to `Library`/`net10.0` and rewrites non-BCL `<Reference><HintPath>` entries against `DummyDll/` or `Managed/`.
 
 ## `reconstruct export`
 

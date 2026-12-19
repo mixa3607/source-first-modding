@@ -1,0 +1,22 @@
+idaDb:
+  binary: null
+  scriptJson: null
+  il2cppH: null
+  dumpCs: null
+  helperScript: extracted/ida-db/apply_il2cpp.py
+  methodBatchSize: 25000
+  timeouts:
+    connectSec: 30
+    openSec: 1800
+    beginSec: 120
+    parseHeadersSec: 900
+    enumsSec: 600
+    addressesSec: 600
+    methodsSec: 600
+    stringsMetadataSec: 600
+    pdataSec: 600
+    finishSec: 1200
+    saveSec: 600
+    closeSec: 300
+    cleanupSec: 30
+    httpGraceSec: 300

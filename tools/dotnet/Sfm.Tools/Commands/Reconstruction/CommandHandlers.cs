@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Mono;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Common.Services.Serialization;
 using Sfm.Common.CommandLine;
 
@@ -14,9 +15,11 @@ internal sealed class CommandHandlers(
     ReconstructionCheckService checkService,
     ReconstructionExporter exporter,
     ReconstructionTriageService triage,
+    IIl2CppMetadataIndexBuilder il2CppIndexBuilder,
     IMonoMetadataIndexBuilder monoIndexBuilder,
     IMonoIlDisassembler monoIlDisassembler,
     IGameAssemblyPeInspector peInspector,
+    ICsprojRetargeter csprojRetargeter,
     ILogger<CommandHandlers> logger)
 {
     private readonly IRepoManager _repos = repos;
@@ -25,9 +28,11 @@ internal sealed class CommandHandlers(
     private readonly ReconstructionCheckService _checkService = checkService;
     private readonly ReconstructionExporter _exporter = exporter;
     private readonly ReconstructionTriageService _triage = triage;
+    private readonly IIl2CppMetadataIndexBuilder _il2CppIndexBuilder = il2CppIndexBuilder;
     private readonly IMonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
     private readonly IMonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
     private readonly IGameAssemblyPeInspector _peInspector = peInspector;
+    private readonly ICsprojRetargeter _csprojRetargeter = csprojRetargeter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
@@ -55,6 +60,14 @@ internal sealed class CommandHandlers(
                     managedDirOverride: managedDir?.FullName);
             },
             report => report.Passed ? 0 : 1);
+
+    public int BuildIl2CppIndex(DirectoryInfo inputDir, FileInfo? output) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "IL2CPP metadata index build",
+            () => _il2CppIndexBuilder.Build(inputDir.FullName, output?.FullName));
 
     public int BuildMonoIndex(DirectoryInfo managedDir, FileInfo output, string assembly = "Assembly-CSharp") =>
         CommandExecution.RunJson(
@@ -90,6 +103,24 @@ internal sealed class CommandHandlers(
             _serializer,
             "PE image inspection",
             () => _peInspector.Inspect(gameAssembly.FullName, funcletAddresses, constantSpecs));
+
+    public int RetargetCsproj(
+        FileInfo project,
+        DirectoryInfo refDir,
+        string? assembly,
+        DirectoryInfo? hintBaseDir,
+        string targetFramework) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Project retargeting",
+            () => _csprojRetargeter.Retarget(
+                project.FullName,
+                refDir.FullName,
+                assembly,
+                hintBaseDir?.FullName,
+                targetFramework));
 
     public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
         DirectoryInfo? root, string assembly = "Assembly-CSharp") =>
