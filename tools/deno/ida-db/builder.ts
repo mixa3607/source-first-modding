@@ -40,7 +40,7 @@ export async function buildIdaDatabase(
     assertFileExists(config.binary),
     assertFileExists(config.scriptJson),
     assertFileExists(config.il2cppH),
-    assertFileExists(config.dumpCs),
+    assertFileExists(config.il2cppDb),
     assertFileExists(config.helperScript),
   ]);
 
@@ -79,7 +79,7 @@ export async function buildIdaDatabase(
         await executeIdaPython(
           client,
           instanceId,
-          "import sys\nif 'apply_il2cpp' in sys.modules:\n    sys.modules['apply_il2cpp']._STATE.clear()\n",
+          "import sys\nif 'apply_il2cpp' in sys.modules:\n    sys.modules['apply_il2cpp'].phase_cleanup()\n",
           timeouts.cleanupSec,
           (timeouts.cleanupSec + timeouts.httpGraceSec) * 1000,
         );
@@ -132,7 +132,7 @@ export async function buildIdaDatabase(
   );
   await runPhase(
     "enums",
-    `apply_il2cpp.phase_enums(${JSON.stringify(config.dumpCs)})`,
+    `apply_il2cpp.phase_enums(${JSON.stringify(config.il2cppDb)})`,
     timeouts.enumsSec,
     phaseResultSchema,
   );

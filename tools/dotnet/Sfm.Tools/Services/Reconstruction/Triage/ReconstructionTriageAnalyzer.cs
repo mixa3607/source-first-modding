@@ -353,58 +353,24 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
     {
         var map = new Dictionary<string, Il2CppTypeMeta>(StringComparer.Ordinal);
         var rows = index.GetAssemblyTypeSummaries(assembly);
-
-        // First index all top-level rows, then roll up nested-type RVA method counts to their enclosing top-level type.
-        var bySimpleName = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var nestedRows = new List<Il2CppAssemblyTypeSummary>();
+        var byId = rows.ToDictionary(r => r.Id);
 
         foreach (var row in rows)
         {
-            if (string.IsNullOrEmpty(row.Namespace) && row.Name.Contains('.'))
-            {
-                nestedRows.Add(row);
-                continue;
-            }
+            var root = row;
+            var guard = 0;
+            while (root.EnclosingTypeId is { } parentId && byId.TryGetValue(parentId, out var parent) && guard++ < 16)
+                root = parent;
 
-            var full = string.IsNullOrEmpty(row.Namespace) ? row.Name : $"{row.Namespace}.{row.Name}";
+            var full = string.IsNullOrEmpty(root.Namespace) ? root.Name : $"{root.Namespace}.{root.Name}";
             var key = TypeNameHelper.ToMetadataName(full);
             if (!map.TryGetValue(key, out var existing))
             {
-                map[key] = new Il2CppTypeMeta(row.Kind, row.RvaMethodCount);
+                map[key] = new Il2CppTypeMeta(root.Kind, row.RvaMethodCount);
             }
             else
             {
                 map[key] = existing with { RvaMethodCount = existing.RvaMethodCount + row.RvaMethodCount };
-            }
-
-            var baseName = TypeNameHelper.StripGenericArgs(row.Name);
-            if (!bySimpleName.TryGetValue(baseName, out var keys))
-            {
-                keys = [];
-                bySimpleName[baseName] = keys;
-            }
-
-            if (!keys.Contains(key))
-                keys.Add(key);
-        }
-
-        foreach (var nested in nestedRows)
-        {
-            if (nested.RvaMethodCount <= 0)
-                continue;
-
-            var firstDot = nested.Name.IndexOf('.');
-            if (firstDot <= 0)
-                continue;
-
-            var outerBase = TypeNameHelper.StripGenericArgs(nested.Name[..firstDot]);
-            if (!bySimpleName.TryGetValue(outerBase, out var outerKeys))
-                continue;
-
-            foreach (var key in outerKeys)
-            {
-                var existing = map[key];
-                map[key] = existing with { RvaMethodCount = existing.RvaMethodCount + nested.RvaMethodCount };
             }
         }
 

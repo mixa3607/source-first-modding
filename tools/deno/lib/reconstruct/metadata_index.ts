@@ -23,16 +23,6 @@ export function splitFullType(fullType: string): { namespace: string; name: stri
   return { namespace: fullType.slice(0, dot), name: fullType.slice(dot + 1) };
 }
 
-export function shortMethodName(declaration: string): string {
-  const open = declaration.indexOf("(");
-  if (open <= 0) return declaration;
-  const prefix = declaration.slice(0, open).trim();
-  const name = prefix.slice(prefix.lastIndexOf(" ") + 1);
-  const lastDot = name.lastIndexOf(".");
-  const generic = name.indexOf("<", lastDot + 1);
-  return generic > 0 ? name.slice(0, generic) : name;
-}
-
 export function unmangleIlspyName(name: string): string {
   return name
     .replaceAll("_003C", "<")

@@ -16,13 +16,13 @@ async function createSyntheticEvidence() {
     db.exec(`
       CREATE TABLE types (
         id INTEGER PRIMARY KEY,
-        typedef_index INTEGER UNIQUE NOT NULL,
         image TEXT NOT NULL,
         namespace TEXT NOT NULL,
-        kind TEXT NOT NULL,
         name TEXT NOT NULL,
-        declaration TEXT NOT NULL,
-        dump_line INTEGER NOT NULL
+        kind TEXT NOT NULL,
+        enclosing_type_id INTEGER,
+        enum_underlying_nbytes INTEGER,
+        declaration TEXT NOT NULL
       );
       CREATE TABLE fields (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,20 +33,25 @@ async function createSyntheticEvidence() {
         offset_hex TEXT,
         is_static INTEGER NOT NULL,
         is_const INTEGER NOT NULL,
-        declaration TEXT NOT NULL,
-        dump_line INTEGER NOT NULL
+        is_private INTEGER NOT NULL,
+        is_internal INTEGER NOT NULL,
+        const_value INTEGER,
+        declaration TEXT NOT NULL
       );
-      CREATE TABLE dump_methods (
+      CREATE TABLE methods (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         type_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        is_static INTEGER NOT NULL,
+        is_private INTEGER NOT NULL,
+        param_count INTEGER NOT NULL,
         rva INTEGER,
         rva_hex TEXT,
         file_offset INTEGER,
         va INTEGER,
         va_hex TEXT,
         slot INTEGER,
-        declaration TEXT NOT NULL,
-        dump_line INTEGER NOT NULL
+        declaration TEXT NOT NULL
       );
       CREATE TABLE script_methods (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,17 +73,16 @@ async function createSyntheticEvidence() {
       );
       CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
 
-      -- Nested type precedes outer type with empty namespace, matching Il2CppDumper layout.
-      INSERT INTO types VALUES
-        (1, 100, 'Assembly-CSharp.dll', '', 'enum', 'DoorController.SoundState', 'public enum DoorController.SoundState', 10),
-        (2, 101, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController', 'public class DoorController : MonoBehaviour', 20),
-        (3, 102, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'SerializableMap<TKey, TVal>', 'public abstract class SerializableMap<TKey, TVal>', 40),
-        (4, 200, 'Example.Plugin.dll', 'Example.Plugin', 'class', 'Shims', 'public static class Shims', 60),
-        (5, 103, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'PairBox<TKey, TVal>', 'public class PairBox<TKey, TVal>', 70);
+      INSERT INTO types (id, image, namespace, name, kind, enclosing_type_id, enum_underlying_nbytes, declaration) VALUES
+        (2, 'Assembly-CSharp.dll', 'Game.World', 'DoorController', 'class', NULL, NULL, 'public class DoorController : MonoBehaviour'),
+        (1, 'Assembly-CSharp.dll', 'Game.World', 'DoorController.SoundState', 'enum', 2, 4, 'public enum DoorController.SoundState'),
+        (3, 'Assembly-CSharp.dll', 'Game.Save', 'SerializableMap<TKey, TVal>', 'class', NULL, NULL, 'public abstract class SerializableMap<TKey, TVal>'),
+        (4, 'Example.Plugin.dll', 'Example.Plugin', 'Shims', 'class', NULL, NULL, 'public static class Shims'),
+        (5, 'Assembly-CSharp.dll', 'Game.Save', 'PairBox<TKey, TVal>', 'class', NULL, NULL, 'public class PairBox<TKey, TVal>');
 
-      INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
-        (2, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Open()', 25),
-        (5, 8320, '0x2080', 2080, 6442459264, '0x180002080', NULL, 'public void Clear()', 75);
+      INSERT INTO methods (type_id, name, is_static, is_private, param_count, rva, rva_hex, file_offset, va, va_hex, slot, declaration) VALUES
+        (2, 'Open', 0, 0, 0, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Open()'),
+        (5, 'Clear', 0, 0, 0, 8320, '0x2080', 2080, 6442459264, '0x180002080', NULL, 'public void Clear()');
 
       INSERT INTO script_methods (rva, rva_hex, va, va_hex, name, signature, type_signature) VALUES
         (8192, '0x2000', 6442459136, '0x180002000', 'Game.Save.SerializableMap<long, object>$$OnBeforeSerialize', '', ''),
@@ -196,7 +200,7 @@ Deno.test("getMethodAddresses resolves closed script_methods for non-generic typ
   }
 });
 
-Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates exact qualified types, and shortMethodName keeps generic interface methods", async () => {
+Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates exact qualified types, and nested methods use structured names", async () => {
   const fixture = await createSyntheticEvidence();
   try {
     {
@@ -210,11 +214,11 @@ Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates ex
     {
       using db = new DatabaseSync(fixture.layout.il2cppDatabase);
       db.exec(`
-        INSERT INTO types VALUES
-          (6, 104, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorControllerModule', 'public class DoorControllerModule', 80),
-          (7, 105, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController.<Run>d__1', 'private sealed class DoorController.<Run>d__1 : IEnumerator<object>', 90);
-        INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
-          (7, 9000, '0x2328', 2328, 6442459944, '0x180002328', NULL, 'private object System.Collections.Generic.IEnumerator<System.Object>.get_Current()', 95);
+        INSERT INTO types (id, image, namespace, name, kind, enclosing_type_id, enum_underlying_nbytes, declaration) VALUES
+          (6, 'Assembly-CSharp.dll', 'Game.World', 'DoorControllerModule', 'class', NULL, NULL, 'public class DoorControllerModule'),
+          (7, 'Assembly-CSharp.dll', 'Game.World', 'DoorController.<Run>d__1', 'class', 2, NULL, 'private sealed class DoorController.<Run>d__1 : IEnumerator<object>');
+        INSERT INTO methods (type_id, name, is_static, is_private, param_count, rva, rva_hex, file_offset, va, va_hex, slot, declaration) VALUES
+          (7, 'System.Collections.Generic.IEnumerator<System.Object>.get_Current', 0, 1, 0, 9000, '0x2328', 2328, 6442459944, '0x180002328', NULL, 'private object System.Collections.Generic.IEnumerator<System.Object>.get_Current()');
       `);
     }
 

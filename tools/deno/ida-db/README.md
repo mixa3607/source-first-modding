@@ -18,5 +18,5 @@ deno task run \
   --set idaDb.binary=/path/to/work/GameAssembly.dll \
   --set idaDb.scriptJson=/path/to/script.json \
   --set idaDb.il2cppH=/path/to/il2cpp.h \
-  --set idaDb.dumpCs=/path/to/dump.cs
+  --set idaDb.il2cppDb=/path/to/il2cpp.sqlite
 ```

@@ -19,28 +19,26 @@ public static class Il2CppBinaryInspector
         var allNoopCandidates = new Dictionary<string, bool>(StringComparer.Ordinal);
         var nativeAddresses = new HashSet<long>();
 
-        var typeId = index.FindRequiredTypeId(fullType, assembly);
+        var typeId = index.FindRequiredAssemblyType(fullType, assembly).Id;
 
         using var gaStream = File.OpenRead(gameAssemblyPath);
         using var pe = new PEReader(gaStream);
         var peHeaders = pe.PEHeaders;
 
-        foreach (var dm in index.GetDumpMethods(typeId, includeRanges: true))
+        foreach (var method in index.GetMethods(typeId, includeRanges: true))
         {
-            if (dm.Va is { } va)
+            if (method.Va is { } va)
                 nativeAddresses.Add(va);
 
-            var parsed = Il2CppIndex.ParseDumpMethodDeclaration(dm.Declaration);
-            if (parsed is null) continue;
-            var key = $"{parsed.Value.Name}/{parsed.Value.ParamCount}";
+            var key = $"{method.Name}/{method.ParamCount}";
 
-            if (dm.RangeStartRva is { } startRva && dm.RangeEndRva is { } endRva)
+            if (method.RangeStartRva is { } startRva && method.RangeEndRva is { } endRva)
             {
                 var size = endRva - startRva;
                 sizes[key] = sizes.TryGetValue(key, out var prev) ? Math.Min(prev, size) : size;
             }
 
-            if (dm.Rva is { } rva && parsed.Value.Name is not (".ctor" or ".cctor"))
+            if (method.Rva is { } rva && method.Name is not (".ctor" or ".cctor"))
             {
                 var isNoop = IsImmediateRetAtRva(gaStream, peHeaders, rva);
                 allNoopCandidates[key] = allNoopCandidates.TryGetValue(key, out var prevNoop)

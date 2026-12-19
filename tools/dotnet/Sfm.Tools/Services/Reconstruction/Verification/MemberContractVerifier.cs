@@ -30,20 +30,25 @@ internal sealed class MemberContractVerifier(AttributeContractVerifier attribute
         string assembly,
         string cpp2ilOutputDir)
     {
-        var typeId = index.FindRequiredTypeId(fullType, assembly);
+        var typeRow = index.FindRequiredAssemblyType(fullType, assembly);
 
-        var fields = index.GetFields(typeId)
+        var fields = index.GetFields(typeRow.Id)
             .Select(f => new ExpectedFieldContract(f.Name, f.Declaration))
             .ToList();
 
-        var methods = new List<ExpectedMethodContract>();
-        foreach (var dm in index.GetDumpMethods(typeId))
-        {
-            if (Il2CppIndex.ParseDumpMethodDeclaration(dm.Declaration) is { } parsed)
-                methods.Add(new ExpectedMethodContract(parsed.Name, parsed.ParamCount, dm.Declaration));
-        }
+        var methods = index.GetMethods(typeRow.Id)
+            .Select(m => new ExpectedMethodContract(m.Name, m.ParamCount, m.Declaration))
+            .ToList();
 
-        return Verify(fields, methods, isEnum: false, fullType, compilation, syntaxTree, cpp2ilOutputDir, assembly);
+        return Verify(
+            fields,
+            methods,
+            isEnum: string.Equals(typeRow.Kind, "enum", StringComparison.Ordinal),
+            fullType,
+            compilation,
+            syntaxTree,
+            cpp2ilOutputDir,
+            assembly);
     }
 
     public List<string> VerifyMono(

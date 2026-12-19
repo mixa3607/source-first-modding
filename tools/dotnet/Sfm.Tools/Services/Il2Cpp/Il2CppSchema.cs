@@ -10,21 +10,15 @@ internal static class Il2CppSchema
             value TEXT NOT NULL
         );
 
-        CREATE TABLE images (
-            image_index INTEGER PRIMARY KEY,
-            name TEXT NOT NULL,
-            start_typedef INTEGER NOT NULL
-        );
-
         CREATE TABLE types (
             id INTEGER PRIMARY KEY,
-            typedef_index INTEGER UNIQUE NOT NULL,
             image TEXT NOT NULL,
             namespace TEXT NOT NULL,
-            kind TEXT NOT NULL,
             name TEXT NOT NULL,
-            declaration TEXT NOT NULL,
-            dump_line INTEGER NOT NULL
+            kind TEXT NOT NULL,
+            enclosing_type_id INTEGER,
+            enum_underlying_nbytes INTEGER,
+            declaration TEXT NOT NULL
         );
 
         CREATE TABLE fields (
@@ -36,21 +30,26 @@ internal static class Il2CppSchema
             offset_hex TEXT,
             is_static INTEGER NOT NULL,
             is_const INTEGER NOT NULL,
-            declaration TEXT NOT NULL,
-            dump_line INTEGER NOT NULL
+            is_private INTEGER NOT NULL,
+            is_internal INTEGER NOT NULL,
+            const_value INTEGER,
+            declaration TEXT NOT NULL
         );
 
-        CREATE TABLE dump_methods (
+        CREATE TABLE methods (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             type_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            is_static INTEGER NOT NULL,
+            is_private INTEGER NOT NULL,
+            param_count INTEGER NOT NULL,
             rva INTEGER,
             rva_hex TEXT,
             file_offset INTEGER,
             va INTEGER,
             va_hex TEXT,
             slot INTEGER,
-            declaration TEXT NOT NULL,
-            dump_line INTEGER NOT NULL
+            declaration TEXT NOT NULL
         );
 
         CREATE TABLE script_methods (
@@ -107,11 +106,14 @@ internal static class Il2CppSchema
     public const string CreateIndexesSql = """
         CREATE INDEX idx_types_ns_name ON types(namespace, name);
         CREATE INDEX idx_types_name ON types(name);
+        CREATE INDEX idx_types_enclosing ON types(enclosing_type_id);
+        CREATE INDEX idx_types_kind ON types(kind);
         CREATE INDEX idx_fields_type_id ON fields(type_id);
         CREATE INDEX idx_fields_name ON fields(name);
-        CREATE INDEX idx_dump_methods_type_id ON dump_methods(type_id);
-        CREATE INDEX idx_dump_methods_rva ON dump_methods(rva);
-        CREATE INDEX idx_dump_methods_va_hex ON dump_methods(va_hex);
+        CREATE INDEX idx_methods_type_id ON methods(type_id);
+        CREATE INDEX idx_methods_type_name ON methods(type_id, name);
+        CREATE INDEX idx_methods_rva ON methods(rva);
+        CREATE INDEX idx_methods_va_hex ON methods(va_hex);
         CREATE INDEX idx_script_methods_rva ON script_methods(rva);
         CREATE INDEX idx_script_methods_va ON script_methods(va);
         CREATE INDEX idx_script_methods_name ON script_methods(name);
@@ -129,8 +131,8 @@ internal static class Il2CppSchema
         CREATE VIRTUAL TABLE fts_script_methods USING fts5(name, signature, content='script_methods', content_rowid='id');
         INSERT INTO fts_script_methods(fts_script_methods) VALUES ('rebuild');
 
-        CREATE VIRTUAL TABLE fts_dump_methods USING fts5(declaration, content='dump_methods', content_rowid='id');
-        INSERT INTO fts_dump_methods(fts_dump_methods) VALUES ('rebuild');
+        CREATE VIRTUAL TABLE fts_methods USING fts5(name, declaration, content='methods', content_rowid='id');
+        INSERT INTO fts_methods(fts_methods) VALUES ('rebuild');
 
         CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
         INSERT INTO fts_strings(fts_strings) VALUES ('rebuild');

@@ -171,10 +171,10 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         {
             if (!string.Equals(row.Image, assemblyImage, StringComparison.OrdinalIgnoreCase))
                 continue;
-            foreach (var (decl, _, _) in index.GetDumpMethodsByName(row.Id, methodPart))
+            foreach (var method in index.GetMethodsByName(row.Id, methodPart))
             {
                 sawAny = true;
-                if (!decl.TrimStart().StartsWith("private ", StringComparison.Ordinal))
+                if (!method.IsPrivate)
                     return false;
             }
         }
@@ -204,10 +204,10 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         var vaHexes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in typeRows)
         {
-            foreach (var (_, _, vaHex) in index.GetDumpMethodsByName(row.Id, methodPart))
+            foreach (var method in index.GetMethodsByName(row.Id, methodPart))
             {
-                if (vaHex is not null)
-                    vaHexes.Add(vaHex);
+                if (method.VaHex is not null)
+                    vaHexes.Add(method.VaHex);
             }
         }
 
@@ -215,9 +215,7 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
         {
             foreach (var alias in index.GetComdatAliasesByVaHex(vaHex))
             {
-                var parsed = Il2CppIndex.ParseDumpMethodDeclaration(alias.Declaration);
-                if (parsed is null) continue;
-                var aliasMethod = parsed.Value.Name;
+                var aliasMethod = alias.MethodName;
 
                 if (alias.Namespace.StartsWith("System.", StringComparison.Ordinal) ||
                     alias.Namespace.StartsWith("Mono.", StringComparison.Ordinal))

@@ -17,7 +17,7 @@ fi
 "$root/original/check.sh"
 
 il2cpp_dir="$root/extracted/il2cpp-metadata/output"
-for file in script.json il2cpp.h dump.cs; do
+for file in script.json il2cpp.h il2cpp.sqlite; do
     if [[ ! -s "$il2cpp_dir/$file" ]]; then
         echo "Missing $il2cpp_dir/$file; run ./extracted/il2cpp-metadata/extract.sh first." >&2
         exit 1
@@ -39,7 +39,7 @@ deno run --config "$root/tools/deno/deno.json" \
     --set "idaDb.binary=$work/GameAssembly.dll" \
     --set "idaDb.scriptJson=$il2cpp_dir/script.json" \
     --set "idaDb.il2cppH=$il2cpp_dir/il2cpp.h" \
-    --set "idaDb.dumpCs=$il2cpp_dir/dump.cs" > "$work/extract.log" 2>&1
+    --set "idaDb.il2cppDb=$il2cpp_dir/il2cpp.sqlite" > "$work/extract.log" 2>&1
 
 test -s "$work/GameAssembly.dll.i64"
 mv "$work/GameAssembly.dll.i64" "$work/data/GameAssembly.dll.i64"

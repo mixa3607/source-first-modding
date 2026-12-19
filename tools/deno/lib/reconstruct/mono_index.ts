@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { CSharpReference } from "./csharp.ts";
-import { type BaseTypeRow, createSharedMetadataQueries, qualify, shortMethodName } from "./metadata_index.ts";
+import { type BaseTypeRow, createSharedMetadataQueries, qualify } from "./metadata_index.ts";
 import { splitTypeCandidates } from "./types.ts";
 
 const assemblyCSharp = "Assembly-CSharp.dll";
@@ -14,6 +14,7 @@ type MonoFieldRow = {
 
 type MonoMethodRow = {
   token_hex: string;
+  name: string;
   declaration: string;
 };
 
@@ -72,7 +73,7 @@ export function createMonoIndex(database: DatabaseSync, source: CSharpReference,
       fieldsSelect: "is_static, declaration",
       fieldsOrderBy: "is_static, rowid",
       methodsTable: "methods",
-      methodsSelect: "token_hex, declaration",
+      methodsSelect: "token_hex, name, declaration",
       methodsOrderBy: "rowid",
       lookupFieldsSelect: "t.namespace, t.name, f.declaration",
       stringsSelect: "id, method_label, value",
@@ -85,7 +86,7 @@ export function createMonoIndex(database: DatabaseSync, source: CSharpReference,
       includeNestedOverflowNotice: true,
       formatField: (field) => `  ${field.declaration}`,
       formatMethod: (method) => `  [${method.token_hex}] ${method.declaration}`,
-      formatNestedMethodTag: (method) => `[${method.token_hex}] ${shortMethodName(method.declaration)}`,
+      formatNestedMethodTag: (method) => `[${method.token_hex}] ${method.name}`,
       formatTypeLookupHeader: (row, file) =>
         `${qualify(row)} (${row.image}) — ${row.declaration}${file ? `  [cs: ${file}]` : ""}`,
       formatFieldMatch: (row) => `${qualify(row)}: ${row.declaration}`,

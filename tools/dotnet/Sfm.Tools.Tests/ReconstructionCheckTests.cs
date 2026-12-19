@@ -177,17 +177,6 @@ public sealed class SyntheticReconstructFixture : IDisposable
 
     private static void BuildIl2CppMetadata(string il2cppDir)
     {
-        var dumpPath = Path.Combine(il2cppDir, "dump.cs");
-        File.WriteAllText(dumpPath, """
-            // Synthetic dump.cs
-            public class MissionArea : ScriptableObject
-            {
-            	// Fields
-            	[SerializeField]
-            	private StageType <StageType>k__BackingField; // 0x28
-            }
-            """);
-
         var dbPath = Path.Combine(il2cppDir, "il2cpp.sqlite");
         using var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString());
         con.Open();
@@ -197,88 +186,88 @@ public sealed class SyntheticReconstructFixture : IDisposable
 
             INSERT INTO meta VALUES ('image_base', '6442450944'), ('image_base_hex', '0x180000000');
 
-            INSERT INTO types VALUES
-              (1, 100, 'Assembly-CSharp.dll', 'Game.World', 'class', 'TalkPoint', 'public class TalkPoint : MonoBehaviour', 1),
-              (2, 101, 'Assembly-CSharp.dll', 'Game.World', 'class', 'DoorController', 'public class DoorController : MonoBehaviour', 1),
-              (3, 102, 'Assembly-CSharp.dll', 'Game.Spline', 'class', 'CubicBezierCurve', 'public class CubicBezierCurve', 1),
-              (4, 103, 'Assembly-CSharp.dll', '', 'class', 'HandPoseModifier.HandPose', 'public class HandPoseModifier.HandPose', 1),
-              (5, 104, 'Assembly-CSharp.dll', 'Game.Rig', 'class', 'HandPoseModifier', 'public class HandPoseModifier', 1),
-              (6, 105, 'Assembly-CSharp.dll', 'Game.Spline', 'class', 'SplineNode', 'public class SplineNode', 1),
-              (7, 106, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'SaveSettings', 'public class SaveSettings', 1),
-              (8, 107, 'Assembly-CSharp.dll', 'Game.Save', 'class', 'SerializableMap<TKey, TVal>', 'public abstract class SerializableMap<TKey, TVal>', 1),
-              (9, 108, 'Assembly-CSharp.dll', 'Game.Master', 'class', 'MissionArea', 'public class MissionArea : ScriptableObject', 1),
-              (10, 200, 'Demo.Plugin.dll', 'Demo.Plugin', 'class', 'Shims', 'public static class Shims', 1),
-              (11, 300, 'Demo.Decal.dll', 'Demo.Decal', 'class', 'DecalReceiver', 'public class DecalReceiver : MonoBehaviour', 1),
-              (12, 400, 'Demo.Boot.dll', 'Demo.Boot', 'class', 'Starter', 'public class Starter : MonoBehaviour', 1),
-              (13, 500, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'Object', 'public class Object', 1),
-              (14, 501, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'MonoBehaviour', 'public class MonoBehaviour', 1),
-              (15, 502, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'Texture', 'public class Texture', 1),
-              (16, 503, 'UnityEngine.CoreModule.dll', 'UnityEngine.Events', 'class', 'InvokableCallList', 'internal class InvokableCallList', 1),
-              (17, 504, 'UnityEngine.CoreModule.dll', 'UnityEngine.Networking', 'class', 'DownloadHandler', 'public class DownloadHandler', 1),
-              (18, 505, 'mscorlib.dll', '', 'class', 'Interop', 'internal static class Interop', 1),
-              (19, 109, 'Assembly-CSharp.dll', 'Game.Audio', 'class', 'AudioCallback', 'public sealed class AudioCallback : MulticastDelegate', 1),
-              (20, 110, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'MaybeInt', 'public struct MaybeInt', 1),
-              (21, 506, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'class', 'ExternalBox<T>', 'public sealed class ExternalBox<T>', 1),
-              (22, 507, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'struct', 'InternalArray<T>', 'internal struct InternalArray<T>', 1),
-              (23, 111, 'Assembly-CSharp.dll', 'Game.Utility', 'struct', 'OptBox<T>', 'public readonly struct OptBox<T>', 1);
+            INSERT INTO types (id, image, namespace, name, kind, enclosing_type_id, enum_underlying_nbytes, declaration) VALUES
+              (1, 'Assembly-CSharp.dll', 'Game.World', 'TalkPoint', 'class', NULL, NULL, 'public class TalkPoint : MonoBehaviour'),
+              (2, 'Assembly-CSharp.dll', 'Game.World', 'DoorController', 'class', NULL, NULL, 'public class DoorController : MonoBehaviour'),
+              (3, 'Assembly-CSharp.dll', 'Game.Spline', 'CubicBezierCurve', 'class', NULL, NULL, 'public class CubicBezierCurve'),
+              (5, 'Assembly-CSharp.dll', 'Game.Rig', 'HandPoseModifier', 'class', NULL, NULL, 'public class HandPoseModifier'),
+              (4, 'Assembly-CSharp.dll', 'Game.Rig', 'HandPoseModifier.HandPose', 'class', 5, NULL, 'public class HandPoseModifier.HandPose'),
+              (6, 'Assembly-CSharp.dll', 'Game.Spline', 'SplineNode', 'class', NULL, NULL, 'public class SplineNode'),
+              (7, 'Assembly-CSharp.dll', 'Game.Save', 'SaveSettings', 'class', NULL, NULL, 'public class SaveSettings'),
+              (8, 'Assembly-CSharp.dll', 'Game.Save', 'SerializableMap<TKey, TVal>', 'class', NULL, NULL, 'public abstract class SerializableMap<TKey, TVal>'),
+              (9, 'Assembly-CSharp.dll', 'Game.Master', 'MissionArea', 'class', NULL, NULL, 'public class MissionArea : ScriptableObject'),
+              (10, 'Demo.Plugin.dll', 'Demo.Plugin', 'Shims', 'class', NULL, NULL, 'public static class Shims'),
+              (11, 'Demo.Decal.dll', 'Demo.Decal', 'DecalReceiver', 'class', NULL, NULL, 'public class DecalReceiver : MonoBehaviour'),
+              (12, 'Demo.Boot.dll', 'Demo.Boot', 'Starter', 'class', NULL, NULL, 'public class Starter : MonoBehaviour'),
+              (13, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'Object', 'class', NULL, NULL, 'public class Object'),
+              (14, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'MonoBehaviour', 'class', NULL, NULL, 'public class MonoBehaviour'),
+              (15, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'Texture', 'class', NULL, NULL, 'public class Texture'),
+              (16, 'UnityEngine.CoreModule.dll', 'UnityEngine.Events', 'InvokableCallList', 'class', NULL, NULL, 'internal class InvokableCallList'),
+              (17, 'UnityEngine.CoreModule.dll', 'UnityEngine.Networking', 'DownloadHandler', 'class', NULL, NULL, 'public class DownloadHandler'),
+              (18, 'mscorlib.dll', '', 'Interop', 'class', NULL, NULL, 'internal static class Interop'),
+              (19, 'Assembly-CSharp.dll', 'Game.Audio', 'AudioCallback', 'delegate', NULL, NULL, 'public sealed class AudioCallback : MulticastDelegate'),
+              (20, 'Assembly-CSharp.dll', 'Game.Utility', 'MaybeInt', 'struct', NULL, NULL, 'public struct MaybeInt'),
+              (21, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'ExternalBox<T>', 'class', NULL, NULL, 'public sealed class ExternalBox<T>'),
+              (22, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'InternalArray<T>', 'struct', NULL, NULL, 'internal struct InternalArray<T>'),
+              (23, 'Assembly-CSharp.dll', 'Game.Utility', 'OptBox<T>', 'struct', NULL, NULL, 'public readonly struct OptBox<T>');
 
             -- Fields
-            INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, declaration, dump_line) VALUES
-              (1, 'Talk1Point', 'public Transform', 32, '0x20', 0, 0, 'public Transform Talk1Point', 1),
-              (1, 'Talk2Point', 'public Transform', 40, '0x28', 0, 0, 'public Transform Talk2Point', 1),
-              (6, 'position', 'private Vector3', 16, '0x10', 0, 0, 'private Vector3 position', 1),
-              (6, 'direction', 'private Vector3', 28, '0x1C', 0, 0, 'private Vector3 direction', 1),
-              (6, 'up', 'private Vector3', 40, '0x28', 0, 0, 'private Vector3 up', 1),
-              (6, 'scale', 'private Vector2', 52, '0x34', 0, 0, 'private Vector2 scale', 1),
-              (6, 'roll', 'private float', 60, '0x3C', 0, 0, 'private float roll', 1),
-              (6, 'Changed', 'private EventHandler', 64, '0x40', 0, 0, 'private EventHandler Changed', 1),
-              (7, 'encryptionType', 'public int', 32, '0x20', 0, 0, 'public int encryptionType', 1),
-              (7, 'compressionType', 'public int', 36, '0x24', 0, 0, 'public int compressionType', 1),
-              (8, '_Keys', 'private List<TKey>', 80, '0x50', 0, 0, 'private List<TKey> _Keys', 1),
-              (8, '_Values', 'private List<TVal>', 88, '0x58', 0, 0, 'private List<TVal> _Values', 1),
-              (9, 'records', 'private MissionRecord[]', 24, '0x18', 0, 0, 'private MissionRecord[] records', 1),
-              (9, 'dict', 'private Dictionary<int, MissionRecord>', 32, '0x20', 0, 0, 'private Dictionary<int, MissionRecord> dict', 1),
-              (9, '<StageType>k__BackingField', 'private StageType', 40, '0x28', 0, 0, 'private StageType <StageType>k__BackingField', 6),
-              (11, 'MaxDecals', 'public int', 24, '0x18', 0, 0, 'public int MaxDecals', 1),
-              (11, 'DepthStep', 'public float', 28, '0x1C', 0, 0, 'public float DepthStep', 1),
-              (11, 'receivedAmount', 'internal int', 32, '0x20', 0, 0, 'internal int receivedAmount', 1),
-              (11, 'sum', 'internal float', 36, '0x24', 0, 0, 'internal float sum', 1),
-              (11, 'fractionsum', 'internal float', 40, '0x28', 0, 0, 'internal float fractionsum', 1),
-              (11, 'step', 'internal float', 44, '0x2C', 0, 0, 'internal float step', 1),
-              (11, 'LastDecal', 'internal EasyDecal', 48, '0x30', 0, 0, 'internal EasyDecal LastDecal', 1),
-              (20, 'Value', 'public int', 0, '0x0', 0, 0, 'public int Value', 1),
-              (23, 'HasValue', 'public readonly bool', 0, '0x0', 0, 0, 'public readonly bool HasValue', 1),
-              (23, 'Value', 'public readonly T', 8, '0x8', 0, 0, 'public readonly T Value', 1);
+            INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, is_private, is_internal, const_value, declaration) VALUES
+              (1, 'Talk1Point', 'UnityEngine.Transform', 32, '0x20', 0, 0, 0, 0, NULL, 'public UnityEngine.Transform Talk1Point;'),
+              (1, 'Talk2Point', 'UnityEngine.Transform', 40, '0x28', 0, 0, 0, 0, NULL, 'public UnityEngine.Transform Talk2Point;'),
+              (6, 'position', 'UnityEngine.Vector3', 16, '0x10', 0, 0, 1, 0, NULL, 'private UnityEngine.Vector3 position;'),
+              (6, 'direction', 'UnityEngine.Vector3', 28, '0x1C', 0, 0, 1, 0, NULL, 'private UnityEngine.Vector3 direction;'),
+              (6, 'up', 'UnityEngine.Vector3', 40, '0x28', 0, 0, 1, 0, NULL, 'private UnityEngine.Vector3 up;'),
+              (6, 'scale', 'UnityEngine.Vector2', 52, '0x34', 0, 0, 1, 0, NULL, 'private UnityEngine.Vector2 scale;'),
+              (6, 'roll', 'float', 60, '0x3C', 0, 0, 1, 0, NULL, 'private float roll;'),
+              (6, 'Changed', 'System.EventHandler', 64, '0x40', 0, 0, 1, 0, NULL, 'private System.EventHandler Changed;'),
+              (7, 'encryptionType', 'int', 32, '0x20', 0, 0, 0, 0, NULL, 'public int encryptionType;'),
+              (7, 'compressionType', 'int', 36, '0x24', 0, 0, 0, 0, NULL, 'public int compressionType;'),
+              (8, '_Keys', 'System.Collections.Generic.List<TKey>', 80, '0x50', 0, 0, 1, 0, NULL, 'private System.Collections.Generic.List<TKey> _Keys;'),
+              (8, '_Values', 'System.Collections.Generic.List<TVal>', 88, '0x58', 0, 0, 1, 0, NULL, 'private System.Collections.Generic.List<TVal> _Values;'),
+              (9, 'records', 'Game.Master.MissionRecord[]', 24, '0x18', 0, 0, 1, 0, NULL, 'private Game.Master.MissionRecord[] records;'),
+              (9, 'dict', 'System.Collections.Generic.Dictionary<int, Game.Master.MissionRecord>', 32, '0x20', 0, 0, 1, 0, NULL, 'private System.Collections.Generic.Dictionary<int, Game.Master.MissionRecord> dict;'),
+              (9, '<StageType>k__BackingField', 'Game.Master.StageType', 40, '0x28', 0, 0, 1, 0, NULL, 'private Game.Master.StageType <StageType>k__BackingField;'),
+              (11, 'MaxDecals', 'int', 24, '0x18', 0, 0, 0, 0, NULL, 'public int MaxDecals;'),
+              (11, 'DepthStep', 'float', 28, '0x1C', 0, 0, 0, 0, NULL, 'public float DepthStep;'),
+              (11, 'receivedAmount', 'int', 32, '0x20', 0, 0, 0, 1, NULL, 'internal int receivedAmount;'),
+              (11, 'sum', 'float', 36, '0x24', 0, 0, 0, 1, NULL, 'internal float sum;'),
+              (11, 'fractionsum', 'float', 40, '0x28', 0, 0, 0, 1, NULL, 'internal float fractionsum;'),
+              (11, 'step', 'float', 44, '0x2C', 0, 0, 0, 1, NULL, 'internal float step;'),
+              (11, 'LastDecal', 'Demo.Decal.EasyDecal', 48, '0x30', 0, 0, 0, 1, NULL, 'internal Demo.Decal.EasyDecal LastDecal;'),
+              (20, 'Value', 'int', 0, '0x0', 0, 0, 0, 0, NULL, 'public int Value;'),
+              (23, 'HasValue', 'bool', 0, '0x0', 0, 0, 0, 0, NULL, 'public readonly bool HasValue;'),
+              (23, 'Value', 'T', 8, '0x8', 0, 0, 0, 0, NULL, 'public readonly T Value;');
 
             -- Methods
-            INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
-              (1, 65536, '0x10000', 0, 6442516480, '0x180010000', NULL, 'public void .ctor()', 1),
-              (2, 66048, '0x10200', 0, 6442516992, '0x180010200', NULL, 'public void Open()', 1),
-              (3, 66304, '0x10300', 0, 6442517248, '0x180010300', NULL, 'public float get_Length()', 1),
-              (4, 66304, '0x10300', 0, 6442517248, '0x180010300', NULL, 'public float get_RingStretch()', 1),
-              (6, 66560, '0x10400', 0, 6442517504, '0x180010400', NULL, 'public Vector3 get_Position()', 1),
-              (6, 66600, '0x10428', 0, 6442517544, '0x180010428', NULL, 'public void set_Position(Vector3 value)', 1),
-              (6, 66640, '0x10450', 0, 6442517584, '0x180010450', NULL, 'public void add_Changed(EventHandler value)', 1),
-              (6, 66680, '0x10478', 0, 6442517624, '0x180010478', NULL, 'public void remove_Changed(EventHandler value)', 1),
-              (6, 66720, '0x104A0', 0, 6442517664, '0x1800104A0', NULL, 'public void .ctor(Vector3 position, Vector3 direction)', 1),
-              (9, 67000, '0x105B8', 0, 6442517944, '0x1800105B8', NULL, 'public StageType get_StageType()', 1),
-              (9, 67024, '0x105D0', 0, 6442517968, '0x1800105D0', NULL, 'private void set_StageType(StageType value)', 1),
-              (9, 67048, '0x105E8', 0, 6442517992, '0x1800105E8', NULL, 'public void Initialize()', 1),
-              (9, 67112, '0x10628', 0, 6442518056, '0x180010628', NULL, 'public MissionRecord Get(int id)', 1),
-              (9, 67144, '0x10648', 0, 6442518088, '0x180010648', NULL, 'public Dictionary<int, MissionRecord> GetAll()', 1),
-              (9, 67176, '0x10668', 0, 6442518120, '0x180010668', NULL, 'public void .ctor()', 1),
-              (11, 196864, '0x30100', 0, 6442647808, '0x180030100', NULL, 'public void Receive(EasyDecal decal)', 1),
-              (11, 196992, '0x30180', 0, 6442647936, '0x180030180', NULL, 'public void .ctor()', 1),
-              (12, 262400, '0x40100', 0, 6442713344, '0x180040100', NULL, 'private static void Init()', 1),
-              (12, 262528, '0x40180', 0, 6442713472, '0x180040180', NULL, 'public void .ctor()', 1),
-              (18, 270000, '0x41EB0', 0, 6442720944, '0x180041EB0', NULL, 'internal static void GetRandomBytes(byte* buffer, int length)', 1),
-              (19, 67200, '0x10680', 0, 6442518144, '0x180010680', NULL, 'public void .ctor(object object, IntPtr method)', 1),
-              (19, 67232, '0x106A0', 0, 6442518176, '0x1800106A0', NULL, 'public virtual bool Invoke(int id)', 1),
-              (19, 67264, '0x106C0', 0, 6442518208, '0x1800106C0', NULL, 'public virtual IAsyncResult BeginInvoke(int id, AsyncCallback callback, object object)', 1),
-              (19, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(IAsyncResult result)', 1),
-              (20, 67328, '0x10700', 0, 6442518272, '0x180010700', NULL, 'public static MaybeInt op_Implicit(int value)', 1),
-              (20, 67392, '0x10740', 0, 6442518336, '0x180010740', NULL, 'public int Unsupported()', 1),
-              (20, 67456, '0x10780', 0, 6442518400, '0x180010780', NULL, 'public void .ctor(int value)', 1);
+            INSERT INTO methods (type_id, name, is_static, is_private, param_count, rva, rva_hex, file_offset, va, va_hex, slot, declaration) VALUES
+              (1, '.ctor', 0, 0, 0, 65536, '0x10000', 0, 6442516480, '0x180010000', NULL, 'public void .ctor()'),
+              (2, 'Open', 0, 0, 0, 66048, '0x10200', 0, 6442516992, '0x180010200', NULL, 'public void Open()'),
+              (3, 'get_Length', 0, 0, 0, 66304, '0x10300', 0, 6442517248, '0x180010300', NULL, 'public float get_Length()'),
+              (4, 'get_RingStretch', 0, 0, 0, 66304, '0x10300', 0, 6442517248, '0x180010300', NULL, 'public float get_RingStretch()'),
+              (6, 'get_Position', 0, 0, 0, 66560, '0x10400', 0, 6442517504, '0x180010400', NULL, 'public UnityEngine.Vector3 get_Position()'),
+              (6, 'set_Position', 0, 0, 1, 66600, '0x10428', 0, 6442517544, '0x180010428', NULL, 'public void set_Position(UnityEngine.Vector3 value)'),
+              (6, 'add_Changed', 0, 0, 1, 66640, '0x10450', 0, 6442517584, '0x180010450', NULL, 'public void add_Changed(System.EventHandler value)'),
+              (6, 'remove_Changed', 0, 0, 1, 66680, '0x10478', 0, 6442517624, '0x180010478', NULL, 'public void remove_Changed(System.EventHandler value)'),
+              (6, '.ctor', 0, 0, 2, 66720, '0x104A0', 0, 6442517664, '0x1800104A0', NULL, 'public void .ctor(UnityEngine.Vector3 position, UnityEngine.Vector3 direction)'),
+              (9, 'get_StageType', 0, 0, 0, 67000, '0x105B8', 0, 6442517944, '0x1800105B8', NULL, 'public Game.Master.StageType get_StageType()'),
+              (9, 'set_StageType', 0, 1, 1, 67024, '0x105D0', 0, 6442517968, '0x1800105D0', NULL, 'private void set_StageType(Game.Master.StageType value)'),
+              (9, 'Initialize', 0, 0, 0, 67048, '0x105E8', 0, 6442517992, '0x1800105E8', NULL, 'public void Initialize()'),
+              (9, 'Get', 0, 0, 1, 67112, '0x10628', 0, 6442518056, '0x180010628', NULL, 'public Game.Master.MissionRecord Get(int id)'),
+              (9, 'GetAll', 0, 0, 0, 67144, '0x10648', 0, 6442518088, '0x180010648', NULL, 'public System.Collections.Generic.Dictionary<int, Game.Master.MissionRecord> GetAll()'),
+              (9, '.ctor', 0, 0, 0, 67176, '0x10668', 0, 6442518120, '0x180010668', NULL, 'public void .ctor()'),
+              (11, 'Receive', 0, 0, 1, 196864, '0x30100', 0, 6442647808, '0x180030100', NULL, 'public void Receive(Demo.Decal.EasyDecal decal)'),
+              (11, '.ctor', 0, 0, 0, 196992, '0x30180', 0, 6442647936, '0x180030180', NULL, 'public void .ctor()'),
+              (12, 'Init', 1, 1, 0, 262400, '0x40100', 0, 6442713344, '0x180040100', NULL, 'private static void Init()'),
+              (12, '.ctor', 0, 0, 0, 262528, '0x40180', 0, 6442713472, '0x180040180', NULL, 'public void .ctor()'),
+              (18, 'GetRandomBytes', 1, 0, 2, 270000, '0x41EB0', 0, 6442720944, '0x180041EB0', NULL, 'internal static void GetRandomBytes(byte* buffer, int length)'),
+              (19, '.ctor', 0, 0, 2, 67200, '0x10680', 0, 6442518144, '0x180010680', NULL, 'public void .ctor(object object, System.IntPtr method)'),
+              (19, 'Invoke', 0, 0, 1, 67232, '0x106A0', 0, 6442518176, '0x1800106A0', NULL, 'public virtual bool Invoke(int id)'),
+              (19, 'BeginInvoke', 0, 0, 3, 67264, '0x106C0', 0, 6442518208, '0x1800106C0', NULL, 'public virtual System.IAsyncResult BeginInvoke(int id, System.AsyncCallback callback, object object)'),
+              (19, 'EndInvoke', 0, 0, 1, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(System.IAsyncResult result)'),
+              (20, 'op_Implicit', 1, 0, 1, 67328, '0x10700', 0, 6442518272, '0x180010700', NULL, 'public static Game.Utility.MaybeInt op_Implicit(int value)'),
+              (20, 'Unsupported', 0, 0, 0, 67392, '0x10740', 0, 6442518336, '0x180010740', NULL, 'public int Unsupported()'),
+              (20, '.ctor', 0, 0, 1, 67456, '0x10780', 0, 6442518400, '0x180010780', NULL, 'public void .ctor(int value)');
 
             INSERT INTO function_ranges (start_rva, end_rva, start_va, end_va, name) VALUES
               (67392, 67456, 6442518336, 6442518400, 'Game.Utility.MaybeInt$$Unsupported');
@@ -2091,5 +2080,146 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             .WithArguments(args)
             .WithValidation(CommandResultValidation.None)
             .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Il2CppIndexBuilderReadsDummyDllMetadataDirectlyWithoutDumpCs()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-il2cpp-dummy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dummyDir = Path.Combine(tempDir, "DummyDll");
+            Directory.CreateDirectory(dummyDir);
+
+            var coreRefs = new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System.Runtime.dll")),
+            };
+
+            static void EmitDll(string path, string asmName, string src, IEnumerable<MetadataReference> refs)
+            {
+                var tree = CSharpSyntaxTree.ParseText(src);
+                var comp = CSharpCompilation.Create(
+                    asmName, [tree], refs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                var res = comp.Emit(path);
+                Assert.True(res.Success, string.Join("\n", res.Diagnostics));
+            }
+
+            var dummyAttrDll = Path.Combine(dummyDir, "Il2CppDummyDll.dll");
+            EmitDll(dummyAttrDll, "Il2CppDummyDll", """
+                using System;
+                namespace Il2CppDummyDll
+                {
+                    [AttributeUsage(AttributeTargets.All)]
+                    public class AddressAttribute : Attribute
+                    {
+                        public string RVA;
+                        public string Offset;
+                        public string VA;
+                        public string Slot;
+                    }
+                    [AttributeUsage(AttributeTargets.Field)]
+                    public class FieldOffsetAttribute : Attribute
+                    {
+                        public string Offset;
+                    }
+                }
+                """, coreRefs);
+
+            var asmDll = Path.Combine(dummyDir, "Assembly-CSharp.dll");
+            EmitDll(asmDll, "Assembly-CSharp", """
+                using Il2CppDummyDll;
+                namespace Game.Core
+                {
+                    public enum Mode : byte
+                    {
+                        Idle = 0,
+                        Active = 5
+                    }
+
+                    public class Controller
+                    {
+                        public enum InnerState : short
+                        {
+                            Off = -1,
+                            On = 1
+                        }
+
+                        [FieldOffset(Offset = "0x18")]
+                        private int _health;
+
+                        [Address(RVA = "0x1000", Offset = "0x400", VA = "0x180001000", Slot = "4")]
+                        public void Tick(float dt) { }
+                    }
+                }
+                """, coreRefs.Append(MetadataReference.CreateFromFile(dummyAttrDll)));
+
+            File.WriteAllText(Path.Combine(tempDir, "script.json"), """
+                {
+                  "ScriptMethod": [{ "Address": 4096, "Name": "Game.Core.Controller$$Tick", "Signature": "void Tick(float)", "TypeSignature": "vii" }],
+                  "ScriptString": [{ "Address": 8192, "Value": "hello" }],
+                  "ScriptMetadata": [],
+                  "ScriptMetadataMethod": [],
+                  "Addresses": [4096, 4160]
+                }
+                """);
+
+            var outputDb = Path.Combine(tempDir, "il2cpp.sqlite");
+            var buildResult = await Cli.Wrap("dotnet")
+                .WithArguments([
+                    typeof(Program).Assembly.Location,
+                    "reconstruct",
+                    "il2cpp-index",
+                    "--input-dir",
+                    tempDir,
+                    "--output",
+                    outputDb,
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            Assert.True(buildResult.ExitCode == 0, $"STDOUT:\n{buildResult.StandardOutput}\nSTDERR:\n{buildResult.StandardError}");
+
+            using var idx = new Il2CppIndex(outputDb);
+            var controller = idx.FindRequiredAssemblyType("Game.Core.Controller");
+            var nested = idx.GetNestedTypes(controller.Id);
+            Assert.Contains(nested, n => n.QualifiedName == "Game.Core.Controller.InnerState");
+
+            var fields = idx.GetFields(controller.Id);
+            var health = Assert.Single(fields, f => f.Name == "_health");
+            Assert.Equal(0x18, health.Offset);
+            Assert.True(health.IsPrivate);
+            Assert.Equal("int", health.TypeName);
+
+            var tick = Assert.Single(idx.GetMethodsByName(controller.Id, "Tick"));
+            Assert.Equal(0x1000L, tick.Rva);
+            Assert.Equal(0x180001000L, tick.Va);
+            Assert.Equal(1, tick.ParamCount);
+            Assert.False(tick.IsPrivate);
+
+            using var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = outputDb, Mode = SqliteOpenMode.ReadOnly }.ToString());
+            con.Open();
+            using var enumCmd = con.CreateCommand();
+            enumCmd.CommandText = """
+                SELECT t.namespace, t.name, t.enum_underlying_nbytes, f.name, f.const_value
+                FROM types t JOIN fields f ON f.type_id = t.id
+                WHERE t.kind = 'enum' AND f.is_const = 1
+                ORDER BY t.name, f.name
+                """;
+            var enumRows = new List<(string Ns, string Name, int Bytes, string Member, long Val)>();
+            using var r = enumCmd.ExecuteReader();
+            while (r.Read())
+                enumRows.Add((r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetInt64(4)));
+
+            Assert.Contains(("Game.Core", "Mode", 1, "Active", 5L), enumRows);
+            Assert.Contains(("Game.Core", "Controller.InnerState", 2, "Off", -1L), enumRows);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

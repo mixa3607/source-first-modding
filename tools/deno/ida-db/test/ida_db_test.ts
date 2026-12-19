@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { hasIdaPythonError, idaPythonResponseSchema, parseIdaToolResult } from "../../lib/ida_mcp.ts";
 import { loadConfig } from "../config.ts";
 
-Deno.test("ida-db loadConfig resolves defaults, derives dumpCs, and rejects missing required paths", async () => {
+Deno.test("ida-db loadConfig resolves defaults, derives il2cppDb, and rejects missing required paths", async () => {
   const tempDir = await Deno.makeTempDir({ prefix: "sfm-ida-db-test-" });
   try {
     const binary = join(tempDir, "GameAssembly.dll");
@@ -22,7 +22,7 @@ Deno.test("ida-db loadConfig resolves defaults, derives dumpCs, and rejects miss
     assertEquals(config.binary, binary);
     assertEquals(config.scriptJson, scriptJson);
     assertEquals(config.il2cppH, il2cppH);
-    assertEquals(config.dumpCs, join(tempDir, "dump.cs"));
+    assertEquals(config.il2cppDb, join(tempDir, "il2cpp.sqlite"));
     assertEquals(config.methodBatchSize, 25000);
     assertEquals(config.helperScript.endsWith("extracted/ida-db/apply_il2cpp.py"), true);
 

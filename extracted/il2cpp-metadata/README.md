@@ -20,8 +20,8 @@ Inputs:
 not recovered method implementations.
 
 `./tools/sfm-tools.sh reconstruct il2cpp-index --input-dir extracted/il2cpp-metadata/output`
-builds `il2cpp.sqlite` from `dump.cs`, `script.json`, and `stringliteral.json`
-(with FTS5 tables `fts_types`, `fts_script_methods`, `fts_dump_methods`,
+builds `il2cpp.sqlite` from `DummyDll/`, `script.json`, and `stringliteral.json`
+(with FTS5 tables `fts_types`, `fts_script_methods`, `fts_methods`,
 `fts_strings`, and `function_ranges` for address lookup) and can be run directly
 against an existing `output/` directory.
 

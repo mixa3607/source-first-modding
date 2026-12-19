@@ -5,7 +5,6 @@ import {
   createSharedMetadataQueries,
   escapeLike,
   qualify,
-  shortMethodName,
   splitFullType,
   unmangleIlspyName,
 } from "./metadata_index.ts";
@@ -28,6 +27,7 @@ type FieldRow = {
 
 type MethodRow = {
   rva_hex: string | null;
+  name: string;
   declaration: string;
 };
 
@@ -39,25 +39,14 @@ type StringRow = {
   value: string;
 };
 
-function resolveTypeWithStatements(
+function resolveTypeWithStatement(
   selectExact: StatementSync,
-  selectPreceding: StatementSync,
   fullType: string,
   image: string,
 ): TypeRow | undefined {
   for (const { namespace, name } of splitTypeCandidates(fullType)) {
     const direct = selectExact.get(namespace, name, image) as TypeRow | undefined;
     if (direct) return direct;
-    if (namespace && name.includes(".")) {
-      const outerName = name.slice(0, name.indexOf("."));
-      const outer = selectExact.get(namespace, outerName, image) as TypeRow | undefined;
-      if (outer) {
-        for (const row of selectPreceding.iterate(outer.id, image) as Iterable<TypeRow>) {
-          if (row.namespace !== "" || !row.name.startsWith(`${outerName}.`)) break;
-          if (row.name === name) return { ...row, namespace };
-        }
-      }
-    }
   }
   return undefined;
 }
@@ -70,10 +59,7 @@ export function resolveAssemblyType(
   const selectExact = database.prepare(
     "SELECT id, namespace, name, declaration, image FROM types WHERE namespace = ? AND name = ? AND image = ?",
   );
-  const selectPreceding = database.prepare(
-    "SELECT id, namespace, name, declaration, image FROM types WHERE id < ? AND image = ? ORDER BY id DESC",
-  );
-  return resolveTypeWithStatements(selectExact, selectPreceding, fullType, image);
+  return resolveTypeWithStatement(selectExact, fullType, image);
 }
 
 export function createIl2CppIndex(database: DatabaseSync, source: CSharpReference, assemblyImage = assemblyCSharp) {
@@ -81,12 +67,14 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
   const selectExactType = database.prepare(
     "SELECT id, namespace, name, declaration, image FROM types WHERE namespace = ? AND name = ? AND image = ?",
   );
-  const selectPrecedingTypes = database.prepare(
-    "SELECT id, namespace, name, declaration, image FROM types WHERE id < ? AND image = ? ORDER BY id DESC",
-  );
-  const selectOtherNested = database.prepare(
-    `SELECT id, namespace, name, declaration, image FROM types
-     WHERE image = ? AND ((namespace = ? AND instr(name, ?) = 1) OR (namespace = '' AND instr(name, ?) = 1))`,
+  const selectNestedTypes = database.prepare(
+    `WITH RECURSIVE tree(id, namespace, name, declaration, image) AS (
+       SELECT id, namespace, name, declaration, image FROM types WHERE enclosing_type_id = ?
+       UNION ALL
+       SELECT t.id, t.namespace, t.name, t.declaration, t.image
+       FROM types t JOIN tree ON t.enclosing_type_id = tree.id
+     )
+     SELECT id, namespace, name, declaration, image FROM tree`,
   );
   const selectExternalTypes = database.prepare(
     `SELECT id, namespace, name, declaration, image FROM types
@@ -115,32 +103,10 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
   }
 
   function getTypeRows(fullType: string, image: string): TypeRow[] {
-    const main = resolveTypeWithStatements(selectExactType, selectPrecedingTypes, fullType, image);
+    const main = resolveTypeWithStatement(selectExactType, fullType, image);
     if (!main) return [];
-
-    const types = new Map<number, TypeRow>();
-    function addType(row: TypeRow): void {
-      if (types.has(row.id)) return;
-      types.set(row.id, row);
-    }
-
-    addType(main);
-    // In dump.cs, contiguous nested rows precede the outer type and have an empty namespace.
-    const nested: TypeRow[] = [];
-    for (const row of selectPrecedingTypes.iterate(main.id, main.image) as Iterable<TypeRow>) {
-      if (row.namespace !== "" || !row.name.startsWith(`${main.name}.`)) break;
-      nested.push(row);
-    }
-    for (const row of nested.reverse()) addType(row);
-
-    const otherNested = selectOtherNested.all(
-      main.image,
-      main.namespace,
-      `${main.name}.`,
-      `${fullType}.`,
-    ) as TypeRow[];
-    for (const row of otherNested) addType(row);
-    return [...types.values()];
+    const nested = selectNestedTypes.all(main.id) as TypeRow[];
+    return [main, ...nested];
   }
 
   function queryMethods(types: TypeRow[], filter?: string): MethodMatch[] {
@@ -149,9 +115,9 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     const placeholders = types.map(() => "?").join(",");
     const methods = database
       .prepare(
-        `SELECT type_id, va_hex, declaration FROM dump_methods WHERE type_id IN (${placeholders}) AND va_hex IS NOT NULL`,
+        `SELECT type_id, va_hex, name, declaration FROM methods WHERE type_id IN (${placeholders}) AND va_hex IS NOT NULL`,
       )
-      .all(...byId.keys()) as { type_id: number; va_hex: string; declaration: string }[];
+      .all(...byId.keys()) as { type_id: number; va_hex: string; name: string; declaration: string }[];
 
     const query = filter ? unmangleIlspyName(filter).trim().toLowerCase() : "";
     const exact: MethodMatch[] = [];
@@ -164,7 +130,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
         continue;
       }
       const fullName = qualify(type);
-      const methodName = shortMethodName(method.declaration);
+      const methodName = method.name;
       const qualifiedNames = [methodName, `${type.name}.${methodName}`, `${fullName}.${methodName}`];
       if (qualifiedNames.some((name) => name.toLowerCase() === query)) {
         exact.push(match);
@@ -271,8 +237,8 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     {
       fieldsSelect: "offset_hex, is_static, declaration",
       fieldsOrderBy: "is_static, offset",
-      methodsTable: "dump_methods",
-      methodsSelect: "rva_hex, declaration",
+      methodsTable: "methods",
+      methodsSelect: "rva_hex, name, declaration",
       lookupFieldsSelect: "t.namespace, t.name, f.offset_hex, f.declaration",
       stringsSelect: "id, va_hex, value",
       stringsSelectQualified: "s.id, s.va_hex, s.value",
@@ -284,7 +250,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
       includeNestedOverflowNotice: false,
       formatField: (field) => `  [${field.is_static ? "static " : ""}${field.offset_hex ?? "-"}] ${field.declaration}`,
       formatMethod: (method) => `  [${method.rva_hex ?? "-"}] ${method.declaration}`,
-      formatNestedMethodTag: (method) => `[${method.rva_hex ?? "-"}] ${shortMethodName(method.declaration)}`,
+      formatNestedMethodTag: (method) => `[${method.rva_hex ?? "-"}] ${method.name}`,
       formatTypeLookupHeader: (type, file) => `${qualify(type)}: ${type.declaration}${file ? `  [cs: ${file}]` : ""}`,
       formatFieldMatch: (row) => `${qualify(row)} [${row.offset_hex ?? "-"}]: ${row.declaration}`,
       formatString: (row) => `StringLiteral_${row.id} (${row.va_hex}): ${JSON.stringify(row.value)}`,

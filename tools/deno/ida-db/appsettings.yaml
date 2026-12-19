@@ -2,7 +2,7 @@ idaDb:
   binary: null
   scriptJson: null
   il2cppH: null
-  dumpCs: null
+  il2cppDb: null
   helperScript: extracted/ida-db/apply_il2cpp.py
   methodBatchSize: 25000
   timeouts:

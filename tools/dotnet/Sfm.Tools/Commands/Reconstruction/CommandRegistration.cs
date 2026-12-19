@@ -71,12 +71,12 @@ internal static class CommandRegistration
     private static void RegisterIl2CppIndex(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("il2cpp-index",
-            "Build il2cpp.sqlite from Il2CppDumper outputs (dump.cs, script.json, stringliteral.json)");
+            "Build il2cpp.sqlite from Il2CppDumper outputs (DummyDll/, script.json, stringliteral.json)");
 
         var inputDirOpt = command.AddOption(new Option<DirectoryInfo>("--input-dir")
         {
             Required = true,
-            Description = "Directory containing Il2CppDumper outputs (dump.cs, script.json, optional stringliteral.json)",
+            Description = "Directory containing Il2CppDumper outputs (DummyDll/, script.json, optional stringliteral.json)",
         });
         var outputOpt = command.AddOption(new Option<FileInfo?>("--output")
         {

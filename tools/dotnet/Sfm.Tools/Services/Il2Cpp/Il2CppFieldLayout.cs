@@ -32,7 +32,7 @@ public sealed class Il2CppFieldLayout
     private readonly string? _candidateAssemblyName;
     private readonly Dictionary<string, int> _structSizeCache = new(StringComparer.Ordinal);
 
-    private sealed record RawFieldRow(string Name, string TypeName, int Offset, bool IsStatic, bool IsConst);
+    private sealed record RawFieldRow(string Name, string TypeName, int Offset, bool IsStatic, bool IsConst, bool IsPrivate, bool IsInternal);
 
     public Il2CppFieldLayout(
         Il2CppIndex index,
@@ -57,13 +57,10 @@ public sealed class Il2CppFieldLayout
 
             foreach (var (tid, declFull) in typeIds)
             {
-                foreach (var dm in _index.GetDumpMethods(tid))
+                foreach (var method in _index.GetMethods(tid))
                 {
-                    if (dm.Va is not { } va) continue;
-                    if (Il2CppIndex.ParseDumpMethodDeclaration(dm.Declaration) is { } parsed)
-                    {
-                        AddBinding(result, va, new NativeMethodBinding(declFull, parsed.Name, parsed.IsStatic, parsed.ParamCount));
-                    }
+                    if (method.Va is not { } va) continue;
+                    AddBinding(result, va, new NativeMethodBinding(declFull, method.Name, method.IsStatic, method.ParamCount));
                 }
             }
         }
@@ -264,8 +261,7 @@ public sealed class Il2CppFieldLayout
             var isExternal = !string.Equals(image, _assemblyImage, StringComparison.OrdinalIgnoreCase);
             var isExternalInaccessible = isExternal && (
                 rField is null
-                    ? rf.TypeName.StartsWith("private ", StringComparison.Ordinal) ||
-                      rf.TypeName.StartsWith("internal ", StringComparison.Ordinal)
+                    ? rf.IsPrivate || rf.IsInternal
                     : rField.DeclaredAccessibility is Accessibility.Private or Accessibility.Internal);
 
             var canRead = true;
@@ -293,7 +289,7 @@ public sealed class Il2CppFieldLayout
                 {
                     var isPrivate = rField is not null
                         ? rField.DeclaredAccessibility == Accessibility.Private
-                        : rf.TypeName.StartsWith("private ", StringComparison.Ordinal);
+                        : rf.IsPrivate;
                     if (isPrivate)
                     {
                         canRead = false;
@@ -350,15 +346,15 @@ public sealed class Il2CppFieldLayout
             }
         }
 
-        var clean = ExtractTypeFromFieldDecl(rawTypeDecl);
-        if (clean.EndsWith("[]", StringComparison.Ordinal) || clean.Contains('<')) return 8;
-        return clean switch
+        if (rawTypeDecl.EndsWith("[]", StringComparison.Ordinal) || rawTypeDecl.Contains('<')) return 8;
+        return rawTypeDecl switch
         {
-            "bool" or "byte" or "sbyte" or "Boolean" or "Byte" or "SByte" => 1,
-            "short" or "ushort" or "char" or "Int16" or "UInt16" or "Char" => 2,
-            "int" or "uint" or "float" or "Int32" or "UInt32" or "Single" => 4,
-            "long" or "ulong" or "double" or "Int64" or "UInt64" or "Double" or "IntPtr" or "UIntPtr" or "string" or "object" => 8,
-            _ when KnownStructSizeFromDecl(clean) is { } ks => ks,
+            "bool" or "byte" or "sbyte" or "System.Boolean" or "System.Byte" or "System.SByte" => 1,
+            "short" or "ushort" or "char" or "System.Int16" or "System.UInt16" or "System.Char" => 2,
+            "int" or "uint" or "float" or "System.Int32" or "System.UInt32" or "System.Single" => 4,
+            "long" or "ulong" or "double" or "nint" or "nuint" or "string" or "object"
+                or "System.Int64" or "System.UInt64" or "System.Double" or "System.IntPtr" or "System.UIntPtr" => 8,
+            _ when KnownStructSizeByFullName(rawTypeDecl) is { } ks => ks,
             _ => 8,
         };
     }
@@ -386,7 +382,7 @@ public sealed class Il2CppFieldLayout
         foreach (var f in _index.GetFields(typeId))
         {
             if (f.Offset is { } off)
-                rows.Add(new RawFieldRow(f.Name, f.TypeName, off, f.IsStatic, f.IsConst));
+                rows.Add(new RawFieldRow(f.Name, f.TypeName, off, f.IsStatic, f.IsConst, f.IsPrivate, f.IsInternal));
         }
 
         return rows;
@@ -432,27 +428,4 @@ public sealed class Il2CppFieldLayout
         "UnityEngine.Matrix4x4" => 64,
         _ => null,
     };
-
-    private static int? KnownStructSizeFromDecl(string declType)
-    {
-        if (declType.Contains('.'))
-            return KnownStructSizeByFullName(declType);
-
-        // dump.cs field declarations omit namespaces; probe known UnityEngine/System struct names only as a fallback.
-        return KnownStructSizeByFullName("UnityEngine." + declType)
-               ?? KnownStructSizeByFullName("System." + declType);
-    }
-
-    private static string ExtractTypeFromFieldDecl(string raw)
-    {
-        var parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        for (var i = parts.Length - 1; i >= 0; i--)
-        {
-            if (parts[i] is "public" or "private" or "protected" or "internal" or "static" or "readonly" or "const" or "volatile")
-                continue;
-            return parts[i];
-        }
-
-        return raw;
-    }
 }

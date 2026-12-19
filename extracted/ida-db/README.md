@@ -15,7 +15,7 @@ Inputs:
 - `original/files/GameAssembly.dll` (copied into a temporary `.extract.*/` directory so `original/files/` is never modified)
 - `extracted/il2cpp-metadata/output/script.json`
 - `extracted/il2cpp-metadata/output/il2cpp.h`
-- `extracted/il2cpp-metadata/output/dump.cs`
+- `extracted/il2cpp-metadata/output/il2cpp.sqlite`
 
 `output/` contains `GameAssembly.dll.i64` (IDA Pro **9.5** database with
 IL2CPP types, C# enums, method names/signatures, typed string literals,

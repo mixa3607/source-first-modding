@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
+import sqlite3
 import time
 import ida_auto
 import ida_bytes
@@ -18,24 +20,6 @@ import idaapi
 import idc
 
 _STATE: dict[str, object] = {}
-
-_RE_NS = re.compile(r"^// Namespace:\s*(.*)$")
-_RE_ENUM = re.compile(
-    r"^(?:(?:public|internal|private|protected)\s+)*enum\s+([^\s/]+)\s*// TypeDefIndex:\s*\d+\s*$"
-)
-_RE_VALUE_FIELD = re.compile(r"^\tpublic\s+(\S+)\s+value__;")
-_RE_ENUM_CONST = re.compile(r"^\tpublic\s+const\s+\S+\s+(\S+)\s*=\s*(-?(?:0x[0-9A-Fa-f]+|\d+));")
-
-_ENUM_SIZES = {
-    "sbyte": (1, True),
-    "byte": (1, False),
-    "short": (2, True),
-    "ushort": (2, False),
-    "int": (4, True),
-    "uint": (4, False),
-    "long": (8, True),
-    "ulong": (8, False),
-}
 
 
 def _load_script_json(script_json_path: str) -> dict:
@@ -142,7 +126,7 @@ def phase_parse_headers(il2cpp_h_path: str) -> dict[str, object]:
     }
 
 
-def phase_enums(dump_cs_path: str) -> dict[str, object]:
+def phase_enums(il2cpp_db_path: str) -> dict[str, object]:
     t0 = time.monotonic()
     idati = ida_typeinf.get_idati()
 
@@ -151,23 +135,15 @@ def phase_enums(dump_cs_path: str) -> dict[str, object]:
     enums_failed = 0
     used_const_names: set[str] = set()
 
-    current_ns = ""
-    cur_enum_name: str | None = None
-    cur_nbytes = 4
-    cur_consts: list[tuple[str, int]] = []
-
-    def _flush_enum() -> None:
+    def _flush_enum(full_raw: str, nbytes: int, consts: list[tuple[str, int]]) -> None:
         nonlocal enums_parsed, enums_added, enums_failed
-        if cur_enum_name is None:
-            return
         enums_parsed += 1
-        full_raw = f"{current_ns}.{cur_enum_name}" if current_ns else cur_enum_name
         enum_c_name = _sanitize_ident(full_raw) + "_Enum"
 
         edt = ida_typeinf.enum_type_data_t()
-        edt.set_nbytes(cur_nbytes)
-        mask = (1 << (cur_nbytes * 8)) - 1
-        for m_name, m_val in cur_consts:
+        edt.set_nbytes(nbytes)
+        mask = (1 << (nbytes * 8)) - 1
+        for m_name, m_val in consts:
             cname = f"{enum_c_name}__{_sanitize_ident(m_name)}"
             if cname in used_const_names:
                 suffix = 1
@@ -183,31 +159,35 @@ def phase_enums(dump_cs_path: str) -> dict[str, object]:
         else:
             enums_failed += 1
 
-    with open(dump_cs_path, "r", encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            line = raw.rstrip("\r\n")
-            if cur_enum_name is None:
-                m_ns = _RE_NS.match(line)
-                if m_ns:
-                    current_ns = m_ns.group(1).strip()
-                    continue
-                m_en = _RE_ENUM.match(line)
-                if m_en:
-                    cur_enum_name = m_en.group(1)
-                    cur_nbytes = 4
-                    cur_consts = []
-            else:
-                if line == "}":
-                    _flush_enum()
-                    cur_enum_name = None
-                    continue
-                m_val = _RE_VALUE_FIELD.match(line)
-                if m_val:
-                    cur_nbytes = _ENUM_SIZES.get(m_val.group(1), (4, True))[0]
-                    continue
-                m_const = _RE_ENUM_CONST.match(line)
-                if m_const:
-                    cur_consts.append((m_const.group(1), int(m_const.group(2), 0)))
+    conn = sqlite3.connect(f"{Path(il2cpp_db_path).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        cur = conn.execute(
+            """
+            SELECT t.id, t.namespace, t.name, COALESCE(t.enum_underlying_nbytes, 4), f.name, f.const_value
+            FROM types t
+            LEFT JOIN fields f ON f.type_id = t.id AND f.is_const = 1 AND f.const_value IS NOT NULL
+            WHERE t.kind = 'enum'
+            ORDER BY t.id, f.id
+            """
+        )
+        cur_id: int | None = None
+        cur_full = ""
+        cur_nbytes = 4
+        cur_consts: list[tuple[str, int]] = []
+        for type_id, ns, name, nbytes, field_name, const_val in cur:
+            if cur_id != type_id:
+                if cur_id is not None:
+                    _flush_enum(cur_full, cur_nbytes, cur_consts)
+                cur_id = type_id
+                cur_full = f"{ns}.{name}" if ns else name
+                cur_nbytes = int(nbytes) if nbytes in (1, 2, 4, 8) else 4
+                cur_consts = []
+            if field_name is not None and const_val is not None:
+                cur_consts.append((str(field_name), int(const_val)))
+        if cur_id is not None:
+            _flush_enum(cur_full, cur_nbytes, cur_consts)
+    finally:
+        conn.close()
 
     return {
         "enums_parsed": enums_parsed,
@@ -407,3 +387,7 @@ def phase_finish() -> dict[str, object]:
     ida_auto.auto_wait()
     _STATE.clear()
     return {"elapsed_sec": round(time.monotonic() - t0, 2)}
+
+
+def phase_cleanup() -> None:
+    _STATE.clear()

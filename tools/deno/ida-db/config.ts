@@ -27,7 +27,7 @@ const sectionSchema = z.strictObject({
   binary: z.string().trim().min(1).nullable().default(null),
   scriptJson: z.string().trim().min(1).nullable().default(null),
   il2cppH: z.string().trim().min(1).nullable().default(null),
-  dumpCs: z.string().trim().min(1).nullable().default(null),
+  il2cppDb: z.string().trim().min(1).nullable().default(null),
   helperScript: z.string().trim().min(1),
   methodBatchSize: positiveInt,
   timeouts: timeoutsSchema,
@@ -49,7 +49,7 @@ export interface IdaDbConfig {
   binary: string;
   scriptJson: string;
   il2cppH: string;
-  dumpCs: string;
+  il2cppDb: string;
   helperScript: string;
   methodBatchSize: number;
   timeouts: IdaDbTimeouts;
@@ -76,7 +76,7 @@ export async function loadConfig(
       "idaDb.binary": root,
       "idaDb.scriptJson": root,
       "idaDb.il2cppH": root,
-      "idaDb.dumpCs": root,
+      "idaDb.il2cppDb": root,
       "idaDb.helperScript": root,
     }),
   });
@@ -85,14 +85,14 @@ export async function loadConfig(
   const binary = requirePath(section.binary, "idaDb.binary");
   const scriptJson = requirePath(section.scriptJson, "idaDb.scriptJson");
   const il2cppH = requirePath(section.il2cppH, "idaDb.il2cppH");
-  const dumpCs = section.dumpCs ?? join(dirname(scriptJson), "dump.cs");
+  const il2cppDb = section.il2cppDb ?? join(dirname(scriptJson), "il2cpp.sqlite");
 
   return {
     mcpUrl: new URL(loaded.mcp.idaPro.url),
     binary,
     scriptJson,
     il2cppH,
-    dumpCs,
+    il2cppDb,
     helperScript: section.helperScript,
     methodBatchSize: section.methodBatchSize,
     timeouts: section.timeouts,
