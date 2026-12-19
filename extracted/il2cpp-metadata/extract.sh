@@ -22,9 +22,17 @@ data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
 
-# Il2CppDumper reads config.json beside its executable; use a private tool copy.
+# Il2CppDumper reads config.json beside its resolved executable path (/proc/self/exe);
+# copy only the apphost binary + config.json and symlink the self-contained runtime files.
 mkdir "$work/tool"
-cp -a "$root/vendor/il2cpp-dumper/install/." "$work/tool/"
+for entry in "$root/vendor/il2cpp-dumper/install"/*; do
+    name="$(basename "$entry")"
+    if [[ "$name" == "Il2CppDumper" || "$name" == "Il2CppDumper.exe" ]]; then
+        cp -p "$entry" "$work/tool/$name"
+    elif [[ "$name" != "config.json" ]]; then
+        ln -s "$entry" "$work/tool/$name"
+    fi
+done
 cp config.json "$work/tool/config.json"
 mkdir "$work/data"
 (
