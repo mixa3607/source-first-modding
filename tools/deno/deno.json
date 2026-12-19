@@ -31,8 +31,8 @@
     "zod": "npm:zod@4.6.7"
   },
   "tasks": {
-    "check": "deno check audit.ts lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts docs-check/*.ts docs-check/test/*.ts ida-db/*.ts",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/ docs-check/test/",
+    "check": "deno check audit.ts lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts docs-check/*.ts docs-check/test/*.ts ida-db/*.ts ida-db/test/*.ts",
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/ docs-check/test/ ida-db/test/",
     "docs-check": "deno run --allow-read --allow-env --allow-run docs-check/cli.ts",
     "lint": "deno lint",
     "audit": "deno run --allow-read --allow-write --allow-run audit.ts",

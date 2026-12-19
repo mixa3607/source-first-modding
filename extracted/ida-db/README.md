@@ -6,7 +6,7 @@ Run from the repository root:
 ./extracted/ida-db/extract.sh
 ```
 
-Requires Bash, Deno 2.9+ ([`tools/deno/ida-db/`](../../tools/deno/ida-db/README.md)), [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md),
+Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), Deno 2.9+ ([`tools/deno/ida-db/`](../../tools/deno/ida-db/README.md)), [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md),
 and **IDA Pro 9.5**'s built-in MCP server (`ida-mcp`, endpoint from `mcp.idaPro.url` in [`game.yaml`](../../game.yaml) / `game.local.yaml`) with the repository
 disk mounted at the same absolute path.
 

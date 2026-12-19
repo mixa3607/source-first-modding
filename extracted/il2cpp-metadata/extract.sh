@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 here="$PWD"
 root="$(cd ../.. && pwd)"
 
-if [[ -e output ]]; then
+if [[ -e output || -L output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi

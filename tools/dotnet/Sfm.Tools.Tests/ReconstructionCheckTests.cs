@@ -4,6 +4,7 @@ using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Il2Cpp;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -189,60 +190,7 @@ public sealed class SyntheticReconstructFixture : IDisposable
         con.Open();
 
         using var cmd = con.CreateCommand();
-        cmd.CommandText = """
-            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE types (
-                id INTEGER PRIMARY KEY,
-                typedef_index INTEGER UNIQUE NOT NULL,
-                image TEXT NOT NULL,
-                namespace TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                name TEXT NOT NULL,
-                declaration TEXT NOT NULL,
-                dump_line INTEGER NOT NULL
-            );
-            CREATE TABLE fields (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                type_name TEXT NOT NULL,
-                offset INTEGER,
-                offset_hex TEXT,
-                is_static INTEGER NOT NULL,
-                is_const INTEGER NOT NULL,
-                declaration TEXT NOT NULL,
-                dump_line INTEGER NOT NULL
-            );
-            CREATE TABLE dump_methods (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type_id INTEGER NOT NULL,
-                rva INTEGER,
-                rva_hex TEXT,
-                file_offset INTEGER,
-                va INTEGER,
-                va_hex TEXT,
-                slot INTEGER,
-                declaration TEXT NOT NULL,
-                dump_line INTEGER NOT NULL
-            );
-            CREATE TABLE script_methods (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                rva INTEGER NOT NULL,
-                rva_hex TEXT NOT NULL,
-                va INTEGER NOT NULL,
-                va_hex TEXT NOT NULL,
-                name TEXT NOT NULL,
-                signature TEXT NOT NULL,
-                type_signature TEXT NOT NULL
-            );
-            CREATE TABLE function_ranges (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                start_rva INTEGER NOT NULL,
-                end_rva INTEGER NOT NULL,
-                start_va INTEGER NOT NULL,
-                end_va INTEGER NOT NULL,
-                name TEXT
-            );
+        cmd.CommandText = Il2CppSchema.CreateTablesSql + """
 
             INSERT INTO meta VALUES ('image_base', '6442450944'), ('image_base_hex', '0x180000000');
 
@@ -2506,13 +2454,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             {
                 con.Open();
                 using var cmd = con.CreateCommand();
-                cmd.CommandText = """
-                    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                    CREATE TABLE types (id INTEGER PRIMARY KEY, typedef_index INTEGER UNIQUE NOT NULL, image TEXT NOT NULL, namespace TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
-                    CREATE TABLE fields (id INTEGER PRIMARY KEY AUTOINCREMENT, type_id INTEGER NOT NULL, name TEXT NOT NULL, type_name TEXT NOT NULL, offset INTEGER, offset_hex TEXT, is_static INTEGER NOT NULL, is_const INTEGER NOT NULL, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
-                    CREATE TABLE dump_methods (id INTEGER PRIMARY KEY AUTOINCREMENT, type_id INTEGER NOT NULL, rva INTEGER, rva_hex TEXT, file_offset INTEGER, va INTEGER, va_hex TEXT, slot INTEGER, declaration TEXT NOT NULL, dump_line INTEGER NOT NULL);
-                    CREATE TABLE script_methods (id INTEGER PRIMARY KEY AUTOINCREMENT, rva INTEGER NOT NULL, rva_hex TEXT NOT NULL, va INTEGER NOT NULL, va_hex TEXT NOT NULL, name TEXT NOT NULL, signature TEXT NOT NULL, type_signature TEXT NOT NULL);
-                    CREATE TABLE function_ranges (id INTEGER PRIMARY KEY AUTOINCREMENT, start_rva INTEGER NOT NULL, end_rva INTEGER NOT NULL, start_va INTEGER NOT NULL, end_va INTEGER NOT NULL, name TEXT);
+                cmd.CommandText = Il2CppSchema.CreateTablesSql + """
                     INSERT INTO meta VALUES ('image_base', '6442450944'), ('image_base_hex', '0x180000000');
                     INSERT INTO types VALUES (1, 1, 'Assembly-CSharp.dll', 'Game', 'class', 'FastMath', 'public static class FastMath', 1);
                     INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES

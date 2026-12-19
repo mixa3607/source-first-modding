@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 here="$PWD"
 root="$(cd ../.. && pwd)"
 
-if [[ -e output ]]; then
+if [[ -e output || -L output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
@@ -47,20 +47,26 @@ for manifest in "$here"/manifests/*.json; do
     fi
 done
 if [[ "$scripting_backend" == "mono" ]]; then
+    user_asms="$("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct --default "")"
     while IFS= read -r asm; do
+        asm="${asm#"${asm%%[![:space:]]*}"}"
+        asm="${asm%"${asm##*[![:space:]]}"}"
         if [[ -n "$asm" && -z "${seen_assemblies[$asm]+x}" ]]; then
             assemblies+=("$asm")
             seen_assemblies["$asm"]=1
         fi
-    done < <("$root/tools/sfm-tools.sh" config get reconstruct.userAssemblies --tool reconstruct 2>/dev/null || true)
+    done <<<"$user_asms"
 fi
 if [[ "${#assemblies[@]}" -eq 0 ]]; then
-    echo "No manifests found under $here/manifests/." >&2
+    if [[ "$scripting_backend" == "mono" ]]; then
+        echo "No manifests found under $here/manifests/ and reconstruct.userAssemblies is empty." >&2
+    else
+        echo "No manifests found under $here/manifests/." >&2
+    fi
     exit 1
 fi
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
-chmod 0755 "$work"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
 
 for asm in "${assemblies[@]}"; do

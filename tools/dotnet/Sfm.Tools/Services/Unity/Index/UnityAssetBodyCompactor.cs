@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Index;
 
@@ -56,7 +57,7 @@ internal static partial class UnityAssetBodyCompactor
             return string.Empty;
 
         var isEs3 = IsEs3ReferenceManager(scriptName);
-        var docLines = SplitLines(rawBody);
+        var docLines = UnityYamlFile.SplitLines(rawBody);
         var outLines = new List<string>(Math.Min(docLines.Count, 256));
 
         int? skipIndent = null;
@@ -170,26 +171,5 @@ internal static partial class UnityAssetBodyCompactor
         while (count < line.Length && line[count] == ' ')
             count++;
         return count;
-    }
-
-    private static List<string> SplitLines(string text)
-    {
-        var lines = new List<string>();
-        var start = 0;
-        while (start < text.Length)
-        {
-            var nl = text.IndexOf('\n', start);
-            if (nl < 0)
-            {
-                lines.Add(text[start..]);
-                break;
-            }
-
-            var end = nl > start && text[nl - 1] == '\r' ? nl - 1 : nl;
-            lines.Add(text[start..end]);
-            start = nl + 1;
-        }
-
-        return lines;
     }
 }

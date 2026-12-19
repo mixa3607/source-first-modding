@@ -2,7 +2,13 @@ import { basename, join } from "@std/path";
 import { z } from "zod";
 import { memoizeAsync } from "../cache.ts";
 import { Semaphore } from "../concurrency.ts";
-import { callIdaTool, connectIdaMcpClient, executeIdaPython, idaDatabaseLeaseSchema } from "../ida_mcp.ts";
+import {
+  callIdaTool,
+  closeIdaMcpClient,
+  connectIdaMcpClient,
+  executeIdaPython,
+  idaDatabaseLeaseSchema,
+} from "../ida_mcp.ts";
 import type { ReconstructLogger } from "./backend.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers, resolveHexRaysHelpers } from "./hexrays.ts";
 
@@ -96,13 +102,7 @@ export async function openIdaSession(
 
   try {
     client = await connectIdaMcpClient(url, { name: "sfm-reconstruction-ida", version: "1" }, 15_000);
-    startup.defer(async () => {
-      try {
-        await client.close();
-      } catch {
-        // Best-effort client cleanup so disposal errors do not mask earlier failures.
-      }
-    });
+    startup.defer(() => closeIdaMcpClient(client));
     const path = join(workDir, basename(source));
     await Deno.copyFile(source, path);
     const result = await callIdaTool(client, "open_database", { path, set_current: false }, 180_000);
@@ -110,7 +110,9 @@ export async function openIdaSession(
     startup.defer(async () => {
       const permit = await semaphore.tryAcquire(closeWaitMs);
       try {
-        await callIdaTool(client, "close_database", { instance_id: instanceId }, closeTimeoutMs);
+        await callIdaTool(client, "close_database", { instance_id: instanceId }, closeTimeoutMs, {
+          allowRawText: true,
+        });
       } finally {
         permit?.[Symbol.dispose]();
       }

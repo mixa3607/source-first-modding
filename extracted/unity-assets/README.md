@@ -21,7 +21,8 @@ Outputs:
 - `output/unity-project/` — reconstructed Unity project and auxiliary files.
 - `output/unity-assets.sqlite` — searchable SQLite index over scenes, prefabs,
   MonoBehaviours, materials, shaders, settings, and `ResourceManager`.
-- `output/asset-ripper.log` — tool diagnostics.
+- `output/asset-ripper.log` — AssetRipper export diagnostics.
+- `output/unity-index.log` — `sfm-tools unity index` diagnostics.
 
 `./tools/sfm-tools.sh unity index` builds `unity-assets.sqlite` (and can be run
 directly against an existing `output/` directory without re-running AssetRipper). It resolves

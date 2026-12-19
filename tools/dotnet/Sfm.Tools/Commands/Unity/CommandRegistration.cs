@@ -17,7 +17,7 @@ internal static class CommandRegistration
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity project bootstrap, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, asset indexing, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
         RegisterFetchPlugins(command, services);
         RegisterIndex(command, services);

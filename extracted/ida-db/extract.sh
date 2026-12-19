@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 here="$PWD"
 root="$(cd ../.. && pwd)"
 
-if [[ -e output ]]; then
+if [[ -e output || -L output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
@@ -39,8 +39,7 @@ deno run --config "$root/tools/deno/deno.json" \
     --set "idaDb.binary=$work/GameAssembly.dll" \
     --set "idaDb.scriptJson=$il2cpp_dir/script.json" \
     --set "idaDb.il2cppH=$il2cpp_dir/il2cpp.h" \
-    --set "idaDb.dumpCs=$il2cpp_dir/dump.cs" \
-    --set "idaDb.helperScript=$here/apply_il2cpp.py" > "$work/extract.log" 2>&1
+    --set "idaDb.dumpCs=$il2cpp_dir/dump.cs" > "$work/extract.log" 2>&1
 
 test -s "$work/GameAssembly.dll.i64"
 mv "$work/GameAssembly.dll.i64" "$work/data/GameAssembly.dll.i64"

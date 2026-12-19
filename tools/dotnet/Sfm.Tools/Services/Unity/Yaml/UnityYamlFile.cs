@@ -224,7 +224,7 @@ public sealed class UnityYamlFile
         return true;
     }
 
-    private static List<string> SplitLines(string text)
+    internal static List<string> SplitLines(string text)
     {
         var lines = new List<string>();
         var start = 0;

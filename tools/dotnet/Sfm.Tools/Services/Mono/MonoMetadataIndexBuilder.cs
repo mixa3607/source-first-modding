@@ -4,7 +4,6 @@ using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.Roslyn;
-using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Mono;
 
@@ -47,43 +46,38 @@ public sealed class MonoMetadataIndexBuilder(
         var methodsIndexed = 0;
         var stringsIndexed = 0;
 
-        FileOps.WriteAtomic(fullOutput, tempOutput =>
-        {
-            using var conn = new SqliteConnection($"Data Source={tempOutput};Pooling=False");
-            conn.Open();
-            ExecuteNonQuery(conn, """
-                PRAGMA journal_mode = OFF;
-                PRAGMA synchronous = OFF;
-                CREATE TABLE types (
-                    id INTEGER PRIMARY KEY,
-                    image TEXT NOT NULL,
-                    namespace TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    declaration TEXT NOT NULL
-                );
-                CREATE TABLE fields (
-                    type_id INTEGER NOT NULL,
-                    name TEXT NOT NULL,
-                    is_static INTEGER NOT NULL,
-                    is_const INTEGER NOT NULL,
-                    declaration TEXT NOT NULL
-                );
-                CREATE TABLE methods (
-                    type_id INTEGER NOT NULL,
-                    token_hex TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    declaration TEXT NOT NULL
-                );
-                CREATE TABLE strings (
-                    id INTEGER PRIMARY KEY,
-                    method_label TEXT NOT NULL,
-                    value TEXT NOT NULL
-                );
-                CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
-                """);
+        const string createTablesSql = """
+            CREATE TABLE types (
+                id INTEGER PRIMARY KEY,
+                image TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                declaration TEXT NOT NULL
+            );
+            CREATE TABLE fields (
+                type_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                is_static INTEGER NOT NULL,
+                is_const INTEGER NOT NULL,
+                declaration TEXT NOT NULL
+            );
+            CREATE TABLE methods (
+                type_id INTEGER NOT NULL,
+                token_hex TEXT NOT NULL,
+                name TEXT NOT NULL,
+                declaration TEXT NOT NULL
+            );
+            CREATE TABLE strings (
+                id INTEGER PRIMARY KEY,
+                method_label TEXT NOT NULL,
+                value TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
+            """;
 
-            using var tx = conn.BeginTransaction();
+        SqliteIndexHelper.BuildAtomic(fullOutput, createTablesSql, (conn, tx) =>
+        {
             using var insertType = conn.CreateCommand();
             insertType.Transaction = tx;
             insertType.CommandText =
@@ -156,7 +150,7 @@ public sealed class MonoMetadataIndexBuilder(
                 }
             }
 
-            ExecuteNonQuery(conn, """
+            SqliteIndexHelper.ExecuteNonQuery(conn, """
                 INSERT INTO fts_strings(fts_strings) VALUES('rebuild');
                 CREATE INDEX idx_types_ns_name_img ON types(namespace, name, image);
                 CREATE INDEX idx_types_name ON types(name);
@@ -165,8 +159,7 @@ public sealed class MonoMetadataIndexBuilder(
                 CREATE INDEX idx_fields_name ON fields(name);
                 CREATE INDEX idx_methods_type ON methods(type_id);
                 CREATE INDEX idx_methods_name ON methods(name);
-                """);
-            tx.Commit();
+                """, tx);
         });
 
         _logger.LogDebug(
@@ -273,12 +266,5 @@ public sealed class MonoMetadataIndexBuilder(
                 insertString, psLabel, psVal,
                 ref typesIndexed, ref fieldsIndexed, ref methodsIndexed, ref stringsIndexed);
         }
-    }
-
-    private static void ExecuteNonQuery(SqliteConnection conn, string sql)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
     }
 }

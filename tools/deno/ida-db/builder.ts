@@ -1,22 +1,19 @@
 import type { Logger } from "@std/log";
 import { z } from "zod";
-import { callIdaTool, connectIdaMcpClient, executeIdaPython, idaDatabaseLeaseSchema } from "../lib/ida_mcp.ts";
+import {
+  callIdaTool,
+  closeIdaMcpClient,
+  connectIdaMcpClient,
+  executeIdaPython,
+  idaDatabaseLeaseSchema,
+} from "../lib/ida_mcp.ts";
+import { assertFileExists } from "../lib/paths.ts";
 import type { IdaDbConfig } from "./config.ts";
 
-const scriptMethodCountSchema = z.object({
-  ScriptMethod: z.array(z.unknown()).default([]),
-});
-
-async function assertFileExists(path: string): Promise<void> {
-  try {
-    const stat = await Deno.stat(path);
-    if (!stat.isFile) {
-      throw new Error(`Expected regular file: ${path}`);
-    }
-  } catch (error) {
-    throw new Error(`Missing required file: ${path}`, { cause: error });
-  }
-}
+const phaseResultSchema = z.record(z.string(), z.unknown());
+const addressesResultSchema = z.object({
+  total_methods: z.number().int().nonnegative(),
+}).passthrough();
 
 function buildBootstrapCode(helperPath: string, helperSource: string): string {
   return [
@@ -47,11 +44,7 @@ export async function buildIdaDatabase(
     assertFileExists(config.helperScript),
   ]);
 
-  const [helperSource, scriptRaw] = await Promise.all([
-    Deno.readTextFile(config.helperScript),
-    Deno.readTextFile(config.scriptJson),
-  ]);
-  const totalMethods = scriptMethodCountSchema.parse(JSON.parse(scriptRaw)).ScriptMethod.length;
+  const helperSource = await Deno.readTextFile(config.helperScript);
 
   signal.throwIfAborted();
   const startedAt = performance.now();
@@ -64,14 +57,9 @@ export async function buildIdaDatabase(
     config.mcpUrl,
     { name: "sfm-ida-db-builder", version: "1.0" },
     timeouts.connectSec * 1000,
+    signal,
   );
-  resources.defer(async () => {
-    try {
-      await client.close();
-    } catch {
-      // Best-effort transport teardown.
-    }
-  });
+  resources.defer(() => closeIdaMcpClient(client));
 
   const opened = idaDatabaseLeaseSchema.parse(
     await callIdaTool(
@@ -79,22 +67,25 @@ export async function buildIdaDatabase(
       "open_database",
       { path: config.binary, set_current: false },
       timeouts.openSec * 1000,
+      { signal },
     ),
   );
   const instanceId = opened.instance_id;
   logger.info(`Opened instance ${instanceId} (backend=${opened.backend ?? "unknown"})`);
 
   resources.defer(async () => {
-    try {
-      await executeIdaPython(
-        client,
-        instanceId,
-        "import sys\nif 'apply_il2cpp' in sys.modules:\n    sys.modules['apply_il2cpp']._STATE.clear()\n",
-        timeouts.cleanupSec,
-        (timeouts.cleanupSec + 30) * 1000,
-      );
-    } catch {
-      // Best-effort state cleanup inside the IDA lease.
+    if (!signal.aborted) {
+      try {
+        await executeIdaPython(
+          client,
+          instanceId,
+          "import sys\nif 'apply_il2cpp' in sys.modules:\n    sys.modules['apply_il2cpp']._STATE.clear()\n",
+          timeouts.cleanupSec,
+          (timeouts.cleanupSec + timeouts.httpGraceSec) * 1000,
+        );
+      } catch {
+        // Best-effort state cleanup inside the IDA lease.
+      }
     }
     try {
       const closed = await callIdaTool(
@@ -102,6 +93,7 @@ export async function buildIdaDatabase(
         "close_database",
         { instance_id: instanceId },
         timeouts.closeSec * 1000,
+        { allowRawText: true },
       );
       logger.info(`Closed database: ${formatResult(closed)}`);
     } catch (error) {
@@ -109,43 +101,55 @@ export async function buildIdaDatabase(
     }
   });
 
-  async function runPhase(label: string, code: string, timeoutSec: number): Promise<unknown> {
+  async function runPhase<T>(
+    label: string,
+    code: string,
+    timeoutSec: number,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
     signal.throwIfAborted();
-    const httpTimeoutMs = Math.max(1_800_000, (timeoutSec + timeouts.httpGraceSec) * 1000);
-    const response = await executeIdaPython(client, instanceId, code, timeoutSec, httpTimeoutMs);
-    if (response.stdout) {
-      logger.info(`[ida stdout] ${response.stdout.trimEnd()}`);
+    const httpTimeoutMs = (timeoutSec + timeouts.httpGraceSec) * 1000;
+    const response = await executeIdaPython(client, instanceId, code, timeoutSec, httpTimeoutMs, signal);
+    const stdout = response.stdout?.trim();
+    if (stdout) {
+      logger.info(`[ida stdout] ${stdout}`);
     }
-    if (response.stderr) {
-      logger.warn(`[ida stderr] ${response.stderr.trimEnd()}`);
+    const stderr = response.stderr?.trim();
+    if (stderr) {
+      logger.warn(`[ida stderr] ${stderr}`);
     }
-    logger.info(`Phase ${label}: ${formatResult(response.result)}`);
-    return response.result;
+    const parsed = schema.parse(response.result);
+    logger.info(`Phase ${label}: ${formatResult(parsed)}`);
+    return parsed;
   }
 
-  await runPhase("begin", buildBootstrapCode(config.helperScript, helperSource), timeouts.beginSec);
+  await runPhase("begin", buildBootstrapCode(config.helperScript, helperSource), timeouts.beginSec, phaseResultSchema);
   await runPhase(
     "parse_headers",
     `apply_il2cpp.phase_parse_headers(${JSON.stringify(config.il2cppH)})`,
     timeouts.parseHeadersSec,
+    phaseResultSchema,
   );
   await runPhase(
     "enums",
     `apply_il2cpp.phase_enums(${JSON.stringify(config.dumpCs)})`,
     timeouts.enumsSec,
+    phaseResultSchema,
   );
-  await runPhase(
+  const addressesResult = await runPhase(
     "addresses",
     `apply_il2cpp.phase_addresses(${JSON.stringify(config.scriptJson)})`,
     timeouts.addressesSec,
+    addressesResultSchema,
   );
 
-  for (let start = 0; start < totalMethods; start += config.methodBatchSize) {
-    const end = Math.min(start + config.methodBatchSize, totalMethods);
+  for (let start = 0; start < addressesResult.total_methods; start += config.methodBatchSize) {
+    const end = Math.min(start + config.methodBatchSize, addressesResult.total_methods);
     await runPhase(
       `methods [${start}:${end}]`,
       `apply_il2cpp.phase_methods(${JSON.stringify(config.scriptJson)}, ${start}, ${end})`,
       timeouts.methodsSec,
+      phaseResultSchema,
     );
   }
 
@@ -153,9 +157,10 @@ export async function buildIdaDatabase(
     "strings_and_metadata",
     `apply_il2cpp.phase_strings_and_metadata(${JSON.stringify(config.scriptJson)})`,
     timeouts.stringsMetadataSec,
+    phaseResultSchema,
   );
-  await runPhase("pdata_functions", "apply_il2cpp.phase_pdata_functions()", timeouts.pdataSec);
-  await runPhase("finish (auto_wait)", "apply_il2cpp.phase_finish()", timeouts.finishSec);
+  await runPhase("pdata_functions", "apply_il2cpp.phase_pdata_functions()", timeouts.pdataSec, phaseResultSchema);
+  await runPhase("finish (auto_wait)", "apply_il2cpp.phase_finish()", timeouts.finishSec, phaseResultSchema);
 
   signal.throwIfAborted();
   const saved = await callIdaTool(
@@ -163,6 +168,7 @@ export async function buildIdaDatabase(
     "save_database",
     { instance_id: instanceId },
     timeouts.saveSec * 1000,
+    { signal, allowRawText: true },
   );
   logger.info(`Saved database: ${formatResult(saved)}`);
 

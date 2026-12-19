@@ -55,16 +55,49 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
         var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{fullProjectPath}'.");
         var ns = root.Name.Namespace;
 
-        foreach (var elem in root.Descendants().Where(e => e.Name.LocalName == "OutputType"))
+        var outputTypes = root.Descendants()
+            .Where(e => string.Equals(e.Name.LocalName, "OutputType", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var elem in outputTypes)
             elem.Value = "Library";
-        foreach (var elem in root.Descendants().Where(e => e.Name.LocalName == "TargetFramework"))
+
+        var targetFrameworks = root.Descendants()
+            .Where(e => string.Equals(e.Name.LocalName, "TargetFramework", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var elem in targetFrameworks)
             elem.Value = resolvedTfm;
 
+        if (outputTypes.Count == 0 || targetFrameworks.Count == 0)
+        {
+            var propGroup = root.Elements()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase));
+            if (propGroup is null)
+            {
+                propGroup = new XElement(ns + "PropertyGroup");
+                root.AddFirst(propGroup);
+            }
+
+            if (outputTypes.Count == 0)
+                propGroup.Add(new XElement(ns + "OutputType", "Library"));
+            if (targetFrameworks.Count == 0)
+                propGroup.Add(new XElement(ns + "TargetFramework", resolvedTfm));
+        }
+
         foreach (var itemGroup in root.Elements()
-                     .Where(e => e.Name.LocalName == "ItemGroup" && e.Elements().Any(c => c.Name.LocalName == "Reference"))
+                     .Where(e => string.Equals(e.Name.LocalName, "ItemGroup", StringComparison.OrdinalIgnoreCase))
                      .ToList())
         {
-            itemGroup.Remove();
+            var refElements = itemGroup.Elements()
+                .Where(c => string.Equals(c.Name.LocalName, "Reference", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (refElements.Count == 0)
+                continue;
+
+            foreach (var refElem in refElements)
+                refElem.Remove();
+
+            if (!itemGroup.HasElements)
+                itemGroup.Remove();
         }
 
         var refGroup = new XElement(ns + "ItemGroup");
@@ -77,7 +110,7 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
             if (IsSkippedReference(stem, resolvedAssembly))
                 continue;
 
-            var hintPath = Path.GetRelativePath(fullHintBaseDir, dll).Replace('\\', '/');
+            var hintPath = PathSafety.GetRelativeUnixPath(fullHintBaseDir, dll);
             refGroup.Add(new XElement(
                 ns + "Reference",
                 new XAttribute("Include", stem),

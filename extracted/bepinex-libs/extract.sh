@@ -8,6 +8,10 @@ if [[ -e output || -L output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
+if ! command -v jq >/dev/null 2>&1; then
+    echo "jq is required; install jq and re-run ./tools/doctor.sh." >&2
+    exit 1
+fi
 if [[ ! -d "$root/mods/BepInEx--BepInEx/output/payload" ]]; then
     echo "BepInEx payload is missing; run ./mods/BepInEx--BepInEx/build.sh first." >&2
     exit 1
@@ -92,8 +96,11 @@ while true; do
         fi
     fi
 
-    if ! status_json="$("$root/tools/sfm-tools.sh" profile status "$profile" 2>/dev/null)"; then
+    if ! status_json="$("$root/tools/sfm-tools.sh" profile status "$profile" 2>"$work/status.err")"; then
         echo "Failed to query profile status for $profile." >&2
+        if [[ -s "$work/status.err" ]]; then
+            cat "$work/status.err" >&2
+        fi
         exit 1
     fi
     if ! jq -e '.status == "Running"' >/dev/null <<<"$status_json"; then

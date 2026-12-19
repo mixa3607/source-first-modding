@@ -20,10 +20,10 @@ dotnet build tools/dotnet/Sfm.Tools -c Release
 
 - [`config`](docs/config.md) — locate the repository root and query/dump layered YAML configuration (`game.yaml`, `config/`, `*.local.yaml`).
 - [`profile`](docs/profile.md) — sync, launch, inspect, and stop layered Windows game profiles through WSL.
-- [`reconstruct`](docs/reconstruct.md) — validate LLM-reconstructed C# candidates and export verified overrides to `extracted/reconstructed-cs/`.
+- [`reconstruct`](docs/reconstruct.md) — build IL2CPP/Mono metadata indexes, triage assemblies, validate LLM-reconstructed C# candidates, retarget `.csproj` files, and export verified overrides to `extracted/reconstructed-cs/`.
 - [`polish`](docs/polish.md) — inspect, IL-verify, batch-apply, and export declarative cross-class polish plans for `extracted/polished-cs/`.
 - [`lower`](docs/lower.md) — lower modern C# sources to a target Unity C# language version for `extracted/lowered-cs/`.
-- [`unity`](docs/unity.md) — bootstrap standalone Unity projects, rebind Unity YAML GUID references in-place, extract shaders, decode Addressables, and parse Unity compile logs.
+- [`unity`](docs/unity.md) — bootstrap standalone Unity projects, index extracted Unity assets (`unity-assets.sqlite`), rebind Unity YAML GUID references in-place, extract shaders, decode Addressables, and parse Unity compile logs.
 - [`lfs`](docs/lfs.md) — pack, unpack, and diff deterministic `.tar` archives declared in [`config/lfs.yaml`](../../../config/lfs.yaml).
 
 ## Tests

@@ -20,7 +20,7 @@ internal static partial class UnityPluginTypeReader
     [GeneratedRegex(@"^\s*namespace\s+([A-Za-z0-9_.]+)", RegexOptions.Multiline)]
     private static partial Regex NamespaceRegex();
 
-    [GeneratedRegex(@"^\s*(?:public|internal|private|protected)?\s*(?:abstract|sealed|static|partial)?\s*(?:class|struct)\s+([A-Za-z0-9_]+)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^\s*(?:(?:public|internal|private|protected|abstract|sealed|static|partial|new|unsafe|readonly|ref)\s+)*(?:class|struct)\s+([A-Za-z0-9_]+)", RegexOptions.Multiline)]
     private static partial Regex TypeDeclRegex();
 
     public static (List<UnityScriptRow> Rows, Dictionary<(string Guid, long FileId), string> Lookup) CollectScripts(

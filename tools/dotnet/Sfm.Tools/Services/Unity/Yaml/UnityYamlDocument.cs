@@ -10,6 +10,7 @@ namespace Sfm.Tools.Services.Unity.Yaml;
 public sealed class UnityYamlDocument
 {
     private YamlMappingNode? _root;
+    private string? _unityType;
 
     internal UnityYamlDocument(
         string? rawHeader,
@@ -25,7 +26,6 @@ public sealed class UnityYamlDocument
         FileId = fileId;
         LineStart = lineStart;
         LineEnd = lineEnd;
-        UnityType = ExtractUnityType(rawBody);
     }
 
     internal string? RawHeader { get; }
@@ -40,7 +40,7 @@ public sealed class UnityYamlDocument
 
     public int LineEnd { get; }
 
-    public string UnityType { get; }
+    public string UnityType => _unityType ??= ExtractUnityType(RawBody);
 
     public bool IsParsed => _root is not null;
 
@@ -78,7 +78,7 @@ public sealed class UnityYamlDocument
                 span = span[(nl + 1)..];
             }
 
-            if (line.Length > 0 && line[0] != ' ')
+            if (line.Length > 0 && line[0] is not (' ' or '\t' or '#'))
             {
                 var colon = line.IndexOf(':');
                 if (colon > 0)

@@ -35,6 +35,15 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
     private static readonly SearchValues<string> GuidNeedle =
         SearchValues.Create(["guid:"], StringComparison.Ordinal);
 
+    private static readonly YamlScalarNode KeyName = new("m_Name");
+    private static readonly YamlScalarNode KeyLayer = new("m_Layer");
+    private static readonly YamlScalarNode KeyTagString = new("m_TagString");
+    private static readonly YamlScalarNode KeyIsActive = new("m_IsActive");
+    private static readonly YamlScalarNode KeyGameObject = new("m_GameObject");
+    private static readonly YamlScalarNode KeyFather = new("m_Father");
+    private static readonly YamlScalarNode KeyEnabled = new("m_Enabled");
+    private static readonly YamlScalarNode KeyScript = new("m_Script");
+
     private static readonly JsonSerializerOptions UnescapedJsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -132,19 +141,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var shaders = 0;
         var settings = 0;
 
-        FileOps.WriteAtomic(fullOutput, tempOutput =>
+        SqliteIndexHelper.BuildAtomic(fullOutput, UnityAssetSchema.CreateTablesSql, (conn, tx) =>
         {
-            using var conn = new SqliteConnection($"Data Source={tempOutput};Pooling=False");
-            conn.Open();
-            ExecuteNonQuery(conn, """
-                PRAGMA journal_mode = OFF;
-                PRAGMA synchronous = OFF;
-                PRAGMA temp_store = MEMORY;
-                """);
-            ExecuteNonQuery(conn, UnityAssetSchema.CreateTablesSql);
-
-            using var tx = conn.BeginTransaction();
-
             var (assetIdByPath, assetIdByGuid) = InsertAssets(conn, tx, assetRows);
             InsertScripts(conn, tx, scriptRows);
             InsertLayers(conn, tx, layerNames);
@@ -163,9 +161,9 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             shaders = IndexShaders(conn, tx, fullDataDir, pcAssets);
             settings = IndexSettings(conn, tx, fullDataDir, pcAssets);
 
-            ExecuteNonQuery(conn, UnityAssetSchema.PostIndexSql, tx);
+            SqliteIndexHelper.ExecuteNonQuery(conn, UnityAssetSchema.PostIndexSql, tx);
 
-            InsertMeta(conn, tx, new (string Key, string Value)[]
+            SqliteIndexHelper.InsertMeta(conn, tx, new (string Key, string Value)[]
             {
                 ("count_assets", assetRows.Count.ToString(CultureInfo.InvariantCulture)),
                 ("count_scripts", scriptRows.Count.ToString(CultureInfo.InvariantCulture)),
@@ -177,8 +175,6 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 ("count_shaders", shaders.ToString(CultureInfo.InvariantCulture)),
                 ("count_settings", settings.ToString(CultureInfo.InvariantCulture)),
             });
-
-            tx.Commit();
         });
 
         var summary = new UnityAssetIndexSummary(
@@ -330,7 +326,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         if (!File.Exists(tagJson))
             return layers;
 
-        using var doc = JsonDocument.Parse(File.ReadAllText(tagJson));
+        using var stream = File.OpenRead(tagJson);
+        using var doc = JsonDocument.Parse(stream);
         if (doc.RootElement.TryGetProperty("m_Layers", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             var idx = 0;
@@ -469,7 +466,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 if (isNoise && ut is not ("GameObject" or "Transform" or "RectTransform") && !hasGuid &&
                     (doc.RawBody?.Length ?? 0) > 65536)
                 {
-                    parsedMeta[i] = ExtractFastHeaderMeta(doc.RawBody);
+                    parsedMeta[i] = ExtractFastHeaderMeta(doc.RawBody, scriptLookup, guidToPath);
                     continue;
                 }
 
@@ -483,7 +480,10 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     _logger.LogWarning(
                         "Failed to parse Unity YAML document in {AssetPath}:{LineStart} ({UnityType}): {Message}",
                         asset.AssetPath, doc.LineStart, ut, ex.Message);
-                    parsedMeta[i] = ExtractFastHeaderMeta(doc.RawBody);
+                    var fallback = ExtractFastHeaderMeta(doc.RawBody, scriptLookup, guidToPath);
+                    if (ut == "GameObject")
+                        goRaw[fid] = ExtractFastGameObject(doc.RawBody, doc.LineStart);
+                    parsedMeta[i] = fallback;
                     continue;
                 }
 
@@ -491,24 +491,24 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
 
                 if (ut == "GameObject")
                 {
-                    var name = GetScalarString(bodyMap, "m_Name") ?? string.Empty;
-                    var layer = GetScalarInt(bodyMap, "m_Layer");
-                    var tag = GetScalarString(bodyMap, "m_TagString");
-                    var active = GetScalarInt(bodyMap, "m_IsActive");
+                    var name = GetScalarString(bodyMap, KeyName) ?? string.Empty;
+                    var layer = GetScalarInt(bodyMap, KeyLayer);
+                    var tag = GetScalarString(bodyMap, KeyTagString);
+                    var active = GetScalarInt(bodyMap, KeyIsActive);
                     goRaw[fid] = new GameObjectRaw(name, layer, tag, active, doc.LineStart);
                     var refs = hasGuid ? ExtractExternalRefs(root, skipKeys: null) : [];
-                    parsedMeta[i] = new ComponentParsedMeta(null, name, null, null, null, refs);
+                    parsedMeta[i] = new ComponentParsedMeta(null, name, null, null, null, null, refs);
                 }
                 else if (ut is "Transform" or "RectTransform")
                 {
-                    var goFid = GetRefFileId(bodyMap, "m_GameObject");
-                    var fatherFid = GetRefFileId(bodyMap, "m_Father");
+                    var goFid = GetRefFileId(bodyMap, KeyGameObject);
+                    var fatherFid = GetRefFileId(bodyMap, KeyFather);
                     if (goFid is { } gf)
                         trToGo[fid] = gf;
                     trToFather[fid] = fatherFid is { } ff && ff != 0 ? ff : null;
 
-                    var name = GetNonEmptyScalarString(bodyMap, "m_Name");
-                    var enabled = GetScalarInt(bodyMap, "m_Enabled");
+                    var name = GetNonEmptyScalarString(bodyMap, KeyName);
+                    var enabled = GetScalarInt(bodyMap, KeyEnabled);
                     var refs = hasGuid ? ExtractExternalRefs(root, skipKeys: null) : [];
                     parsedMeta[i] = new ComponentParsedMeta(
                         goFid is { } g && g != 0 ? g : null,
@@ -516,21 +516,22 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                         enabled,
                         null,
                         null,
+                        null,
                         refs);
                 }
                 else
                 {
-                    var goFid = GetRefFileId(bodyMap, "m_GameObject");
-                    var name = GetNonEmptyScalarString(bodyMap, "m_Name");
-                    var enabled = GetScalarInt(bodyMap, "m_Enabled");
+                    var goFid = GetRefFileId(bodyMap, KeyGameObject);
+                    var name = GetNonEmptyScalarString(bodyMap, KeyName);
+                    var enabled = GetScalarInt(bodyMap, KeyEnabled);
                     string? scriptGuid = null;
                     long? scriptFid = null;
                     if (bodyMap is not null &&
-                        TryGetNode(bodyMap, "m_Script", out var scriptNode) &&
+                        bodyMap.Children.TryGetValue(KeyScript, out var scriptNode) &&
                         UnityObjectRef.TryRead(scriptNode, out var scriptRef) &&
-                        scriptRef.Guid is not null)
+                        UnityMetaFileHelper.IsValidGuid(scriptRef.Guid))
                     {
-                        scriptGuid = scriptRef.Guid;
+                        scriptGuid = scriptRef.Guid!.ToLowerInvariant();
                         scriptFid = scriptRef.FileId;
                     }
 
@@ -546,6 +547,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                         enabled,
                         scriptGuid,
                         scriptFid,
+                        scriptName,
                         refs);
                 }
             }
@@ -629,7 +631,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 if (ut == "GameObject")
                 {
                     goId = goIdByFid.TryGetValue(fid, out var gid) ? gid : null;
-                    compName = goRaw[fid].Name;
+                    compName = goRaw.TryGetValue(fid, out var goInfo) ? goInfo.Name : meta.Name;
                     enabled = null;
                     sguid = null;
                     sfid = null;
@@ -642,7 +644,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     enabled = meta.Enabled;
                     sguid = meta.ScriptGuid;
                     sfid = meta.ScriptFileId;
-                    sname = ResolveScriptName(sguid, sfid, scriptLookup, guidToPath);
+                    sname = meta.ScriptName;
                 }
 
                 var yamlBody = UnityAssetBodyCompactor.Compact(doc.RawBody, doc.LineStart, ut, sname);
@@ -707,26 +709,66 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var refs = new List<(string FieldPath, string Guid, long FileId)>();
         foreach (var match in UnityObjectRef.FindAllWithPaths(root, skipKeys))
         {
-            if (match.Reference.Guid is { Length: 32 } guid)
-                refs.Add((match.FieldPath, guid, match.Reference.FileId));
+            if (UnityMetaFileHelper.IsValidGuid(match.Reference.Guid))
+                refs.Add((match.FieldPath, match.Reference.Guid!.ToLowerInvariant(), match.Reference.FileId));
         }
 
         return refs;
     }
 
-    private static ComponentParsedMeta ExtractFastHeaderMeta(string? rawBody)
+    private static GameObjectRaw ExtractFastGameObject(string? rawBody, int lineStart)
+    {
+        var name = string.Empty;
+        int? layer = null;
+        string? tag = null;
+        int? isActive = null;
+
+        if (!string.IsNullOrEmpty(rawBody))
+        {
+            using var reader = new StringReader(rawBody);
+            for (var lineIdx = 0; lineIdx < 32 && reader.ReadLine() is { } line; lineIdx++)
+            {
+                if (!HasRootFieldIndent(line))
+                    continue;
+
+                var trimmed = line.AsSpan(2);
+                if (trimmed.StartsWith("m_Name:", StringComparison.Ordinal))
+                    name = UnquoteScalar(trimmed[7..].ToString());
+                else if (trimmed.StartsWith("m_Layer:", StringComparison.Ordinal) &&
+                         int.TryParse(trimmed[8..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedLayer))
+                    layer = parsedLayer;
+                else if (trimmed.StartsWith("m_TagString:", StringComparison.Ordinal))
+                    tag = UnquoteScalar(trimmed[12..].ToString());
+                else if (trimmed.StartsWith("m_IsActive:", StringComparison.Ordinal) &&
+                         int.TryParse(trimmed[11..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedActive))
+                    isActive = parsedActive;
+            }
+        }
+
+        return new GameObjectRaw(name, layer, tag, isActive, lineStart);
+    }
+
+    private static ComponentParsedMeta ExtractFastHeaderMeta(
+        string? rawBody,
+        Dictionary<(string Guid, long FileId), string> scriptLookup,
+        Dictionary<string, string> guidToPath)
     {
         if (string.IsNullOrEmpty(rawBody))
-            return new ComponentParsedMeta(null, null, null, null, null, []);
+            return new ComponentParsedMeta(null, null, null, null, null, null, []);
 
         long? goFid = null;
         string? name = null;
         int? enabled = null;
+        string? scriptGuid = null;
+        long? scriptFid = null;
 
         using var reader = new StringReader(rawBody);
         for (var lineIdx = 0; lineIdx < 32 && reader.ReadLine() is { } line; lineIdx++)
         {
-            var trimmed = line.Trim();
+            if (!HasRootFieldIndent(line))
+                continue;
+
+            var trimmed = line[2..];
             if (goFid is null && trimmed.StartsWith("m_GameObject:", StringComparison.Ordinal))
             {
                 var parsed = TryParseInlineFileId(trimmed);
@@ -744,9 +786,37 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 if (int.TryParse(trimmed[10..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var en))
                     enabled = en;
             }
+            else if (scriptGuid is null && trimmed.StartsWith("m_Script:", StringComparison.Ordinal))
+            {
+                var parsedFid = TryParseInlineFileId(trimmed);
+                var parsedGuid = TryParseInlineGuid(trimmed);
+                if (parsedFid is { } sf && parsedGuid is not null)
+                {
+                    scriptFid = sf;
+                    scriptGuid = parsedGuid;
+                }
+            }
         }
 
-        return new ComponentParsedMeta(goFid, name, enabled, null, null, []);
+        var scriptName = ResolveScriptName(scriptGuid, scriptFid, scriptLookup, guidToPath);
+        return new ComponentParsedMeta(goFid, name, enabled, scriptGuid, scriptFid, scriptName, []);
+    }
+
+    private static bool HasRootFieldIndent(string line) =>
+        line.Length > 2 && line[0] == ' ' && line[1] == ' ' && line[2] != ' ';
+
+    private static string? TryParseInlineGuid(string line)
+    {
+        var marker = line.IndexOf("guid:", StringComparison.Ordinal);
+        if (marker < 0)
+            return null;
+
+        var span = line.AsSpan(marker + 5).TrimStart();
+        if (span.Length < 32)
+            return null;
+
+        var candidate = span[..32].ToString();
+        return UnityMetaFileHelper.IsValidGuid(candidate) ? candidate.ToLowerInvariant() : null;
     }
 
     private static long? TryParseInlineFileId(string line)
@@ -784,33 +854,18 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         return null;
     }
 
-    private static bool TryGetNode(YamlMappingNode mapping, string key, out YamlNode node)
-    {
-        foreach (var (k, v) in mapping.Children)
-        {
-            if (k is YamlScalarNode { Value: { } name } && string.Equals(name, key, StringComparison.Ordinal))
-            {
-                node = v;
-                return true;
-            }
-        }
-
-        node = null!;
-        return false;
-    }
-
-    private static string? GetScalarString(YamlMappingNode? mapping, string key) =>
-        mapping is not null && TryGetNode(mapping, key, out var node) && node is YamlScalarNode scalar
+    private static string? GetScalarString(YamlMappingNode? mapping, YamlScalarNode key) =>
+        mapping is not null && mapping.Children.TryGetValue(key, out var node) && node is YamlScalarNode scalar
             ? scalar.Value ?? string.Empty
             : null;
 
-    private static string? GetNonEmptyScalarString(YamlMappingNode? mapping, string key)
+    private static string? GetNonEmptyScalarString(YamlMappingNode? mapping, YamlScalarNode key)
     {
         var val = GetScalarString(mapping, key);
         return string.IsNullOrEmpty(val) ? null : val;
     }
 
-    private static int? GetScalarInt(YamlMappingNode? mapping, string key)
+    private static int? GetScalarInt(YamlMappingNode? mapping, YamlScalarNode key)
     {
         var raw = GetScalarString(mapping, key);
         return raw is not null && int.TryParse(raw.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed)
@@ -818,10 +873,10 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             : null;
     }
 
-    private static long? GetRefFileId(YamlMappingNode? mapping, string key)
+    private static long? GetRefFileId(YamlMappingNode? mapping, YamlScalarNode key)
     {
         if (mapping is not null &&
-            TryGetNode(mapping, key, out var node) &&
+            mapping.Children.TryGetValue(key, out var node) &&
             UnityObjectRef.TryRead(node, out var reference))
         {
             return reference.FileId;
@@ -836,7 +891,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var resDir = Path.Combine(upRoot, "Assets", "Resources");
         if (Directory.Exists(resDir))
         {
-            foreach (var file in Directory.EnumerateFiles(resDir, "*", SearchOption.AllDirectories))
+            foreach (var file in Directory.EnumerateFiles(resDir, "*", SearchOption.AllDirectories)
+                         .OrderBy(p => p, StringComparer.Ordinal))
             {
                 if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -852,7 +908,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         if (!File.Exists(rmPath))
             return 0;
 
-        using var doc = JsonDocument.Parse(File.ReadAllText(rmPath));
+        using var rmStream = File.OpenRead(rmPath);
+        using var doc = JsonDocument.Parse(rmStream);
         if (!doc.RootElement.TryGetProperty("m_Container", out var container) ||
             container.ValueKind != JsonValueKind.Object)
         {
@@ -933,7 +990,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             JsonDocument doc;
             try
             {
-                doc = JsonDocument.Parse(File.ReadAllText(sp));
+                using var shaderStream = File.OpenRead(sp);
+                doc = JsonDocument.Parse(shaderStream);
             }
             catch (JsonException)
             {
@@ -969,7 +1027,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     : "[]";
 
                 pName.Value = name;
-                pJpath.Value = Path.GetRelativePath(dataDir, sp).Replace('\\', '/');
+                pJpath.Value = PathSafety.GetRelativeUnixPath(dataDir, sp);
                 pFallback.Value = fallback;
                 pSubCount.Value = subCount;
                 pKw.Value = keywordsJson;
@@ -1023,7 +1081,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             {
                 pCat.Value = cat;
                 pName.Value = Path.GetFileNameWithoutExtension(jp);
-                pJpath.Value = Path.GetRelativePath(dataDir, jp).Replace('\\', '/');
+                pJpath.Value = PathSafety.GetRelativeUnixPath(dataDir, jp);
                 pBody.Value = File.ReadAllText(jp);
                 cmd.ExecuteNonQuery();
                 count++;
@@ -1118,31 +1176,6 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         }
     }
 
-    private static void InsertMeta(SqliteConnection conn, SqliteTransaction tx, (string Key, string Value)[] entries)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO meta (key, value) VALUES ($key, $val);";
-        var pKey = cmd.Parameters.Add("$key", SqliteType.Text);
-        var pVal = cmd.Parameters.Add("$val", SqliteType.Text);
-        cmd.Prepare();
-
-        foreach (var (key, value) in entries)
-        {
-            pKey.Value = key;
-            pVal.Value = value;
-            cmd.ExecuteNonQuery();
-        }
-    }
-
-    private static void ExecuteNonQuery(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
-
     private readonly record struct AssetRow(string? Guid, string AssetPath, string Name, string Kind, long ByteSize);
 
     private readonly record struct GameObjectRaw(string Name, int? Layer, string? Tag, int? IsActive, int LineStart);
@@ -1153,5 +1186,6 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         int? Enabled,
         string? ScriptGuid,
         long? ScriptFileId,
+        string? ScriptName,
         List<(string FieldPath, string Guid, long FileId)> Refs);
 }

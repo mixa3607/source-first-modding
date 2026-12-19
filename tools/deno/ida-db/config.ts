@@ -1,26 +1,26 @@
-import { dirname, join, resolve } from "@std/path";
+import { dirname, join } from "@std/path";
 import { z } from "zod";
-import { httpUrl, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
+import { httpUrl, loadRepoToolConfig, type Override } from "../lib/config.ts";
 
 const directory = import.meta.dirname!;
 
 const positiveInt = z.number().int().positive();
 
 const timeoutsSchema = z.strictObject({
-  connectSec: positiveInt.default(30),
-  openSec: positiveInt.default(1800),
-  beginSec: positiveInt.default(120),
-  parseHeadersSec: positiveInt.default(900),
-  enumsSec: positiveInt.default(600),
-  addressesSec: positiveInt.default(600),
-  methodsSec: positiveInt.default(600),
-  stringsMetadataSec: positiveInt.default(600),
-  pdataSec: positiveInt.default(600),
-  finishSec: positiveInt.default(1200),
-  saveSec: positiveInt.default(600),
-  closeSec: positiveInt.default(300),
-  cleanupSec: positiveInt.default(30),
-  httpGraceSec: positiveInt.default(300),
+  connectSec: positiveInt,
+  openSec: positiveInt,
+  beginSec: positiveInt,
+  parseHeadersSec: positiveInt,
+  enumsSec: positiveInt,
+  addressesSec: positiveInt,
+  methodsSec: positiveInt,
+  stringsMetadataSec: positiveInt,
+  pdataSec: positiveInt,
+  finishSec: positiveInt,
+  saveSec: positiveInt,
+  closeSec: positiveInt,
+  cleanupSec: positiveInt,
+  httpGraceSec: positiveInt,
 });
 
 const sectionSchema = z.strictObject({
@@ -29,7 +29,7 @@ const sectionSchema = z.strictObject({
   il2cppH: z.string().trim().min(1).nullable().default(null),
   dumpCs: z.string().trim().min(1).nullable().default(null),
   helperScript: z.string().trim().min(1),
-  methodBatchSize: positiveInt.default(25000),
+  methodBatchSize: positiveInt,
   timeouts: timeoutsSchema,
 });
 
@@ -42,22 +42,7 @@ const schema = z.object({
   idaDb: sectionSchema,
 });
 
-export interface IdaDbTimeouts {
-  connectSec: number;
-  openSec: number;
-  beginSec: number;
-  parseHeadersSec: number;
-  enumsSec: number;
-  addressesSec: number;
-  methodsSec: number;
-  stringsMetadataSec: number;
-  pdataSec: number;
-  finishSec: number;
-  saveSec: number;
-  closeSec: number;
-  cleanupSec: number;
-  httpGraceSec: number;
-}
+export type IdaDbTimeouts = z.infer<typeof timeoutsSchema>;
 
 export interface IdaDbConfig {
   mcpUrl: URL;
@@ -74,14 +59,14 @@ function requirePath(value: string | null, key: string): string {
   if (!value) {
     throw new Error(`Missing required configuration path '${key}' (pass via --set ${key}=<path>).`);
   }
-  return resolve(value);
+  return value;
 }
 
 export async function loadConfig(
   profiles: string[] = [],
   overrides: Override[] = [],
 ): Promise<IdaDbConfig> {
-  const { config: loaded } = await loadRepoToolConfigWithRoot({
+  const loaded = await loadRepoToolConfig({
     tool: "ida-db",
     startDirectory: directory,
     profiles,
@@ -100,8 +85,7 @@ export async function loadConfig(
   const binary = requirePath(section.binary, "idaDb.binary");
   const scriptJson = requirePath(section.scriptJson, "idaDb.scriptJson");
   const il2cppH = requirePath(section.il2cppH, "idaDb.il2cppH");
-  const dumpCs = section.dumpCs ? resolve(section.dumpCs) : join(dirname(scriptJson), "dump.cs");
-  const helperScript = resolve(section.helperScript);
+  const dumpCs = section.dumpCs ?? join(dirname(scriptJson), "dump.cs");
 
   return {
     mcpUrl: new URL(loaded.mcp.idaPro.url),
@@ -109,7 +93,7 @@ export async function loadConfig(
     scriptJson,
     il2cppH,
     dumpCs,
-    helperScript,
+    helperScript: section.helperScript,
     methodBatchSize: section.methodBatchSize,
     timeouts: section.timeouts,
   };

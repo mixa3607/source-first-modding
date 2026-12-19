@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 here="$PWD"
 root="$(cd ../.. && pwd)"
 
-if [[ -e output ]]; then
+if [[ -e output || -L output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
@@ -31,7 +31,7 @@ do
     fi
 done
 
-"$root/tools/sfm-tools.sh" unity index --data-dir "$work/data" --repo-root "$root"
+"$root/tools/sfm-tools.sh" unity index --data-dir "$work/data" --repo-root "$root" > "$work/data/unity-index.log" 2>&1
 test -s "$work/data/unity-assets.sqlite"
 mv "$work/data" "$here/output"
 echo "Unity assets extracted to $here/output"

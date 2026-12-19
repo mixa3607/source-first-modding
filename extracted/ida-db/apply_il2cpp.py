@@ -233,6 +233,7 @@ def phase_addresses(script_json_path: str) -> dict[str, object]:
             failed += 1
     return {
         "total": max(0, len(addresses) - 1),
+        "total_methods": len(data.get("ScriptMethod", [])),
         "created": created,
         "failed": failed,
         "elapsed_sec": round(time.monotonic() - t0, 2),

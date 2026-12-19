@@ -115,6 +115,8 @@ internal sealed class CommandHandlers(
                 {
                     if (il2CppDb is not null)
                     {
+                        if (!il2CppDb.Exists)
+                            throw new FileNotFoundException($"IL2CPP metadata database not found: '{il2CppDb.FullName}'.", il2CppDb.FullName);
                         resolvedIl2CppDb = il2CppDb.FullName;
                     }
                     else if (resolvedRoot is not null)

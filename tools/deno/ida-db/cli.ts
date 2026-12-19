@@ -9,7 +9,7 @@ Il2CppDumper types, enums, method names, strings, metadata, and PE .pdata functi
 
 Options:
   --config <path>       Configuration file layered over appsettings.yaml (repeatable)
-  --set <path=value>    Override a configuration value (repeatable)
+  --set <path=value>    Override a configuration value (repeatable, YAML values)
   -h, --help            Show this help`;
 
 if (import.meta.main) {
@@ -27,6 +27,6 @@ if (import.meta.main) {
       await withSignalAbort(logger, (signal) => buildIdaDatabase(config, logger, signal));
       return 0;
     },
-    1,
+    2,
   );
 }

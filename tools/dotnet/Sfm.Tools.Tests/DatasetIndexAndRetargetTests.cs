@@ -45,6 +45,7 @@ public sealed class DatasetIndexAndRetargetTests : IDisposable
               </PropertyGroup>
               <ItemGroup>
                 <Reference Include="OldRef" />
+                <Compile Include="KeepInMixedGroup.cs" />
               </ItemGroup>
               <ItemGroup>
                 <Compile Include="KeepMe.cs" />
@@ -83,7 +84,7 @@ public sealed class DatasetIndexAndRetargetTests : IDisposable
         Assert.Equal("Library", root.Descendants("OutputType").Single().Value);
         Assert.Equal("net10.0", root.Descendants("TargetFramework").Single().Value);
         Assert.Equal("true", root.Descendants("AllowUnsafeBlocks").Single().Value);
-        Assert.Single(root.Descendants("Compile"));
+        Assert.Equal(["KeepInMixedGroup.cs", "KeepMe.cs"], root.Descendants("Compile").Select(c => c.Attribute("Include")!.Value));
 
         var refs = root.Descendants("Reference").ToList();
         Assert.Equal(["ThirdParty.Lib", "UnityEngine.CoreModule"], refs.Select(r => r.Attribute("Include")!.Value));
@@ -209,7 +210,7 @@ public sealed class DatasetIndexAndRetargetTests : IDisposable
 
         await File.WriteAllTextAsync(
             Path.Combine(upRoot, "Assets", "Scripts", "Assembly-CSharp", "Hero.cs"),
-            "namespace Demo.Actors { public class Hero {} }\n",
+            "namespace Demo.Actors { public abstract partial class Hero { private struct Inner {} } }\n",
             TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(upRoot, "Assets", "Scripts", "Assembly-CSharp", "Hero.cs.meta"),
@@ -265,6 +266,10 @@ public sealed class DatasetIndexAndRetargetTests : IDisposable
             MeshRenderer:
               m_GameObject: {fileID: 200}
               m_Enabled: 1
+            --- !u!1 &500
+            GameObject:
+              m_Name: "BrokenYaml
+              m_Layer: 0
             """, TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             scenePath + ".meta",
@@ -296,6 +301,13 @@ public sealed class DatasetIndexAndRetargetTests : IDisposable
             TestContext.Current.CancellationToken);
 
         var dbPath = Path.Combine(dataDir, "unity-assets.sqlite");
+        var missingDbResult = await RunToolAsync(
+            "unity", "index",
+            "--data-dir", dataDir,
+            "--output", dbPath,
+            "--il2cpp-db", Path.Combine(_temp, "missing-il2cpp.sqlite"));
+        Assert.Equal(2, missingDbResult.ExitCode);
+
         var result = await RunToolAsync("unity", "index", "--data-dir", dataDir, "--output", dbPath, "--no-il2cpp-db");
         Assert.Equal(0, result.ExitCode);
 

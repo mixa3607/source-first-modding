@@ -2,7 +2,6 @@ using System.Globalization;
 using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using Sfm.Common.Services;
 using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Services.Il2Cpp;
@@ -73,23 +72,15 @@ public sealed class Il2CppMetadataIndexBuilder(
 
         var rvaToName = new Dictionary<long, string>();
         foreach (var method in scriptMethods)
-            rvaToName.TryAdd(method.Address, method.Name);
+        {
+            if (method.Name is not null)
+                rvaToName.TryAdd(method.Address, method.Name);
+        }
 
         var functionRangeCount = Math.Max(0, addresses.Count - 1);
 
-        FileOps.WriteAtomic(fullOutput, tempOutput =>
+        SqliteIndexHelper.BuildAtomic(fullOutput, Il2CppSchema.CreateTablesSql, (conn, tx) =>
         {
-            using var conn = new SqliteConnection($"Data Source={tempOutput};Pooling=False");
-            conn.Open();
-            ExecuteNonQuery(conn, """
-                PRAGMA journal_mode = OFF;
-                PRAGMA synchronous = OFF;
-                PRAGMA temp_store = MEMORY;
-                """);
-            ExecuteNonQuery(conn, Il2CppSchema.CreateTablesSql);
-
-            using var tx = conn.BeginTransaction();
-
             InsertImages(conn, tx, dump.Images);
             InsertTypes(conn, tx, dump.Types);
             InsertFields(conn, tx, dump.Fields);
@@ -100,9 +91,9 @@ public sealed class Il2CppMetadataIndexBuilder(
             InsertScriptMetadata(conn, tx, scriptMetadata, imageBase);
             InsertScriptMetadataMethods(conn, tx, scriptMetadataMethods, imageBase);
 
-            ExecuteNonQuery(conn, Il2CppSchema.CreateIndexesSql, tx);
+            SqliteIndexHelper.ExecuteNonQuery(conn, Il2CppSchema.CreateIndexesSql, tx);
 
-            InsertMeta(conn, tx, new (string Key, string Value)[]
+            SqliteIndexHelper.InsertMeta(conn, tx, new (string Key, string Value)[]
             {
                 ("image_base", imageBase.ToString(CultureInfo.InvariantCulture)),
                 ("image_base_hex", FormatHex(imageBase)),
@@ -116,8 +107,6 @@ public sealed class Il2CppMetadataIndexBuilder(
                 ("count_script_metadata", scriptMetadata.Count.ToString(CultureInfo.InvariantCulture)),
                 ("count_script_metadata_methods", scriptMetadataMethods.Count.ToString(CultureInfo.InvariantCulture)),
             });
-
-            tx.Commit();
         });
 
         var summary = new Il2CppIndexBuildSummary(
@@ -287,7 +276,7 @@ public sealed class Il2CppMetadataIndexBuilder(
             pRvaHex.Value = FormatHex(m.Address);
             pVa.Value = va;
             pVaHex.Value = FormatHex(va);
-            pName.Value = m.Name;
+            pName.Value = m.Name ?? string.Empty;
             pSig.Value = m.Signature ?? string.Empty;
             pTsig.Value = m.TypeSignature ?? string.Empty;
             cmd.ExecuteNonQuery();
@@ -359,7 +348,7 @@ public sealed class Il2CppMetadataIndexBuilder(
             pRvaHex.Value = FormatHex(s.Address);
             pVa.Value = va;
             pVaHex.Value = FormatHex(va);
-            pVal.Value = s.Value;
+            pVal.Value = s.Value ?? string.Empty;
             cmd.ExecuteNonQuery();
         }
     }
@@ -391,7 +380,7 @@ public sealed class Il2CppMetadataIndexBuilder(
             pRvaHex.Value = FormatHex(md.Address);
             pVa.Value = va;
             pVaHex.Value = FormatHex(va);
-            pName.Value = md.Name;
+            pName.Value = md.Name ?? string.Empty;
             pSig.Value = md.Signature is { } sig ? sig : DBNull.Value;
             cmd.ExecuteNonQuery();
         }
@@ -425,43 +414,18 @@ public sealed class Il2CppMetadataIndexBuilder(
             pRvaHex.Value = FormatHex(mm.Address);
             pVa.Value = va;
             pVaHex.Value = FormatHex(va);
-            pName.Value = mm.Name;
+            pName.Value = mm.Name ?? string.Empty;
             pMrva.Value = mm.MethodAddress;
             pMva.Value = imageBase + mm.MethodAddress;
             cmd.ExecuteNonQuery();
         }
     }
 
-    private static void InsertMeta(SqliteConnection conn, SqliteTransaction tx, (string Key, string Value)[] entries)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO meta (key, value) VALUES ($key, $val);";
-        var pKey = cmd.Parameters.Add("$key", SqliteType.Text);
-        var pVal = cmd.Parameters.Add("$val", SqliteType.Text);
-        cmd.Prepare();
-
-        foreach (var (key, value) in entries)
-        {
-            pKey.Value = key;
-            pVal.Value = value;
-            cmd.ExecuteNonQuery();
-        }
-    }
-
-    private static void ExecuteNonQuery(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
-
     private static string FormatHex(long value) => $"0x{value:X}";
 
-    private static long ParseHexAddress(string raw)
+    private static long ParseHexAddress(string? raw)
     {
-        var span = raw.AsSpan().Trim();
+        var span = (raw ?? string.Empty).AsSpan().Trim();
         if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
             span = span[2..];
         return long.Parse(span, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
@@ -478,19 +442,19 @@ public sealed class Il2CppMetadataIndexBuilder(
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed record Il2CppScriptMethodJson(
         long Address,
-        string Name,
+        string? Name,
         string? Signature,
         string? TypeSignature);
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed record Il2CppScriptStringJson(long Address, string Value);
+    private sealed record Il2CppScriptStringJson(long Address, string? Value);
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed record Il2CppScriptMetadataJson(long Address, string Name, string? Signature);
+    private sealed record Il2CppScriptMetadataJson(long Address, string? Name, string? Signature);
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed record Il2CppScriptMetadataMethodJson(long Address, string Name, long MethodAddress);
+    private sealed record Il2CppScriptMetadataMethodJson(long Address, string? Name, long MethodAddress);
 
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    private sealed record Il2CppStringLiteralJson(string Address, string Value);
+    private sealed record Il2CppStringLiteralJson(string? Address, string? Value);
 }

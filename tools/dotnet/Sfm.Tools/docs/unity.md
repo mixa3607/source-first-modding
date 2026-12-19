@@ -1,6 +1,6 @@
 # `unity` — Unity reverse-engineering, bootstrap, and project repair
 
-Standalone Unity project bootstrapping, in-place Unity YAML GUID rebinding, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
+Standalone Unity project bootstrapping, Unity asset SQLite indexing (`unity-assets.sqlite`), in-place Unity YAML GUID rebinding, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
 
 ## Commands
 
