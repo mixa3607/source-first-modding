@@ -2,6 +2,7 @@ import type { Logger } from "@std/log";
 import { z } from "zod";
 import type { ScriptingBackend } from "../config.ts";
 import type { CheckReport } from "./checker.ts";
+import { splitTopLevel } from "./types.ts";
 
 export const lookupKind = z.enum(["enum", "type", "field", "cs", "string", "asset"]);
 export type LookupKind = z.infer<typeof lookupKind>;
@@ -38,7 +39,7 @@ export function splitLookupQuery(kind: LookupKind, query: string): string[] {
   switch (kind) {
     case "type":
     case "field":
-      return query.includes("<") ? [query] : query.split(/[,;|]/);
+      return splitTopLevel(query, ",;|");
     case "cs":
       return [query];
     case "enum":

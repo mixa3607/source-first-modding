@@ -1,9 +1,20 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parse as parseYaml, stringify as stringifyYaml } from "@std/yaml";
 import { escapeLike } from "./metadata_index.ts";
 
 const buttonType = "UnityEngine.UI.Button";
-const unityFields =
-  /^\s*(MonoBehaviour:|m_ObjectHideFlags|m_CorrespondingSourceObject|m_PrefabInstance|m_PrefabAsset|m_GameObject|m_Enabled|m_EditorHideFlags|m_Script|m_Name|m_EditorClassIdentifier)/;
+const unityBoilerplateKeys = new Set([
+  "m_ObjectHideFlags",
+  "m_CorrespondingSourceObject",
+  "m_PrefabInstance",
+  "m_PrefabAsset",
+  "m_GameObject",
+  "m_Enabled",
+  "m_EditorHideFlags",
+  "m_Script",
+  "m_Name",
+  "m_EditorClassIdentifier",
+]);
 
 type ComponentRow = {
   container_path: string;
@@ -47,8 +58,9 @@ export function createUnityIndex(database: DatabaseSync) {
           "hierarchy_path" | "yaml_body"
         >[]
       ) {
-        const callback = button.yaml_body.match(/m_MethodName:\s*(\S+)/)?.[1];
-        if (callback) lines.push(`  [Button] ${button.hierarchy_path} -> ${callback}()`);
+        for (const callback of extractButtonCallbacks(button.yaml_body)) {
+          lines.push(`  [Button] ${button.hierarchy_path} -> ${callback}()`);
+        }
       }
     }
     return lines;
@@ -75,6 +87,68 @@ export function createUnityIndex(database: DatabaseSync) {
   return { summarizeBindings, lookup };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function collectButtonCallbacks(node: unknown, out: Set<string>): void {
+  if (Array.isArray(node)) {
+    for (const item of node) collectButtonCallbacks(item, out);
+    return;
+  }
+  if (!isPlainRecord(node)) return;
+
+  const methodName = node.m_MethodName;
+  if (typeof methodName === "string") {
+    const trimmed = methodName.trim();
+    if (trimmed.length > 0) out.add(trimmed);
+  }
+  for (const value of Object.values(node)) {
+    collectButtonCallbacks(value, out);
+  }
+}
+
+export function extractButtonCallbacks(yaml: string): string[] {
+  if (!yaml) return [];
+  try {
+    const parsed = parseYaml(yaml);
+    const callbacks = new Set<string>();
+    collectButtonCallbacks(parsed, callbacks);
+    return [...callbacks];
+  } catch {
+    return [];
+  }
+}
+
 function summarizeFields(yaml: string, limit: number): string[] {
-  return yaml.split("\n").filter((line) => !unityFields.test(line)).slice(0, limit).map((line) => `  ${line}`);
+  if (!yaml) return [];
+  try {
+    const parsed = parseYaml(yaml);
+    if (!isPlainRecord(parsed)) return [];
+    const root = isPlainRecord(parsed.MonoBehaviour) ? parsed.MonoBehaviour : parsed;
+    const filtered: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(root)) {
+      if (!unityBoilerplateKeys.has(key)) {
+        filtered[key] = value;
+      }
+    }
+    if (Object.keys(filtered).length === 0) return [];
+    return stringifyYaml(filtered, { useAnchors: false })
+      .trimEnd()
+      .split("\n")
+      .slice(0, limit)
+      .map((line) => `  ${line}`);
+  } catch {
+    return yaml
+      .split("\n")
+      .filter((line) => {
+        const trimmed = line.trim();
+        if (trimmed === "MonoBehaviour:" || trimmed.length === 0) return false;
+        if (!line.startsWith("  ") || line.startsWith("   ")) return true;
+        const colon = line.indexOf(":", 2);
+        return colon < 0 || !unityBoilerplateKeys.has(line.slice(2, colon).trim());
+      })
+      .slice(0, limit)
+      .map((line) => `  ${line}`);
+  }
 }

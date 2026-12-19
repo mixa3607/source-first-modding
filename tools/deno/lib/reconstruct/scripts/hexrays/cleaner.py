@@ -9,8 +9,6 @@ from .ast_utils import call_target_name, unwrap_cast, walk_subtree
 from .constants import collect_ro_constants
 from .ctree_passes import describe_sse_call, match_vtable_call, prune_ctree_boilerplate
 
-_STRING_LITERAL_RE = re.compile(r"\bStringLiteral_(\d+)\b")
-
 
 def _collect_line_annotations(cfunc, helpers: dict, hr, idc) -> tuple[dict[int, list[str]], set[int], dict[int, str]]:
     """Map printed line numbers (0-based) to SSE annotations, indirect-call lines, and throw replacements."""

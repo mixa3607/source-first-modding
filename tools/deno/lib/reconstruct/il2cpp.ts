@@ -8,7 +8,7 @@ import {
   splitFullType,
   unmangleIlspyName,
 } from "./metadata_index.ts";
-import { splitTypeCandidates } from "./types.ts";
+import { splitTypeCandidates, stripGenericArguments } from "./types.ts";
 
 const assemblyCSharp = "Assembly-CSharp.dll";
 
@@ -97,6 +97,12 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
      WHERE va_hex IS NOT NULL AND (instr(name, ?) = 1 OR instr(name, ?) = 1 OR instr(name, ?) = 1)
      ORDER BY id`,
   );
+  const selectMethodTypesAtVa = database.prepare(
+    "SELECT DISTINCT type_id FROM methods WHERE va_hex = ?",
+  );
+  const selectScriptNamesAtVa = database.prepare(
+    "SELECT name FROM script_methods WHERE va_hex = ? LIMIT 8",
+  );
 
   function resolveStringLiteral(id: number): string | undefined {
     return (stringById.get(id) as StringRow | undefined)?.value;
@@ -144,7 +150,7 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
   }
 
   function queryGenericInstantiations(fullType: string, filter?: string): MethodMatch[] {
-    const stripped = fullType.replace(/<[^>]*>/g, "");
+    const stripped = stripGenericArguments(fullType);
     const rows = selectGenericScriptMethods.all(
       `${stripped}<`,
       `${stripped}.`,
@@ -267,8 +273,21 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     },
   );
 
+  function isSharedAddress(fullType: string, vaHex: string): boolean {
+    const ownIds = new Set(getTypeRows(fullType, assemblyImage).map((row) => row.id));
+    const methodTypes = selectMethodTypesAtVa.all(vaHex) as { type_id: number }[];
+    if (ownIds.size > 0 && methodTypes.some((row) => !ownIds.has(row.type_id))) {
+      return true;
+    }
+    const stripped = stripGenericArguments(fullType);
+    const prefixes = [`${stripped}<`, `${stripped}.`, `${stripped}$$`];
+    const scriptRows = selectScriptNamesAtVa.all(vaHex) as { name: string }[];
+    return scriptRows.some((row) => !prefixes.some((prefix) => row.name.startsWith(prefix)));
+  }
+
   return {
     getMethodAddresses,
+    isSharedAddress,
     resolveStringLiteral,
     ...shared,
   };

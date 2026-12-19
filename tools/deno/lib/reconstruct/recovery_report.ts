@@ -1,3 +1,5 @@
+import { splitTopLevel, stripGenericArguments } from "./types.ts";
+
 export interface RecoveryIssue {
   code: string;
   message?: string;
@@ -23,13 +25,9 @@ export interface RecoveryReportIndex {
 
 const maxMethodsPerType = 60;
 
-function stripGenericSuffix(name: string): string {
-  return name.replace(/<[^>]*>/g, "").replace(/`\d+/g, "");
-}
-
 function normalizeLookupKey(typeName: string): string {
-  const topLevel = typeName.split(/[+/]/, 1)[0] ?? typeName;
-  return stripGenericSuffix(topLevel).trim();
+  const topLevel = splitTopLevel(typeName, "+/")[0] ?? typeName;
+  return stripGenericArguments(topLevel).trim();
 }
 
 function formatMethodLabel(entry: RecoveryFlaggedMethod, topLevelKey: string): string {

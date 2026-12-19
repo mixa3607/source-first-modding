@@ -4,6 +4,7 @@ import { readFileWithin, removeIfExists, writeTextAtomic } from "../paths.ts";
 import { runSfmToolsJson } from "../sfm_tools.ts";
 import type { IdaSession, NativeFieldAccess, NativeFloatConst } from "./ida.ts";
 import { splitFullType } from "./metadata_index.ts";
+import { stripGenericArguments } from "./types.ts";
 
 export const checkReportSchema = z.object({
   passed: z.boolean(),
@@ -90,6 +91,7 @@ export function createChecker(
   ida: IdaSession,
   resolveStringLiteral: (id: number) => string | undefined,
   assembly = "Assembly-CSharp",
+  isSharedOutsideType?: (fullType: string, address: number) => boolean,
 ) {
   const extraFactsCache = new Map<number, Promise<ExtraFactMethod>>();
 
@@ -128,7 +130,7 @@ export function createChecker(
   }
 
   const factsFor = memoizeAsync(async (fullType: string, addresses: number[]) => {
-    const baseName = splitFullType(fullType).name.replace(/<.*$/, "");
+    const baseName = stripGenericArguments(splitFullType(fullType).name);
     const rows = await ida.collectFacts(addresses);
     return {
       schemaVersion: 2,
@@ -136,9 +138,8 @@ export function createChecker(
       methods: rows.map(({ stringIds, missing, ...method }) => ({
         ...method,
         strings: resolveStrings(stringIds),
-        exclusion: missing
-          ? "no-ida-function"
-          : method.size <= sharedFunctionMaxSize && !method.name.includes(baseName)
+        exclusion: missing ? "no-ida-function" : method.size <= sharedFunctionMaxSize &&
+            (isSharedOutsideType ? isSharedOutsideType(fullType, method.address) : !method.name.includes(baseName))
           ? "shared-small-function"
           : null,
       })),

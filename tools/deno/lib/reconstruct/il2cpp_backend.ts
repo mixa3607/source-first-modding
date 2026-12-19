@@ -47,6 +47,7 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
     ida,
     evidence.resolveStringLiteral,
     options.assembly,
+    (fullType, address) => evidence.isSharedAddress(fullType, formatAddress(address)),
   );
   const addressesByType = new Map<string, number[]>();
 

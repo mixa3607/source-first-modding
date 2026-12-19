@@ -24,10 +24,46 @@ export interface IdaCallOptions {
   allowRawText?: boolean;
 }
 
-export function hasIdaPythonError(stderr: string | null | undefined): boolean {
-  return Boolean(
-    stderr && (/Traceback \(most recent call last\):/.test(stderr) || /^[A-Za-z_][A-Za-z0-9_]*Error:/m.test(stderr)),
-  );
+export function wrapIdaPythonCode(code: string): string {
+  return [
+    "def run(db):",
+    "    import ast, traceback",
+    "    _ns = globals()",
+    "    _ns.pop('run', None)",
+    `    _src = ${JSON.stringify(code)}`,
+    "    try:",
+    "        _tree = ast.parse(_src, '<sfm>', 'exec')",
+    "        _last = None",
+    "        if _tree.body and isinstance(_tree.body[-1], ast.Expr):",
+    "            _last = ast.Expression(_tree.body.pop().value)",
+    "            ast.fix_missing_locations(_last)",
+    "        if _tree.body:",
+    "            exec(compile(_tree, '<sfm>', 'exec'), _ns)",
+    "        if _last is not None:",
+    "            _val = eval(compile(_last, '<sfm>', 'eval'), _ns)",
+    "        elif callable(_ns.get('run')):",
+    "            _fn = _ns.pop('run')",
+    "            _val = _fn(db)",
+    "        else:",
+    "            _val = None",
+    "        return {'__sfm_ok__': True, 'value': _val}",
+    "    except BaseException:",
+    "        _ns.pop('run', None)",
+    "        return {'__sfm_ok__': False, 'error': traceback.format_exc()}",
+  ].join("\n");
+}
+
+export function unwrapIdaPythonResponse(parsed: IdaPythonResponse): IdaPythonResponse {
+  const res = parsed.result;
+  if (typeof res === "object" && res !== null && "__sfm_ok__" in res) {
+    const envelope = res as { __sfm_ok__: boolean; value?: unknown; error?: unknown };
+    if (!envelope.__sfm_ok__) {
+      const detail = typeof envelope.error === "string" ? envelope.error.trim() : String(envelope.error);
+      throw new Error(`IDA Python failed: ${detail}`);
+    }
+    return { ...parsed, result: envelope.value };
+  }
+  return parsed;
 }
 
 export async function connectIdaMcpClient(
@@ -95,15 +131,11 @@ export async function executeIdaPython(
     "execute_python",
     {
       instance_id: instanceId,
-      code,
+      code: wrapIdaPythonCode(code),
       timeout: timeoutSeconds,
     },
     httpTimeoutMs,
     { signal },
   );
-  const parsed = idaPythonResponseSchema.parse(response);
-  if (hasIdaPythonError(parsed.stderr)) {
-    throw new Error(`IDA Python failed: ${parsed.stderr!.trim()}`);
-  }
-  return parsed;
+  return unwrapIdaPythonResponse(idaPythonResponseSchema.parse(response));
 }

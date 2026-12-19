@@ -98,6 +98,7 @@ export function openEvidence(
   return {
     ...evidence,
     getMethodAddresses: metadata.getMethodAddresses,
+    isSharedAddress: metadata.isSharedAddress,
     resolveStringLiteral: metadata.resolveStringLiteral,
   };
 }

@@ -162,7 +162,7 @@ async function discoverMarkdownFiles(config: DocsCheckConfig): Promise<string[]>
   const gitCheckOut = await gitCheck.output().catch(() => null);
   if (gitCheckOut?.success) {
     const ls = new Deno.Command("git", {
-      args: ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+      args: ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -170,8 +170,7 @@ async function discoverMarkdownFiles(config: DocsCheckConfig): Promise<string[]>
     const lsOut = await ls.output();
     if (lsOut.success) {
       const relPaths = new TextDecoder().decode(lsOut.stdout)
-        .split(/\r?\n/)
-        .map((line) => line.trim())
+        .split("\0")
         .filter((line) => line.length > 0 && !isExcluded(toPosix(line)));
       const unique = [...new Set(relPaths)].sort();
       const existing: string[] = [];

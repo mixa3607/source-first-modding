@@ -1,5 +1,5 @@
 import { join } from "@std/path";
-import { toText } from "@std/streams";
+import { TextLineStream, toText } from "@std/streams";
 import { redactSecrets } from "./config.ts";
 
 export interface WorkerMetrics {
@@ -195,27 +195,15 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
 }
 
 async function drainLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
+  const lines = stream
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new TextLineStream({ allowCR: true }));
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx = buffer.indexOf("\n");
-      while (idx !== -1) {
-        onLine(buffer.slice(0, idx).replace(/\r$/, ""));
-        buffer = buffer.slice(idx + 1);
-        idx = buffer.indexOf("\n");
-      }
+    for await (const line of lines) {
+      onLine(line);
     }
-    buffer += decoder.decode();
-    if (buffer.length > 0) onLine(buffer.replace(/\r$/, ""));
   } catch {
     // Ignore stream close errors during shutdown.
-  } finally {
-    reader.releaseLock();
   }
 }
 

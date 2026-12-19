@@ -1,7 +1,12 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { hasIdaPythonError, idaPythonResponseSchema, parseIdaToolResult } from "../../lib/ida_mcp.ts";
+import {
+  idaPythonResponseSchema,
+  parseIdaToolResult,
+  unwrapIdaPythonResponse,
+  wrapIdaPythonCode,
+} from "../../lib/ida_mcp.ts";
 import { loadConfig } from "../config.ts";
 
 Deno.test("ida-db loadConfig resolves defaults, derives il2cppDb, and rejects missing required paths", async () => {
@@ -53,8 +58,15 @@ Deno.test("ida_mcp rejects non-JSON execute_python payloads and detects Python e
   assertThrows(() => idaPythonResponseSchema.parse({}), Error);
   assertEquals(idaPythonResponseSchema.parse({ result: { ok: true } }).result, { ok: true });
 
-  assertEquals(hasIdaPythonError("Traceback (most recent call last):\n  File ..."), true);
-  assertEquals(hasIdaPythonError("RuntimeError: boom"), true);
-  assertEquals(hasIdaPythonError("warning: minor note"), false);
-  assertEquals(hasIdaPythonError(null), false);
+  const wrapped = wrapIdaPythonCode("x = 2\nx + 3");
+  assertEquals(wrapped.startsWith("def run(db):"), true);
+  assertEquals(
+    unwrapIdaPythonResponse({ result: { __sfm_ok__: true, value: 5 }, stderr: "RuntimeError: benign log line" }).result,
+    5,
+  );
+  assertThrows(
+    () => unwrapIdaPythonResponse({ result: { __sfm_ok__: false, error: "ValueError: boom\n" } }),
+    Error,
+    "IDA Python failed: ValueError: boom",
+  );
 });

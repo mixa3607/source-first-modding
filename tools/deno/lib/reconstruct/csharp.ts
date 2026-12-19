@@ -3,6 +3,7 @@ import { join, resolve } from "@std/path";
 import { memoizeAsync } from "../cache.ts";
 import { isWithin, toPosix, tryResolveFileWithin } from "../paths.ts";
 import { formatLines } from "./text.ts";
+import { splitTopLevel, stripGenericArguments } from "./types.ts";
 
 export type CSharpReference = ReturnType<typeof createCSharpReference>;
 
@@ -27,7 +28,7 @@ export function createCSharpReference(root: string) {
   }, () => "index");
 
   function findTypeSource(namespace: string, typeName: string): Promise<string | null> {
-    const outerName = typeName.split(".")[0].replace(/<.*$/, "");
+    const outerName = stripGenericArguments(splitTopLevel(typeName, ".")[0] ?? typeName);
     const segments = namespace ? namespace.split(".") : [];
     return tryResolveFileWithin(root, join(root, ...segments, `${outerName}.cs`));
   }

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CSharpReference } from "./csharp.ts";
+import { splitTopLevel } from "./types.ts";
 
 export type BaseTypeRow = {
   id: number;
@@ -18,9 +19,9 @@ export function qualify(type: { namespace: string; name: string }): string {
 }
 
 export function splitFullType(fullType: string): { namespace: string; name: string } {
-  const dot = fullType.lastIndexOf(".");
-  if (dot === -1) return { namespace: "", name: fullType };
-  return { namespace: fullType.slice(0, dot), name: fullType.slice(dot + 1) };
+  const parts = splitTopLevel(fullType, ".");
+  if (parts.length <= 1) return { namespace: "", name: fullType };
+  return { namespace: parts.slice(0, -1).join("."), name: parts[parts.length - 1] };
 }
 
 export function unmangleIlspyName(name: string): string {

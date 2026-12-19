@@ -2,7 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import { assertEquals, assertExists, assertMatch } from "@std/assert";
 import { join } from "@std/path";
 import { openEvidence } from "../reconstruct/evidence.ts";
+import { splitLookupQuery } from "../reconstruct/backend.ts";
 import { resolveAssemblyType } from "../reconstruct/il2cpp.ts";
+import { parseFullType, stripGenericArguments } from "../reconstruct/types.ts";
 
 async function createSyntheticEvidence() {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "mcp-reconstruct-evidence-" }));
@@ -235,6 +237,61 @@ Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates ex
     const qualified = await evidence.lookup("type", ["Game.World.DoorController", "Game.World.DoorController"]);
     assertEquals(qualified.match(/^Game\.World\.DoorController:/gm)?.length, 1);
     assertEquals(qualified.includes("DoorControllerModule"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Unity YAML preserves nested m_Name and multiple Button callbacks; generic splitters handle nested angle brackets", async () => {
+  const fixture = await createSyntheticEvidence();
+  try {
+    {
+      using db = new DatabaseSync(fixture.layout.unityDatabase);
+      db.exec(`
+        DELETE FROM v_monobehaviours;
+        INSERT INTO v_monobehaviours VALUES
+          (
+            'Assets/Prefabs/Door.prefab',
+            'DoorRoot/Trigger',
+            'Game.World.DoorController',
+            'MonoBehaviour:\n  m_Name: IgnoredTopLevel\n  slots:\n  - m_Name: NestedKeyCard\n    requiredCount: 1\n'
+          ),
+          (
+            'Assets/Prefabs/Door.prefab',
+            'DoorRoot/MultiButton',
+            'UnityEngine.UI.Button',
+            'MonoBehaviour:\n  m_OnClick:\n    m_PersistentCalls:\n      m_Calls:\n      - m_MethodName: \n        m_Mode: 1\n      - m_MethodName: OpenDoor\n        m_Mode: 1\n      - m_MethodName: PlayChime\n        m_Mode: 1\n'
+          );
+      `);
+    }
+    {
+      using db = new DatabaseSync(fixture.layout.il2cppDatabase);
+      db.exec(`
+        INSERT INTO methods (type_id, name, is_static, is_private, param_count, rva, rva_hex, file_offset, va, va_hex, slot, declaration) VALUES
+          (6, 'Noop', 0, 0, 0, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Noop()');
+      `);
+    }
+
+    using evidence = openEvidence(fixture.layout);
+    const summary = evidence.summarize("Game.World.DoorController").join("\n");
+    assertEquals(summary.includes("IgnoredTopLevel"), false);
+    assertMatch(summary, /m_Name: NestedKeyCard/);
+    assertMatch(summary, /\[Button\] DoorRoot\/MultiButton -> OpenDoor\(\)/);
+    assertMatch(summary, /\[Button\] DoorRoot\/MultiButton -> PlayChime\(\)/);
+    assertEquals(summary.includes("m_Mode"), false);
+
+    assertEquals(evidence.isSharedAddress("Game.World.DoorController", "0x180001000"), true);
+    assertEquals(evidence.isSharedAddress("Game.Save.PairBox<TKey, TVal>", "0x180002080"), false);
+    assertEquals(stripGenericArguments("Game.Save.Box<List<Pair<int, string>>>"), "Game.Save.Box");
+    assertEquals(parseFullType("Game.Save.Box<System.Collections.List<T>>"), [
+      "Game",
+      "Save",
+      "Box<System.Collections.List<T>>",
+    ]);
+    assertEquals(splitLookupQuery("type", "PairBox<TKey, TVal>, DoorController"), [
+      "PairBox<TKey, TVal>",
+      " DoorController",
+    ]);
   } finally {
     await fixture.cleanup();
   }
