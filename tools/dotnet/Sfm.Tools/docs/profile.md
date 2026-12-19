@@ -9,6 +9,7 @@ Sync, launch, inspect, and stop layered Windows game profiles under `profiles/`.
 ./tools/sfm-tools.sh profile run profiles/baseline [-o <path>]
 ./tools/sfm-tools.sh profile status profiles/baseline [-o <path>]
 ./tools/sfm-tools.sh profile stop profiles/baseline [-o <path>]
+./tools/sfm-tools.sh profile compile-eval --file <script.cs> [--repo-root <path>] [-o <path>]
 ```
 
 Each subcommand writes a structured JSON result (`status`, `pid`, `runDir`, and `diff` for `sync`/`run`) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
@@ -16,6 +17,8 @@ Each subcommand writes a structured JSON result (`status`, `pid`, `runDir`, and 
 When `profiles.localDir` is configured (required on Windows NTFS `/mnt/<drive>/...` in `game.local.yaml` because BepInEx/Doorstop fails to initialize from WSL UNC paths `\\wsl.localhost\...`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links. When `profiles.localDir` is `null` or omitted, the runner falls back to `<profile>/.run`.
 
 `profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit.
+
+`profile compile-eval` compiles a C# snippet, expression, or script file in memory via Roslyn against the target game's runtime assemblies (`il2cpp` interop + BepInEx CoreCLR, or `mono` Managed + BepInEx Mono, plus published `SfmMods` plugins) and emits `{ ok, assemblyName, entryType, entryMethod, assemblyBase64, pdbBase64, diagnostics }` JSON with exit code `0` even when Roslyn reports diagnostics (`ok: false`).
 
 ## Layers and operations
 

@@ -27,9 +27,9 @@
     <ScriptingBackend Condition="'$(ScriptingBackend)' == ''">il2cpp</ScriptingBackend>
     <GameDataDir Condition="'$(GameDataDir)' == ''">MyGame_Data</GameDataDir>
 
-    <GamePath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
-    <GameManagedPath Condition="'$(GameDataDir)' != ''">$([System.IO.Path]::GetFullPath('$(GamePath)/$(GameDataDir)/Managed'))</GameManagedPath>
-    <BepInExLibsPath>$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepInExLibsPath>
+    <GamePath Condition="'$(GamePath)' == ''">$([System.IO.Path]::GetFullPath('$(RepoRootPath)/original/files'))</GamePath>
+    <GameManagedPath Condition="'$(GameManagedPath)' == '' And '$(GameDataDir)' != ''">$([System.IO.Path]::GetFullPath('$(GamePath)/$(GameDataDir)/Managed'))</GameManagedPath>
+    <BepInExLibsPath Condition="'$(BepInExLibsPath)' == ''">$([System.IO.Path]::GetFullPath('$(RepoRootPath)/extracted/bepinex-libs/output'))</BepInExLibsPath>
 
     <BepInExTargetFramework Condition="'$(ScriptingBackend)' == 'mono'">netstandard2.1</BepInExTargetFramework>
     <BepInExTargetFramework Condition="'$(ScriptingBackend)' != 'mono'">net6.0</BepInExTargetFramework>

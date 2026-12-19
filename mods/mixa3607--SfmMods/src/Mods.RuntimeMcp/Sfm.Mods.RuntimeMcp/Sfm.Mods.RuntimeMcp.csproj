@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(BepInExTargetFramework)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsBepInExTarget>true</IsBepInExTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Update="JetBrains.Annotations" Aliases="JbAnnotations" />
+    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
+    <BepInExGameReference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.ScreenCaptureModule" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
+  </ItemGroup>
+
+</Project>

@@ -14,6 +14,7 @@ internal sealed class CommandHandlers(
     ProfileLoader profileLoader,
     ProfileFiles profileFiles,
     GameProcess game,
+    RuntimeEvalCompiler evalCompiler,
     ILogger<CommandHandlers> logger)
 {
     private readonly RepoConfigService _configService = configService;
@@ -22,6 +23,7 @@ internal sealed class CommandHandlers(
     private readonly ProfileLoader _profileLoader = profileLoader;
     private readonly ProfileFiles _profileFiles = profileFiles;
     private readonly GameProcess _game = game;
+    private readonly RuntimeEvalCompiler _evalCompiler = evalCompiler;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int SyncProfile(string profileDirPath, string outputPath) =>
@@ -77,6 +79,14 @@ internal sealed class CommandHandlers(
             var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
             var status = pid is null ? ProfileCommandStatus.NotRunning : ProfileCommandStatus.Running;
             WriteResult(new ProfileCommandResult(status, pid, profileGameFilesPath), outputPath);
+            return 0;
+        });
+
+    public int CompileEval(string scriptFilePath, string? repoRootPath, string outputPath) =>
+        CommandExecution.Run(_logger, "Profile compile-eval", () =>
+        {
+            var result = _evalCompiler.CompileFile(scriptFilePath, repoRootPath);
+            CommandExecution.WriteJson(_files, _serializer, result, outputPath, overrideOutput: true);
             return 0;
         });
 

@@ -5,14 +5,107 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
   type CallToolRequest,
   CallToolRequestSchema,
+  type CallToolResult,
   ListToolsRequestSchema,
   type ListToolsResult,
   ListToolsResultSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Logger } from "@std/log";
+import { isAbsolute, resolve } from "@std/path";
+import { z } from "zod";
 import { runMcpTool } from "../lib/mcp.ts";
 import { writeTextAtomic } from "../lib/paths.ts";
+import { runSfmToolsJson } from "../lib/sfm_tools.ts";
 import type { BridgeConfig } from "./config.ts";
+
+const compileEvalResultSchema = z.object({
+  ok: z.boolean(),
+  assemblyName: z.string().nullable(),
+  entryType: z.string().nullable(),
+  entryMethod: z.string().nullable(),
+  assemblyBase64: z.string().nullable(),
+  pdbBase64: z.string().nullable(),
+  diagnostics: z.array(z.string()),
+});
+
+async function prepareToolCall(
+  config: BridgeConfig,
+  params: CallToolRequest["params"],
+): Promise<{ forwardedParams: CallToolRequest["params"] } | { earlyResult: CallToolResult }> {
+  if (!config.compileEvalTool || params.name !== config.compileEvalTool) {
+    return { forwardedParams: params };
+  }
+
+  const rawArgs = (params.arguments ?? {}) as Record<string, unknown>;
+  if (typeof rawArgs.assembly_base64 === "string" && rawArgs.assembly_base64.length > 0) {
+    return { forwardedParams: params };
+  }
+
+  const fileArg = typeof rawArgs.file === "string" && rawArgs.file.trim().length > 0 ? rawArgs.file.trim() : undefined;
+  const codeArg = typeof rawArgs.code === "string" && rawArgs.code.trim().length > 0 ? rawArgs.code : undefined;
+
+  if (!fileArg && !codeArg) {
+    return {
+      earlyResult: {
+        isError: true,
+        content: [{ type: "text", text: "Provide either 'code' (inline C# source) or 'file' (path to a .cs script)." }],
+      },
+    };
+  }
+
+  let tempFile: string | undefined;
+  try {
+    let scriptPath: string;
+    if (fileArg) {
+      scriptPath = isAbsolute(fileArg) ? fileArg : resolve(config.repoRoot, fileArg);
+    } else {
+      tempFile = await Deno.makeTempFile({ prefix: "sfm-eval-", suffix: ".cs" });
+      await Deno.writeTextFile(tempFile, codeArg!);
+      scriptPath = tempFile;
+    }
+
+    const compiled = await runSfmToolsJson({
+      repoRoot: config.repoRoot,
+      args: ["profile", "compile-eval", "--file", scriptPath, "--repo-root", config.repoRoot],
+      schema: compileEvalResultSchema,
+      timeoutMs: config.timeouts.callMs,
+      label: "Sfm.Tools profile compile-eval",
+    });
+
+    if (!compiled.data.ok || !compiled.data.assemblyBase64 || !compiled.data.entryType || !compiled.data.entryMethod) {
+      const details = compiled.data.diagnostics.length > 0
+        ? compiled.data.diagnostics.join("\n")
+        : "Compilation failed without diagnostics.";
+      return {
+        earlyResult: {
+          isError: true,
+          content: [{ type: "text", text: `C# compilation failed:\n${details}` }],
+        },
+      };
+    }
+
+    return {
+      forwardedParams: {
+        ...params,
+        arguments: {
+          assembly_base64: compiled.data.assemblyBase64,
+          pdb_base64: compiled.data.pdbBase64 ?? undefined,
+          entry_type: compiled.data.entryType,
+          entry_method: compiled.data.entryMethod,
+          source_file: fileArg ? scriptPath : undefined,
+        },
+      },
+    };
+  } finally {
+    if (tempFile) {
+      try {
+        await Deno.remove(tempFile);
+      } catch {
+        // Ignore temp cleanup failure.
+      }
+    }
+  }
+}
 
 async function upstream<T>(config: BridgeConfig, action: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ name: "game-mcp-bridge", version: "1" });
@@ -73,11 +166,16 @@ export async function runBridge(config: BridgeConfig, logger: Logger, signal?: A
   const server = new Server({ name: "game-mcp-bridge", version: "1" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => catalog);
   server.setRequestHandler(CallToolRequestSchema, (request: CallToolRequest) =>
-    runMcpTool("call_tool", () =>
-      upstream(
+    runMcpTool("call_tool", async () => {
+      const prepared = await prepareToolCall(config, request.params);
+      if ("earlyResult" in prepared) {
+        return prepared.earlyResult;
+      }
+      return await upstream(
         config,
-        (client) => client.callTool(request.params, undefined, { timeout: config.timeouts.callMs }),
-      )));
+        (client) => client.callTool(prepared.forwardedParams, undefined, { timeout: config.timeouts.callMs }),
+      );
+    }));
 
   const transport = new StdioServerTransport();
   const done = Promise.withResolvers<void>();

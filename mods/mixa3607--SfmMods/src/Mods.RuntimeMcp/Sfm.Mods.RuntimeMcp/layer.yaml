@@ -1,0 +1,5 @@
+name: sfm-mods-runtime-mcp
+root: /mods/mixa3607--SfmMods/src/Mods.RuntimeMcp/Sfm.Mods.RuntimeMcp/bin/publish
+operations:
+  - mode: copy
+    path: /

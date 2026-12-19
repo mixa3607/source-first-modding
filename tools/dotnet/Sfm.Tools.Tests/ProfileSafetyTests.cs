@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
@@ -118,7 +119,7 @@ public sealed class ProfileSafetyTests : IDisposable
     [Fact]
     public async Task BepInExConfigSetCreatesPatchesPreservesCommentsAndIsIdempotent()
     {
-        var configPath = Path.Combine(Output, "BepInEx/config/com.sinai.unityexplorer.cfg");
+        var configPath = Path.Combine(Output, "BepInEx/config/mixa3607.sfm.runtimemcp.cfg");
         Configure("""
                   layers:
                     - name: original
@@ -128,27 +129,27 @@ public sealed class ProfileSafetyTests : IDisposable
                     - name: cfg-base
                       operations:
                         - mode: bepinexConfigSet
-                          path: /BepInEx/config/com.sinai.unityexplorer.cfg
+                          path: /BepInEx/config/mixa3607.sfm.runtimemcp.cfg
                           bepinexConfigSet:
-                            UnityExplorer:
-                              Hide On Startup: "false"
-                              MCP Enabled: "true"
+                            MCP:
+                              Enabled: "false"
+                              Port: "17891"
                     - name: cfg-override
                       operations:
                         - mode: bepinexConfigSet
-                          path: /BepInEx/config/com.sinai.unityexplorer.cfg
+                          path: /BepInEx/config/mixa3607.sfm.runtimemcp.cfg
                           bepinexConfigSet:
-                            UnityExplorer:
-                              Hide On Startup: "true"
-                              MCP Allow Dangerous Operations: "true"
+                            MCP:
+                              Enabled: "true"
+                              ForceRunInBackground: "true"
                   """);
 
         Assert.Equal(0, await Prepare());
         var created = File.ReadAllText(configPath);
-        Assert.Contains("[UnityExplorer]", created);
-        Assert.Contains("Hide On Startup = true", created);
-        Assert.Contains("MCP Enabled = true", created);
-        Assert.Contains("MCP Allow Dangerous Operations = true", created);
+        Assert.Contains("[MCP]", created);
+        Assert.Contains("Enabled = true", created);
+        Assert.Contains("Port = 17891", created);
+        Assert.Contains("ForceRunInBackground = true", created);
 
         var before = await Metadata([configPath]);
         Assert.Equal(0, await Prepare());
@@ -157,14 +158,14 @@ public sealed class ProfileSafetyTests : IDisposable
         // Simulate plugin adding descriptions, extra keys, and changing a managed setting.
         File.WriteAllText(configPath, """
                                       ## Settings file created by plugin
-                                      [UnityExplorer]
+                                      [MCP]
 
-                                      ## Hide UI on startup
+                                      ## Enable MCP server on startup
                                       # Setting type: Boolean
-                                      Hide On Startup = false
+                                      Enabled = false
 
                                       # Kept setting
-                                      MCP Auth Token = secret-token
+                                      MaxRequestsPerFrame = 8
 
                                       # Banner for OtherSection
                                       [OtherSection]
@@ -172,13 +173,13 @@ public sealed class ProfileSafetyTests : IDisposable
                                       """);
         Assert.Equal(0, await Prepare());
         var patched = File.ReadAllText(configPath);
-        Assert.Contains("## Hide UI on startup", patched);
-        Assert.Contains("Hide On Startup = true", patched);
-        Assert.Contains("MCP Auth Token = secret-token", patched);
-        Assert.Contains("MCP Enabled = true", patched);
-        Assert.Contains("MCP Allow Dangerous Operations = true", patched);
+        Assert.Contains("## Enable MCP server on startup", patched);
+        Assert.Contains("Enabled = true", patched);
+        Assert.Contains("MaxRequestsPerFrame = 8", patched);
+        Assert.Contains("Port = 17891", patched);
+        Assert.Contains("ForceRunInBackground = true", patched);
         Assert.Contains("# Banner for OtherSection", patched);
-        Assert.True(patched.IndexOf("MCP Enabled = true", StringComparison.Ordinal) < patched.IndexOf("# Banner for OtherSection", StringComparison.Ordinal));
+        Assert.True(patched.IndexOf("Port = 17891", StringComparison.Ordinal) < patched.IndexOf("# Banner for OtherSection", StringComparison.Ordinal));
         Assert.Contains("[OtherSection]", patched);
         Assert.Contains("Keep = yes", patched);
     }
@@ -300,6 +301,64 @@ public sealed class ProfileSafetyTests : IDisposable
         await TouchExact(sourceFile, "2026-12-10 00:29:59.008773258 +0500");
         Assert.Equal(0, await Prepare());
         Assert.Equal("changed!", File.ReadAllText(targetFile));
+    }
+
+    [Fact]
+    public async Task CompileEvalPromotesTailExpressionsExecutesVoidStatementsAndReportsErrors()
+    {
+        Directory.CreateDirectory(Path.Combine(_repo, "extracted/bepinex-libs/output/core"));
+        Directory.CreateDirectory(Path.Combine(_repo, "extracted/bepinex-libs/output/interop"));
+
+        var exprScript = Path.Combine(_repo, "expr.cs");
+        File.WriteAllText(exprScript, """
+                                      var items = new[] { 2, 4, 6 };
+                                      items.Sum() + Helper.Offset
+                                      static class Helper { public const int Offset = 30; }
+                                      """);
+        var exprOut = Path.Combine(_repo, "expr.json");
+        Assert.Equal(0, await Program.Main(["profile", "compile-eval", "--file", exprScript, "--repo-root", _repo, "-o", exprOut]));
+
+        using (var doc = JsonDocument.Parse(File.ReadAllText(exprOut)))
+        {
+            Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+            var pe = Convert.FromBase64String(doc.RootElement.GetProperty("assemblyBase64").GetString()!);
+            var entryType = doc.RootElement.GetProperty("entryType").GetString()!;
+            var entryMethod = doc.RootElement.GetProperty("entryMethod").GetString()!;
+            var asm = Assembly.Load(pe);
+            var value = asm.GetType(entryType)!.GetMethod(entryMethod)!.Invoke(null, null);
+            Assert.Equal(42, value);
+        }
+
+        var voidScript = Path.Combine(_repo, "void.cs");
+        File.WriteAllText(voidScript, """
+                                      var list = new List<int>();
+                                      list.Add(1);
+                                      if (list.Count == 1) return;
+                                      """);
+        var voidOut = Path.Combine(_repo, "void.json");
+        Assert.Equal(0, await Program.Main(["profile", "compile-eval", "--file", voidScript, "--repo-root", _repo, "-o", voidOut]));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(voidOut)))
+        {
+            Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+            var pe = Convert.FromBase64String(doc.RootElement.GetProperty("assemblyBase64").GetString()!);
+            var asm = Assembly.Load(pe);
+            var value = asm.GetType(doc.RootElement.GetProperty("entryType").GetString()!)!
+                .GetMethod(doc.RootElement.GetProperty("entryMethod").GetString()!)!
+                .Invoke(null, null);
+            Assert.Null(value);
+        }
+
+        var badScript = Path.Combine(_repo, "bad.cs");
+        File.WriteAllText(badScript, "var ok = 1;\nDoesNotExistSymbol + 1");
+        var badOut = Path.Combine(_repo, "bad.json");
+        Assert.Equal(0, await Program.Main(["profile", "compile-eval", "--file", badScript, "--repo-root", _repo, "-o", badOut]));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(badOut)))
+        {
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            var diag = doc.RootElement.GetProperty("diagnostics")[0].GetString()!;
+            Assert.Contains("(2,", diag);
+            Assert.Contains("CS0103", diag);
+        }
     }
 
     private static string? ReadYamlScalar(string path, string key)

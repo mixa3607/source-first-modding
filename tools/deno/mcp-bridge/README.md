@@ -1,7 +1,7 @@
 # MCP bridge
 
 Minimal stdio bridge with offline catalog cache for local Streamable HTTP MCP endpoints (`unity-editor` and
-`unity-explorer`).
+`unity-runtime`).
 
 On startup it attempts to refresh the selected instance's cached `tools.json`; if the upstream server is unavailable, it
 falls back to the saved catalog. Listing tools never contacts the upstream after startup. Every tool call opens and
@@ -17,7 +17,7 @@ closes its own upstream connection, so the next call works after a restart. Call
 From this directory:
 
 ```sh
-deno task run --set mcpBridge.instance=unity-explorer
+deno task run --set mcpBridge.instance=unity-runtime
 deno task index --set mcpBridge.instance=unity-editor
 ```
 
@@ -31,8 +31,9 @@ Instances are declared in [`config/mcp-bridge.yaml`](../../../config/mcp-bridge.
 [`.opencode/opencode.jsonc`](../../../.opencode/opencode.jsonc) and `.agents/plugins/`:
 
 - `unity-editor` (`http://127.0.0.1:18080/mcp`) — started by `./Tools/unity.sh open` inside `unityProject.localDir`.
-- `unity-explorer` (`http://127.0.0.1:17891/mcp`) — enabled by
-  [`profiles/baseline/profile.yaml`](../../../profiles/baseline/profile.yaml) when the modded game is running.
+- `unity-runtime` (`http://127.0.0.1:17891/mcp`) — served by `Sfm.Mods.RuntimeMcp` in
+  [`profiles/baseline/profile.yaml`](../../../profiles/baseline/profile.yaml) when the modded game is running; compiles
+  `execute_csharp` snippets on the host via `Sfm.Tools profile compile-eval` before dispatching to the game.
 
 Uses the standard `--tool mcp-bridge` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
@@ -41,7 +42,7 @@ Relative `cachePath` entries in repository layers resolve from the repository ro
 For example, to override timeouts on a single run:
 
 ```sh
-deno task run --set mcpBridge.instance=unity-explorer --set mcpBridge.timeouts.callMs=60000
+deno task run --set mcpBridge.instance=unity-runtime --set mcpBridge.timeouts.callMs=60000
 ```
 
 ## Verification

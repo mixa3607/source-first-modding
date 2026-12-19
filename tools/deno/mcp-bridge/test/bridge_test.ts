@@ -19,9 +19,10 @@ Deno.test("loadConfig resolves configured instances via Sfm.Tools and rejects mi
   assertEquals(editor.instance, "unity-editor");
   assert(editor.cachePath.endsWith("/.agents/plugins/unity-editor/tools.json"));
 
-  const explorer = await loadConfig([], [["mcpBridge.instance", "unity-explorer"]]);
-  assertEquals(explorer.instance, "unity-explorer");
-  assert(explorer.cachePath.endsWith("/.agents/plugins/unity-explorer/tools.json"));
+  const runtime = await loadConfig([], [["mcpBridge.instance", "unity-runtime"]]);
+  assertEquals(runtime.instance, "unity-runtime");
+  assertEquals(runtime.compileEvalTool, "execute_csharp");
+  assert(runtime.cachePath.endsWith("/.agents/plugins/unity-runtime/tools.json"));
 
   await assertRejects(() => loadConfig([], []), Error, "Missing 'mcpBridge.instance'");
   await assertRejects(

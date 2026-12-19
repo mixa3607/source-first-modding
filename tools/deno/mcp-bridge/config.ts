@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { httpUrl, loadRepoToolConfig, type Override } from "../lib/config.ts";
+import { findRepoRoot } from "../lib/paths.ts";
 
 const directory = import.meta.dirname!;
 
@@ -12,6 +13,7 @@ const timeoutsSchema = z.strictObject({
 const instanceSchema = z.strictObject({
   upstreamUrl: httpUrl,
   cachePath: z.string().trim().min(1),
+  compileEvalTool: z.string().trim().min(1).optional(),
   timeouts: timeoutsSchema.partial().optional(),
 });
 
@@ -22,13 +24,16 @@ const sectionSchema = z.strictObject({
 });
 
 export interface BridgeConfig {
+  repoRoot: string;
   instance: string;
   upstreamUrl: string;
   cachePath: string;
+  compileEvalTool?: string;
   timeouts: z.infer<typeof timeoutsSchema>;
 }
 
 export async function loadConfig(profiles: string[] = [], overrides: Override[] = []): Promise<BridgeConfig> {
+  const repoRoot = await findRepoRoot(directory);
   const section = await loadRepoToolConfig({
     tool: "mcp-bridge",
     section: "mcpBridge",
@@ -36,8 +41,8 @@ export async function loadConfig(profiles: string[] = [], overrides: Override[] 
     profiles,
     overrides,
     schema: sectionSchema,
-    pathAnchors: (repoRoot) => ({
-      "mcpBridge.instances.*.cachePath": repoRoot,
+    pathAnchors: (root) => ({
+      "mcpBridge.instances.*.cachePath": root,
     }),
   });
 
@@ -54,9 +59,11 @@ export async function loadConfig(profiles: string[] = [], overrides: Override[] 
   }
 
   return {
+    repoRoot,
     instance: section.instance,
     upstreamUrl: selected.upstreamUrl,
     cachePath: selected.cachePath,
+    compileEvalTool: selected.compileEvalTool,
     timeouts: {
       ...section.timeouts,
       ...selected.timeouts,

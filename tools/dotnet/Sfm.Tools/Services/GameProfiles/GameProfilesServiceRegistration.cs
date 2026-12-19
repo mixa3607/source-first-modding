@@ -8,5 +8,6 @@ public static class GameProfilesServiceRegistration
         services
             .AddSingleton<ProfileLoader>()
             .AddSingleton<ProfileFiles>()
-            .AddSingleton<GameProcess>();
+            .AddSingleton<GameProcess>()
+            .AddSingleton<RuntimeEvalCompiler>();
 }

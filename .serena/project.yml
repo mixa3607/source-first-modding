@@ -64,7 +64,6 @@ ignore_all_files_in_gitignore: true
 ignored_paths:
 - "vendor/*/sources/**"
 - "mods/BepInEx--BepInEx/sources/**"
-- "mods/mixa3607--UnityExplorer/sources/**"
 - "original/files/**"
 - "unity-project/**"
 - "extracted/*/output/**"
