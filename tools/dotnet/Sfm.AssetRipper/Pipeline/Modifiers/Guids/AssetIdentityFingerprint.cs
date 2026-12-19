@@ -23,17 +23,6 @@ internal static class AssetIdentityFingerprint
 {
     public static string Compute(ExportCollection collection)
     {
-        if (TryCompute(collection, out var fingerprint))
-            return fingerprint;
-
-        var primary = collection.PrimaryAsset;
-        return primary is not null
-            ? $"unhashable:{primary.Collection.Name}:{primary.PathID}"
-            : $"unhashable:{collection.File.Name}:{collection.Name}";
-    }
-
-    public static bool TryCompute(ExportCollection collection, out string fingerprint)
-    {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var walker = new DeterministicHashWalker(hash);
 
@@ -44,41 +33,26 @@ internal static class AssetIdentityFingerprint
                 continue;
 
             AppendInt32(hash, asset.ClassID);
-
-            // Hash actual external/streamed payload bytes rather than volatile .resS offsets or bundle names.
-            if (!TryAppendPayloadData(hash, asset) || !walker.TryWalk(asset))
-            {
-                fingerprint = string.Empty;
-                return false;
-            }
+            AppendPayloadData(hash, asset);
+            walker.Walk(asset);
         }
 
-        fingerprint = Convert.ToHexString(hash.GetCurrentHash());
-        return true;
+        return Convert.ToHexString(hash.GetCurrentHash());
     }
 
-    private static bool TryAppendPayloadData(IncrementalHash hash, IUnityObjectBase asset)
+    private static void AppendPayloadData(IncrementalHash hash, IUnityObjectBase asset)
     {
-        try
+        switch (asset)
         {
-            switch (asset)
-            {
-                case IImageTexture imageTexture:
-                    AppendTaggedBytes(hash, "img", imageTexture.GetImageData());
-                    break;
-                case IAudioClip audioClip:
-                    AppendTaggedBytes(hash, "aud", audioClip.GetAudioData());
-                    break;
-                case IMesh mesh:
-                    AppendTaggedBytes(hash, "msh", mesh.GetVertexDataBytes());
-                    break;
-            }
-
-            return true;
-        }
-        catch
-        {
-            return false;
+            case IImageTexture imageTexture:
+                AppendTaggedBytes(hash, "img", imageTexture.GetImageData());
+                break;
+            case IAudioClip audioClip:
+                AppendTaggedBytes(hash, "aud", audioClip.GetAudioData());
+                break;
+            case IMesh mesh:
+                AppendTaggedBytes(hash, "msh", mesh.GetVertexDataBytes());
+                break;
         }
     }
 
@@ -117,17 +91,12 @@ internal static class AssetIdentityFingerprint
         private readonly IncrementalHash _hash = hash;
         private AssetCollection? _currentCollection;
 
-        public bool TryWalk(IUnityObjectBase asset)
+        public void Walk(IUnityObjectBase asset)
         {
             _currentCollection = asset.Collection;
             try
             {
                 asset.WalkStandard(this);
-                return true;
-            }
-            catch
-            {
-                return false;
             }
             finally
             {

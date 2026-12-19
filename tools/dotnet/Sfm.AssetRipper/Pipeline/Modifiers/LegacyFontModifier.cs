@@ -1,6 +1,5 @@
 using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_128;
-using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using Microsoft.Extensions.Logging;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers;
@@ -34,13 +33,6 @@ internal sealed class LegacyFontModifier(ILogger<LegacyFontModifier> logger) : I
             {
                 if (font.FontData.Length > 0 || font.FontNames.Count == 0)
                     continue;
-
-                // Preserve bitmap/custom fonts that reference a real non-empty texture atlas.
-                if (font.TextureP is ITexture2D tex && tex.Width_C28 > 0 && tex.Height_C28 > 0 &&
-                    !string.Equals(tex.Name.String, "Font Texture", StringComparison.Ordinal))
-                {
-                    continue;
-                }
 
                 var changed = false;
                 if (font.Texture.FileID != 0 || font.Texture.PathID != 0)

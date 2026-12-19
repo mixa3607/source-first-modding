@@ -211,7 +211,7 @@ internal static class CommandRegistration
     private static void RegisterDecodeAddressables(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("decode-addressables",
-            "Decode an Addressables catalog.json into a setup manifest and optionally remap catalog GUID references in Assets/ YAML");
+            "Decode an Addressables catalog.json into a setup manifest matched against live Assets/ .meta GUIDs and paths");
 
         var catalogOpt = command.AddOption(new Option<FileInfo>("--catalog")
         {
@@ -224,18 +224,13 @@ internal static class CommandRegistration
             Required = true,
             Description = "Output JSON manifest path for Addressables setup",
         });
-        var remapGuidsOpt = command.AddOption(new Option<bool>("--remap-guids")
-        {
-            Description = "Remap original catalog GUID strings (m_AssetGUID, _guid, m_TableCollectionName) in Assets/ YAML to new .meta GUIDs",
-        });
-        var dryRunOpt = AddDryRunOption(command, "Report decoded entries and planned GUID remaps without writing any files");
+        var dryRunOpt = AddDryRunOption(command, "Report decoded entries without writing the manifest file");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.DecodeAddressables(new UnityAddressablesDecodeOptions(
                 CatalogPath: opts.GetRequiredValue(catalogOpt).FullName,
                 ProjectDir: opts.GetRequiredValue(projectOpt).FullName,
                 OutManifestPath: opts.GetRequiredValue(outManifestOpt).FullName,
-                RemapGuids: opts.GetValue(remapGuidsOpt),
                 DryRun: opts.GetValue(dryRunOpt))));
     }
 

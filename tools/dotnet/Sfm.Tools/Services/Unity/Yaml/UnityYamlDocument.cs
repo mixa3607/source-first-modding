@@ -27,20 +27,6 @@ public sealed class UnityYamlDocument
 
     public YamlMappingNode Root => _root ??= UnityYamlParser.ParseBody(RawBody ?? string.Empty);
 
-    public bool RawBodyMayContain(params ReadOnlySpan<string> needles)
-    {
-        if (RawBody is null || IsDirty)
-            return true;
-
-        foreach (var needle in needles)
-        {
-            if (RawBody.Contains(needle, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
-    }
-
     public bool RawBodyMayContainAny(SearchValues<string> needles) =>
         RawBody is null || IsDirty || RawBody.AsSpan().ContainsAny(needles);
 

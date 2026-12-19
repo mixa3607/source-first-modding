@@ -1,8 +1,12 @@
 using System.Text.RegularExpressions;
-using Sfm.Tools.Services.Unity.Yaml;
 using Sfm.Common.Services;
+using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Project;
+
+public sealed record DummyAssetRemapPlan(
+    Dictionary<string, string> GuidMap,
+    List<string> RemappedFiles);
 
 public interface IUnityAssetIndexer
 {
@@ -13,11 +17,11 @@ public interface IUnityAssetIndexer
 
     void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem);
 
-    Dictionary<string, string> BuildDummyShaderGuidMap(
+    DummyAssetRemapPlan BuildDummyShaderGuidMap(
         IReadOnlyList<string> dummyShaderDirs,
         Dictionary<string, string> shaderByName);
 
-    Dictionary<string, string> BuildDummyComputeGuidMap(
+    DummyAssetRemapPlan BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
         Dictionary<string, string> computeByStem);
 }
@@ -56,17 +60,17 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         computeByStem.TryAdd(stem, guid);
     }
 
-    public Dictionary<string, string> BuildDummyShaderGuidMap(
+    public DummyAssetRemapPlan BuildDummyShaderGuidMap(
         IReadOnlyList<string> dummyShaderDirs,
         Dictionary<string, string> shaderByName) =>
         BuildDummyGuidMap(dummyShaderDirs, "shader", "*.shader", TryReadShaderName, shaderByName);
 
-    public Dictionary<string, string> BuildDummyComputeGuidMap(
+    public DummyAssetRemapPlan BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
         Dictionary<string, string> computeByStem) =>
         BuildDummyGuidMap(dummyComputeDirs, "compute", "*.asset", Path.GetFileNameWithoutExtension, computeByStem);
 
-    private static Dictionary<string, string> BuildDummyGuidMap(
+    private static DummyAssetRemapPlan BuildDummyGuidMap(
         IReadOnlyList<string> dummyDirs,
         string kindLabel,
         string pattern,
@@ -74,6 +78,8 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
         IReadOnlyDictionary<string, string> targetByKey)
     {
         var guidMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var remappedFiles = new List<string>();
+
         foreach (var rawDir in dummyDirs)
         {
             var dir = Path.GetFullPath(rawDir);
@@ -91,11 +97,12 @@ internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
                     !string.Equals(oldGuid, realGuid, StringComparison.Ordinal))
                 {
                     guidMap[oldGuid] = realGuid;
+                    remappedFiles.Add(file);
                 }
             }
         }
 
-        return guidMap;
+        return new DummyAssetRemapPlan(guidMap, remappedFiles);
     }
 
     private static bool TryInspectShader(string filePath, out string shaderName, out bool isDummy)

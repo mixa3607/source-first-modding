@@ -483,80 +483,145 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
     }
 
     [Fact]
-    public async Task DecodeAddressablesResolvesAudioFallbackManifestAndRemapsGuids()
+    public async Task DecodeAddressablesResolvesByMetaGuid()
     {
         var projectDir = Path.Combine(_temp, "aa-project");
-        var audioDir = Path.Combine(projectDir, "Assets", "Audio", "Music");
+        var movedSettingsDir = Path.Combine(projectDir, "Assets", "Reorganized", "Input");
         var locDir = Path.Combine(projectDir, "Assets", "MonoBehaviour");
-        var prefabsDir = Path.Combine(projectDir, "Assets", "Prefabs");
-        Directory.CreateDirectory(audioDir);
+        Directory.CreateDirectory(movedSettingsDir);
         Directory.CreateDirectory(locDir);
-        Directory.CreateDirectory(prefabsDir);
 
-        const string oldAudioGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        const string newAudioGuid = "11111111111111111111111111111111";
+        const string preservedInputGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-        // Catalog references .wav, project on disk has .ogg fallback.
-        var oggPath = Path.Combine(audioDir, "Theme.ogg");
-        await File.WriteAllTextAsync(oggPath, "ogg", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(oggPath + ".meta", $"fileFormatVersion: 2\nguid: {newAudioGuid}\n",
+        // Catalog references Assets/Settings/Input/GameInput.inputactions, project on disk has moved
+        // & extension-converted Assets/Reorganized/Input/GameInput.asset with preserved original GUID.
+        var movedInputPath = Path.Combine(movedSettingsDir, "GameInput.asset");
+        await File.WriteAllTextAsync(movedInputPath, "%YAML 1.1\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(movedInputPath + ".meta", $"fileFormatVersion: 2\nguid: {preservedInputGuid}\n",
             TestContext.Current.CancellationToken);
+
         await File.WriteAllTextAsync(Path.Combine(locDir, "LocalizationSettings.asset"), "%YAML 1.1\n",
             TestContext.Current.CancellationToken);
 
-        var prefabPath = Path.Combine(prefabsDir, "Refs.prefab");
-        await File.WriteAllTextAsync(prefabPath, $$"""
-            %YAML 1.1
-            --- !u!114 &1
-            MonoBehaviour:
-              m_AssetGUID: {{oldAudioGuid}}
-              _guid: {{oldAudioGuid}}
-              m_TableCollectionName: GUID:{{oldAudioGuid}}
-              m_TableCollectionNameGuidString: {{oldAudioGuid}}
-            """, TestContext.Current.CancellationToken);
+        var catalogInputPath = Path.Combine(_temp, "catalog-input.json");
+        var manifestInputPath = Path.Combine(_temp, "manifest-input.json");
+        await File.WriteAllTextAsync(catalogInputPath, BuildSyntheticCatalogJson(
+            bundleInternalId: "{RuntimePath}\\StandaloneWindows64\\settings_assets_all_ef01.bundle",
+            assetInternalId: "Assets/Settings/Input/GameInput.inputactions",
+            primaryKey: "GameInput",
+            oldGuid: preservedInputGuid.ToUpperInvariant(),
+            label: "Input"), TestContext.Current.CancellationToken);
 
-        var catalogPath = Path.Combine(_temp, "catalog.json");
-        var manifestPath = Path.Combine(_temp, "manifest.json");
-        await File.WriteAllTextAsync(catalogPath, BuildSyntheticCatalogJson(
-            bundleInternalId: "{RuntimePath}\\StandaloneWindows64\\musictracks_assets_all_abcd.bundle",
-            assetInternalId: "Assets/Audio/Music/Theme.wav",
-            primaryKey: "Assets/Audio/Music/Theme.wav",
-            oldGuid: oldAudioGuid,
-            label: "Preload"), TestContext.Current.CancellationToken);
-
-        var apply = await RunUnityCliAsync(
+        var applyInput = await RunUnityCliAsync(
             _temp,
             "decode-addressables",
-            "--catalog", catalogPath,
+            "--catalog", catalogInputPath,
             "--project", projectDir,
-            "--out-manifest", manifestPath,
-            "--remap-guids");
-        Assert.Equal(0, apply.ExitCode);
+            "--out-manifest", manifestInputPath);
+        Assert.Equal(0, applyInput.ExitCode);
 
-        using (var resDoc = JsonDocument.Parse(apply.StandardOutput))
+        using (var resDoc = JsonDocument.Parse(applyInput.StandardOutput))
         {
             Assert.Equal(1, resDoc.RootElement.GetProperty("matchedEntries").GetInt32());
-            Assert.Equal(1, resDoc.RootElement.GetProperty("audioFallbackMatches").GetInt32());
-            Assert.Equal(4, resDoc.RootElement.GetProperty("yamlGuidsRemapped").GetInt32());
+            Assert.Equal(0, resDoc.RootElement.GetProperty("unmatchedEntries").GetInt32());
         }
 
-        using (var manifestDoc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, TestContext.Current.CancellationToken)))
+        using (var manifestDoc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestInputPath, TestContext.Current.CancellationToken)))
         {
             Assert.Equal("Assets/MonoBehaviour/LocalizationSettings.asset",
                 manifestDoc.RootElement.GetProperty("localizationSettingsPath").GetString());
             var entry = manifestDoc.RootElement.GetProperty("entries")[0];
-            Assert.Equal("musictracks", entry.GetProperty("group").GetString());
-            Assert.Equal("Assets/Audio/Music/Theme.ogg", entry.GetProperty("assetPath").GetString());
-            Assert.Equal("Assets/Audio/Music/Theme.wav", entry.GetProperty("address").GetString());
-            Assert.Equal("Preload", entry.GetProperty("labels")[0].GetString());
+            Assert.Equal("settings", entry.GetProperty("group").GetString());
+            Assert.Equal("Assets/Reorganized/Input/GameInput.asset", entry.GetProperty("assetPath").GetString());
+            Assert.Equal("GameInput", entry.GetProperty("address").GetString());
+            Assert.Equal("Input", entry.GetProperty("labels")[0].GetString());
+        }
+    }
+
+    [Fact]
+    public async Task RebindRemapsAndDeletesShadowedPackageShadersAndComputesKeepingCustomShaders()
+    {
+        var projectDir = Path.Combine(_temp, "rebind-shaders");
+        var dummyShadersDir = Path.Combine(projectDir, "Assets", "Shader");
+        var dummyComputesDir = Path.Combine(projectDir, "Assets", "ComputeShader");
+        var materialsDir = Path.Combine(projectDir, "Assets", "Materials");
+        var pkgShadersDir = Path.Combine(projectDir, "Library", "PackageCache", "com.unity.urp@10.10.1", "Shaders");
+        Directory.CreateDirectory(dummyShadersDir);
+        Directory.CreateDirectory(dummyComputesDir);
+        Directory.CreateDirectory(materialsDir);
+        Directory.CreateDirectory(pkgShadersDir);
+
+        const string oldShaderGuid = "11111111111111111111111111111111";
+        const string realShaderGuid = "22222222222222222222222222222222";
+        const string customShaderGuid = "33333333333333333333333333333333";
+        const string oldComputeGuid = "44444444444444444444444444444444";
+        const string realComputeGuid = "55555555555555555555555555555555";
+
+        var shadowedShader = Path.Combine(dummyShadersDir, "URP_Lit.shader");
+        await File.WriteAllTextAsync(shadowedShader, "Shader \"Universal Render Pipeline/Lit\" { SubShader { Pass {} } }\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(shadowedShader + ".meta", $"fileFormatVersion: 2\nguid: {oldShaderGuid}\n", TestContext.Current.CancellationToken);
+
+        var customShader = Path.Combine(dummyShadersDir, "Custom_Toon.shader");
+        await File.WriteAllTextAsync(customShader, "Shader \"Custom/Toon\" { SubShader { Pass {} } }\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(customShader + ".meta", $"fileFormatVersion: 2\nguid: {customShaderGuid}\n", TestContext.Current.CancellationToken);
+
+        var pkgShader = Path.Combine(pkgShadersDir, "Lit.shader");
+        await File.WriteAllTextAsync(pkgShader, "Shader \"Universal Render Pipeline/Lit\" { SubShader { Pass {} } }\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(pkgShader + ".meta", $"fileFormatVersion: 2\nguid: {realShaderGuid}\n", TestContext.Current.CancellationToken);
+
+        var shadowedCompute = Path.Combine(dummyComputesDir, "AutoExposure.asset");
+        await File.WriteAllTextAsync(shadowedCompute, "%YAML 1.1\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(shadowedCompute + ".meta", $"fileFormatVersion: 2\nguid: {oldComputeGuid}\n", TestContext.Current.CancellationToken);
+
+        var pkgCompute = Path.Combine(pkgShadersDir, "AutoExposure.compute");
+        await File.WriteAllTextAsync(pkgCompute, "#pragma kernel KMain\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(pkgCompute + ".meta", $"fileFormatVersion: 2\nguid: {realComputeGuid}\n", TestContext.Current.CancellationToken);
+
+        var matPath = Path.Combine(materialsDir, "Test.mat");
+        await File.WriteAllTextAsync(matPath, $$"""
+            %YAML 1.1
+            --- !u!21 &2100000
+            Material:
+              m_Shader: {fileID: 4800000, guid: {{oldShaderGuid}}, type: 3}
+              m_Compute: {fileID: 7200000, guid: {{oldComputeGuid}}, type: 3}
+            """, TestContext.Current.CancellationToken);
+
+        var dry = await RunUnityCliAsync(
+            _temp,
+            "rebind",
+            "--project", projectDir,
+            "--dummy-shader-dir", dummyShadersDir,
+            "--dummy-compute-dir", dummyComputesDir,
+            "--dry-run");
+        Assert.Equal(0, dry.ExitCode);
+        Assert.True(File.Exists(shadowedShader));
+        Assert.True(File.Exists(shadowedCompute));
+
+        var apply = await RunUnityCliAsync(
+            _temp,
+            "rebind",
+            "--project", projectDir,
+            "--dummy-shader-dir", dummyShadersDir,
+            "--dummy-compute-dir", dummyComputesDir);
+        Assert.Equal(0, apply.ExitCode);
+
+        using (var doc = JsonDocument.Parse(apply.StandardOutput))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("shadersRemapped").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("computesRemapped").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("dummyFilesRemoved").GetInt32());
         }
 
-        var remappedPrefab = await File.ReadAllTextAsync(prefabPath, TestContext.Current.CancellationToken);
-        Assert.DoesNotContain(oldAudioGuid, remappedPrefab, StringComparison.Ordinal);
-        Assert.Contains($"m_AssetGUID: {newAudioGuid}", remappedPrefab, StringComparison.Ordinal);
-        Assert.Contains($"_guid: {newAudioGuid}", remappedPrefab, StringComparison.Ordinal);
-        Assert.Contains($"m_TableCollectionName: GUID:{newAudioGuid}", remappedPrefab, StringComparison.Ordinal);
-        Assert.Contains($"m_TableCollectionNameGuidString: {newAudioGuid}", remappedPrefab, StringComparison.Ordinal);
+        Assert.False(File.Exists(shadowedShader));
+        Assert.False(File.Exists(shadowedShader + ".meta"));
+        Assert.False(File.Exists(shadowedCompute));
+        Assert.False(File.Exists(shadowedCompute + ".meta"));
+        Assert.True(File.Exists(customShader));
+        Assert.True(File.Exists(customShader + ".meta"));
+
+        var updatedMat = await File.ReadAllTextAsync(matPath, TestContext.Current.CancellationToken);
+        Assert.Contains($"guid: {realShaderGuid}", updatedMat, StringComparison.Ordinal);
+        Assert.Contains($"guid: {realComputeGuid}", updatedMat, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -566,18 +631,24 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         var prefabsDir = Path.Combine(projectDir, "Assets", "Prefabs");
         Directory.CreateDirectory(prefabsDir);
 
-        foreach (var file in new[] { "A.prefab", "B.prefab", "C.prefab", "D.prefab" })
-            await File.WriteAllTextAsync(Path.Combine(prefabsDir, file), "%YAML 1.1\n", TestContext.Current.CancellationToken);
+        var items = new (string BundleId, string AssetPath, string Guid)[]
+        {
+            ("{RuntimePath}\\StandaloneWindows64\\separate_assets_a_1111.bundle", "Assets/Prefabs/A.prefab", "10000000000000000000000000000001"),
+            ("{RuntimePath}\\StandaloneWindows64\\separate_assets_b_2222.bundle", "Assets/Prefabs/B.prefab", "10000000000000000000000000000002"),
+            ("{RuntimePath}\\StandaloneWindows64\\together_assets_all_3333.bundle", "Assets/Prefabs/C.prefab", "10000000000000000000000000000003"),
+            ("{RuntimePath}\\StandaloneWindows64\\together_assets_all_3333.bundle", "Assets/Prefabs/D.prefab", "10000000000000000000000000000004"),
+        };
+
+        foreach (var (_, assetPath, guid) in items)
+        {
+            var full = Path.Combine(projectDir, assetPath);
+            await File.WriteAllTextAsync(full, "%YAML 1.1\n", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(full + ".meta", $"fileFormatVersion: 2\nguid: {guid}\n", TestContext.Current.CancellationToken);
+        }
 
         var catalogPath = Path.Combine(_temp, "catalog-packmode.json");
         var manifestPath = Path.Combine(_temp, "manifest-packmode.json");
-        await File.WriteAllTextAsync(catalogPath, BuildMultiEntryCatalogJson(
-        [
-            ("{RuntimePath}\\StandaloneWindows64\\separate_assets_a_1111.bundle", "Assets/Prefabs/A.prefab"),
-            ("{RuntimePath}\\StandaloneWindows64\\separate_assets_b_2222.bundle", "Assets/Prefabs/B.prefab"),
-            ("{RuntimePath}\\StandaloneWindows64\\together_assets_all_3333.bundle", "Assets/Prefabs/C.prefab"),
-            ("{RuntimePath}\\StandaloneWindows64\\together_assets_all_3333.bundle", "Assets/Prefabs/D.prefab"),
-        ]), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(catalogPath, BuildMultiEntryCatalogJson(items), TestContext.Current.CancellationToken);
 
         var result = await RunUnityCliAsync(
             _temp,
@@ -601,14 +672,14 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         Assert.Equal(("PackTogether", 1), groups["together"]);
     }
 
-    private static string BuildMultiEntryCatalogJson((string BundleId, string AssetPath)[] items)
+    private static string BuildMultiEntryCatalogJson((string BundleId, string AssetPath, string Guid)[] items)
     {
         var internalIds = new List<string>();
         var bundleEntryIndex = new Dictionary<string, (int EntryIdx, int BucketIdx)>(StringComparer.Ordinal);
         var entries = new List<(int InternalId, int Provider, int DepKey, int PrimaryKey)>();
         var buckets = new List<(string Key, int EntryIdx)>();
 
-        foreach (var (bundleId, _) in items)
+        foreach (var (bundleId, _, _) in items)
         {
             if (bundleEntryIndex.ContainsKey(bundleId))
                 continue;
@@ -622,13 +693,14 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             bundleEntryIndex[bundleId] = (entryIdx, bucketIdx);
         }
 
-        foreach (var (bundleId, assetPath) in items)
+        foreach (var (bundleId, assetPath, guid) in items)
         {
             var idIdx = internalIds.Count;
             internalIds.Add(assetPath);
             var entryIdx = entries.Count;
             var primaryBucketIdx = buckets.Count;
             buckets.Add((assetPath, entryIdx));
+            buckets.Add((guid, entryIdx));
             entries.Add((idIdx, 1, bundleEntryIndex[bundleId].BucketIdx, primaryBucketIdx));
         }
 
@@ -892,7 +964,9 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         var projectDir = Path.Combine(_temp, "aa-subassets");
         var uiDir = Path.Combine(projectDir, "Assets", "UI");
         Directory.CreateDirectory(uiDir);
-        await File.WriteAllBytesAsync(Path.Combine(uiDir, "Icons.png"), [1, 2, 3], TestContext.Current.CancellationToken);
+        var iconsPath = Path.Combine(uiDir, "Icons.png");
+        await File.WriteAllBytesAsync(iconsPath, [1, 2, 3], TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(iconsPath + ".meta", "fileFormatVersion: 2\nguid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", TestContext.Current.CancellationToken);
 
         var catalogPath = Path.Combine(_temp, "catalog-subassets.json");
         var manifestPath = Path.Combine(_temp, "manifest-subassets.json");

@@ -41,6 +41,7 @@ internal sealed record UnityRebindResult(
     int ScriptsUnresolved,
     int ShadersRemapped,
     int ComputesRemapped,
+    int DummyFilesRemoved,
     Dictionary<string, int> ScriptsRemappedByDll,
     List<UnityRebindUnresolvedSample> UnresolvedSamples);
 
@@ -106,13 +107,15 @@ internal sealed class UnityRebindService(
         }
 
         // 3. Build dummy shader / compute GUID maps
-        var shaderGuidMap = doShaders
+        var shaderPlan = doShaders
             ? _assetIndexer.BuildDummyShaderGuidMap(options.DummyShaderDirs, shaderByName)
-            : new Dictionary<string, string>(StringComparer.Ordinal);
+            : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
+        var shaderGuidMap = shaderPlan.GuidMap;
 
-        var computeGuidMap = doComputes
+        var computePlan = doComputes
             ? _assetIndexer.BuildDummyComputeGuidMap(options.DummyComputeDirs, computeByStem)
-            : new Dictionary<string, string>(StringComparer.Ordinal);
+            : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
+        var computeGuidMap = computePlan.GuidMap;
 
         // 4. Scan and rewrite YAML assets in <project>/Assets and <project>/ProjectSettings
         var scriptsRemapped = 0;
@@ -198,8 +201,22 @@ internal sealed class UnityRebindService(
         var filesScanned = batchStats.FilesScanned;
         var filesModified = batchStats.FilesModified;
 
+        // 5. Delete remapped package .shader and ComputeShader .asset files (+ .meta) so they cannot shadow Shader.Find.
+        var filesToRemove = new List<string>(shaderPlan.RemappedFiles.Count + computePlan.RemappedFiles.Count);
+        filesToRemove.AddRange(shaderPlan.RemappedFiles);
+        filesToRemove.AddRange(computePlan.RemappedFiles);
+
+        if (!options.DryRun)
+        {
+            foreach (var remappedFile in filesToRemove)
+            {
+                DeleteIfExists(remappedFile);
+                DeleteIfExists(remappedFile + ".meta");
+            }
+        }
+
         _logger.LogInformation(
-            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}",
+            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}, dummyFilesRemoved={Removed}",
             options.DryRun ? "dry-run" : "apply",
             projectDir,
             dllNameByGuid.Count,
@@ -209,7 +226,8 @@ internal sealed class UnityRebindService(
             scriptsRemapped,
             scriptsUnresolved,
             shadersRemapped,
-            computesRemapped);
+            computesRemapped,
+            filesToRemove.Count);
 
         if (scriptsUnresolved > 0)
         {
@@ -232,6 +250,7 @@ internal sealed class UnityRebindService(
             ScriptsUnresolved: scriptsUnresolved,
             ShadersRemapped: shadersRemapped,
             ComputesRemapped: computesRemapped,
+            DummyFilesRemoved: filesToRemove.Count,
             ScriptsRemappedByDll: remappedByDll
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
@@ -275,5 +294,11 @@ internal sealed class UnityRebindService(
         }
 
         return roots;
+    }
+
+    private static void DeleteIfExists(string path)
+    {
+        if (File.Exists(path))
+            File.Delete(path);
     }
 }

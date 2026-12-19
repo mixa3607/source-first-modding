@@ -1,6 +1,6 @@
 # `unity` — Unity reverse-engineering, bootstrap, and project repair
 
-Standalone Unity project bootstrapping, in-place Unity YAML GUID rebinding, SerializeReference repair, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
+Standalone Unity project bootstrapping, in-place Unity YAML GUID rebinding, Addressables catalog decoding, DXBC/HLSL shader extraction, and compiler log diagnostics. C# syntax lowering lives under [`lower`](lower.md).
 
 ## Commands
 
@@ -24,9 +24,9 @@ Configuration is loaded through the standard `--tool unity-project-bootstrap` la
 
 Phases and invariants:
 
-- **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template` into `targetDir` via `rsync` (never touching `.git`), optionally creates `ProjectSettings/URPProjectSettings.asset`, overlays `primaryAssembly` (skipped when `null`) and `localAssemblies` (disambiguating ext4-to-NTFS `.cs` case collisions while keeping `MonoBehaviour`/`ScriptableObject` filenames intact and rebinding local assemblies in-process), replaces `externalPlugins`, merges `packages` into `Packages/manifest.json`, and deletes `removePlugins`.
+- **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template` into `targetDir` via `rsync` (never touching `.git`), overlays `primaryAssembly` (skipped when `null`) and `localAssemblies` (rebinding local assemblies in-process), replaces `externalPlugins`, merges `packages` into `Packages/manifest.json`, and deletes `removePlugins`.
 - **`resolve-packages`**: runs `Tools/unity.sh compile` once (passing `UNITY_EXE` from `unityProject.unityExe` or `UNITY_EXE` env) to populate `Library/PackageCache` and fails fast on UPM resolution errors.
-- **`rebind`**: unpacks `unpackPackageResources` (rejecting path traversal), runs `unity rebind` in-process across `rebindPlugins` (plus `BuiltInPackages`, optional dummy shader/compute remapping, and optional `dedupDummyShaders`), deletes rebound stub DLLs + `.meta`, and optionally runs `unity fix-serialize-refs` (`fixSerializeRefV1`).
+- **`rebind`**: unpacks `unpackPackageResources`, runs `unity rebind` in-process across `rebindPlugins` (plus `BuiltInPackages` and optional dummy shader/compute remapping, deleting remapped shadowed shader/compute copies), and deletes rebound stub DLLs + `.meta`.
 - **`verify-compile`**: runs `Tools/unity.sh compile` and summarizes `Logs/batch-compile.log` in-process via `unity parse-log`.
 
 Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2` on invalid configuration or failed bootstrap phase.
@@ -48,14 +48,12 @@ Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendo
 Rewrites Unity YAML asset references in-place inside `<project>/Assets`:
 
 - Precompiled DLL `MonoScript` references (`{fileID: MD4(115, ns, type), guid: <dllGuid>, type: 3}`) to `.cs` script GUIDs (`{fileID: 11500000, guid: <csGuid>, type: 3}`), indexing top-level C# classes via Roslyn from `--source-dir` (defaults to `<project>/Assets` and `<project>/Library/PackageCache`, plus `--unity-data` `BuiltInPackages` when specified).
-- Dummy `.shader` and ComputeShader `.asset` GUIDs to real `.shader` / `.compute` assets when `--dummy-shader-dir` or `--dummy-compute-dir` is passed.
-- Duplicate AssetRipper `DummyShader` `.shader` files sharing the same `Shader "Name"` when `--dedup-dummy-shaders` is passed (remaps references to one canonical file and deletes duplicates when not `--dry-run`).
+- Dummy `.shader` and ComputeShader `.asset` GUIDs to real `.shader` / `.compute` assets when `--dummy-shader-dir` or `--dummy-compute-dir` is passed, removing the remapped dummy/shadowed copies (+ `.meta`) when not `--dry-run`.
 
 ```sh
 ./tools/sfm-tools.sh unity rebind \
   --project /path/to/unity-project \
   --dll-meta /path/to/unity-project/Assets/Plugins/SomePlugin.dll.meta \
-  --dedup-dummy-shaders \
   --dry-run --fail-on-unresolved
 ```
 
@@ -71,24 +69,16 @@ Decompresses Unity LZ4 shader blobs from `unity-assets.sqlite` + `primary-conten
   --name-prefix "Custom/" --name-prefix "Shader Graphs/"
 ```
 
-### `unity fix-serialize-refs`
-
-Converts Unity 2021.2+ `RefIds:` / `- rid: N` blocks inside `references: version: 1` YAML assets (`.asset`, `.prefab`, `.unity`) into Unity 2020.3 native 8-hex-digit keys and removes empty `RefIds: []`. Idempotent.
-
-```sh
-./tools/sfm-tools.sh unity fix-serialize-refs --project /path/to/unity-project --dry-run
-```
-
 ### `unity decode-addressables`
 
-Decodes an Addressables `catalog.json` into a JSON manifest (`localizationSettingsPath`, `entries`) matched against `<project>/Assets` (including `.wav`/`.mp3` to `.ogg` fallback) and optionally remaps catalog GUID string references (`m_AssetGUID`, `_guid`, `m_TableCollectionName`, `m_TableCollectionNameGuidString`) to new `.meta` GUIDs via `--remap-guids`.
+Decodes an Addressables `catalog.json` into a JSON manifest (`localizationSettingsPath`, `entries`, `groups`) matched against `<project>/Assets` by `.meta` GUID.
 
 ```sh
 ./tools/sfm-tools.sh unity decode-addressables \
   --catalog original/files/MyGame_Data/StreamingAssets/aa/catalog.json \
   --project /path/to/unity-project \
   --out-manifest /tmp/addressables-manifest.json \
-  --remap-guids --dry-run
+  --dry-run
 ```
 
 ### `unity parse-log`

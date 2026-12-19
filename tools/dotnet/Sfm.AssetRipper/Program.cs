@@ -1,7 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using Sfm.AssetRipper.Pipeline;
-using Sfm.AssetRipper.Pipeline.Modifiers.Upm;
 using Sfm.AssetRipper.Services;
 using Sfm.Common.CommandLine;
 
@@ -17,7 +16,6 @@ public static class Program
 
         #pragma warning disable IDE0002
         Commands.Export.CommandRegistration.Register(rootCommand, services);
-        Commands.UpmCatalog.CommandRegistration.Register(rootCommand, services);
         #pragma warning restore IDE0002
 
         var parseResult = rootCommand.Parse(args);
@@ -26,8 +24,7 @@ public static class Program
             .AddSfmCommonLogging(parseResult.GetValue(logLevelOpt))
             .AddSfmCommonServices()
             .AddRipperPipelineModifiers()
-            .AddSingleton<AssetRipperExportService>()
-            .AddSingleton<UpmCatalogBuilder>();
+            .AddSingleton<AssetRipperExportService>();
 
         return await CliApplication.InvokeAsync(parseResult);
     }

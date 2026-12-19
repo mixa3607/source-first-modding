@@ -37,6 +37,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
     public string Name => "shader-ripper";
 
     public bool IsEnabled(RipperPipelineContext context) =>
+        context.Options.DecompileShaders &&
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
     public void OnExportStarting(RipperPipelineContext context)
@@ -133,17 +134,7 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
                 totalContainers,
                 _owner._shaders.Count);
 
-            try
-            {
-                _owner._dxbcDisassembly = WindowsD3DDisassembler.DisassembleBatch(uniqueBlobs, _owner._logger);
-            }
-            catch (Exception ex)
-            {
-                _owner._dxbcDisassembly = new Dictionary<string, string>(StringComparer.Ordinal);
-                _owner._logger.LogWarning(
-                    "Windows d3dcompiler_47.dll batch disassembly unavailable ({Message}); falling back to managed DXDecompiler",
-                    ex.Message);
-            }
+            _owner._dxbcDisassembly = WindowsD3DDisassembler.DisassembleBatch(uniqueBlobs, _owner._logger);
         }
     }
 

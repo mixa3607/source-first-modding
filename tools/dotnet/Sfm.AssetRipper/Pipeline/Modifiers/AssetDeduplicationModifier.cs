@@ -85,7 +85,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
                 continue;
 
             var hasAddressables = _addressables is not null &&
-                                  _addressables.HasEntryForAsset(asset, ec.PrimaryExportExtension ?? "asset");
+                                  _addressables.HasEntryForCollection(ec);
 
             var bucketKey = BuildPreBucketKey(asset);
             if (!buckets.TryGetValue(bucketKey, out var list))
@@ -108,9 +108,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
             var byFingerprint = new Dictionary<string, List<Candidate>>(StringComparer.Ordinal);
             foreach (var candidate in bucket)
             {
-                if (!AssetIdentityFingerprint.TryCompute(candidate.Collection, out var contentHash))
-                    continue;
-
+                var contentHash = AssetIdentityFingerprint.Compute(candidate.Collection);
                 var fp = $"{candidate.Asset.ClassID}:{contentHash}";
                 if (!byFingerprint.TryGetValue(fp, out var group))
                 {

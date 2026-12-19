@@ -29,7 +29,7 @@ needs_build() {
     [[ ! -f "$dll" || ! -f "$release_stamp" || "$dll" -nt "$release_stamp" ]] && return 0
     [[ -n "$(find "$project_dir" "$common_dir" "$dotnet_dir/Directory.Build.props" \
         \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" \) -prune -o \
-        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' -o -name '*.json.gz' \) \
+        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \
         -newer "$dll" -print -quit 2>/dev/null)" ]] && return 0
     if [[ -f "$asset_ripper_stamp" && "$asset_ripper_stamp" -nt "$dll" ]]; then
         return 0

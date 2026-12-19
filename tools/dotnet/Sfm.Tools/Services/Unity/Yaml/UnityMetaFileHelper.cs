@@ -4,7 +4,7 @@ namespace Sfm.Tools.Services.Unity.Yaml;
 
 public static partial class UnityMetaFileHelper
 {
-    [GeneratedRegex(@"^[0-9a-f]{32}$")]
+    [GeneratedRegex(@"^[0-9a-fA-F]{32}$")]
     private static partial Regex HexGuidRegex();
 
     public static bool IsValidGuid(string? value) =>
@@ -25,7 +25,7 @@ public static partial class UnityMetaFileHelper
             if (line.StartsWith("guid:", StringComparison.Ordinal))
             {
                 var guid = line[5..].Trim();
-                return IsValidGuid(guid) ? guid : null;
+                return IsValidGuid(guid) ? guid.ToLowerInvariant() : null;
             }
         }
 

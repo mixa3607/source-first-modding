@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Sfm.AssetRipper.Pipeline.Modifiers;
 using Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 using Sfm.AssetRipper.Pipeline.Modifiers.Shaders;
-using Sfm.AssetRipper.Pipeline.Modifiers.Upm;
 
 namespace Sfm.AssetRipper.Pipeline;
 
@@ -16,7 +15,7 @@ internal static class PipelineServiceRegistration
             .AddTransient<IRipperPipelineModifier, DeterministicGuidModifier>()
             .AddTransient<IRipperPipelineModifier, LegacyFontModifier>()
             .AddTransient<IRipperPipelineModifier, RgbmLightmapModifier>()
-            .AddTransient<IRipperPipelineModifier, UpmPackageModifier>()
+            .AddTransient<IRipperPipelineModifier, SpritePackageModifier>()
             .AddTransient<IRipperPipelineModifier, UrpProjectSettingsModifier>()
             .AddTransient<IRipperPipelineModifier, ShaderRipperModifier>();
 }

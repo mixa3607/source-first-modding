@@ -23,7 +23,5 @@ public sealed record UnityAddressablesManifest(
 
 public sealed record AddressablesCatalogResolution(
     UnityAddressablesManifest Manifest,
-    Dictionary<string, string> CatalogToNewGuid,
-    int AudioFallbackMatches,
     int UnmatchedEntries,
     List<string> UnmatchedSamples);

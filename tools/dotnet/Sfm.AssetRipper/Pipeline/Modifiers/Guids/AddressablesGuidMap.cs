@@ -1,4 +1,5 @@
 using AssetRipper.Assets;
+using AssetRipper.Export.UnityProjects;
 using AssetRipper.IO.Files;
 using AssetRipper.Primitives;
 using Microsoft.Extensions.Logging;
@@ -6,12 +7,6 @@ using Sfm.Common.Services.Addressables;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 
-/// <summary>
-/// Loads original Unity asset GUIDs from Addressables <c>StreamingAssets/aa/catalog*.json</c>
-/// files discovered under the game input directories so exported Addressables assets and scenes
-/// preserve their original developer GUIDs (keeping <c>m_AssetGUID</c> and Localization references
-/// valid without post-export YAML remapping).
-/// </summary>
 internal sealed class AddressablesGuidMap
 {
     private const string BundledAssetProviderId =
@@ -19,31 +14,7 @@ internal sealed class AddressablesGuidMap
     private const string SceneProviderId =
         "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
 
-    private static readonly string[] AudioSourceExtensions = [".wav", ".mp3", ".ogg", ".aiff", ".aif", ".flac"];
-
-    private static readonly Dictionary<string, HashSet<string>> CompatibleSourceExtensionsByExportExt =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".ogg"] = new(StringComparer.OrdinalIgnoreCase) { ".wav", ".mp3", ".aiff", ".aif", ".flac", ".ogg" },
-            [".wav"] = new(StringComparer.OrdinalIgnoreCase) { ".wav", ".mp3", ".aiff", ".aif", ".flac", ".ogg" },
-            [".png"] = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".psb", ".tif", ".tiff", ".bmp", ".gif" },
-            [".tga"] = new(StringComparer.OrdinalIgnoreCase) { ".tga", ".png", ".psd", ".tif", ".tiff" },
-            [".exr"] = new(StringComparer.OrdinalIgnoreCase) { ".exr", ".hdr" },
-            [".shader"] = new(StringComparer.OrdinalIgnoreCase) { ".shader", ".shadergraph", ".shadersubgraph" },
-            [".asset"] = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ".asset", ".inputactions", ".lighting", ".pbs", ".playable", ".signal",
-                ".terrainlayer", ".guiskin", ".fontsettings", ".preset", ".spriteatlas", ".spriteatlasv2",
-            },
-            [".prefab"] = new(StringComparer.OrdinalIgnoreCase) { ".prefab", ".fbx", ".obj", ".dae", ".blend", ".glb", ".gltf" },
-            [".txt"] = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".json", ".xml", ".md", ".bytes", ".csv", ".yaml", ".yml", ".inputactions" },
-            [".bytes"] = new(StringComparer.OrdinalIgnoreCase) { ".bytes", ".txt", ".json", ".bin" },
-            [".ttf"] = new(StringComparer.OrdinalIgnoreCase) { ".ttf", ".otf" },
-            [".otf"] = new(StringComparer.OrdinalIgnoreCase) { ".otf", ".ttf" },
-        };
-
     private readonly Dictionary<string, UnityGuid> _byExactPath = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (UnityGuid Guid, string SourceExtension)> _byUniqueStem = new(StringComparer.Ordinal);
     private readonly HashSet<UnityGuid> _claimedGuids = [];
 
     public static AddressablesGuidMap? LoadFromInputs(IReadOnlyList<string> inputs, ILogger logger)
@@ -54,7 +25,6 @@ internal sealed class AddressablesGuidMap
 
         var reader = new AddressablesCatalogReader();
         var map = new AddressablesGuidMap();
-        var stemCandidates = new Dictionary<string, List<(UnityGuid Guid, string SourceExtension)>>(StringComparer.Ordinal);
         var loadedCatalogs = 0;
 
         foreach (var catalogPath in catalogFiles)
@@ -71,17 +41,11 @@ internal sealed class AddressablesGuidMap
             }
 
             loadedCatalogs++;
-            IndexCatalog(catalog, map._byExactPath, stemCandidates);
+            IndexCatalog(catalog, map._byExactPath);
         }
 
         if (map._byExactPath.Count == 0)
             return null;
-
-        foreach (var (stem, list) in stemCandidates)
-        {
-            if (list.Count == 1)
-                map._byUniqueStem[stem] = list[0];
-        }
 
         logger.LogInformation(
             "Loaded {Count} original asset GUID(s) from {Catalogs} Addressables catalog(s)",
@@ -91,19 +55,8 @@ internal sealed class AddressablesGuidMap
         return map;
     }
 
-    public bool HasEntryForAsset(IUnityObjectBase asset, string exportExtension)
-    {
-        if (TryFindByOriginalPath(asset, out _))
-            return true;
-
-        var dir = NormalizePath(FileSystem.FixInvalidPathCharacters(asset.GetBestDirectory()));
-        var name = asset.GetBestName();
-        name = FileSystem.RemoveCloneSuffixes(name);
-        name = FileSystem.RemoveInstanceSuffixes(name).Trim();
-        var stem = (string.IsNullOrEmpty(name) ? asset.ClassName : FileSystem.FixInvalidFileNameCharacters(name)).ToLowerInvariant();
-        var ext = exportExtension.TrimStart('.').ToLowerInvariant();
-        return TryFindByDiskPath($"{dir}/{stem}.{ext}", out _);
-    }
+    public bool HasEntryForCollection(ExportCollection collection) =>
+        TryFindByOriginalPath(collection, out _);
 
     public bool TryClaimScene(string relUnityPath, out UnityGuid guid)
     {
@@ -115,25 +68,31 @@ internal sealed class AddressablesGuidMap
         return false;
     }
 
-    public bool TryClaimByOriginalPath(IUnityObjectBase asset, out UnityGuid guid)
+    public bool TryClaimByOriginalPath(ExportCollection collection, out UnityGuid guid)
     {
-        if (TryFindByOriginalPath(asset, out guid) && _claimedGuids.Add(guid))
+        if (TryFindByOriginalPath(collection, out guid) && _claimedGuids.Add(guid))
             return true;
 
         guid = default;
         return false;
     }
 
-    public bool TryClaimByDiskPath(string diskGroupKey, out UnityGuid guid)
+    private bool TryFindByOriginalPath(ExportCollection collection, out UnityGuid guid)
     {
-        if (TryFindByDiskPath(diskGroupKey, out guid) && _claimedGuids.Add(guid))
+        if (collection.PrimaryAsset is { } primary && TryFindAssetOriginalPath(primary, out guid))
             return true;
+
+        foreach (var asset in collection.Assets)
+        {
+            if (TryFindAssetOriginalPath(asset, out guid))
+                return true;
+        }
 
         guid = default;
         return false;
     }
 
-    private bool TryFindByOriginalPath(IUnityObjectBase asset, out UnityGuid guid)
+    private bool TryFindAssetOriginalPath(IUnityObjectBase asset, out UnityGuid guid)
     {
         var originalPath = asset.OriginalPath;
         if (string.IsNullOrWhiteSpace(originalPath))
@@ -161,48 +120,6 @@ internal sealed class AddressablesGuidMap
             if (!sanitized.StartsWith("assets/", StringComparison.Ordinal) &&
                 _byExactPath.TryGetValue($"assets/{sanitized}", out guid))
             {
-                return true;
-            }
-        }
-
-        guid = default;
-        return false;
-    }
-
-    private bool TryFindByDiskPath(string diskGroupKey, out UnityGuid guid)
-    {
-        var normalized = NormalizePath(diskGroupKey);
-        if (_byExactPath.TryGetValue(normalized, out guid))
-            return true;
-
-        if (!normalized.StartsWith("assets/", StringComparison.Ordinal))
-        {
-            var withAssets = $"assets/{normalized}";
-            if (_byExactPath.TryGetValue(withAssets, out guid))
-                return true;
-            normalized = withAssets;
-        }
-
-        var exportExt = Path.GetExtension(normalized);
-        if (exportExt.Equals(".ogg", StringComparison.OrdinalIgnoreCase) ||
-            exportExt.Equals(".wav", StringComparison.OrdinalIgnoreCase))
-        {
-            var stem = normalized[..^exportExt.Length];
-            foreach (var srcExt in AudioSourceExtensions)
-            {
-                if (_byExactPath.TryGetValue(stem + srcExt, out guid))
-                    return true;
-            }
-        }
-
-        if (!string.IsNullOrEmpty(exportExt) &&
-            CompatibleSourceExtensionsByExportExt.TryGetValue(exportExt, out var allowedSources))
-        {
-            var stem = normalized[..^exportExt.Length];
-            if (_byUniqueStem.TryGetValue(stem, out var candidate) &&
-                allowedSources.Contains(candidate.SourceExtension))
-            {
-                guid = candidate.Guid;
                 return true;
             }
         }
@@ -250,8 +167,7 @@ internal sealed class AddressablesGuidMap
 
     private static void IndexCatalog(
         AddressablesCatalogData catalog,
-        Dictionary<string, UnityGuid> byExactPath,
-        Dictionary<string, List<(UnityGuid Guid, string SourceExtension)>> stemCandidates)
+        Dictionary<string, UnityGuid> byExactPath)
     {
         for (var idx = 0; idx < catalog.Entries.Count; idx++)
         {
@@ -266,41 +182,26 @@ internal sealed class AddressablesGuidMap
                 ? catalog.ProviderIds[entry.ProviderIndex]
                 : string.Empty;
 
-            var rawInternalId = catalog.InternalIds[entry.InternalIdIndex];
-            var baseId = StripSubAsset(rawInternalId);
-            string? normalizedPath;
-
-            if (string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) ||
-                string.Equals(provider, SceneProviderId, StringComparison.Ordinal))
-            {
-                if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                normalizedPath = NormalizePath(baseId);
-            }
-            else if (string.IsNullOrEmpty(provider))
-            {
-                if (string.IsNullOrWhiteSpace(baseId))
-                    continue;
-
-                var sceneRel = NormalizePath(baseId);
-                if (!sceneRel.StartsWith("assets/", StringComparison.Ordinal))
-                    sceneRel = $"assets/{sceneRel}";
-                if (!sceneRel.EndsWith(".unity", StringComparison.Ordinal))
-                    sceneRel += ".unity";
-
-                normalizedPath = sceneRel;
-            }
-            else
+            if (!string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) &&
+                !string.Equals(provider, SceneProviderId, StringComparison.Ordinal))
             {
                 continue;
             }
 
+            var baseId = StripSubAsset(catalog.InternalIds[entry.InternalIdIndex]);
+            if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var normalizedPath = NormalizePath(baseId);
             UnityGuid parsedGuid = default;
             var hasGuid = false;
             foreach (var key in keys)
             {
-                if (key is string hex && GuidHex.IsValid(hex.AsSpan()))
+                if (key is not string rawKey)
+                    continue;
+
+                var hex = StripSubAsset(rawKey);
+                if (GuidHex.IsValid(hex.AsSpan()))
                 {
                     parsedGuid = UnityGuid.Parse(hex);
                     hasGuid = !parsedGuid.IsZero;
@@ -312,37 +213,12 @@ internal sealed class AddressablesGuidMap
             if (!hasGuid)
                 continue;
 
-            if (!byExactPath.TryAdd(normalizedPath, parsedGuid))
-                continue;
-
-            AddStemCandidate(normalizedPath, parsedGuid, stemCandidates);
+            byExactPath.TryAdd(normalizedPath, parsedGuid);
 
             var sanitizedPath = NormalizePath(FileSystem.FixInvalidPathCharacters(normalizedPath));
-            if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal) &&
-                byExactPath.TryAdd(sanitizedPath, parsedGuid))
-            {
-                AddStemCandidate(sanitizedPath, parsedGuid, stemCandidates);
-            }
+            if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal))
+                byExactPath.TryAdd(sanitizedPath, parsedGuid);
         }
-    }
-
-    private static void AddStemCandidate(
-        string normalizedPath,
-        UnityGuid guid,
-        Dictionary<string, List<(UnityGuid Guid, string SourceExtension)>> stemCandidates)
-    {
-        var ext = Path.GetExtension(normalizedPath);
-        if (string.IsNullOrEmpty(ext))
-            return;
-
-        var stem = normalizedPath[..^ext.Length];
-        if (!stemCandidates.TryGetValue(stem, out var list))
-        {
-            list = [];
-            stemCandidates[stem] = list;
-        }
-
-        list.Add((guid, ext));
     }
 
     private static string StripSubAsset(string internalId)

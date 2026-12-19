@@ -18,7 +18,6 @@ public static class UnityServiceRegistration
             .AddSingleton<IUnityAssetIndexer, UnityAssetIndexer>()
             .AddSingleton<IAddressablesCatalogReader, AddressablesCatalogReader>()
             .AddSingleton<IAddressablesCatalogResolver, AddressablesCatalogResolver>()
-            .AddSingleton<IAddressablesGuidRemapper, AddressablesGuidRemapper>()
             .AddSingleton<IUnityShaderDumpParser, UnityShaderDumpParser>()
             .AddSingleton<IUnityShaderDecompilerRunner, UnityShaderDecompilerRunner>()
             .AddSingleton<IUnityShaderHlslAnnotator, UnityShaderHlslAnnotator>()

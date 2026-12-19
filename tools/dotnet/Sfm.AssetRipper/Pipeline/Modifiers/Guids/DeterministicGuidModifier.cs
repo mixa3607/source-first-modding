@@ -144,27 +144,6 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
 
     private void OnCollectionsCreated(List<IExportCollection> collections)
     {
-        var usedGuids = new HashSet<UnityGuid>();
-
-        // Reserve GUIDs that are already fixed before asset GUID assignment (scenes, scripts, etc.).
-        for (var i = 0; i < collections.Count; i++)
-        {
-            if (collections[i] is ExportCollection ec &&
-                (ec.PrimaryAsset is null || ec is ManagerExportCollection))
-            {
-                try
-                {
-                    var existing = ec.GUID;
-                    if (!existing.IsZero)
-                        usedGuids.Add(existing);
-                }
-                catch (NotSupportedException)
-                {
-                    // Some ExportCollection implementations do not expose a single GUID.
-                }
-            }
-        }
-
         var entries = new List<CollectionEntry>();
         for (var i = 0; i < collections.Count; i++)
         {
@@ -210,25 +189,13 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         var collidingGroupCount = collidingGroups.Count;
         var baselineMatchedCount = 0;
         var addressablesMatchedCount = 0;
-        var rehashedCount = 0;
 
-        // Pass 0a: Claim exact Addressables OriginalPath matches across ALL entries (unique + colliding)
-        // before any fuzzy stem/disk-path lookup runs, preventing fuzzy matches from stealing exact ones.
+        // Pass 0: Claim Addressables catalog GUIDs by OriginalPath across all entries.
         if (_addressables is not null)
         {
             foreach (var entry in entries)
             {
-                if (_addressables.TryClaimByOriginalPath(entry.Asset, out var aaGuid))
-                {
-                    entry.StatelessGuid = aaGuid;
-                    entry.FromAddressables = true;
-                }
-            }
-
-            // Pass 0b: Compatible Addressables disk-path/stem fallback for remaining unique entries.
-            foreach (var entry in uniqueGroups)
-            {
-                if (!entry.FromAddressables && _addressables.TryClaimByDiskPath(entry.DiskGroupKey, out var aaGuid))
+                if (_addressables.TryClaimByOriginalPath(entry.Collection, out var aaGuid))
                 {
                     entry.StatelessGuid = aaGuid;
                     entry.FromAddressables = true;
@@ -255,10 +222,9 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
             {
                 if (slot.Guid == entry.StatelessGuid && _baseline.TryClaim(slot.Guid))
                 {
-                    var guid = EnsureUniqueGuid(slot.Guid, entry.PrimaryKey, usedGuids, ref rehashedCount);
-                    entry.AssignedGuid = guid;
+                    entry.AssignedGuid = slot.Guid;
                     entry.MatchedBaselineSlot = slot.SlotIndex;
-                    entry.Collection.SetGuid(guid);
+                    entry.Collection.SetGuid(slot.Guid);
                     uniqueAssigned[i] = true;
                     baselineMatchedCount++;
                     break;
@@ -287,7 +253,6 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                     addressablesMatchedCount++;
             }
 
-            guid = EnsureUniqueGuid(guid, entry.PrimaryKey, usedGuids, ref rehashedCount);
             entry.AssignedGuid = guid;
             entry.Collection.SetGuid(guid);
         }
@@ -352,10 +317,9 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                     var slotLookup = slotLookupByDiskKey[group[i].DiskGroupKey];
                     if (slotLookup.TryGetValue(candidate, out var slot) && _baseline.TryClaim(slot.Guid))
                     {
-                        var guid = EnsureUniqueGuid(slot.Guid, group[i].PrimaryKey, usedGuids, ref rehashedCount);
-                        group[i].AssignedGuid = guid;
+                        group[i].AssignedGuid = slot.Guid;
                         group[i].MatchedBaselineSlot = slot.SlotIndex;
-                        group[i].Collection.SetGuid(guid);
+                        group[i].Collection.SetGuid(slot.Guid);
                         assigned[i] = true;
                         baselineMatchedCount++;
                     }
@@ -385,10 +349,9 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                         continue;
 
                     var slot = remainingSlots.Dequeue();
-                    var guid = EnsureUniqueGuid(slot.Guid, group[i].PrimaryKey, usedGuids, ref rehashedCount);
-                    group[i].AssignedGuid = guid;
+                    group[i].AssignedGuid = slot.Guid;
                     group[i].MatchedBaselineSlot = slot.SlotIndex;
-                    group[i].Collection.SetGuid(guid);
+                    group[i].Collection.SetGuid(slot.Guid);
                     assigned[i] = true;
                     baselineMatchedCount++;
                 }
@@ -402,7 +365,7 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
                 if (group[i].FromAddressables)
                     addressablesMatchedCount++;
 
-                var guid = EnsureUniqueGuid(group[i].StatelessGuid, group[i].PrimaryKey, usedGuids, ref rehashedCount);
+                var guid = group[i].StatelessGuid;
                 group[i].AssignedGuid = guid;
                 group[i].Collection.SetGuid(guid);
             }
@@ -412,14 +375,13 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
         StabilizeDiskCollisionOrder(collections, entries);
 
         _logger.LogInformation(
-            "Assigned deterministic GUIDs to {Total} asset(s) ({Unique} unique, {Colliding} in {Groups} collision group(s), {Baseline} from baseline, {Addressables} from Addressables, {Rehashed} rehashed); scenes={Scenes} (baseline={SceneBaseline}, addressables={SceneAddressables}), audioMixer={AudioMixer}",
+            "Assigned deterministic GUIDs to {Total} asset(s) ({Unique} unique, {Colliding} in {Groups} collision group(s), {Baseline} from baseline, {Addressables} from Addressables); scenes={Scenes} (baseline={SceneBaseline}, addressables={SceneAddressables}), audioMixer={AudioMixer}",
             entries.Count,
             uniqueCount,
             collidingCount,
             collidingGroupCount,
             baselineMatchedCount,
             addressablesMatchedCount,
-            rehashedCount,
             _sceneGuidCount,
             _sceneBaselineCount,
             _sceneAddressablesCount,
@@ -490,33 +452,6 @@ internal sealed class DeterministicGuidModifier : IRipperPipelineModifier
             return cmp;
 
         return a.Asset.PathID.CompareTo(b.Asset.PathID);
-    }
-
-    private UnityGuid EnsureUniqueGuid(
-        UnityGuid candidate,
-        string seed,
-        HashSet<UnityGuid> usedGuids,
-        ref int rehashedCount)
-    {
-        if (!candidate.IsZero && usedGuids.Add(candidate))
-            return candidate;
-
-        var attempt = 0;
-        while (true)
-        {
-            attempt++;
-            var next = UnityGuid.Md5Hash($"sfm:collision:v1|{seed}|{candidate}|{attempt}");
-            if (!next.IsZero && usedGuids.Add(next))
-            {
-                rehashedCount++;
-                _logger.LogWarning(
-                    "Resolved GUID collision for {Seed} after {Attempt} rehash(es): {Guid}",
-                    seed,
-                    attempt,
-                    next);
-                return next;
-            }
-        }
     }
 
     private static string BuildPrimaryKey(IUnityObjectBase asset)

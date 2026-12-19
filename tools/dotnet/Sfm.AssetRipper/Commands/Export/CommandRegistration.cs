@@ -30,10 +30,9 @@ internal static class CommandRegistration
         {
             Description = "Existing Unity project directory whose live .meta GUIDs should be preserved",
         });
-        var packageSourceOpt = command.AddOption(new Option<string[]>("--package-source")
+        var decompileShadersOpt = command.AddOption(new Option<bool>("--decompile-shaders")
         {
-            Description = "Directory containing installed UPM packages (e.g. Library/PackageCache or Unity BuiltInPackages) for exact script GUID remapping (repeatable)",
-            AllowMultipleArgumentsPerToken = false,
+            Description = "Decompile shaders via ShaderRipper instead of exporting DummyShader stubs",
         });
         var logFileOpt = command.AddOption(new Option<string>("--log-file")
         {
@@ -52,7 +51,7 @@ internal static class CommandRegistration
                     UnityProjectDir: r.GetValue(unityProjectOpt),
                     PrimaryContentDir: r.GetValue(primaryContentOpt),
                     GuidBaselineDir: r.GetValue(guidBaselineOpt),
-                    PackageSourceDirs: r.GetValue(packageSourceOpt) ?? [],
+                    DecompileShaders: r.GetValue(decompileShadersOpt),
                     LogFilePath: r.GetValue(logFileOpt),
                     Overwrite: r.GetValue(overwriteOpt)),
                 r.GetValue(outputOpt)!));
