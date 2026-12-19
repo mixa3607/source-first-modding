@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CliWrap;
 using CliWrap.Buffered;
+using Sfm.Tools.Services.Unity.Project;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -40,6 +41,34 @@ public sealed class UnityToolsTests : IDisposable
             }
             """, TestContext.Current.CancellationToken);
 
+        await File.WriteAllTextAsync(Path.Combine(inputDir, "GenericPrimary.cs"), """
+            namespace Demo;
+
+            /// <summary>
+            /// Generic holder summary.
+            /// </summary>
+            public sealed class GenericPrimary<T>(T value)
+            {
+                private readonly T _value = value;
+                public T Value => _value;
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(Path.Combine(inputDir, "DerivedPrimary.cs"), """
+            namespace Demo;
+
+            public class BaseItem
+            {
+                public readonly string Name;
+                public BaseItem(string name) => Name = name;
+            }
+
+            public class DerivedItem(string name, int count) : BaseItem(name)
+            {
+                public int Count = count;
+            }
+            """, TestContext.Current.CancellationToken);
+
         var result8 = await Cli.Wrap("dotnet")
             .WithArguments([
                 typeof(Program).Assembly.Location,
@@ -66,6 +95,17 @@ public sealed class UnityToolsTests : IDisposable
         Assert.Contains("public string Label { get; set; }", lowered8, StringComparison.Ordinal);
         Assert.Contains("/// <summary>Primary-constructor sample with C# 14 field property.</summary>", lowered8, StringComparison.Ordinal);
         Assert.Contains("/// <summary>Gets or sets the label.</summary>", lowered8, StringComparison.Ordinal);
+
+        var loweredGeneric = await File.ReadAllTextAsync(Path.Combine(output8Dir, "GenericPrimary.cs"), TestContext.Current.CancellationToken);
+        Assert.Contains("public sealed class GenericPrimary<T>", loweredGeneric, StringComparison.Ordinal);
+        Assert.Contains("\t/// <summary>", loweredGeneric, StringComparison.Ordinal);
+        Assert.Contains("\t/// Generic holder summary.", loweredGeneric, StringComparison.Ordinal);
+        Assert.Contains("\t/// </summary>", loweredGeneric, StringComparison.Ordinal);
+
+        var loweredDerived = await File.ReadAllTextAsync(Path.Combine(output8Dir, "DerivedPrimary.cs"), TestContext.Current.CancellationToken);
+        Assert.Contains("public class DerivedItem : BaseItem", loweredDerived, StringComparison.Ordinal);
+        Assert.Contains("public DerivedItem(string name, int count) : base(name)", loweredDerived, StringComparison.Ordinal);
+        Assert.Contains("Count = count;", loweredDerived, StringComparison.Ordinal);
 
         // Targeting C# 10.0 must preserve file-scoped namespaces while still lowering C# 12/14 features.
         var result10 = await Cli.Wrap("dotnet")
@@ -95,14 +135,19 @@ public sealed class UnityToolsTests : IDisposable
         var projectDir = Path.Combine(_temp, "rebind-project");
         var pluginsDir = Path.Combine(projectDir, "Assets", "Plugins");
         var scriptsDir = Path.Combine(projectDir, "Assets", "ThirdParty", "SampleLib");
+        var pkgDir = Path.Combine(projectDir, "Library", "PackageCache", "com.demo.pkg@1.0.0", "Runtime");
         var scenesDir = Path.Combine(projectDir, "Assets", "Scenes");
+        var timelinesDir = Path.Combine(projectDir, "Assets", "Timelines");
         Directory.CreateDirectory(pluginsDir);
         Directory.CreateDirectory(scriptsDir);
+        Directory.CreateDirectory(pkgDir);
         Directory.CreateDirectory(scenesDir);
+        Directory.CreateDirectory(timelinesDir);
 
         const string dllGuid = "11111111111111111111111111111111";
         const string widgetGuid = "22222222222222222222222222222222";
         const string partialExtraGuid = "33333333333333333333333333333333";
+        const string guardedGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
         var dllMetaPath = Path.Combine(pluginsDir, "SampleLib.dll.meta");
         await File.WriteAllTextAsync(dllMetaPath, $"fileFormatVersion: 2\nguid: {dllGuid}\n", TestContext.Current.CancellationToken);
@@ -123,8 +168,20 @@ public sealed class UnityToolsTests : IDisposable
             """, TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(scriptsDir, "Widget.cs.meta"), $"fileFormatVersion: 2\nguid: {widgetGuid}\n", TestContext.Current.CancellationToken);
 
+        // Preprocessor-guarded script in PackageCache must still be indexed.
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "GuardedWidget.cs"), """
+            #if PACKAGE_DOCS_GENERATION || UNITY_INPUT_SYSTEM_ENABLE_UI
+            namespace Demo.Sub
+            {
+                public class GuardedWidget { }
+            }
+            #endif
+            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(pkgDir, "GuardedWidget.cs.meta"), $"fileFormatVersion: 2\nguid: {guardedGuid}\n", TestContext.Current.CancellationToken);
+
         // Expected Unity DLL MonoScript fileID = int32_le(MD4(uint32_le(115) + "Demo.Sub" + "Widget")[0..4])
         const int widgetFileId = 778011167;
+        var guardedFileId = UnityMonoScriptId.ComputeDllFileId("Demo.Sub", "GuardedWidget");
         const int missingFileId = -123456789;
 
         var prefabPath = Path.Combine(scenesDir, "Test.prefab");
@@ -139,7 +196,16 @@ public sealed class UnityToolsTests : IDisposable
             """;
         await File.WriteAllTextAsync(prefabPath, originalPrefab, TestContext.Current.CancellationToken);
 
-        // 1. --dry-run + --fail-on-unresolved must report 1 remapped, 1 unresolved, exit 1, and NOT mutate disk
+        var playablePath = Path.Combine(timelinesDir, "Cutscene.playable");
+        var originalPlayable = $$"""
+            %YAML 1.1
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_Script: {fileID: {{guardedFileId}}, guid: {{dllGuid}}, type: 3}
+            """;
+        await File.WriteAllTextAsync(playablePath, originalPlayable, TestContext.Current.CancellationToken);
+
+        // 1. --dry-run + --fail-on-unresolved must report 2 remapped, 1 unresolved, exit 1, and NOT mutate disk
         var dry = await RunUnityCliAsync(
             "rebind",
             "--project", projectDir,
@@ -150,14 +216,15 @@ public sealed class UnityToolsTests : IDisposable
         using (var doc = JsonDocument.Parse(dry.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("dryRun").GetBoolean());
-            Assert.Equal(1, doc.RootElement.GetProperty("filesModified").GetInt32());
-            Assert.Equal(1, doc.RootElement.GetProperty("scriptsRemapped").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("filesModified").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("scriptsRemapped").GetInt32());
             Assert.Equal(1, doc.RootElement.GetProperty("scriptsUnresolved").GetInt32());
         }
 
         Assert.Equal(originalPrefab, await File.ReadAllTextAsync(prefabPath, TestContext.Current.CancellationToken));
+        Assert.Equal(originalPlayable, await File.ReadAllTextAsync(playablePath, TestContext.Current.CancellationToken));
 
-        // 2. Apply without --fail-on-unresolved rewrites the matched script to Widget.cs GUID (not Widget.Extra.cs)
+        // 2. Apply without --fail-on-unresolved rewrites matched scripts in both .prefab and .playable
         var apply = await RunUnityCliAsync(
             "rebind",
             "--project", projectDir,
@@ -166,6 +233,9 @@ public sealed class UnityToolsTests : IDisposable
         var updatedPrefab = await File.ReadAllTextAsync(prefabPath, TestContext.Current.CancellationToken);
         Assert.Contains($"{{fileID: 11500000, guid: {widgetGuid}, type: 3}}", updatedPrefab, StringComparison.Ordinal);
         Assert.Contains($"{{fileID: {missingFileId}, guid: {dllGuid}, type: 3}}", updatedPrefab, StringComparison.Ordinal);
+
+        var updatedPlayable = await File.ReadAllTextAsync(playablePath, TestContext.Current.CancellationToken);
+        Assert.Contains($"{{fileID: 11500000, guid: {guardedGuid}, type: 3}}", updatedPlayable, StringComparison.Ordinal);
 
         // 3. Second run must be idempotent (0 files modified, 0 scripts remapped)
         var second = await RunUnityCliAsync(
@@ -179,89 +249,6 @@ public sealed class UnityToolsTests : IDisposable
             Assert.Equal(0, doc.RootElement.GetProperty("scriptsRemapped").GetInt32());
             Assert.Equal(1, doc.RootElement.GetProperty("scriptsUnresolved").GetInt32());
         }
-    }
-
-    [Fact]
-    public async Task RebindIndexesPreprocessorGuardedPackageScripts()
-    {
-        var projectDir = Path.Combine(_temp, "rebind-guarded");
-        var pluginsDir = Path.Combine(projectDir, "Assets", "Plugins");
-        var pkgDir = Path.Combine(projectDir, "Library", "PackageCache", "com.demo.pkg@1.0.0", "Runtime");
-        var scenesDir = Path.Combine(projectDir, "Assets", "Scenes");
-        Directory.CreateDirectory(pluginsDir);
-        Directory.CreateDirectory(pkgDir);
-        Directory.CreateDirectory(scenesDir);
-
-        const string dllGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        const string guardedGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        const int widgetFileId = 778011167; // Demo.Sub.Widget
-
-        var dllMetaPath = Path.Combine(pluginsDir, "SampleLib.dll.meta");
-        await File.WriteAllTextAsync(dllMetaPath, $"fileFormatVersion: 2\nguid: {dllGuid}\n", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(pkgDir, "Widget.cs"), """
-            #if PACKAGE_DOCS_GENERATION || UNITY_INPUT_SYSTEM_ENABLE_UI
-            namespace Demo.Sub
-            {
-                public class Widget { }
-            }
-            #endif
-            """, TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(pkgDir, "Widget.cs.meta"), $"fileFormatVersion: 2\nguid: {guardedGuid}\n", TestContext.Current.CancellationToken);
-
-        var prefabPath = Path.Combine(scenesDir, "Guarded.prefab");
-        await File.WriteAllTextAsync(prefabPath, $$"""
-            %YAML 1.1
-            --- !u!114 &1
-            MonoBehaviour:
-              m_Script: {fileID: {{widgetFileId}}, guid: {{dllGuid}}, type: 3}
-            """, TestContext.Current.CancellationToken);
-
-        var apply = await RunUnityCliAsync(
-            "rebind",
-            "--project", projectDir,
-            "--dll-meta", dllMetaPath,
-            "--fail-on-unresolved");
-        Assert.Equal(0, apply.ExitCode);
-        var updated = await File.ReadAllTextAsync(prefabPath, TestContext.Current.CancellationToken);
-        Assert.Contains($"{{fileID: 11500000, guid: {guardedGuid}, type: 3}}", updated, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task RebindScansTimelinePlayableAssets()
-    {
-        var projectDir = Path.Combine(_temp, "rebind-playable");
-        var pluginsDir = Path.Combine(projectDir, "Assets", "Plugins");
-        var scriptsDir = Path.Combine(projectDir, "Assets", "Scripts");
-        var timelinesDir = Path.Combine(projectDir, "Assets", "Timelines");
-        Directory.CreateDirectory(pluginsDir);
-        Directory.CreateDirectory(scriptsDir);
-        Directory.CreateDirectory(timelinesDir);
-
-        const string dllGuid = "11111111111111111111111111111111";
-        const string scriptGuid = "22222222222222222222222222222222";
-        const int widgetFileId = 778011167; // Demo.Sub.Widget
-
-        var dllMetaPath = Path.Combine(pluginsDir, "TimelineLib.dll.meta");
-        await File.WriteAllTextAsync(dllMetaPath, $"fileFormatVersion: 2\nguid: {dllGuid}\n", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(scriptsDir, "Widget.cs"), "namespace Demo.Sub { public class Widget {} }\n", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(scriptsDir, "Widget.cs.meta"), $"fileFormatVersion: 2\nguid: {scriptGuid}\n", TestContext.Current.CancellationToken);
-
-        var playablePath = Path.Combine(timelinesDir, "Cutscene.playable");
-        await File.WriteAllTextAsync(playablePath, $$"""
-            %YAML 1.1
-            --- !u!114 &11400000
-            MonoBehaviour:
-              m_Script: {fileID: {{widgetFileId}}, guid: {{dllGuid}}, type: 3}
-            """, TestContext.Current.CancellationToken);
-
-        var apply = await RunUnityCliAsync(
-            "rebind",
-            "--project", projectDir,
-            "--dll-meta", dllMetaPath,
-            "--fail-on-unresolved");
-        Assert.Equal(0, apply.ExitCode);
-        var updated = await File.ReadAllTextAsync(playablePath, TestContext.Current.CancellationToken);
-        Assert.Contains($"{{fileID: 11500000, guid: {scriptGuid}, type: 3}}", updated, StringComparison.Ordinal);
     }
 
     [Fact]

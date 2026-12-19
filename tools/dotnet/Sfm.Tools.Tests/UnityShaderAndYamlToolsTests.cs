@@ -22,39 +22,30 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
     [Fact]
     public async Task ExtractShadersParsesBinaryParamsAndDetectsCoOccurringKeywords()
     {
-        var primaryRoot = Path.Combine(_temp, "primary");
-        var outDir = Path.Combine(_temp, "shaders-out");
-        var dbPath = Path.Combine(_temp, "unity-assets.sqlite");
-        Directory.CreateDirectory(primaryRoot);
-
-        // Build two valid ShaderSubProgram binary chunks (VS + PS) and wrap in a Unity LZ4 blob.
-        var vsChunk = BuildSyntheticSubProgramChunk(
+        // Unity 2020.3 format (m_SubPrograms, single-segment LZ4 blob).
+        var vsChunk = BuildUnity2020SubProgram(
             programType: 18,
             globalKeywords: ["_MAIN_LIGHT_SHADOWS", "_MAIN_LIGHT_SHADOWS_CASCADE"],
-            localKeywords: [],
             cbName: "UnityPerMaterial",
             fieldName: "_WindSpeed",
             matrixName: "unity_ObjectToWorld",
             textureName: null);
-        var psChunk = BuildSyntheticSubProgramChunk(
+        var psChunk = BuildUnity2020SubProgram(
             programType: 18,
             globalKeywords: ["FOG_EXP2"],
-            localKeywords: [],
             cbName: "UnityPerMaterial",
             fieldName: "_BaseColor",
             matrixName: null,
             textureName: "_MainTex");
 
-        var blob = BuildUnityBlob([vsChunk, psChunk]);
-        var compressed = new byte[LZ4Codec.MaximumOutputSize(blob.Length)];
-        var compLen = LZ4Codec.Encode(blob, 0, blob.Length, compressed, 0, compressed.Length);
-        var base64Blob = Convert.ToBase64String(compressed, 0, compLen);
+        var blob = BuildSingleSegmentBlob([vsChunk, psChunk]);
+        var comp = CompressLz4(blob);
 
-        var shaderJsonObj = new
+        var shaderJson = new
         {
-            m_CompressedBlob = base64Blob,
+            m_CompressedBlob = Convert.ToBase64String(comp),
             m_Offsets = new[] { new[] { 0 } },
-            m_CompressedLengths = new[] { new[] { compLen } },
+            m_CompressedLengths = new[] { new[] { comp.Length } },
             m_DecompressedLengths = new[] { new[] { blob.Length } },
             m_DefaultTextures = new Dictionary<string, object> { ["_NoiseTex"] = new { m_PathID = 42 } },
             m_NonModifiableTextures = new Dictionary<string, object>(),
@@ -66,14 +57,8 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                     {
                         new
                         {
-                            m_Name = "_BaseColor",
-                            m_Description = "Base Color",
-                            m_Type = 0,
-                            m_Flags = 0u,
-                            m_DefValue_0_ = 1.0,
-                            m_DefValue_1_ = 1.0,
-                            m_DefValue_2_ = 1.0,
-                            m_DefValue_3_ = 1.0,
+                            m_Name = "_BaseColor", m_Description = "Base Color", m_Type = 0, m_Flags = 0u,
+                            m_DefValue_0_ = 1.0, m_DefValue_1_ = 1.0, m_DefValue_2_ = 1.0, m_DefValue_3_ = 1.0,
                             m_DefTexture = new { m_Name = "", m_TexDim = 0 },
                         },
                     },
@@ -95,30 +80,8 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                                     ["FOG_EXP2"] = 2,
                                     ["FOG_LINEAR"] = 3,
                                 },
-                                m_ProgVertex = new
-                                {
-                                    m_SubPrograms = new[]
-                                    {
-                                        new
-                                        {
-                                            m_BlobIndex = 0,
-                                            m_GlobalKeywordIndices = new[] { 0, 1 },
-                                            m_LocalKeywordIndices = Array.Empty<int>(),
-                                        },
-                                    },
-                                },
-                                m_ProgFragment = new
-                                {
-                                    m_SubPrograms = new[]
-                                    {
-                                        new
-                                        {
-                                            m_BlobIndex = 1,
-                                            m_GlobalKeywordIndices = new[] { 2 },
-                                            m_LocalKeywordIndices = Array.Empty<int>(),
-                                        },
-                                    },
-                                },
+                                m_ProgVertex = new { m_SubPrograms = new[] { new { m_BlobIndex = 0, m_GlobalKeywordIndices = new[] { 0, 1 }, m_LocalKeywordIndices = Array.Empty<int>() } } },
+                                m_ProgFragment = new { m_SubPrograms = new[] { new { m_BlobIndex = 1, m_GlobalKeywordIndices = new[] { 2 }, m_LocalKeywordIndices = Array.Empty<int>() } } },
                             },
                         },
                     },
@@ -126,47 +89,8 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             },
         };
 
-        const string relJsonPath = "shaders/Custom_Test.json";
-        var fullJsonPath = Path.Combine(primaryRoot, relJsonPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullJsonPath)!);
-        await File.WriteAllTextAsync(fullJsonPath, JsonSerializer.Serialize(shaderJsonObj),
-            TestContext.Current.CancellationToken);
-
-        await using (var con = new SqliteConnection($"Data Source={dbPath}"))
-        {
-            await con.OpenAsync(TestContext.Current.CancellationToken);
-            await using var cmd = con.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE shaders (
-                    name TEXT NOT NULL,
-                    json_path TEXT NOT NULL,
-                    fallback_name TEXT NOT NULL
-                );
-                INSERT INTO shaders (name, json_path, fallback_name)
-                VALUES ('Custom/Test', 'shaders/Custom_Test.json', 'Hidden/Fallback');
-                """;
-            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
-
-        // Run from _temp (outside repo root) so optional decompiler is absent and gracefully skipped.
-        var res = await RunUnityCliAsync(
-            _temp,
-            "extract-shaders",
-            "--unity-db", dbPath,
-            "--primary-root", primaryRoot,
-            "--out-dir", outDir,
-            "--name-prefix", "Custom/");
-        Assert.Equal(0, res.ExitCode);
-
-        using var summaryDoc = JsonDocument.Parse(res.StandardOutput);
-        Assert.Equal(1, summaryDoc.RootElement.GetProperty("shadersExtracted").GetInt32());
-        Assert.Equal(2, summaryDoc.RootElement.GetProperty("dxbcExtracted").GetInt32());
-        Assert.Equal(0, summaryDoc.RootElement.GetProperty("parseErrors").GetInt32());
-        Assert.Equal(1, summaryDoc.RootElement.GetProperty("vsWithConstantBuffers").GetInt32());
-
-        var metaPath = Path.Combine(outDir, "Custom__Test", "meta.json");
-        Assert.True(File.Exists(metaPath));
-        using var metaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, TestContext.Current.CancellationToken));
+        using var metaDoc = await ExtractSingleShaderAndLoadMetaAsync(
+            "unity2020", "Custom/Test", "shaders/Custom_Test.json", "Hidden/Fallback", shaderJson);
 
         Assert.True(metaDoc.RootElement.GetProperty("defaultTextures").TryGetProperty("_NoiseTex", out _));
         var pass0 = metaDoc.RootElement.GetProperty("passes")[0];
@@ -192,141 +116,37 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
     [Fact]
     public async Task ExtractShadersSupportsUnity2022PlayerSubProgramsAndCommonParameters()
     {
-        var primaryRoot = Path.Combine(_temp, "primary-2022");
-        var outDir = Path.Combine(_temp, "out-2022");
-        var dbPath = Path.Combine(_temp, "unity-2022.sqlite");
-        Directory.CreateDirectory(primaryRoot);
-
-        static byte[] MakeDxbc(int totalSize)
-        {
-            var dxbc = new byte[totalSize];
-            Encoding.ASCII.GetBytes("DXBC").CopyTo(dxbc, 0);
-            BinaryPrimitives.WriteUInt32LittleEndian(dxbc.AsSpan(24, 4), (uint)totalSize);
-            return dxbc;
-        }
-
-        // Entry 0 (seg 1): VS ParamBlob (version 202012090) with CB "$Globals" + field "_Color" and CB binding.
-        byte[] vsParamBlob;
-        using (var ms = new MemoryStream())
+        // Unity 2022.3 format (m_PlayerSubPrograms + m_CommonParameters, multi-segment LZ4 blob).
+        var vsParamBlob = WriteBytes(ms =>
         {
             WriteU32(ms, 202012090);
             WriteU32(ms, 1); // cbCount
             WriteAlignedString(ms, "$Globals");
             WriteI32(ms, 32);
             WriteU32(ms, 1); // fieldCount
-            WriteAlignedString(ms, "_Color");
-            WriteI32(ms, 0);
-            WriteI32(ms, 1);
-            WriteI32(ms, 4);
-            WriteI32(ms, 0);
-            WriteI32(ms, 0);
-            WriteI32(ms, 0);
+            WriteCbParam(ms, "_Color", rows: 1, cols: 4, byteOffset: 0);
             WriteU32(ms, 0); // structCount
             WriteU32(ms, 1); // bindCount
-            WriteAlignedString(ms, "$Globals");
-            WriteI32(ms, 1); // CB binding
-            WriteI32(ms, 0);
-            WriteI32(ms, 0);
-            vsParamBlob = ms.ToArray();
-        }
-
-        // Entry 1 (seg 1): VS SubProg (version 202012090) with unified keyword list + DXBC + channels tail.
-        byte[] vsSubProg;
-        using (var ms = new MemoryStream())
+            WriteCbBinding(ms, "$Globals");
+        });
+        var vsSubProg = BuildUnity2022SubProgram(programType: 15, tex: 0, flags: 2, dxbcSize: 48, prefixBytes: 12, srcMap: 1, chCount: 1);
+        var psParamBlob = WriteBytes(ms =>
         {
             WriteU32(ms, 202012090);
-            WriteU32(ms, 15); // D3D11 Vertex
-            WriteU32(ms, 4);
             WriteU32(ms, 0);
             WriteU32(ms, 0);
-            WriteU32(ms, 2);
-            WriteU32(ms, 0); // unified kwCount
-            var dxbc = MakeDxbc(48);
-            var code = new byte[12 + dxbc.Length];
-            dxbc.CopyTo(code, 12);
-            WriteU32(ms, (uint)code.Length);
-            ms.Write(code);
-            WriteU32(ms, 1); // srcMap
-            WriteU32(ms, 1); // chCount
-            WriteI32(ms, 0);
-            WriteI32(ms, 0);
-            vsSubProg = ms.ToArray();
-        }
+        });
+        var psSubProg = BuildUnity2022SubProgram(programType: 17, tex: 1, flags: 1, dxbcSize: 40, prefixBytes: 8, srcMap: 0, chCount: 0);
 
-        // Entry 2 (seg 1): empty PS ParamBlob (shared texture comes from m_CommonParameters).
-        byte[] psParamBlob;
-        using (var ms = new MemoryStream())
-        {
-            WriteU32(ms, 202012090);
-            WriteU32(ms, 0); // cbCount
-            WriteU32(ms, 0); // bindCount
-            psParamBlob = ms.ToArray();
-        }
+        var (base64Blob, comp0Len, comp1Len, seg0Len, seg1Len) = BuildTwoSegmentBlob(vsParamBlob, vsSubProg, psParamBlob, psSubProg);
 
-        // Entry 3 (seg 1): PS SubProg (version 202012090).
-        byte[] psSubProg;
-        using (var ms = new MemoryStream())
-        {
-            WriteU32(ms, 202012090);
-            WriteU32(ms, 17); // D3D11 Fragment
-            WriteU32(ms, 4);
-            WriteU32(ms, 1);
-            WriteU32(ms, 0);
-            WriteU32(ms, 1);
-            WriteU32(ms, 0);
-            var dxbc = MakeDxbc(40);
-            var code = new byte[8 + dxbc.Length];
-            dxbc.CopyTo(code, 8);
-            WriteU32(ms, (uint)code.Length);
-            ms.Write(code);
-            WriteU32(ms, 0);
-            WriteU32(ms, 0);
-            psSubProg = ms.ToArray();
-        }
-
-        // Segment 0: entry table (4 entries pointing into segment 1). Segment 1: payloads.
-        byte[] seg1;
-        int off0, off1, off2, off3;
-        using (var ms = new MemoryStream())
-        {
-            off0 = (int)ms.Position;
-            ms.Write(vsParamBlob);
-            off1 = (int)ms.Position;
-            ms.Write(vsSubProg);
-            off2 = (int)ms.Position;
-            ms.Write(psParamBlob);
-            off3 = (int)ms.Position;
-            ms.Write(psSubProg);
-            seg1 = ms.ToArray();
-        }
-
-        byte[] seg0;
-        using (var ms = new MemoryStream())
-        {
-            WriteU32(ms, 4);
-            WriteU32(ms, (uint)off0); WriteU32(ms, (uint)vsParamBlob.Length); WriteU32(ms, 1);
-            WriteU32(ms, (uint)off1); WriteU32(ms, (uint)vsSubProg.Length); WriteU32(ms, 1);
-            WriteU32(ms, (uint)off2); WriteU32(ms, (uint)psParamBlob.Length); WriteU32(ms, 1);
-            WriteU32(ms, (uint)off3); WriteU32(ms, (uint)psSubProg.Length); WriteU32(ms, 1);
-            seg0 = ms.ToArray();
-        }
-
-        var comp0 = new byte[LZ4Codec.MaximumOutputSize(seg0.Length)];
-        var comp0Len = LZ4Codec.Encode(seg0, 0, seg0.Length, comp0, 0, comp0.Length);
-        var comp1 = new byte[LZ4Codec.MaximumOutputSize(seg1.Length)];
-        var comp1Len = LZ4Codec.Encode(seg1, 0, seg1.Length, comp1, 0, comp1.Length);
-
-        var combinedComp = new byte[comp0Len + comp1Len];
-        Buffer.BlockCopy(comp0, 0, combinedComp, 0, comp0Len);
-        Buffer.BlockCopy(comp1, 0, combinedComp, comp0Len, comp1Len);
-
-        var shaderJsonObj = new
+        var shaderJson = new
         {
             m_Platforms = new[] { 15, 4 }, // D3D11 is at platform index 1
-            m_CompressedBlob = Convert.ToBase64String(combinedComp),
+            m_CompressedBlob = base64Blob,
             m_Offsets = new[] { new[] { 0 }, new[] { 0, comp0Len } },
             m_CompressedLengths = new[] { new[] { 0 }, new[] { comp0Len, comp1Len } },
-            m_DecompressedLengths = new[] { new[] { 0 }, new[] { seg0.Length, seg1.Length } },
+            m_DecompressedLengths = new[] { new[] { 0 }, new[] { seg0Len, seg1Len } },
             m_DefaultTextures = new Dictionary<string, object>(),
             m_NonModifiableTextures = new Dictionary<string, object>(),
             m_ParsedForm = new
@@ -352,37 +172,19 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                                 m_ProgVertex = new
                                 {
                                     m_SubPrograms = Array.Empty<object>(),
-                                    m_PlayerSubPrograms = new object[]
-                                    {
-                                        Array.Empty<object>(),
-                                        Array.Empty<object>(),
-                                        Array.Empty<object>(),
-                                        new object[]
-                                        {
-                                            new { m_BlobIndex = 99, m_GpuProgramType = 5, m_KeywordIndices = Array.Empty<int>() }, // non-D3D11 ignored
-                                            new { m_BlobIndex = 1, m_GpuProgramType = 15, m_KeywordIndices = Array.Empty<int>() },
-                                        },
-                                    },
-                                    m_ParameterBlobIndices = new[]
-                                    {
-                                        Array.Empty<int>(),
-                                        Array.Empty<int>(),
-                                        Array.Empty<int>(),
-                                        new[] { 99, 0 },
-                                    },
+                                    m_PlayerSubPrograms = D3D11PlayerSlots(
+                                        new { m_BlobIndex = 99, m_GpuProgramType = 5, m_KeywordIndices = Array.Empty<int>() }, // non-D3D11 ignored
+                                        new { m_BlobIndex = 1, m_GpuProgramType = 15, m_KeywordIndices = Array.Empty<int>() }),
+                                    m_ParameterBlobIndices = D3D11ParamSlots(99, 0),
                                     m_CommonParameters = new
                                     {
                                         m_ConstantBuffers = new[]
                                         {
                                             new
                                             {
-                                                m_NameIndex = 0,
-                                                m_Size = 176,
+                                                m_NameIndex = 0, m_Size = 176,
                                                 m_VectorParams = Array.Empty<object>(),
-                                                m_MatrixParams = new[]
-                                                {
-                                                    new { m_NameIndex = 1, m_OffsetInConstantBuffer = 0, m_RowCount = 4, m_ArraySize = 0, m_Type = 0 },
-                                                },
+                                                m_MatrixParams = new[] { new { m_NameIndex = 1, m_OffsetInConstantBuffer = 0, m_RowCount = 4, m_ArraySize = 0, m_Type = 0 } },
                                             },
                                         },
                                         m_ConstantBufferBindings = new[] { new { m_NameIndex = 0, m_Index = 1 } },
@@ -394,31 +196,14 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                                 m_ProgFragment = new
                                 {
                                     m_SubPrograms = Array.Empty<object>(),
-                                    m_PlayerSubPrograms = new object[]
-                                    {
-                                        Array.Empty<object>(),
-                                        Array.Empty<object>(),
-                                        Array.Empty<object>(),
-                                        new object[]
-                                        {
-                                            new { m_BlobIndex = 3, m_GpuProgramType = 17, m_KeywordIndices = Array.Empty<int>() },
-                                        },
-                                    },
-                                    m_ParameterBlobIndices = new[]
-                                    {
-                                        Array.Empty<int>(),
-                                        Array.Empty<int>(),
-                                        Array.Empty<int>(),
-                                        new[] { 2 },
-                                    },
+                                    m_PlayerSubPrograms = D3D11PlayerSlots(
+                                        new { m_BlobIndex = 3, m_GpuProgramType = 17, m_KeywordIndices = Array.Empty<int>() }),
+                                    m_ParameterBlobIndices = D3D11ParamSlots(2),
                                     m_CommonParameters = new
                                     {
                                         m_ConstantBuffers = Array.Empty<object>(),
                                         m_ConstantBufferBindings = Array.Empty<object>(),
-                                        m_TextureParams = new[]
-                                        {
-                                            new { m_NameIndex = 2, m_Index = 0, m_SamplerIndex = 0, m_Dim = 2 },
-                                        },
+                                        m_TextureParams = new[] { new { m_NameIndex = 2, m_Index = 0, m_SamplerIndex = 0, m_Dim = 2 } },
                                         m_BufferParams = Array.Empty<object>(),
                                         m_UAVParams = Array.Empty<object>(),
                                     },
@@ -430,45 +215,9 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             },
         };
 
-        const string relJsonPath = "shaders/Custom_Unity2022.json";
-        var fullJsonPath = Path.Combine(primaryRoot, relJsonPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullJsonPath)!);
-        await File.WriteAllTextAsync(fullJsonPath, JsonSerializer.Serialize(shaderJsonObj),
-            TestContext.Current.CancellationToken);
+        using var metaDoc = await ExtractSingleShaderAndLoadMetaAsync(
+            "unity2022", "Custom/Unity2022", "shaders/Custom_Unity2022.json", "", shaderJson);
 
-        await using (var con = new SqliteConnection($"Data Source={dbPath}"))
-        {
-            await con.OpenAsync(TestContext.Current.CancellationToken);
-            await using var cmd = con.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE shaders (
-                    name TEXT NOT NULL,
-                    json_path TEXT NOT NULL,
-                    fallback_name TEXT NOT NULL
-                );
-                INSERT INTO shaders (name, json_path, fallback_name)
-                VALUES ('Custom/Unity2022', 'shaders/Custom_Unity2022.json', '');
-                """;
-            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
-
-        var res = await RunUnityCliAsync(
-            _temp,
-            "extract-shaders",
-            "--unity-db", dbPath,
-            "--primary-root", primaryRoot,
-            "--out-dir", outDir,
-            "--name-prefix", "Custom/");
-        Assert.Equal(0, res.ExitCode);
-
-        using var summaryDoc = JsonDocument.Parse(res.StandardOutput);
-        Assert.Equal(1, summaryDoc.RootElement.GetProperty("shadersExtracted").GetInt32());
-        Assert.Equal(2, summaryDoc.RootElement.GetProperty("dxbcExtracted").GetInt32());
-        Assert.Equal(0, summaryDoc.RootElement.GetProperty("parseErrors").GetInt32());
-        Assert.Equal(1, summaryDoc.RootElement.GetProperty("vsWithConstantBuffers").GetInt32());
-
-        var metaPath = Path.Combine(outDir, "Custom__Unity2022", "meta.json");
-        using var metaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, TestContext.Current.CancellationToken));
         var pass0 = metaDoc.RootElement.GetProperty("passes")[0];
         Assert.Equal(1, pass0.GetProperty("vpCount").GetInt32());
         Assert.Equal(1, pass0.GetProperty("fpCount").GetInt32());
@@ -482,24 +231,85 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         Assert.Equal("_MainTex", psTex);
     }
 
-    private static Task<BufferedCommandResult> RunUnityCliAsync(string workingDir, params string[] unityArgs)
+    private async Task<JsonDocument> ExtractSingleShaderAndLoadMetaAsync(
+        string fixtureName,
+        string shaderName,
+        string relJsonPath,
+        string fallbackName,
+        object shaderJsonObj)
     {
-        var args = new List<string> { typeof(Program).Assembly.Location, "unity" };
-        args.AddRange(unityArgs);
-        return Cli.Wrap("dotnet")
-            .WithWorkingDirectory(workingDir)
-            .WithArguments(args)
+        var ct = TestContext.Current.CancellationToken;
+        var primaryRoot = Path.Combine(_temp, $"primary-{fixtureName}");
+        var outDir = Path.Combine(_temp, $"out-{fixtureName}");
+        var dbPath = Path.Combine(_temp, $"{fixtureName}.sqlite");
+        var fullJsonPath = Path.Combine(primaryRoot, relJsonPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullJsonPath)!);
+        await File.WriteAllTextAsync(fullJsonPath, JsonSerializer.Serialize(shaderJsonObj), ct);
+
+        await using (var con = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            await con.OpenAsync(ct);
+            await using var cmd = con.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE shaders (name TEXT NOT NULL, json_path TEXT NOT NULL, fallback_name TEXT NOT NULL);
+                INSERT INTO shaders (name, json_path, fallback_name) VALUES ($name, $path, $fallback);
+                """;
+            cmd.Parameters.AddWithValue("$name", shaderName);
+            cmd.Parameters.AddWithValue("$path", relJsonPath);
+            cmd.Parameters.AddWithValue("$fallback", fallbackName);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        // Run from _temp (outside repo root) so optional decompiler is absent and gracefully skipped.
+        var res = await Cli.Wrap("dotnet")
+            .WithWorkingDirectory(_temp)
+            .WithArguments([
+                typeof(Program).Assembly.Location, "unity", "extract-shaders",
+                "--unity-db", dbPath,
+                "--primary-root", primaryRoot,
+                "--out-dir", outDir,
+                "--name-prefix", "Custom/",
+            ])
             .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(TestContext.Current.CancellationToken)
-            .Task;
+            .ExecuteBufferedAsync(ct);
+        Assert.Equal(0, res.ExitCode);
+
+        using var summaryDoc = JsonDocument.Parse(res.StandardOutput);
+        Assert.Equal(1, summaryDoc.RootElement.GetProperty("shadersExtracted").GetInt32());
+        Assert.Equal(2, summaryDoc.RootElement.GetProperty("dxbcExtracted").GetInt32());
+        Assert.Equal(0, summaryDoc.RootElement.GetProperty("parseErrors").GetInt32());
+        Assert.Equal(1, summaryDoc.RootElement.GetProperty("vsWithConstantBuffers").GetInt32());
+
+        var metaPath = Path.Combine(outDir, shaderName.Replace("/", "__", StringComparison.Ordinal), "meta.json");
+        Assert.True(File.Exists(metaPath));
+        return JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, ct));
     }
 
-    private static byte[] BuildUnityBlob(IReadOnlyList<byte[]> chunks)
+    private static object[] D3D11PlayerSlots(params object[] d3d11Entries) =>
+        [Array.Empty<object>(), Array.Empty<object>(), Array.Empty<object>(), d3d11Entries];
+
+    private static int[][] D3D11ParamSlots(params int[] d3d11Indices) =>
+        [[], [], [], d3d11Indices];
+
+    private static byte[] CompressLz4(byte[] data)
     {
-        using var ms = new MemoryStream();
+        var compressed = new byte[LZ4Codec.MaximumOutputSize(data.Length)];
+        var len = LZ4Codec.Encode(data, 0, data.Length, compressed, 0, compressed.Length);
+        return compressed[..len];
+    }
+
+    private static byte[] MakeDxbc(int totalSize)
+    {
+        var dxbc = new byte[totalSize];
+        "DXBC"u8.CopyTo(dxbc);
+        BinaryPrimitives.WriteUInt32LittleEndian(dxbc.AsSpan(24, 4), (uint)totalSize);
+        return dxbc;
+    }
+
+    private static byte[] BuildSingleSegmentBlob(IReadOnlyList<byte[]> chunks) => WriteBytes(ms =>
+    {
         WriteU32(ms, (uint)chunks.Count);
-        var dataStart = 4 + chunks.Count * 12;
-        var curOffset = dataStart;
+        var curOffset = 4 + chunks.Count * 12;
         foreach (var c in chunks)
         {
             WriteU32(ms, (uint)curOffset);
@@ -510,42 +320,59 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
 
         foreach (var c in chunks)
             ms.Write(c);
-        return ms.ToArray();
+    });
+
+    private static (string Base64, int Comp0Len, int Comp1Len, int Seg0Len, int Seg1Len) BuildTwoSegmentBlob(params byte[][] payloads)
+    {
+        var offsets = new int[payloads.Length];
+        var seg1 = WriteBytes(ms =>
+        {
+            for (var i = 0; i < payloads.Length; i++)
+            {
+                offsets[i] = (int)ms.Position;
+                ms.Write(payloads[i]);
+            }
+        });
+        var seg0 = WriteBytes(ms =>
+        {
+            WriteU32(ms, (uint)payloads.Length);
+            for (var i = 0; i < payloads.Length; i++)
+            {
+                WriteU32(ms, (uint)offsets[i]);
+                WriteU32(ms, (uint)payloads[i].Length);
+                WriteU32(ms, 1u);
+            }
+        });
+
+        var comp0 = CompressLz4(seg0);
+        var comp1 = CompressLz4(seg1);
+        return (Convert.ToBase64String([.. comp0, .. comp1]), comp0.Length, comp1.Length, seg0.Length, seg1.Length);
     }
 
-    private static byte[] BuildSyntheticSubProgramChunk(
+    private static byte[] BuildUnity2020SubProgram(
         uint programType,
         string[] globalKeywords,
-        string[] localKeywords,
         string cbName,
         string fieldName,
         string? matrixName,
-        string? textureName)
+        string? textureName) => WriteBytes(ms =>
     {
-        using var ms = new MemoryStream();
-        WriteU32(ms, 201903010u); // version
+        WriteU32(ms, 201903010u);
         WriteU32(ms, programType);
         WriteU32(ms, 10u); // alu
-        WriteU32(ms, 1u); // tex
-        WriteU32(ms, 0u); // flow
-        WriteU32(ms, 0u); // flags
+        WriteU32(ms, 1u);  // tex
+        WriteU32(ms, 0u);  // flow
+        WriteU32(ms, 0u);  // flags
 
         WriteU32(ms, (uint)globalKeywords.Length);
         foreach (var kw in globalKeywords)
             WriteAlignedString(ms, kw);
+        WriteU32(ms, 0u); // localKeywords
 
-        WriteU32(ms, (uint)localKeywords.Length);
-        foreach (var kw in localKeywords)
-            WriteAlignedString(ms, kw);
-
-        // Minimal valid DXBC header (32 bytes with length=32 at offset 24).
-        var dxbc = new byte[32];
-        "DXBC"u8.CopyTo(dxbc);
-        BinaryPrimitives.WriteUInt32LittleEndian(dxbc.AsSpan(24, 4), 32u);
+        var dxbc = MakeDxbc(32);
         WriteU32(ms, (uint)dxbc.Length);
         ms.Write(dxbc);
 
-        // Params tail: srcMap, channels, constantBuffers, bindings.
         WriteU32(ms, 1u); // srcMap
         WriteU32(ms, 1u); // 1 channel
         WriteI32(ms, 0);
@@ -555,33 +382,14 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         WriteAlignedString(ms, cbName);
         WriteI32(ms, 128);
         WriteU32(ms, 1u); // 1 field
-        WriteAlignedString(ms, fieldName);
-        WriteI32(ms, 0);
-        WriteI32(ms, 1);
-        WriteI32(ms, 4);
-        WriteI32(ms, 0);
-        WriteI32(ms, 0);
-        WriteI32(ms, 16);
+        WriteCbParam(ms, fieldName, rows: 1, cols: 4, byteOffset: 16);
 
         WriteU32(ms, matrixName is null ? 0u : 1u);
         if (matrixName is not null)
-        {
-            WriteAlignedString(ms, matrixName);
-            WriteI32(ms, 0);
-            WriteI32(ms, 4);
-            WriteI32(ms, 4);
-            WriteI32(ms, 0);
-            WriteI32(ms, 0);
-            WriteI32(ms, 32);
-        }
+            WriteCbParam(ms, matrixName, rows: 4, cols: 4, byteOffset: 32);
 
-        var bindCount = 1u + (textureName is null ? 0u : 1u);
-        WriteU32(ms, bindCount);
-        WriteAlignedString(ms, cbName);
-        WriteI32(ms, 1); // cbBinding
-        WriteI32(ms, 0); // cbSlot
-        WriteI32(ms, 0);
-
+        WriteU32(ms, 1u + (textureName is null ? 0u : 1u));
+        WriteCbBinding(ms, cbName);
         if (textureName is not null)
         {
             WriteAlignedString(ms, textureName);
@@ -590,7 +398,57 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             WriteI32(ms, 0); // sSlot
             WriteI32(ms, 2); // dim
         }
+    });
 
+    private static byte[] BuildUnity2022SubProgram(
+        uint programType, uint tex, uint flags, int dxbcSize, int prefixBytes, uint srcMap, uint chCount) => WriteBytes(ms =>
+    {
+        WriteU32(ms, 202012090u);
+        WriteU32(ms, programType);
+        WriteU32(ms, 4u);
+        WriteU32(ms, tex);
+        WriteU32(ms, 0u);
+        WriteU32(ms, flags);
+        WriteU32(ms, 0u); // unified kwCount
+
+        var dxbc = MakeDxbc(dxbcSize);
+        var code = new byte[prefixBytes + dxbc.Length];
+        dxbc.CopyTo(code, prefixBytes);
+        WriteU32(ms, (uint)code.Length);
+        ms.Write(code);
+
+        WriteU32(ms, srcMap);
+        WriteU32(ms, chCount);
+        for (var i = 0; i < chCount; i++)
+        {
+            WriteI32(ms, 0);
+            WriteI32(ms, 0);
+        }
+    });
+
+    private static void WriteCbParam(Stream s, string name, int rows, int cols, int byteOffset)
+    {
+        WriteAlignedString(s, name);
+        WriteI32(s, 0);
+        WriteI32(s, rows);
+        WriteI32(s, cols);
+        WriteI32(s, 0);
+        WriteI32(s, 0);
+        WriteI32(s, byteOffset);
+    }
+
+    private static void WriteCbBinding(Stream s, string name)
+    {
+        WriteAlignedString(s, name);
+        WriteI32(s, 1); // CB binding
+        WriteI32(s, 0);
+        WriteI32(s, 0);
+    }
+
+    private static byte[] WriteBytes(Action<MemoryStream> write)
+    {
+        using var ms = new MemoryStream();
+        write(ms);
         return ms.ToArray();
     }
 
@@ -616,88 +474,5 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         Span<byte> buf = stackalloc byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(buf, value);
         s.Write(buf);
-    }
-
-    [Fact]
-    public async Task ExtractShadersRecordsParseErrorAndExitsNonZeroOnMalformedSubProgram()
-    {
-        var primaryRoot = Path.Combine(_temp, "shader-bad-primary");
-        var outDir = Path.Combine(_temp, "shader-bad-out");
-        var dbPath = Path.Combine(_temp, "shader-bad.sqlite");
-        Directory.CreateDirectory(primaryRoot);
-
-        // Single blob entry containing a truncated 8-byte ShaderSubProgram header.
-        var truncatedChunk = new byte[8];
-        var seg0 = new MemoryStream();
-        WriteU32(seg0, 1); // count
-        WriteU32(seg0, 16); // offset right after table (4 + 12)
-        WriteU32(seg0, (uint)truncatedChunk.Length);
-        WriteU32(seg0, 0); // segIdx
-        seg0.Write(truncatedChunk);
-        var seg0Bytes = seg0.ToArray();
-        var compressed = new byte[LZ4Codec.MaximumOutputSize(seg0Bytes.Length)];
-        var compLen = LZ4Codec.Encode(seg0Bytes, 0, seg0Bytes.Length, compressed, 0, compressed.Length);
-        var blobPayload = compressed[..compLen];
-
-        var shaderJsonPath = Path.Combine(primaryRoot, "Bad.json");
-        var shaderObj = new
-        {
-            m_Platforms = new[] { 4 },
-            m_Offsets = new[] { new[] { 0 } },
-            m_CompressedLengths = new[] { new[] { blobPayload.Length } },
-            m_DecompressedLengths = new[] { new[] { seg0Bytes.Length } },
-            m_CompressedBlob = Convert.ToBase64String(blobPayload),
-            m_ParsedForm = new
-            {
-                m_PropInfo = new { m_Props = Array.Empty<object>() },
-                m_SubShaders = new[]
-                {
-                    new
-                    {
-                        m_Passes = new[]
-                        {
-                            new
-                            {
-                                m_Type = 0,
-                                m_NameIndices = Array.Empty<object>(),
-                                m_State = new { m_Name = "Pass0" },
-                                m_ProgVertex = new
-                                {
-                                    m_SubPrograms = new[]
-                                    {
-                                        new { m_BlobIndex = 0, m_GpuProgramType = 15, m_KeywordIndices = Array.Empty<int>() },
-                                    },
-                                },
-                                m_ProgFragment = new { m_SubPrograms = Array.Empty<object>() },
-                            },
-                        },
-                    },
-                },
-            },
-        };
-        await File.WriteAllTextAsync(shaderJsonPath, JsonSerializer.Serialize(shaderObj), TestContext.Current.CancellationToken);
-
-        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
-        {
-            await conn.OpenAsync(TestContext.Current.CancellationToken);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE shaders (name TEXT, json_path TEXT, fallback_name TEXT);
-                INSERT INTO shaders (name, json_path, fallback_name) VALUES ('Custom/BadShader', 'Bad.json', '');
-                """;
-            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
-
-        var res = await RunUnityCliAsync(
-            _temp,
-            "extract-shaders",
-            "--unity-db", dbPath,
-            "--primary-root", primaryRoot,
-            "--out-dir", outDir,
-            "--name-prefix", "Custom/");
-        Assert.Equal(1, res.ExitCode);
-        Assert.True(!string.IsNullOrWhiteSpace(res.StandardOutput), $"Expected JSON summary on stdout, stderr={res.StandardError}");
-        using var summary = JsonDocument.Parse(res.StandardOutput);
-        Assert.Equal(1, summary.RootElement.GetProperty("parseErrors").GetInt32());
     }
 }

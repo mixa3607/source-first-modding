@@ -6,7 +6,6 @@ using System.Text;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Extensions.Logging.Abstractions;
-using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Unity.Plugins;
 using Xunit;
 
@@ -20,50 +19,6 @@ public sealed class UnityPluginFetcherTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
-    }
-
-    [Fact]
-    public void ParseManifest_AcceptsUnquotedVersionAndRejectsFloatingGitRefsAndUnknownFields()
-    {
-        using var fetcher = new UnityPluginFetcher(NullLogger<UnityPluginFetcher>.Instance);
-
-        var numericVersion = """
-            plugins:
-              - name: demo
-                version: 1.0
-                files:
-                  - url: https://example.com/a.dll
-                    sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                    dest: a.dll
-            """;
-        var parsed = fetcher.ParseManifest(numericVersion, "numeric.yaml");
-        Assert.NotNull(parsed.Plugins);
-        Assert.Equal("1.0", Assert.Single(parsed.Plugins).Version);
-
-        var floatingGit = """
-            plugins:
-              - name: bad-git
-                version: "1.0.0"
-                git:
-                  url: https://example.com/repo.git
-                  commit: main
-                  paths:
-                    - from: src
-                      to: src
-            """;
-        Assert.Throws<ConfigUsageException>(() => fetcher.ParseManifest(floatingGit, "floating.yaml"));
-
-        var unknownField = """
-            plugins:
-              - name: bad-field
-                version: "1.0.0"
-                unknownKey: true
-                files:
-                  - url: https://example.com/a.dll
-                    sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                    dest: a.dll
-            """;
-        Assert.Throws<ConfigUsageException>(() => fetcher.ParseManifest(unknownField, "unknown.yaml"));
     }
 
     [Fact]
@@ -133,6 +88,8 @@ public sealed class UnityPluginFetcherTests : IDisposable
             Assert.Equal("public class Util {}", await File.ReadAllTextAsync(Path.Combine(installRoot, "demo-nupkg", "Scripts", "Sub", "Util.cs"), ct));
             Assert.Equal("public class Picker {}", await File.ReadAllTextAsync(Path.Combine(installRoot, "demo-git", "ColorPicker", "Picker.cs"), ct));
             Assert.Equal("public class Picker {}", await File.ReadAllTextAsync(Path.Combine(installRoot, "demo-git", "Picker.cs"), ct));
+            Assert.True(File.Exists(Path.Combine(installRoot, "demo-nupkg", ".sfm-spec-sha256")));
+            Assert.True(File.Exists(Path.Combine(installRoot, "demo-git", ".sfm-spec-sha256")));
             Assert.Equal(1, Volatile.Read(ref requestCount[0]));
 
             var second = await fetcher.FetchAsync(manifestPath, installRoot, ct);

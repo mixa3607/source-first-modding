@@ -20,10 +20,7 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
 
     public static string GetShadowedFullName(string fullType)
     {
-        var stripped = TypeNameHelper.StripGenericArgs(fullType);
-        var shortName = stripped.Contains('.')
-            ? stripped[(stripped.LastIndexOf('.') + 1)..]
-            : stripped;
+        var shortName = TypeNameHelper.GetShortName(TypeNameHelper.StripGenericArgs(fullType));
         return $"{ShadowedNamespace}.{ShadowedTypePrefix}{shortName}";
     }
 
@@ -49,9 +46,7 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
                 assemblyIdentityComparer: DesktopAssemblyIdentityComparer.Default));
 
         var errors = new List<string>();
-        var shortMetadataName = metadataName.Contains('.')
-            ? metadataName[(metadataName.LastIndexOf('.') + 1)..]
-            : metadataName;
+        var shortMetadataName = TypeNameHelper.GetShortName(metadataName);
         var shadowedTypeName = $"{ShadowedTypePrefix}{shortMetadataName}";
         var shadowedSimpleName = shadowedTypeName.Contains('`')
             ? shadowedTypeName[..shadowedTypeName.IndexOf('`')]
@@ -245,24 +240,21 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
     {
         foreach (var f in type.Fields)
         {
-            var name = f.Name?.Value ?? "";
-            if (name.StartsWith('<') || name.StartsWith('$'))
+            if (TypeNameHelper.IsCompilerGeneratedName(f.Name?.Value))
                 continue;
             f.Attributes = (f.Attributes & ~FieldAttributes.FieldAccessMask) | FieldAttributes.Public;
         }
 
         foreach (var m in type.Methods)
         {
-            var name = m.Name?.Value ?? "";
-            if (name.StartsWith('<') || name.StartsWith('$'))
+            if (TypeNameHelper.IsCompilerGeneratedName(m.Name?.Value))
                 continue;
             m.Attributes = (m.Attributes & ~MethodAttributes.MemberAccessMask) | MethodAttributes.Public;
         }
 
         foreach (var nested in type.NestedTypes)
         {
-            var name = nested.Name?.Value ?? "";
-            if (name.StartsWith('<') || name.StartsWith('$'))
+            if (TypeNameHelper.IsCompilerGeneratedName(nested.Name?.Value))
                 continue;
             nested.Attributes = (nested.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.NestedPublic;
             ExposeTargetOwnMembers(nested);
@@ -274,15 +266,6 @@ internal sealed class CandidateCompiler(ILogger<CandidateCompiler> logger)
         // The candidate represents code in Assembly-CSharp. Grant friend assembly access instead of
         // widening internal members to public, so internal overrides preserve original visibility.
         if (module.Assembly is null)
-            return;
-
-        var alreadyGranted = module.Assembly.CustomAttributes.Any(ca =>
-            string.Equals(ca.Constructor?.DeclaringType?.FullName,
-                "System.Runtime.CompilerServices.InternalsVisibleToAttribute", StringComparison.Ordinal)
-            && ca.Signature?.FixedArguments.Count == 1
-            && string.Equals(ca.Signature.FixedArguments[0].Element?.ToString(),
-                friendAssemblyName, StringComparison.Ordinal));
-        if (alreadyGranted)
             return;
 
         var factory = module.CorLibTypeFactory;

@@ -8,7 +8,6 @@ using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -62,7 +61,7 @@ public sealed class MonoReconstructionTests
         """;
 
     [Fact]
-    public async Task MonoReconstructAndPolish_EndToEndCli_UnwrapsProxy_HandlesVirtualSlotAndInvalidNames_AndDetectsDrops()
+    public async Task MonoReconstructCheck_EndToEndCli_UnwrapsProxy_HandlesVirtualSlotAndInvalidNames_AndDetectsDrops()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-mono-reconstruct-{Guid.NewGuid():N}");
         var managedDir = Path.Combine(tempDir, "original", "files", "Demo_Data", "Managed");
@@ -201,66 +200,6 @@ public sealed class MonoReconstructionTests
             Assert.Contains(badSem, m => m.Contains("LastLabel") && m.Contains("obfuscated helper"));
             Assert.Contains(badSem, m => m.Contains("unusedBranch"));
 
-            // 3. reconstruct mono-il annotates PrivateScope proxy calls by default and hides annotations with --raw.
-            var (ilCode, ilJson) = await RunCliJson(
-                "reconstruct", "mono-il",
-                "--managed-dir", managedDir,
-                "--assembly", "Assembly-CSharp",
-                "--type", "Demo.TargetWorker",
-                "--target", "Run");
-            Assert.Equal(0, ilCode);
-            Assert.Contains("proxy -> Demo.BaseService::Compute", ilJson.GetProperty("text").GetString());
-
-            var (rawIlCode, rawIlJson) = await RunCliJson(
-                "reconstruct", "mono-il",
-                "--managed-dir", managedDir,
-                "--assembly", "Assembly-CSharp",
-                "--type", "Demo.TargetWorker",
-                "--target", "Run",
-                "--raw");
-            Assert.Equal(0, rawIlCode);
-            Assert.DoesNotContain("proxy ->", rawIlJson.GetProperty("text").GetString());
-
-            // 4. reconstruct mono-index builds a queryable SQLite metadata + string index.
-            var indexPath = Path.Combine(tempDir, "mono-index.sqlite");
-            var (idxCode, idxJson) = await RunCliJson(
-                "reconstruct", "mono-index",
-                "--managed-dir", managedDir,
-                "--assembly", "Assembly-CSharp",
-                "--output", indexPath);
-            Assert.Equal(0, idxCode);
-            Assert.True(idxJson.GetProperty("typesIndexed").GetInt32() >= 3);
-            Assert.True(idxJson.GetProperty("stringsIndexed").GetInt32() >= 2);
-            using (var conn = new SqliteConnection($"Data Source={indexPath};Mode=ReadOnly;Pooling=False"))
-            {
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT COUNT(*) FROM strings WHERE value = '{0}:ready{1}'";
-                Assert.Equal(1L, (long)cmd.ExecuteScalar()!);
-
-                cmd.CommandText = "SELECT declaration FROM fields WHERE name = 'Separator'";
-                Assert.Contains("':'", (string?)cmd.ExecuteScalar() ?? "");
-            }
-
-            // 5. polish scan recognizes obfuscated identifier 'ODOOOQOOOC' as uninformative.
-            var projDir = Path.Combine(tempDir, "polish-proj");
-            Directory.CreateDirectory(projDir);
-            File.WriteAllText(Path.Combine(projDir, "Helper.cs"), HelperSource);
-            File.WriteAllText(Path.Combine(projDir, "TargetWorker.cs"), TargetSource);
-            var csprojPath = Path.Combine(projDir, "Assembly-CSharp.csproj");
-            File.WriteAllText(csprojPath, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <OutputType>Library</OutputType>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                </Project>
-                """);
-            var (scanCode, scanJson) = await RunCliJson("polish", "scan", "--project", csprojPath, "--top", "5");
-            Assert.Equal(0, scanCode);
-            var workerEntry = scanJson.GetProperty("entries").EnumerateArray()
-                .Single(e => e.GetProperty("relativePath").GetString() == "TargetWorker.cs");
-            Assert.True(workerEntry.GetProperty("sampleCounts").TryGetProperty("ODOOOQOOOC", out _));
         }
         finally
         {

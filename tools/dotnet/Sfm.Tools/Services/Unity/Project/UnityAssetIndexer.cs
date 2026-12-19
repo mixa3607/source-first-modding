@@ -8,25 +8,7 @@ public sealed record DummyAssetRemapPlan(
     Dictionary<string, string> GuidMap,
     List<string> RemappedFiles);
 
-public interface IUnityAssetIndexer
-{
-    void IndexShaderFile(
-        string filePath,
-        IReadOnlyList<string> excludedShaderDirs,
-        Dictionary<string, string> shaderByName);
-
-    void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem);
-
-    DummyAssetRemapPlan BuildDummyShaderGuidMap(
-        IReadOnlyList<string> dummyShaderDirs,
-        Dictionary<string, string> shaderByName);
-
-    DummyAssetRemapPlan BuildDummyComputeGuidMap(
-        IReadOnlyList<string> dummyComputeDirs,
-        Dictionary<string, string> computeByStem);
-}
-
-internal sealed partial class UnityAssetIndexer : IUnityAssetIndexer
+internal sealed partial class UnityAssetIndexer
 {
     [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex ShaderNameRegex();

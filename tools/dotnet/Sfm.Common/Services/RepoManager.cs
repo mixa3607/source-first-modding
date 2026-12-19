@@ -1,11 +1,6 @@
 namespace Sfm.Common.Services;
 
-public interface IRepoManager
-{
-    string GetRepoRoot(string? startPath = null);
-}
-
-public class RepoManager : IRepoManager
+public class RepoManager
 {
     public const string RepoRootMarkerFile = "game.yaml";
 

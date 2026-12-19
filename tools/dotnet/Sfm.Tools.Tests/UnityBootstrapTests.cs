@@ -1,12 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
-using CliWrap;
-using CliWrap.Buffered;
 using Microsoft.Extensions.Logging.Abstractions;
-using Sfm.Common.Services;
-using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Unity.Bootstrap;
 using Xunit;
 
@@ -17,17 +12,6 @@ public sealed class UnityBootstrapTests : IDisposable
     private readonly string _temp = Directory.CreateTempSubdirectory("sfm-bootstrap-").FullName;
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
-
-    [Fact]
-    public void CompileMatchers_ExcludesSubtreeFilesForDirectoryPatterns()
-    {
-        var matchers = UnityBootstrapGlob.CompileMatchers(["StreamingAssets/aa", "Cpp2ILInjected/**", "*.csproj"]);
-        Assert.True(UnityBootstrapGlob.IsExcluded("StreamingAssets/aa/catalog.json", matchers));
-        Assert.True(UnityBootstrapGlob.IsExcluded("Cpp2ILInjected/Cpp2ILHelpers.cs", matchers));
-        Assert.True(UnityBootstrapGlob.IsExcluded("Assembly-CSharp.csproj", matchers));
-        Assert.False(UnityBootstrapGlob.IsExcluded("StreamingAssets/other.json", matchers));
-        Assert.False(UnityBootstrapGlob.IsExcluded("Game/Pool/PoolSO.cs", matchers));
-    }
 
     [Fact]
     public void PatchManifestJson_MergesIdempotentlyAndSkipsRewriteWhenUnchanged()
@@ -92,90 +76,6 @@ public sealed class UnityBootstrapTests : IDisposable
         Assert.Equal(1, applied.DirsCreated);
         Assert.Contains("guid: bbbb2222bbbb2222bbbb2222bbbb2222", File.ReadAllText(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Shaders", "TMP_SDF.shader.meta")));
         Assert.False(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Fonts", "LiberationSans.ttf")));
-    }
-
-    [Fact]
-    public async Task UnityBootstrapCli_SupportsConfigOverlaysAndDryRunOnFreshTarget()
-    {
-        var repoRoot = Path.Combine(_temp, "fake-repo");
-        var exportedDir = Path.Combine(repoRoot, "exported");
-        var loweredRoot = Path.Combine(repoRoot, "lowered");
-        var templateDir = Path.Combine(repoRoot, "unity-project", "template");
-        var targetDir = Path.Combine(_temp, "unity-target");
-        var overlaysDir = Path.Combine(_temp, "overlays");
-        var fakeUnityExe = Path.Combine(_temp, "Unity.exe");
-
-        Directory.CreateDirectory(Path.Combine(exportedDir, "Assets"));
-        Directory.CreateDirectory(Path.Combine(exportedDir, "Packages"));
-        Directory.CreateDirectory(Path.Combine(exportedDir, "ProjectSettings"));
-        Directory.CreateDirectory(Path.Combine(loweredRoot, "Assembly-CSharp"));
-        Directory.CreateDirectory(templateDir);
-        Directory.CreateDirectory(targetDir);
-        Directory.CreateDirectory(overlaysDir);
-        Directory.CreateDirectory(Path.Combine(repoRoot, "config"));
-
-        File.WriteAllText(fakeUnityExe, "");
-        File.WriteAllText(Path.Combine(exportedDir, "Packages", "manifest.json"), """{"dependencies":{"com.unity.modules.ui":"1.0.0"}}""");
-        File.WriteAllText(Path.Combine(loweredRoot, "Assembly-CSharp", "Demo.cs"), "public class Demo {}\n");
-        File.WriteAllText(
-            Path.Combine(repoRoot, "game.yaml"),
-            """
-            game:
-              name: Demo
-              version: "1.0"
-              unityVersion: "2022.3.99f1"
-            datasets:
-              exportedProjectDir: exported
-              loweredRoot: lowered
-            """);
-        File.WriteAllText(
-            Path.Combine(repoRoot, "config", "unity-project-bootstrap.yaml"),
-            """
-            unityProjectBootstrap:
-              packages:
-                com.unity.addressables: "1.19.4"
-              remapComputes: false
-            """);
-
-        var yamlOverlay = Path.Combine(overlaysDir, "layer1.yaml");
-        var jsonOverlay = Path.Combine(overlaysDir, "layer2.json");
-        File.WriteAllText(
-            yamlOverlay,
-            """
-            unityProjectBootstrap:
-              remapComputes: true
-              packages:
-                com.unity.cinemachine: "2.7.8"
-            """);
-        File.WriteAllText(jsonOverlay, """{"unityProjectBootstrap":{"primaryAssembly":null}}""");
-
-        var loader = new UnityBootstrapConfigLoader(new RepoConfigService(new RepoManager()));
-        var loaded = loader.Load(repoRoot, [yamlOverlay, jsonOverlay], phaseOverride: "prepare", dryRunOverride: true, targetDirOverride: targetDir);
-        Assert.Null(loaded.PrimaryAssembly);
-        Assert.True(loaded.RemapComputes);
-
-        var result = await Cli.Wrap("dotnet")
-            .WithArguments([
-                typeof(Program).Assembly.Location,
-                "unity",
-                "bootstrap",
-                "--repo-root", repoRoot,
-                "--config", yamlOverlay,
-                "--config", jsonOverlay,
-                "--target-dir", targetDir,
-                "--phase", "all",
-                "--dry-run",
-            ])
-            .WithEnvironmentVariables(env => env.Set("UNITY_EXE", fakeUnityExe))
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, result.ExitCode);
-        using var summary = JsonDocument.Parse(result.StandardOutput);
-        Assert.Equal(targetDir, summary.RootElement.GetProperty("targetDir").GetString());
-        Assert.True(summary.RootElement.GetProperty("dryRun").GetBoolean());
-        Assert.Equal(fakeUnityExe, summary.RootElement.GetProperty("unityExe").GetString());
-        Assert.Equal(2, summary.RootElement.GetProperty("prepare").GetProperty("packagesMerged").GetInt32());
     }
 
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)

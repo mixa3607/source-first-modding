@@ -76,34 +76,9 @@ public readonly record struct UnityObjectRef(long FileId, string? Guid = null, i
 
     public static IEnumerable<UnityObjectRefMatch> FindAll(YamlNode root)
     {
-        var stack = new Stack<YamlNode>();
-        stack.Push(root);
-
-        while (stack.Count > 0)
-        {
-            switch (stack.Pop())
-            {
-                case YamlMappingNode mapping:
-                    if (TryRead(mapping, out var reference))
-                    {
-                        yield return new UnityObjectRefMatch(mapping, reference);
-                        continue;
-                    }
-
-                    var children = new List<YamlNode>(mapping.Children.Count);
-                    foreach (var (_, value) in mapping.Children)
-                        children.Add(value);
-
-                    for (var i = children.Count - 1; i >= 0; i--)
-                        stack.Push(children[i]);
-                    break;
-
-                case YamlSequenceNode sequence:
-                    for (var i = sequence.Children.Count - 1; i >= 0; i--)
-                        stack.Push(sequence.Children[i]);
-                    break;
-            }
-        }
+        var results = new List<UnityObjectRefMatch>();
+        Walk(root, null, null, (mapping, reference, _) => results.Add(new UnityObjectRefMatch(mapping, reference)));
+        return results;
     }
 
     public static IReadOnlyList<UnityObjectRefPathMatch> FindAllWithPaths(
@@ -112,65 +87,52 @@ public readonly record struct UnityObjectRef(long FileId, string? Guid = null, i
     {
         var results = new List<UnityObjectRefPathMatch>();
         var keyStack = new List<string>(8);
-        // Push (Node, KeyToPush, PopMarker): when PopMarker is true, pop from keyStack.
-        var work = new Stack<(YamlNode? Node, string? Key, bool Pop)>();
-        work.Push((root, null, false));
-
-        while (work.Count > 0)
+        Walk(root, skipKeys, keyStack, (_, reference, keys) =>
         {
-            var (node, key, pop) = work.Pop();
-            if (pop)
-            {
-                keyStack.RemoveAt(keyStack.Count - 1);
-                continue;
-            }
-
-            if (key is not null)
-            {
-                keyStack.Add(key);
-                work.Push((null, null, true));
-            }
-
-            switch (node)
-            {
-                case YamlMappingNode mapping:
-                    if (TryRead(mapping, out var reference))
-                    {
-                        var start = Math.Max(0, keyStack.Count - 3);
-                        var path = keyStack.Count == 0
-                            ? string.Empty
-                            : string.Join('.', keyStack.GetRange(start, keyStack.Count - start));
-                        results.Add(new UnityObjectRefPathMatch(path, reference));
-                        continue;
-                    }
-
-                    var entries = new List<(string? ChildKey, YamlNode Value)>(mapping.Children.Count);
-                    foreach (var (keyNode, valueNode) in mapping.Children)
-                    {
-                        if (keyNode is YamlScalarNode { Value: { } childKey })
-                        {
-                            if (skipKeys is not null && skipKeys.Contains(childKey))
-                                continue;
-                            entries.Add((childKey, valueNode));
-                        }
-                        else
-                        {
-                            entries.Add((null, valueNode));
-                        }
-                    }
-
-                    for (var i = entries.Count - 1; i >= 0; i--)
-                        work.Push((entries[i].Value, entries[i].ChildKey, false));
-                    break;
-
-                case YamlSequenceNode sequence:
-                    for (var i = sequence.Children.Count - 1; i >= 0; i--)
-                        work.Push((sequence.Children[i], null, false));
-                    break;
-            }
-        }
-
+            var start = Math.Max(0, keys!.Count - 3);
+            var path = keys.Count == 0
+                ? string.Empty
+                : string.Join('.', keys.GetRange(start, keys.Count - start));
+            results.Add(new UnityObjectRefPathMatch(path, reference));
+        });
         return results;
+    }
+
+    private static void Walk(
+        YamlNode node,
+        IReadOnlySet<string>? skipKeys,
+        List<string>? keyStack,
+        Action<YamlMappingNode, UnityObjectRef, List<string>?> onMatch)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                if (TryRead(mapping, out var reference))
+                {
+                    onMatch(mapping, reference, keyStack);
+                    return;
+                }
+
+                foreach (var (keyNode, valueNode) in mapping.Children)
+                {
+                    var key = (keyNode as YamlScalarNode)?.Value;
+                    if (key is not null && skipKeys is not null && skipKeys.Contains(key))
+                        continue;
+
+                    if (key is not null && keyStack is not null)
+                        keyStack.Add(key);
+                    Walk(valueNode, skipKeys, keyStack, onMatch);
+                    if (key is not null && keyStack is not null)
+                        keyStack.RemoveAt(keyStack.Count - 1);
+                }
+
+                break;
+
+            case YamlSequenceNode sequence:
+                foreach (var item in sequence.Children)
+                    Walk(item, skipKeys, keyStack, onMatch);
+                break;
+        }
     }
 }
 

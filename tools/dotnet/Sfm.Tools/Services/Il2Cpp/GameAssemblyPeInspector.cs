@@ -15,15 +15,7 @@ public sealed record PeInspectReport(
     Dictionary<string, List<CatchFuncletInfo>> Funclets,
     Dictionary<string, string?> Constants);
 
-public interface IGameAssemblyPeInspector
-{
-    PeInspectReport Inspect(
-        string gameAssemblyPath,
-        IReadOnlyList<string> funcletAddresses,
-        IReadOnlyList<string> constantSpecs);
-}
-
-public sealed class GameAssemblyPeInspector : IGameAssemblyPeInspector
+public sealed class GameAssemblyPeInspector
 {
     private const byte UnwFlagEHandler = 0x01;
     private const byte UnwFlagUHandler = 0x02;

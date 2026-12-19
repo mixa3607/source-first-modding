@@ -11,21 +11,19 @@ public static class ReconstructionServiceRegistration
 {
     public static IServiceCollection AddReconstructionServices(this IServiceCollection services) =>
         services
-            .AddSingleton<IIl2CppMetadataIndexBuilder, Il2CppMetadataIndexBuilder>()
-            .AddSingleton<IMonoMetadataIndexBuilder, MonoMetadataIndexBuilder>()
-            .AddSingleton<IMonoIlDisassembler, MonoIlDisassembler>()
-            .AddSingleton<IMonoCilFactExtractor, MonoCilFactExtractor>()
-            .AddSingleton<IGameAssemblyPeInspector, GameAssemblyPeInspector>()
+            .AddSingleton<Il2CppMetadataIndexBuilder>()
+            .AddSingleton<MonoMetadataIndexBuilder>()
+            .AddSingleton<MonoIlDisassembler>()
+            .AddSingleton<MonoCilFactExtractor>()
+            .AddSingleton<GameAssemblyPeInspector>()
             .AddSingleton<CandidateCompiler>()
-            .AddSingleton<IArtifactScanner, ArtifactScanner>()
+            .AddSingleton<ArtifactScanner>()
             .AddSingleton<AttributeContractVerifier>()
             .AddSingleton<MemberContractVerifier>()
-            .AddSingleton<Il2CppContractVerifier>()
             .AddSingleton<SemanticFactVerifier>()
             .AddSingleton<NativeFactsVerifier>()
-            .AddSingleton<MonoContractVerifier>()
             .AddSingleton<MonoFactsVerifier>()
-            .AddSingleton<ICandidateVerifier, CandidateVerifier>()
-            .AddSingleton<IReconstructionTriageAnalyzer, ReconstructionTriageAnalyzer>()
-            .AddSingleton<ICsprojRetargeter, CsprojRetargeter>();
+            .AddSingleton<CandidateVerifier>()
+            .AddSingleton<ReconstructionTriageAnalyzer>()
+            .AddSingleton<CsprojRetargeter>();
 }

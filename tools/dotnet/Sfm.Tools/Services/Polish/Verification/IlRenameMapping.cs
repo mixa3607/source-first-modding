@@ -77,7 +77,7 @@ internal sealed class IlRenameMapping
         string afterName)
     {
         var inTarget = IsTargetOrNestedInTarget(bt.FullName);
-        var isCompilerGenInTarget = IsCompilerGenerated(bt) && IsCompilerGenerated(at) && inTarget;
+        var isCompilerGenInTarget = bt.IsCompilerGenerated() && at.IsCompilerGenerated() && inTarget;
 
         if (isCompilerGenInTarget && IsAuthorizedLiftedFieldRename(bt.FullName, beforeName, afterName))
         {
@@ -102,7 +102,7 @@ internal sealed class IlRenameMapping
         if (!IsTargetOrNestedInTarget(bt.FullName))
             return;
 
-        var isCompilerGenType = IsCompilerGenerated(bt) && IsCompilerGenerated(at);
+        var isCompilerGenType = bt.IsCompilerGenerated() && at.IsCompilerGenerated();
         for (var m = 0; m < bt.Methods.Count; m++)
         {
             var bm = bt.Methods[m];
@@ -123,7 +123,7 @@ internal sealed class IlRenameMapping
             var allowed = bm.IsPrivate && am.IsPrivate &&
                           IsAuthorizedPrivateMethodRename(bt.FullName, bm, aName);
 
-            if (!allowed && (isCompilerGenType || (IsCompilerGenerated(bm) && IsCompilerGenerated(am))))
+            if (!allowed && (isCompilerGenType || (bm.IsCompilerGenerated() && am.IsCompilerGenerated())))
             {
                 allowed = IsAuthorizedCompilerGeneratedMethodRename(bt.FullName, bName, aName);
             }
@@ -151,7 +151,7 @@ internal sealed class IlRenameMapping
             string.Equals(r.OldName, beforeName, StringComparison.Ordinal) &&
             string.Equals(r.NewName, afterName, StringComparison.Ordinal));
 
-        if (!allowed && (IsCompilerGenerated(bm) || IsCompilerGenerated(bt)) && IsTargetOrNestedInTarget(bt.FullName))
+        if (!allowed && (bm.IsCompilerGenerated() || bt.IsCompilerGenerated()) && IsTargetOrNestedInTarget(bt.FullName))
         {
             allowed = _authorizedParamRenames.Any(r =>
                 IsSameOrEnclosingType(r.ContainingTypeFullName, bt.FullName) &&
@@ -241,7 +241,7 @@ internal sealed class IlRenameMapping
             }
 
             if (methodRenames.Count == 0 ||
-                !IsCompilerGenerated(bt) ||
+                !bt.IsCompilerGenerated() ||
                 !IsTargetOrNestedInTarget(beforeName, targetTypeFullNames))
             {
                 continue;
@@ -261,7 +261,7 @@ internal sealed class IlRenameMapping
 
                 var afterSuffix = $"{suffix[..idx]}<{r.NewName}>{suffix[(idx + oldToken.Length)..]}";
                 var candidateAfterName = $"{prefix}{afterSuffix}";
-                if (afterTypes.TryGetValue(candidateAfterName, out var mappedAt) && IsCompilerGenerated(mappedAt))
+                if (afterTypes.TryGetValue(candidateAfterName, out var mappedAt) && mappedAt.IsCompilerGenerated())
                 {
                     beforeToAfter[beforeName] = mappedAt;
                     typeBackMap[candidateAfterName] = beforeName;
@@ -390,6 +390,4 @@ internal sealed class IlRenameMapping
     private static bool IsSameOrEnclosingType(string enclosingFullName, string candidateFullName) =>
         string.Equals(candidateFullName, enclosingFullName, StringComparison.Ordinal) ||
         candidateFullName.StartsWith($"{enclosingFullName}+", StringComparison.Ordinal);
-
-    private static bool IsCompilerGenerated(IHasCustomAttribute target) => target.IsCompilerGenerated();
 }

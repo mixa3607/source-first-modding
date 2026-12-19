@@ -103,7 +103,6 @@ public static partial class TypeNameHelper
         (name.Contains('<', StringComparison.Ordinal) ||
          name.Contains('>', StringComparison.Ordinal) ||
          name.StartsWith('$') ||
-         name.StartsWith("CS$<>", StringComparison.Ordinal) ||
          name.StartsWith("_003C", StringComparison.Ordinal));
 
     public static string StripGenericArity(string name) =>
@@ -128,8 +127,7 @@ public static partial class TypeNameHelper
             return false;
         if (name is ".ctor" or ".cctor")
             return true;
-        var lastDot = name.LastIndexOf('.');
-        var member = lastDot >= 0 ? name[(lastDot + 1)..] : name;
+        var member = GetShortName(name);
         return SyntaxFacts.IsValidIdentifier(member);
     }
 

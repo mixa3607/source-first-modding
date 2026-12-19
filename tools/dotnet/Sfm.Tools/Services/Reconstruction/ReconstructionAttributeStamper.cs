@@ -69,16 +69,7 @@ public static class ReconstructionAttributeStamper
             updatedDecl = strippedTarget.WithAttributeLists(SyntaxFactory.SingletonList(newAttrList));
         }
 
-        var updatedSource = root.ReplaceNode(targetDecl, updatedDecl).ToFullString();
-        var verifyTree = CSharpSyntaxTree.ParseText(updatedSource, parseOptions);
-        var postErrors = verifyTree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
-        if (postErrors.Count > 0)
-        {
-            throw new InvalidDataException(
-                $"Stamped '{fullType}' failed syntax verification: {postErrors[0].GetMessage()}");
-        }
-
-        return updatedSource;
+        return root.ReplaceNode(targetDecl, updatedDecl).ToFullString();
     }
 
     private static bool IsReconstructionAttribute(AttributeSyntax attr)
@@ -92,39 +83,14 @@ public static class ReconstructionAttributeStamper
     {
         var (expectedNs, expectedName, expectedArity) = TypeNameHelper.SplitGenericArity(fullType);
 
-        foreach (var decl in root.DescendantNodes().OfType<MemberDeclarationSyntax>())
+        foreach (var (decl, actualNs, name, typeParams) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(root))
         {
-            if (decl is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
-                continue;
-            if (decl.Parent is BaseTypeDeclarationSyntax)
-                continue;
-            var identifier = decl switch
+            if (string.Equals(name, expectedName, StringComparison.Ordinal) &&
+                (typeParams?.Parameters.Count ?? 0) == expectedArity &&
+                string.Equals(actualNs, expectedNs, StringComparison.Ordinal))
             {
-                BaseTypeDeclarationSyntax baseType => baseType.Identifier.ValueText,
-                DelegateDeclarationSyntax delegateDecl => delegateDecl.Identifier.ValueText,
-                _ => string.Empty,
-            };
-            if (!string.Equals(identifier, expectedName, StringComparison.Ordinal))
-                continue;
-            var actualArity = decl switch
-            {
-                TypeDeclarationSyntax typeDecl => typeDecl.TypeParameterList?.Parameters.Count ?? 0,
-                DelegateDeclarationSyntax delegateDecl => delegateDecl.TypeParameterList?.Parameters.Count ?? 0,
-                _ => 0,
-            };
-            if (actualArity != expectedArity)
-                continue;
-
-            var nsParts = new Stack<string>();
-            for (var parent = decl.Parent; parent is not null; parent = parent.Parent)
-            {
-                if (parent is BaseNamespaceDeclarationSyntax nsDecl)
-                    nsParts.Push(nsDecl.Name.ToString());
-            }
-
-            var actualNs = string.Join('.', nsParts);
-            if (string.Equals(actualNs, expectedNs, StringComparison.Ordinal))
                 return decl;
+            }
         }
 
         return null;

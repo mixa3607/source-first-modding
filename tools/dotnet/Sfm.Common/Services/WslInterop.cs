@@ -31,7 +31,6 @@ public static class WslInterop
         string? workingDirectory = null,
         TimeSpan? timeout = null,
         CommandResultValidation validation = CommandResultValidation.ZeroExitCode,
-        PipeSource? standardInput = null,
         bool stripCarriageReturns = true,
         CancellationToken cancellationToken = default)
     {
@@ -41,7 +40,7 @@ public static class WslInterop
 
         var command = Cli.Wrap(resolvedExe)
             .WithArguments(arguments)
-            .WithStandardInputPipe(standardInput ?? PipeSource.Null)
+            .WithStandardInputPipe(PipeSource.Null)
             .WithValidation(validation);
 
         var resolvedWorkingDirectory = await ResolveWorkingDirectoryAsync(workingDirectory, cancellationToken);

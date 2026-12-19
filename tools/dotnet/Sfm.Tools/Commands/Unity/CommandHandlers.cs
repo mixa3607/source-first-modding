@@ -10,28 +10,28 @@ using Sfm.Common.CommandLine;
 namespace Sfm.Tools.Commands.Unity;
 
 internal sealed class CommandHandlers(
-    ICommandFileManager files,
-    ISerializationService serializer,
-    IRepoConfigService configService,
-    IUnityCompileLogParser compileLogParser,
+    CommandFileManager files,
+    SerializationService serializer,
+    RepoConfigService configService,
+    UnityCompileLogParser compileLogParser,
     UnityRebindService rebindService,
     UnityShaderExtractService shaderExtractService,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
-    IUnityPluginFetcher pluginFetcher,
-    IUnityAssetIndexService assetIndexService,
+    UnityPluginFetcher pluginFetcher,
+    UnityAssetIndexService assetIndexService,
     ILogger<CommandHandlers> logger)
 {
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
-    private readonly IRepoConfigService _configService = configService;
-    private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
+    private readonly RepoConfigService _configService = configService;
+    private readonly UnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
-    private readonly IUnityPluginFetcher _pluginFetcher = pluginFetcher;
-    private readonly IUnityAssetIndexService _assetIndexService = assetIndexService;
+    private readonly UnityPluginFetcher _pluginFetcher = pluginFetcher;
+    private readonly UnityAssetIndexService _assetIndexService = assetIndexService;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public Task<int> BootstrapAsync(
@@ -90,20 +90,13 @@ internal sealed class CommandHandlers(
                 string? resolvedRoot = null;
                 if (dataDir is null || (!noIl2CppDb && il2CppDb is null))
                 {
-                    if (repoRoot is not null || dataDir is null)
+                    var required = repoRoot is not null || dataDir is null;
+                    try
                     {
-                        resolvedRoot = _configService.FindRepoRoot(repoRoot?.FullName);
+                        resolvedRoot = _configService.FindRepoRoot(repoRoot?.FullName ?? dataDir?.FullName);
                     }
-                    else
+                    catch (ConfigUsageException) when (!required)
                     {
-                        try
-                        {
-                            resolvedRoot = _configService.FindRepoRoot(dataDir.FullName);
-                        }
-                        catch (ConfigUsageException)
-                        {
-                            resolvedRoot = null;
-                        }
                     }
                 }
 
@@ -111,23 +104,18 @@ internal sealed class CommandHandlers(
                     ?? Path.Combine(resolvedRoot!, "extracted", "unity-assets", "output");
 
                 string? resolvedIl2CppDb = null;
-                if (!noIl2CppDb)
+                if (!noIl2CppDb && il2CppDb is not null)
                 {
-                    if (il2CppDb is not null)
-                    {
-                        if (!il2CppDb.Exists)
-                            throw new FileNotFoundException($"IL2CPP metadata database not found: '{il2CppDb.FullName}'.", il2CppDb.FullName);
-                        resolvedIl2CppDb = il2CppDb.FullName;
-                    }
-                    else if (resolvedRoot is not null)
-                    {
-                        var config = _configService.Load(resolvedRoot);
-                        if (config.TryBind<string>("datasets.il2cppDatabase", out var configured) &&
-                            !string.IsNullOrWhiteSpace(configured))
-                        {
-                            resolvedIl2CppDb = config.ResolvePath(configured);
-                        }
-                    }
+                    if (!il2CppDb.Exists)
+                        throw new FileNotFoundException($"IL2CPP metadata database not found: '{il2CppDb.FullName}'.", il2CppDb.FullName);
+                    resolvedIl2CppDb = il2CppDb.FullName;
+                }
+                else if (!noIl2CppDb && resolvedRoot is not null &&
+                         _configService.Load(resolvedRoot) is var config &&
+                         config.TryBind<string>("datasets.il2cppDatabase", out var configured) &&
+                         !string.IsNullOrWhiteSpace(configured))
+                {
+                    resolvedIl2CppDb = config.ResolvePath(configured);
                 }
 
                 return _assetIndexService.Build(resolvedDataDir, output?.FullName, resolvedIl2CppDb);

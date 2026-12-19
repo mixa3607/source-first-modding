@@ -40,13 +40,6 @@ internal sealed class ShaderRipperModifier : IRipperPipelineModifier
         context.Options.DecompileShaders &&
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
-    public void OnExportStarting(RipperPipelineContext context)
-    {
-        _decompiledCount = 0;
-        _translatedProgramCount = 0;
-        _fallbackCount = 0;
-    }
-
     public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
         processors.Add(new ShaderPreDisassemblyProcessor(this));
 

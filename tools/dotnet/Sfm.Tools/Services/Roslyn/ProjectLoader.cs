@@ -14,12 +14,7 @@ public sealed record LoadedProject(
     CSharpCompilation Compilation,
     Dictionary<string, SyntaxTree> TreesByFullPath);
 
-public interface IProjectLoader
-{
-    LoadedProject Load(string projectPath);
-}
-
-public sealed class ProjectLoader(ILogger<ProjectLoader> logger) : IProjectLoader
+public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
 {
     private readonly ILogger<ProjectLoader> _logger = logger;
 

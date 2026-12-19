@@ -6,19 +6,9 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Polish.Planning;
 
-public interface IPolishPlanApplier
+internal sealed class PolishPlanApplier(CompilationReferenceIndexBuilder indexBuilder)
 {
-    PlanApplicationOutput Apply(
-        LoadedProject project,
-        string targetPath,
-        PolishPlan plan,
-        CompilationReferenceIndex? precomputedIndex = null,
-        bool renameObfuscatedPrivateMembers = false);
-}
-
-internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexBuilder) : IPolishPlanApplier
-{
-    private readonly ICompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
+    private readonly CompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
 
     public PlanApplicationOutput Apply(
         LoadedProject project,
@@ -74,7 +64,6 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
             targetTree,
             root,
             model,
-            renameObfuscatedPrivateMembers,
             stringLiterals,
             output.ValidationErrors);
 
@@ -105,7 +94,6 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
         SyntaxTree targetTree,
         SyntaxNode root,
         SemanticModel model,
-        bool renameObfuscatedPrivateMembers,
         IReadOnlySet<string>? stringLiterals,
         List<string> validationErrors)
     {
@@ -190,19 +178,12 @@ internal sealed class PolishPlanApplier(ICompilationReferenceIndexBuilder indexB
             }
             else if (decl.Symbol is IFieldSymbol or IMethodSymbol)
             {
-                if (!renameObfuscatedPrivateMembers || stringLiterals is null)
-                {
-                    validationErrors.Add(
-                        $"Forbidden rename: '{entry.Old}' is a {PolishSymbolHelper.GetSymbolKindName(decl.Symbol)}, not a local variable or parameter.");
-                    continue;
-                }
-
                 var disallowReason = RenameEligibilityChecker.GetPrivateMemberRenameDisallowReason(
                     decl.Symbol,
                     targetTree,
                     root,
                     model,
-                    stringLiterals,
+                    stringLiterals!,
                     decl.Line,
                     checkNameof: false);
                 if (disallowReason is not null)

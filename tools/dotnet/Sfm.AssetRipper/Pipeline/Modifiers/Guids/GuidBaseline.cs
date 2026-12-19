@@ -2,11 +2,14 @@ using System.Text.RegularExpressions;
 using AssetRipper.Primitives;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
+using Sfm.Common.Services.Addressables;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 
 internal sealed partial class GuidBaseline
 {
+    internal static readonly string[] TextureExtensions = ["png", "tga", "jpg", "jpeg", "exr", "bmp", "texture2d"];
+
     internal readonly record struct BaselineSlot(UnityGuid Guid, int SlotIndex);
 
     private readonly Dictionary<string, UnityGuid> _exactPaths = new(StringComparer.Ordinal);
@@ -20,8 +23,6 @@ internal sealed partial class GuidBaseline
     {
         _claimed = claimed;
     }
-
-    public int AssetCount => _exactPaths.Count;
 
     public static GuidBaseline Load(string unityProjectDir, ILogger logger, HashSet<UnityGuid> claimed)
     {
@@ -49,9 +50,6 @@ internal sealed partial class GuidBaseline
         foreach (var metaPath in Directory.EnumerateFiles(assetsDir, "*.meta", SearchOption.AllDirectories))
         {
             var relMeta = PathSafety.GetRelativeUnixPath(rootDir, metaPath);
-            if (!relMeta.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-                continue;
-
             var relAssetLower = relMeta[..^".meta".Length].ToLowerInvariant();
             var parseSprites = IsTextureAssetPath(relAssetLower);
             if (!TryParseMetaFile(metaPath, parseSprites, out var guid, out var isFolder, out var spriteIds, out var singleSpriteId))
@@ -176,13 +174,7 @@ internal sealed partial class GuidBaseline
     }
 
     private static bool IsTextureAssetPath(string relAssetLower) =>
-        relAssetLower.EndsWith(".png", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".tga", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".jpg", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".jpeg", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".exr", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".bmp", StringComparison.Ordinal) ||
-        relAssetLower.EndsWith(".texture2d", StringComparison.Ordinal);
+        TextureExtensions.Any(ext => relAssetLower.EndsWith($".{ext}", StringComparison.Ordinal));
 
     private static bool TryParseMetaFile(
         string metaPath,
@@ -212,7 +204,7 @@ internal sealed partial class GuidBaseline
             if (!hasGuid && line.StartsWith("guid:", StringComparison.Ordinal))
             {
                 var hex = line["guid:".Length..].Trim();
-                if (GuidHex.IsValid(hex))
+                if (AddressablesCatalogData.IsValidGuidHex(hex))
                 {
                     guid = UnityGuid.Parse(hex.ToString());
                     hasGuid = true;
@@ -290,7 +282,7 @@ internal sealed partial class GuidBaseline
                     else if (currentSpriteName is not null && item.StartsWith("spriteID:", StringComparison.Ordinal))
                     {
                         var id = UnquoteYamlScalar(item["spriteID:".Length..].Trim());
-                        if (GuidHex.IsValid(id.AsSpan()))
+                        if (AddressablesCatalogData.IsValidGuidHex(id.AsSpan()))
                         {
                             spriteIds ??= new Dictionary<string, string>(StringComparer.Ordinal);
                             spriteIds.TryAdd(currentSpriteName, id);
@@ -311,7 +303,7 @@ internal sealed partial class GuidBaseline
             {
                 // SpriteMode.Single stores its SpriteID directly on spriteSheet.spriteID.
                 var id = UnquoteYamlScalar(trimmed["spriteID:".Length..].Trim());
-                if (GuidHex.IsValid(id.AsSpan()))
+                if (AddressablesCatalogData.IsValidGuidHex(id.AsSpan()))
                     singleSpriteId = id;
             }
         }

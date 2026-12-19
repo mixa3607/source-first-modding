@@ -60,7 +60,7 @@ Exit codes: `0` passed, `1` validation/compile/IL verification failed, `2` start
   [--rename-obfuscated-private-members]
 ```
 
-Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, verifies whole-assembly IL equivalence in a single before/after emit, and writes modified files only if every plan validates and the whole-assembly IL check passes. Refuses symlinked plans and escaping paths. Missing or empty `--plans` succeeds as a no-op.
+Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, verifies whole-assembly IL equivalence in a single before/after emit, and writes modified files only if every plan validates and the whole-assembly IL check passes. Missing or empty `--plans` succeeds as a no-op.
 
 ## `polish export`
 

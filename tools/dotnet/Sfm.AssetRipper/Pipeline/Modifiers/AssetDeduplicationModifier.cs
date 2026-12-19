@@ -77,7 +77,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
                 continue;
 
             // Never collapse Resources/ assets: distinct Resources paths may be loaded independently by path.
-            if (IsUnderResources(asset.GetBestDirectory()))
+            if (CaseInsensitiveExportFileSystem.IsUnderResources(asset.GetBestDirectory()))
                 continue;
 
             // Only deduplicate single-asset collections (plus Texture2D with an empty SpriteInformationObject wrapper).
@@ -191,15 +191,6 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
 
         assets = [];
         return false;
-    }
-
-    private static bool IsUnderResources(string directory)
-    {
-        var normalized = directory.Replace('\\', '/').Trim('/').ToLowerInvariant();
-        return normalized.Equals("assets/resources", StringComparison.Ordinal) ||
-               normalized.StartsWith("assets/resources/", StringComparison.Ordinal) ||
-               normalized.Contains("/resources/", StringComparison.Ordinal) ||
-               normalized.EndsWith("/resources", StringComparison.Ordinal);
     }
 
     private static string BuildPreBucketKey(IUnityObjectBase asset)

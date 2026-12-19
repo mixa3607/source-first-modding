@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Tools.Services.Il2Cpp;
@@ -72,7 +73,14 @@ internal sealed class SemanticFactVerifier
             }
 
             // Check 2: Float constants (hard FAIL gate — class-wide, checked once per native method)
-            VerifyFloatConstants(ctx, native);
+            CheckFloatConstants(
+                native.FloatConstants.Select(fc => (fc.Value, fc.NBytes, fc.Bits)),
+                ctx.ClassWideCs,
+                ctx.ClassWideInlined.FloatValues,
+                ctx.ReportedMismatches,
+                evidenceKind: "native",
+                methodLabel: native.Name,
+                ctx.Mismatches);
         }
     }
 
@@ -172,26 +180,32 @@ internal sealed class SemanticFactVerifier
 
         CSharpFactsBag? perMethodCs = null;
         List<IMethodSymbol> matchedCsMethods = [];
-        var canCheckPerMethod = !isCompilerGenOwner && !isCompilerGenMethod && declSym is not null;
-        if (canCheckPerMethod)
-        {
-            perMethodCs = ctx.GetMethodWithInlining(declSym!, binding.MethodName, binding.ParamCount, out matchedCsMethods);
-            if (perMethodCs is null)
-                canCheckPerMethod = false;
-        }
+        if (!isCompilerGenOwner && !isCompilerGenMethod && declSym is not null)
+            perMethodCs = ctx.MethodFactsCache.GetMethodWithInlining(declSym, binding.MethodName, binding.ParamCount, out matchedCsMethods);
 
         var returnsHiddenStruct = matchedCsMethods.Any(m => Il2CppFieldLayout.IsStructReturnedByHiddenPtr(m.ReturnType)) ||
                                   (matchedCsMethods.Any(m => m.ReturnType.TypeKind == TypeKind.TypeParameter) &&
                                    IsForeignArg0Type(native.Arg0Type, declSym, ctx));
         var isStaticStructBuilder = binding.IsStatic && returnsHiddenStruct;
         var isCtor = binding.MethodName is ".ctor" or ".cctor";
-        var inlined = ctx.GetInlinedFactsForMethod(canCheckPerMethod ? perMethodCs : null, isCtor);
+        var inlined = ctx.GetInlinedFactsForMethod(perMethodCs, isCtor);
 
         VerifyFieldAccesses(
             ctx, native, binding, declSym, isCompilerGenOwner, returnsHiddenStruct,
-            isStaticStructBuilder, isCtor, canCheckPerMethod, perMethodCs, inlined);
+            isStaticStructBuilder, isCtor, perMethodCs, inlined);
 
-        VerifyCatchParity(ctx, native, binding, canCheckPerMethod, perMethodCs, inlined);
+        CheckCatchParity(
+            native.CatchCount,
+            inlined.HasCatch,
+            perMethodCs,
+            ctx.ClassWideCs,
+            binding.DeclaringFullType,
+            binding.MethodName,
+            fallbackKey: $"catch:closure:{native.Address}",
+            evidenceKindCapitalized: "Native",
+            observedSuffix: $" (observed in {native.Name})",
+            ctx.ReportedMismatches,
+            ctx.Mismatches);
     }
 
     private static void VerifyFieldAccesses(
@@ -203,7 +217,6 @@ internal sealed class SemanticFactVerifier
         bool returnsHiddenStruct,
         bool isStaticStructBuilder,
         bool isCtor,
-        bool canCheckPerMethod,
         CSharpFactsBag? perMethodCs,
         InlinedFactsBag inlined)
     {
@@ -233,7 +246,7 @@ internal sealed class SemanticFactVerifier
                     continue;
                 if (!ctx.OwnMangledInst.TryGetValue(fa.OwnerType, out ownerSym))
                 {
-                    VerifyOtherGameTypePackedWrite(ctx, native, binding, fa, canCheckPerMethod, perMethodCs, inlined);
+                    VerifyOtherGameTypePackedWrite(ctx, native, binding, fa, perMethodCs, inlined);
                     continue;
                 }
 
@@ -269,12 +282,41 @@ internal sealed class SemanticFactVerifier
 
                 if (wantsWrite && field.CanWrite && !(isCtor && fa.IsZeroWrite && fa.Kind == "write"))
                 {
-                    CheckOwnFieldWrite(ctx, native, binding, fa, field, ownerFull, isPacked, canCheckPerMethod, perMethodCs, inlined);
+                    var packedNote = isPacked ? $", packed {fa.Size}B store at +0x{fa.Offset:X}" : "";
+                    CheckOwnFieldWrite(
+                        ctx.MemberAccessors,
+                        ctx.ClassWideCs,
+                        perMethodCs,
+                        binding.DeclaringFullType,
+                        binding.MethodName,
+                        ownerFull,
+                        field.DeclaringFullType,
+                        field.LogicalName,
+                        field.IsBackingField,
+                        IsFieldOffsetInlined(field, fa, inlined.Arg0WriteOffsets, inlined.OwnWriteOffsets),
+                        evidenceKind: "native",
+                        detailNote: $" (+0x{field.Offset:X}{packedNote})",
+                        methodLabel: native.Name,
+                        ctx.ReportedMismatches,
+                        ctx.Mismatches);
                 }
 
-                if (wantsRead && field.CanRead && !isPacked && canCheckPerMethod)
+                if (wantsRead && field.CanRead && !isPacked && perMethodCs is not null)
                 {
-                    CheckOwnFieldRead(ctx, binding, fa, field, ownerFull, perMethodCs!, inlined);
+                    CheckOwnFieldRead(
+                        ctx.MemberAccessors,
+                        perMethodCs,
+                        binding.DeclaringFullType,
+                        binding.MethodName,
+                        ownerFull,
+                        field.DeclaringFullType,
+                        field.LogicalName,
+                        field.IsBackingField,
+                        IsFieldOffsetInlined(field, fa, inlined.Arg0ReadOffsets, inlined.OwnReadOffsets),
+                        evidenceKindCapitalized: "Native",
+                        offsetNote: $" (+0x{field.Offset:X})",
+                        ctx.ReportedWarnings,
+                        ctx.Warnings);
                 }
             }
         }
@@ -285,7 +327,6 @@ internal sealed class SemanticFactVerifier
         NativeMethodFacts native,
         NativeMethodBinding binding,
         NativeFieldAccess fa,
-        bool canCheckPerMethod,
         CSharpFactsBag? perMethodCs,
         InlinedFactsBag inlined)
     {
@@ -303,18 +344,18 @@ internal sealed class SemanticFactVerifier
             return;
 
         var otherFull = RoslynSymbolHelper.NormalizeShadowedTypeFull(otherSym, ctx.ShadowedFullName, ctx.StrippedTarget);
-        var checkBag = canCheckPerMethod ? perMethodCs! : ctx.ClassWideCs;
-        if (!otherHits.Any(f => HasField(checkBag.FieldWrites, otherFull, f)))
+        var checkBag = perMethodCs ?? ctx.ClassWideCs;
+        if (!otherHits.Any(f => HasField(checkBag.FieldWrites, otherFull, f.DeclaringFullType, f.LogicalName)))
             return;
 
         foreach (var otherField in otherHits)
         {
-            if (HasField(checkBag.FieldWrites, otherFull, otherField))
+            if (HasField(checkBag.FieldWrites, otherFull, otherField.DeclaringFullType, otherField.LogicalName))
                 continue;
             if (IsOtherFieldOffsetInlined(otherField, fa.OwnerType, inlined.OtherWriteOffsets))
                 continue;
 
-            var scopeKey = canCheckPerMethod
+            var scopeKey = perMethodCs is not null
                 ? $"other-packed:{binding.DeclaringFullType}.{binding.MethodName}:{otherFull}.{otherField.LogicalName}"
                 : $"other-packed:class:{otherFull}.{otherField.LogicalName}";
             if (ctx.ReportedMismatches.Add(scopeKey))
@@ -325,112 +366,179 @@ internal sealed class SemanticFactVerifier
         }
     }
 
-    private static void CheckOwnFieldWrite(
-        SemanticVerificationContext ctx,
-        NativeMethodFacts native,
-        NativeMethodBinding binding,
-        NativeFieldAccess fa,
-        Il2CppFieldSlot field,
-        string ownerFull,
-        bool isPacked,
-        bool canCheckPerMethod,
-        CSharpFactsBag? perMethodCs,
-        InlinedFactsBag inlined)
+    internal static void CheckCallees(
+        IEnumerable<NormalizedCallee> normalizedCallees,
+        HashSet<string> checkedCallees,
+        HashSet<string> referencedCallees,
+        Func<NormalizedCallee, bool> isExempt,
+        string evidenceKind,
+        string methodLabel,
+        List<string> mismatches)
     {
-        var satisfiedByAutoAccessor = ctx.MemberAccessors.IsWriteSatisfiedByAutoAccessor(
-            binding.MethodName, field.LogicalName, field.IsBackingField, ownerFull, field.DeclaringFullType);
-
-        if (satisfiedByAutoAccessor || IsFieldOffsetInlined(field, fa, inlined.Arg0WriteOffsets, inlined.OwnWriteOffsets))
-            return;
-
-        var satisfiedClassWide = HasField(ctx.ClassWideCs.FieldWrites, ownerFull, field);
-        var satisfiedPerMethod = !canCheckPerMethod || HasField(perMethodCs!.FieldWrites, ownerFull, field);
-
-        if (satisfiedClassWide && satisfiedPerMethod)
-            return;
-
-        var scopeKey = canCheckPerMethod
-            ? $"write:{binding.DeclaringFullType}.{binding.MethodName}:{field.DeclaringFullType}.{field.LogicalName}"
-            : $"write:class:{field.DeclaringFullType}.{field.LogicalName}";
-        if (ctx.ReportedMismatches.Add(scopeKey))
+        foreach (var normalized in normalizedCallees)
         {
-            var packedNote = isPacked ? $", packed {fa.Size}B store at +0x{fa.Offset:X}" : "";
-            var backingNote = field.IsBackingField ? " (auto-property backing field)" : "";
-            ctx.Mismatches.Add(
-                $"Missing native field write to '{ownerFull}.{field.LogicalName}' (+0x{field.Offset:X}{packedNote}){backingNote} in '{binding.MethodName}' (observed in {native.Name}).");
-        }
-    }
-
-    private static void CheckOwnFieldRead(
-        SemanticVerificationContext ctx,
-        NativeMethodBinding binding,
-        NativeFieldAccess fa,
-        Il2CppFieldSlot field,
-        string ownerFull,
-        CSharpFactsBag perMethodCs,
-        InlinedFactsBag inlined)
-    {
-        var satisfiedByAutoAccessor = ctx.MemberAccessors.IsReadSatisfiedByAutoAccessor(
-            binding.MethodName, field.LogicalName, field.IsBackingField, ownerFull, field.DeclaringFullType);
-
-        if (satisfiedByAutoAccessor ||
-            HasField(perMethodCs.FieldReads, ownerFull, field) ||
-            IsFieldOffsetInlined(field, fa, inlined.Arg0ReadOffsets, inlined.OwnReadOffsets))
-        {
-            return;
-        }
-
-        var warnKey = $"read:{binding.DeclaringFullType}.{binding.MethodName}:{field.DeclaringFullType}.{field.LogicalName}";
-        if (ctx.ReportedWarnings.Add(warnKey))
-        {
-            ctx.Warnings.Add(
-                $"Native field read of '{ownerFull}.{field.LogicalName}' (+0x{field.Offset:X}) not observed in C# method '{binding.MethodName}' (verify no wrong sibling field or dropped branch).");
-        }
-    }
-
-    private static void VerifyFloatConstants(SemanticVerificationContext ctx, NativeMethodFacts native)
-    {
-        foreach (var fc in native.FloatConstants)
-        {
-            if (FloatConstantMatcher.IsTrivialOrNoiseFloat(fc.Value))
+            if (!checkedCallees.Add(normalized.FullKey))
                 continue;
 
-            if (!FloatConstantMatcher.MatchesFloat(fc.Value, fc.NBytes, ctx.ClassWideCs, ctx.ClassWideInlined.FloatValues))
+            if (!referencedCallees.Contains(normalized.FullKey) &&
+                !referencedCallees.Contains(normalized.ShortKey) &&
+                !isExempt(normalized))
             {
-                var key = $"float:{fc.Bits}:{fc.NBytes}";
-                if (ctx.ReportedMismatches.Add(key))
+                mismatches.Add($"Missing {evidenceKind} call '{normalized.FullKey}' (observed in {methodLabel}).");
+            }
+        }
+    }
+
+    internal static void CheckStrings(
+        IEnumerable<string> strings,
+        HashSet<string> checkedStrings,
+        HashSet<string> stringLiterals,
+        HashSet<string>? inlinedStrings,
+        Func<string, bool>? shouldSkip,
+        string evidenceKind,
+        string methodLabel,
+        List<string> mismatches)
+    {
+        foreach (var str in strings)
+        {
+            if (string.IsNullOrEmpty(str) || !checkedStrings.Add(str))
+                continue;
+            if (shouldSkip?.Invoke(str) == true)
+                continue;
+
+            if (!stringLiterals.Contains(str) && (inlinedStrings is null || !inlinedStrings.Contains(str)))
+            {
+                mismatches.Add(
+                    $"Missing {evidenceKind} string literal {JsonSerializer.Serialize(str)} (observed in {methodLabel}).");
+            }
+        }
+    }
+
+    internal static void CheckFloatConstants(
+        IEnumerable<(double Value, int NBytes, string? Bits)> floatConstants,
+        CSharpFactsBag classWideCs,
+        IReadOnlyList<(double Value, int NBytes)> inlinedFloats,
+        HashSet<string> reportedMismatches,
+        string evidenceKind,
+        string methodLabel,
+        List<string> mismatches)
+    {
+        foreach (var (value, nBytes, rawBits) in floatConstants)
+        {
+            if (FloatConstantMatcher.IsTrivialOrNoiseFloat(value))
+                continue;
+
+            if (!FloatConstantMatcher.MatchesFloat(value, nBytes, classWideCs, inlinedFloats))
+            {
+                var bits = rawBits ?? (nBytes == 4
+                    ? $"0x{BitConverter.SingleToUInt32Bits((float)value):X8}"
+                    : $"0x{BitConverter.DoubleToUInt64Bits(value):X16}");
+                var key = $"float:{bits}:{nBytes}";
+                if (reportedMismatches.Add(key))
                 {
-                    ctx.Mismatches.Add(
-                        $"Missing native float constant {fc.Value:G9} ({fc.Bits}, {fc.NBytes}B) (observed in {native.Name}).");
+                    mismatches.Add(
+                        $"Missing {evidenceKind} float constant {value:G9} ({bits}, {nBytes}B) (observed in {methodLabel}).");
                 }
             }
         }
     }
 
-    private static void VerifyCatchParity(
-        SemanticVerificationContext ctx,
-        NativeMethodFacts native,
-        NativeMethodBinding binding,
-        bool canCheckPerMethod,
+    internal static void CheckCatchParity(
+        int catchCount,
+        bool inlinedHasCatch,
         CSharpFactsBag? perMethodCs,
-        InlinedFactsBag inlined)
+        CSharpFactsBag classWideCs,
+        string declaringFullType,
+        string methodName,
+        string fallbackKey,
+        string evidenceKindCapitalized,
+        string? observedSuffix,
+        HashSet<string> reportedMismatches,
+        List<string> mismatches)
     {
-        if (native.CatchCount <= 0 || inlined.HasCatch)
+        if (catchCount <= 0 || inlinedHasCatch)
             return;
 
-        var hasCatch = canCheckPerMethod
-            ? perMethodCs!.CatchCount > 0
-            : ctx.ClassWideCs.CatchCount > 0;
+        var hasCatch = perMethodCs is not null ? perMethodCs.CatchCount > 0 : classWideCs.CatchCount > 0;
         if (hasCatch)
             return;
 
-        var key = canCheckPerMethod
-            ? $"catch:{binding.DeclaringFullType}.{binding.MethodName}"
-            : $"catch:closure:{native.Address}";
-        if (ctx.ReportedMismatches.Add(key))
+        var key = perMethodCs is not null
+            ? $"catch:{declaringFullType}.{methodName}"
+            : fallbackKey;
+        if (reportedMismatches.Add(key))
         {
-            ctx.Mismatches.Add(
-                $"Native method '{binding.MethodName}' has {native.CatchCount} C# catch handler(s) (observed in {native.Name}), but C# code has no try/catch block.");
+            mismatches.Add(
+                $"{evidenceKindCapitalized} method '{methodName}' has {catchCount} catch handler(s){observedSuffix}, but C# code has no try/catch block.");
+        }
+    }
+
+    internal static void CheckOwnFieldWrite(
+        OwnMemberAccessorIndex memberAccessors,
+        CSharpFactsBag classWideCs,
+        CSharpFactsBag? perMethodCs,
+        string methodDeclaringFullType,
+        string methodName,
+        string fieldOwnerFull,
+        string fieldDeclaringFullType,
+        string logicalName,
+        bool isBackingField,
+        bool isInlined,
+        string evidenceKind,
+        string? detailNote,
+        string methodLabel,
+        HashSet<string> reportedMismatches,
+        List<string> mismatches)
+    {
+        if (isInlined ||
+            memberAccessors.IsWriteSatisfiedByAutoAccessor(methodName, logicalName, isBackingField, fieldOwnerFull, fieldDeclaringFullType))
+        {
+            return;
+        }
+
+        var satisfied = HasField(classWideCs.FieldWrites, fieldOwnerFull, fieldDeclaringFullType, logicalName) &&
+                        (perMethodCs is null || HasField(perMethodCs.FieldWrites, fieldOwnerFull, fieldDeclaringFullType, logicalName));
+        if (satisfied)
+            return;
+
+        var scopeKey = perMethodCs is not null
+            ? $"write:{methodDeclaringFullType}.{methodName}:{fieldDeclaringFullType}.{logicalName}"
+            : $"write:class:{fieldDeclaringFullType}.{logicalName}";
+        if (reportedMismatches.Add(scopeKey))
+        {
+            var backingNote = isBackingField ? " (auto-property backing field)" : "";
+            mismatches.Add(
+                $"Missing {evidenceKind} field write to '{fieldOwnerFull}.{logicalName}'{detailNote}{backingNote} in '{methodName}' (observed in {methodLabel}).");
+        }
+    }
+
+    internal static void CheckOwnFieldRead(
+        OwnMemberAccessorIndex memberAccessors,
+        CSharpFactsBag perMethodCs,
+        string methodDeclaringFullType,
+        string methodName,
+        string fieldOwnerFull,
+        string fieldDeclaringFullType,
+        string logicalName,
+        bool isBackingField,
+        bool isInlined,
+        string evidenceKindCapitalized,
+        string? offsetNote,
+        HashSet<string> reportedWarnings,
+        List<string> warnings)
+    {
+        if (isInlined ||
+            memberAccessors.IsReadSatisfiedByAutoAccessor(methodName, logicalName, isBackingField, fieldOwnerFull, fieldDeclaringFullType) ||
+            HasField(perMethodCs.FieldReads, fieldOwnerFull, fieldDeclaringFullType, logicalName))
+        {
+            return;
+        }
+
+        var warnKey = $"read:{methodDeclaringFullType}.{methodName}:{fieldDeclaringFullType}.{logicalName}";
+        if (reportedWarnings.Add(warnKey))
+        {
+            warnings.Add(
+                $"{evidenceKindCapitalized} field read of '{fieldOwnerFull}.{logicalName}'{offsetNote} not observed in C# method '{methodName}' (verify no wrong sibling field or dropped branch).");
         }
     }
 
@@ -448,9 +556,13 @@ internal sealed class SemanticFactVerifier
         return false;
     }
 
-    private static bool HasField(HashSet<(string TypeFull, string FieldLogical)> set, string ownerFull, Il2CppFieldSlot field) =>
-        set.Contains((field.DeclaringFullType, field.LogicalName)) ||
-        set.Contains((ownerFull, field.LogicalName));
+    private static bool HasField(
+        HashSet<(string TypeFull, string FieldLogical)> set,
+        string ownerFull,
+        string declaringFullType,
+        string logicalName) =>
+        set.Contains((declaringFullType, logicalName)) ||
+        set.Contains((ownerFull, logicalName));
 
     private static bool IsFieldOffsetInlined(
         Il2CppFieldSlot field,

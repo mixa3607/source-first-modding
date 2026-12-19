@@ -13,26 +13,17 @@ public sealed record CsprojRetargetResult(
     string TargetFramework,
     int ReferencesWritten);
 
-public interface ICsprojRetargeter
+public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
 {
-    CsprojRetargetResult Retarget(
-        string projectPath,
-        string referenceDir,
-        string? assemblyName = null,
-        string? hintBaseDir = null,
-        string targetFramework = "net10.0");
-}
+    private const string TargetFramework = "net10.0";
 
-public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsprojRetargeter
-{
     private readonly ILogger<CsprojRetargeter> _logger = logger;
 
     public CsprojRetargetResult Retarget(
         string projectPath,
         string referenceDir,
         string? assemblyName = null,
-        string? hintBaseDir = null,
-        string targetFramework = "net10.0")
+        string? hintBaseDir = null)
     {
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -49,7 +40,6 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
             string.IsNullOrWhiteSpace(hintBaseDir)
                 ? Path.GetDirectoryName(fullProjectPath)!
                 : hintBaseDir);
-        var resolvedTfm = string.IsNullOrWhiteSpace(targetFramework) ? "net10.0" : targetFramework.Trim();
 
         var doc = XDocument.Load(fullProjectPath, LoadOptions.None);
         var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{fullProjectPath}'.");
@@ -65,7 +55,7 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
             .Where(e => string.Equals(e.Name.LocalName, "TargetFramework", StringComparison.OrdinalIgnoreCase))
             .ToList();
         foreach (var elem in targetFrameworks)
-            elem.Value = resolvedTfm;
+            elem.Value = TargetFramework;
 
         if (outputTypes.Count == 0 || targetFrameworks.Count == 0)
         {
@@ -80,7 +70,7 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
             if (outputTypes.Count == 0)
                 propGroup.Add(new XElement(ns + "OutputType", "Library"));
             if (targetFrameworks.Count == 0)
-                propGroup.Add(new XElement(ns + "TargetFramework", resolvedTfm));
+                propGroup.Add(new XElement(ns + "TargetFramework", TargetFramework));
         }
 
         foreach (var itemGroup in root.Elements()
@@ -142,9 +132,9 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger) : ICsproj
 
         _logger.LogDebug(
             "Retargeted {Project} ({Assembly}) to {TargetFramework} with {Count} references",
-            fullProjectPath, resolvedAssembly, resolvedTfm, referencesWritten);
+            fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
 
-        return new CsprojRetargetResult(fullProjectPath, resolvedAssembly, resolvedTfm, referencesWritten);
+        return new CsprojRetargetResult(fullProjectPath, resolvedAssembly, TargetFramework, referencesWritten);
     }
 
     private static bool IsSkippedReference(string stem, string targetAssembly) =>

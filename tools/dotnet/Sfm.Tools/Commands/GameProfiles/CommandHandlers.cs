@@ -8,19 +8,17 @@ using Sfm.Common.CommandLine;
 namespace Sfm.Tools.Commands.GameProfiles;
 
 internal sealed class CommandHandlers(
-    IRepoManager repos,
-    IRepoConfigService configService,
-    ICommandFileManager files,
-    ISerializationService serializer,
+    RepoConfigService configService,
+    CommandFileManager files,
+    SerializationService serializer,
     ProfileLoader profileLoader,
     ProfileFiles profileFiles,
     GameProcess game,
     ILogger<CommandHandlers> logger)
 {
-    private readonly IRepoManager _repos = repos;
-    private readonly IRepoConfigService _configService = configService;
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
+    private readonly RepoConfigService _configService = configService;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
     private readonly ProfileLoader _profileLoader = profileLoader;
     private readonly ProfileFiles _profileFiles = profileFiles;
     private readonly GameProcess _game = game;
@@ -114,7 +112,7 @@ internal sealed class CommandHandlers(
         string profileDirPath)
     {
         profileDirPath = Path.GetFullPath(profileDirPath);
-        var repoRootPath = _repos.GetRepoRoot(profileDirPath);
+        var repoRootPath = _configService.FindRepoRoot(profileDirPath);
 
         _profileFiles.CheckProfile(repoRootPath, profileDirPath);
         var (exeName, localProfilesDir) = LoadProfileConfig(repoRootPath);
@@ -159,8 +157,6 @@ internal sealed class CommandHandlers(
             throw new IOException(
                 $"Configuration key 'profiles.localDir' must be outside the repository and must not contain it: {localProfilesDir}");
         }
-
-        ProfilePaths.CheckDirectories(localProfilesDir);
 
         if (!PathSafety.TryGetRelativeUnixPath(repoRootPath, profileDirPath, out var relativeProfilePath))
         {

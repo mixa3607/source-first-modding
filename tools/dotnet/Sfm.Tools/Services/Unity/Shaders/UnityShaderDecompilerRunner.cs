@@ -5,15 +5,7 @@ using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public interface IUnityShaderDecompilerRunner
-{
-    Task<(int Ok, int Failed)> DecompileBatchAsync(
-        string decompilerExe,
-        IReadOnlyList<string> dxbcFiles,
-        CancellationToken cancellationToken);
-}
-
-internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
+internal sealed class UnityShaderDecompilerRunner
 {
     public Task<(int Ok, int Failed)> DecompileBatchAsync(
         string decompilerExe,
@@ -55,7 +47,7 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
         }
         finally
         {
-            TryDeleteDirectory(stagingDir);
+            FileOps.TryDeleteDirectory(stagingDir);
         }
     }
 
@@ -121,7 +113,7 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
         }
         finally
         {
-            TryDeleteDirectory(stagingDir);
+            FileOps.TryDeleteDirectory(stagingDir);
         }
     }
 
@@ -138,18 +130,5 @@ internal sealed class UnityShaderDecompilerRunner : IUnityShaderDecompilerRunner
         var outputPath = UnityShaderFileNames.ReplaceDxbcSuffix(origDxbcPath, UnityShaderFileNames.DecompiledHlslSuffix);
         await File.WriteAllTextAsync(outputPath, text, FileOps.Utf8NoBom, cancellationToken);
         return true;
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-                Directory.Delete(path, recursive: true);
-        }
-        catch
-        {
-            // Best-effort temp cleanup.
-        }
     }
 }

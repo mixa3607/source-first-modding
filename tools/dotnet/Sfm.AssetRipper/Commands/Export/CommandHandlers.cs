@@ -7,13 +7,13 @@ using Sfm.Common.Services.Serialization;
 namespace Sfm.AssetRipper.Commands.Export;
 
 internal sealed class CommandHandlers(
-    ICommandFileManager files,
-    ISerializationService serializer,
+    CommandFileManager files,
+    SerializationService serializer,
     AssetRipperExportService exportService,
     ILogger<CommandHandlers> logger)
 {
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
     private readonly AssetRipperExportService _exportService = exportService;
     private readonly ILogger<CommandHandlers> _logger = logger;
 

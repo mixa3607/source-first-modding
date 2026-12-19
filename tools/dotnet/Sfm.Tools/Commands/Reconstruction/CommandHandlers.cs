@@ -3,36 +3,39 @@ using Sfm.Common.Services;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Reconstruction;
+using Sfm.Tools.Services.Reconstruction.Verification;
 using Sfm.Common.Services.Serialization;
 using Sfm.Common.CommandLine;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class CommandHandlers(
-    IRepoManager repos,
-    ICommandFileManager files,
-    ISerializationService serializer,
-    ReconstructionCheckService checkService,
+    RepoManager repos,
+    CommandFileManager files,
+    SerializationService serializer,
+    ReconstructConfigResolver configResolver,
+    CandidateVerifier verifier,
     ReconstructionExporter exporter,
     ReconstructionTriageService triage,
-    IIl2CppMetadataIndexBuilder il2CppIndexBuilder,
-    IMonoMetadataIndexBuilder monoIndexBuilder,
-    IMonoIlDisassembler monoIlDisassembler,
-    IGameAssemblyPeInspector peInspector,
-    ICsprojRetargeter csprojRetargeter,
+    Il2CppMetadataIndexBuilder il2CppIndexBuilder,
+    MonoMetadataIndexBuilder monoIndexBuilder,
+    MonoIlDisassembler monoIlDisassembler,
+    GameAssemblyPeInspector peInspector,
+    CsprojRetargeter csprojRetargeter,
     ILogger<CommandHandlers> logger)
 {
-    private readonly IRepoManager _repos = repos;
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
-    private readonly ReconstructionCheckService _checkService = checkService;
+    private readonly RepoManager _repos = repos;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
+    private readonly ReconstructConfigResolver _configResolver = configResolver;
+    private readonly CandidateVerifier _verifier = verifier;
     private readonly ReconstructionExporter _exporter = exporter;
     private readonly ReconstructionTriageService _triage = triage;
-    private readonly IIl2CppMetadataIndexBuilder _il2CppIndexBuilder = il2CppIndexBuilder;
-    private readonly IMonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
-    private readonly IMonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
-    private readonly IGameAssemblyPeInspector _peInspector = peInspector;
-    private readonly ICsprojRetargeter _csprojRetargeter = csprojRetargeter;
+    private readonly Il2CppMetadataIndexBuilder _il2CppIndexBuilder = il2CppIndexBuilder;
+    private readonly MonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
+    private readonly MonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
+    private readonly GameAssemblyPeInspector _peInspector = peInspector;
+    private readonly CsprojRetargeter _csprojRetargeter = csprojRetargeter;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int CheckCandidate(FileInfo candidate, string fullType, FileInfo? nativeFacts, FileInfo? extraFacts,
@@ -46,18 +49,43 @@ internal sealed class CommandHandlers(
             {
                 var repoRoot = _repos.GetRepoRoot(root?.FullName ?? candidate.FullName);
                 var facts = nativeFacts is not null
-                    ? _serializer.Deserialize<NativeFacts?>(
-                        _files.ReadString(nativeFacts.FullName), SerializationFormat.Json)
+                    ? _serializer.DeserializeJson<NativeFacts?>(_files.ReadString(nativeFacts.FullName))
                     : null;
                 var extra = extraFacts is not null
-                    ? _serializer.Deserialize<ExtraNativeFacts?>(
-                        _files.ReadString(extraFacts.FullName), SerializationFormat.Json)
+                    ? _serializer.DeserializeJson<ExtraNativeFacts?>(_files.ReadString(extraFacts.FullName))
                     : null;
                 var source = _files.ReadString(candidate.FullName);
-                return _checkService.Check(
-                    repoRoot, fullType, source, facts, extra, assembly,
-                    backendOverride: backend,
-                    managedDirOverride: managedDir?.FullName);
+
+                var config = _configResolver.LoadConfig(repoRoot);
+                var resolvedBackend = _configResolver.ResolveScriptingBackend(config, backend);
+                var cacheDir = _configResolver.ResolveReferenceCacheDir(repoRoot);
+
+                if (resolvedBackend == "mono")
+                {
+                    var resolvedManagedDir = managedDir is not null
+                        ? Path.GetFullPath(managedDir.FullName)
+                        : _configResolver.ResolveManagedDir(config, repoRoot);
+
+                    return _verifier.CheckMono(new MonoVerificationOptions(
+                        FullType: fullType,
+                        Source: source,
+                        Assembly: assembly,
+                        ManagedDir: resolvedManagedDir,
+                        ReferenceCacheDir: cacheDir));
+                }
+
+                return _verifier.CheckIl2Cpp(new Il2CppVerificationOptions(
+                    FullType: fullType,
+                    Source: source,
+                    Assembly: assembly,
+                    Il2CppDatabasePath: _configResolver.ResolveIl2CppDatabasePath(config, repoRoot),
+                    GameAssemblyPath: _configResolver.ResolveGameAssemblyPath(config, repoRoot),
+                    Cpp2IlOutputDir: _configResolver.ResolveCpp2IlOutputDir(config, repoRoot),
+                    ReferenceCacheDir: cacheDir,
+                    Facts: facts,
+                    ExtraFacts: extra,
+                    IcfAliases: _configResolver.LoadIcfAliases(config),
+                    UserAssemblies: _configResolver.LoadUserAssemblies(config, assembly)));
             },
             report => report.Passed ? 0 : 1);
 
@@ -108,8 +136,7 @@ internal sealed class CommandHandlers(
         FileInfo project,
         DirectoryInfo refDir,
         string? assembly,
-        DirectoryInfo? hintBaseDir,
-        string targetFramework) =>
+        DirectoryInfo? hintBaseDir) =>
         CommandExecution.RunJson(
             _logger,
             _files,
@@ -119,8 +146,7 @@ internal sealed class CommandHandlers(
                 project.FullName,
                 refDir.FullName,
                 assembly,
-                hintBaseDir?.FullName,
-                targetFramework));
+                hintBaseDir?.FullName));
 
     public int ExportDataset(DirectoryInfo? runsDir, DirectoryInfo? outputDir,
         DirectoryInfo? root, string assembly = "Assembly-CSharp") =>

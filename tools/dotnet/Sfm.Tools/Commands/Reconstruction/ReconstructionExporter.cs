@@ -1,6 +1,5 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
-using Sfm.Common.Services;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
@@ -10,11 +9,11 @@ namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class ReconstructionExporter(
     ReconstructConfigResolver configResolver,
-    ISerializationService serializer,
+    SerializationService serializer,
     ILogger<ReconstructionExporter> logger)
 {
     private readonly ReconstructConfigResolver _configResolver = configResolver;
-    private readonly ISerializationService _serializer = serializer;
+    private readonly SerializationService _serializer = serializer;
     private readonly ILogger<ReconstructionExporter> _logger = logger;
 
     public ExportSummary Export(
@@ -50,7 +49,7 @@ internal sealed class ReconstructionExporter(
         var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
         var manifestEntries = new List<ManifestEntry>(latestByType.Count);
 
-        var attrPath = RunExportHelper.WriteArtifactWithin(
+        var attrPath = RunExportHelper.WriteArtifact(
             overridesDir,
             ReconstructionAttributeStamper.AttributeFileName,
             ReconstructionAttributeStamper.AttributeSource + "\n");
@@ -68,7 +67,7 @@ internal sealed class ReconstructionExporter(
             var stamped = ReconstructionAttributeStamper.StampAttribute(
                 source, candidate.Key, candidate.Model, candidate.RunId, notes.Count);
 
-            var destPath = RunExportHelper.WriteArtifactWithin(overridesDir, relativePath, stamped);
+            var destPath = RunExportHelper.WriteArtifact(overridesDir, relativePath, stamped);
             writtenFiles.Add(destPath);
 
             manifestEntries.Add(new ManifestEntry(
@@ -95,7 +94,7 @@ internal sealed class ReconstructionExporter(
     }
 
     private static string ResolveTaskDirectory(string runPath, RunTaskJson task) =>
-        RunExportHelper.ResolveTaskDirectoryWithinRun(
+        RunExportHelper.ResolveTaskDirectory(
             runPath,
             task.Directory,
             () =>
@@ -113,7 +112,7 @@ internal sealed class ReconstructionExporter(
     private static string ResolveRelativePath(string baselineDir, string fullType)
     {
         var relative = TypeNameHelper.StripGenericArgs(fullType).Replace('.', '/') + ".cs";
-        var fullBaseline = PathSafety.ResolveWithin(baselineDir, relative);
+        var fullBaseline = Path.Combine(baselineDir, relative);
         if (!File.Exists(fullBaseline))
             throw new FileNotFoundException($"Baseline C# file not found for type '{fullType}': '{relative}'.", fullBaseline);
         return relative;

@@ -25,8 +25,7 @@ public sealed record CheckResult(
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record IcfAliasRule(
     string Native,
-    IReadOnlyList<string> Aliases,
-    string? Reason = null);
+    IReadOnlyList<string> Aliases);
 
 public sealed record Il2CppVerificationOptions(
     string FullType,

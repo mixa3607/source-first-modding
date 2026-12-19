@@ -21,12 +21,12 @@ internal sealed record LowerResult(
     List<string> SampleErrors);
 
 internal sealed class CSharpLowerService(
-    ICSharpSyntaxLowerer syntaxLowerer,
-    ILoweredAssemblyVerifier assemblyVerifier,
+    CSharpSyntaxLowerer syntaxLowerer,
+    LoweredAssemblyVerifier assemblyVerifier,
     ILogger<CSharpLowerService> logger)
 {
-    private readonly ICSharpSyntaxLowerer _syntaxLowerer = syntaxLowerer;
-    private readonly ILoweredAssemblyVerifier _assemblyVerifier = assemblyVerifier;
+    private readonly CSharpSyntaxLowerer _syntaxLowerer = syntaxLowerer;
+    private readonly LoweredAssemblyVerifier _assemblyVerifier = assemblyVerifier;
     private readonly ILogger<CSharpLowerService> _logger = logger;
 
     public LowerResult Lower(
@@ -62,7 +62,7 @@ internal sealed class CSharpLowerService(
             if (lowered.Modified)
                 rewrittenCount++;
 
-            var destPath = PathSafety.ResolveWithin(fullOutput, rel, checkSymlinks: true);
+            var destPath = Path.GetFullPath(Path.Combine(fullOutput, rel));
             if (!File.Exists(destPath) || !string.Equals(File.ReadAllText(destPath, Encoding.UTF8), lowered.Text, StringComparison.Ordinal))
                 FileOps.WriteAllTextUtf8(destPath, lowered.Text);
 

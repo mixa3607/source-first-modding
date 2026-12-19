@@ -50,7 +50,7 @@ Support commands used by Stage 1/2 extraction recipes and [mcp-reconstruct](../.
 - `reconstruct mono-index --managed-dir <dir> --output <path.sqlite> [--assembly Assembly-CSharp]` — builds a temporary SQLite index of types, fields, methods, and target-assembly `ldstr` literals from `Managed/*.dll`.
 - `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
 - `reconstruct pe-inspect --game-assembly <path> [--funclet-va <hex>]... [--const <hex>[:kind]]...` — reads PE image bounds (`imageBase`, `imageEnd`), MSVC x64 FH3/FH4 catch funclets, and read-only typed constants from `GameAssembly.dll` via streaming `PEReader`.
-- `reconstruct retarget-csproj --project <csproj> --ref-dir <dir> [--assembly <name>] [--hint-base-dir <dir>] [--target-framework net10.0]` — updates a decompiled `.csproj` in place to `Library`/`net10.0` and rewrites non-BCL `<Reference><HintPath>` entries against `DummyDll/` or `Managed/`.
+- `reconstruct retarget-csproj --project <csproj> --ref-dir <dir> [--assembly <name>] [--hint-base-dir <dir>]` — updates a decompiled `.csproj` in place to `Library`/`net10.0` and rewrites non-BCL `<Reference><HintPath>` entries against `DummyDll/` or `Managed/`.
 
 ## `reconstruct export`
 
@@ -77,7 +77,7 @@ Contracts:
 - Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp) and writes `SfmReconstructionAttribute.cs`.
 - Removes stale `.cs` files under `overrides/<assembly>/` that are no longer in the exported set and prunes empty directories.
 - Writes `manifests/<assembly>.json` with per-class provenance and recorded `reconstruct_report_note` entries, and prints a JSON summary to `stdout`.
-- Exits `0` on success, `2` on invalid input, missing baseline/candidate files, escaping paths, or syntax errors.
+- Exits `0` on success, `2` on invalid input, missing baseline/candidate files, or syntax errors.
 
 ## `reconstruct triage`
 

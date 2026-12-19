@@ -8,22 +8,7 @@ using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Polish.Analysis;
 
-public interface IPolishCodeInspector
-{
-    InspectResult InspectFile(
-        LoadedProject project,
-        string targetPath,
-        int maxIncoming = 20,
-        bool renameObfuscatedPrivateMembers = false);
-
-    ScanResult ScanProject(
-        LoadedProject project,
-        string? overridesDir,
-        int top,
-        bool renameObfuscatedPrivateMembers = false);
-}
-
-internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder indexBuilder) : IPolishCodeInspector
+internal sealed class PolishCodeInspector(CompilationReferenceIndexBuilder indexBuilder)
 {
     private static readonly HashSet<string> SkippedGeneratedFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -33,7 +18,7 @@ internal sealed class PolishCodeInspector(ICompilationReferenceIndexBuilder inde
         "Properties/AssemblyInfo.cs",
     };
 
-    private readonly ICompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
+    private readonly CompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
 
     public static bool IsGeneratedSupportFile(string relativePath) =>
         SkippedGeneratedFiles.Contains(relativePath.Replace('\\', '/'));

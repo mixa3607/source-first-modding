@@ -12,7 +12,6 @@ internal static class CommandRegistration
         services
             .AddTransient<CommandHandlers>()
             .AddSingleton<ReconstructConfigResolver>()
-            .AddSingleton<ReconstructionCheckService>()
             .AddSingleton<ReconstructionExporter>()
             .AddSingleton<ReconstructionTriageService>();
 
@@ -203,19 +202,13 @@ internal static class CommandRegistration
         {
             Description = "Base directory used to compute relative HintPath values (defaults to the .csproj directory)",
         });
-        var tfmOpt = command.AddOption(new Option<string>("--target-framework")
-        {
-            DefaultValueFactory = _ => "net10.0",
-            Description = "TargetFramework moniker to write (defaults to net10.0)",
-        });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.RetargetCsproj(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetRequiredValue(refDirOpt),
                 opts.GetValue(assemblyOpt),
-                opts.GetValue(hintBaseDirOpt),
-                opts.GetRequiredValue(tfmOpt)
+                opts.GetValue(hintBaseDirOpt)
             ));
     }
 

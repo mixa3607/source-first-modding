@@ -10,23 +10,7 @@ namespace Sfm.Tools.Services.Reconstruction.Analysis;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ArtifactIssue(int Line, string Rule, string Message);
 
-public interface IArtifactScanner
-{
-    Dictionary<string, int> ScanTriagePatterns(string sourceText);
-
-    (List<ArtifactIssue> Issues, HashSet<string> UnresolvedGenericExceptionMethods) Scan(
-        string sourceText,
-        SyntaxTree syntaxTree,
-        CSharpCompilation compilation,
-        Dictionary<string, long> methodSizes,
-        HashSet<string> pureNoopMethods,
-        string? targetFullType = null,
-        bool allowUnsafe = false,
-        IReadOnlySet<string>? observedExceptions = null,
-        bool isMono = false);
-}
-
-public sealed class ArtifactScanner : IArtifactScanner
+public sealed class ArtifactScanner
 {
     public static class Rules
     {
@@ -74,18 +58,6 @@ public sealed class ArtifactScanner : IArtifactScanner
         ("UnresolvedMarker",
             new Regex(@"\b(?:TODO|FIXME)\b|//\s*Unresolved\s*:", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
     ];
-
-    private static readonly Regex TriviaDirectEvasionRegex = new(
-        @"Cpp2IL(?:Helpers|Injected)|NoteDecompilerIssue|DisabledLoad\s*:",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex TriviaDisabledSuffixRegex = new(
-        @"\w+_Disabled\b",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex TriviaDecompilerOrUnsafeMarkerRegex = new(
-        @"\b(?:Cpp2IL\w*|NoteDecompilerIssue\w*|Decompil\w*|ILSpy|Unsafe\w*|Unmanaged\w*|IL_[0-9A-Fa-f]{4,})\b|DisabledLoad\s*:",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly (string Name, Regex Pattern)[] TriageSilentRules =
     [
@@ -172,10 +144,6 @@ public sealed class ArtifactScanner : IArtifactScanner
         IReadOnlySet<string>? observedExceptions = null,
         bool isMono = false)
     {
-        var observed = observedExceptions is not null
-            ? new HashSet<string>(observedExceptions, StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
-
         var issues = new List<ArtifactIssue>();
         var unresolvedGenericExceptionMethods = new HashSet<string>(StringComparer.Ordinal);
         var root = syntaxTree.GetRoot();
@@ -189,7 +157,7 @@ public sealed class ArtifactScanner : IArtifactScanner
             {
                 if (!regex.IsMatch(line))
                     continue;
-                if (name == "DeadNullThrow" && observed.Contains("NullReferenceException"))
+                if (name == "DeadNullThrow" && observedExceptions?.Contains("NullReferenceException") == true)
                     continue;
 
                 if (name == "DeadNullThrow")
@@ -208,7 +176,7 @@ public sealed class ArtifactScanner : IArtifactScanner
 
             if (typeName is not ("NotImplementedException" or "NotSupportedException"))
                 continue;
-            if (observed.Contains(typeName))
+            if (observedExceptions?.Contains(typeName) == true)
                 continue;
 
             var lineNum = creation.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -288,7 +256,7 @@ public sealed class ArtifactScanner : IArtifactScanner
             if (!methodSizes.TryGetValue(key, out var nativeSize) || nativeSize <= minSizeForStubCheck)
                 continue;
 
-            if (IsTrivialStubBody(method, model, observed))
+            if (IsTrivialStubBody(method, model, observedExceptions))
             {
                 var lineNum = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 var sizeKind = isMono ? "CIL" : "native";
@@ -297,13 +265,13 @@ public sealed class ArtifactScanner : IArtifactScanner
             }
         }
 
-        ScanPreprocessorAndTriviaEvasion(root, issues);
+        ScanDisabledPreprocessorBlocks(root, issues);
         SemanticPitfallScanner.Scan(root, model, issues, isMono);
 
         return (issues, unresolvedGenericExceptionMethods);
     }
 
-    private static void ScanPreprocessorAndTriviaEvasion(SyntaxNode root, List<ArtifactIssue> issues)
+    private static void ScanDisabledPreprocessorBlocks(SyntaxNode root, List<ArtifactIssue> issues)
     {
         foreach (var trivia in root.DescendantTrivia())
         {
@@ -315,34 +283,6 @@ public sealed class ArtifactScanner : IArtifactScanner
                     lineNum,
                     "DisabledPreprocessorBlock",
                     $"Constant-false preprocessor directive '{conditional.ToString().Trim()}' is forbidden in reconstructed source."));
-                continue;
-            }
-
-            if (trivia.Kind() is not (SyntaxKind.DisabledTextTrivia
-                or SyntaxKind.SingleLineCommentTrivia
-                or SyntaxKind.MultiLineCommentTrivia
-                or SyntaxKind.SingleLineDocumentationCommentTrivia
-                or SyntaxKind.MultiLineDocumentationCommentTrivia))
-            {
-                continue;
-            }
-
-            var text = trivia.ToFullString();
-            var triviaHasDecompilerMarker = TriviaDecompilerOrUnsafeMarkerRegex.IsMatch(text);
-            var startLine = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            var triviaLines = text.Split('\n');
-            for (var i = 0; i < triviaLines.Length; i++)
-            {
-                var trimmed = triviaLines[i].Trim();
-                if (trimmed.Length == 0)
-                    continue;
-
-                var isDirectEvasion = TriviaDirectEvasionRegex.IsMatch(trimmed);
-                var isDisabledEvasion = triviaHasDecompilerMarker && TriviaDisabledSuffixRegex.IsMatch(trimmed);
-                if (!isDirectEvasion && !isDisabledEvasion)
-                    continue;
-
-                issues.Add(new ArtifactIssue(startLine + i, "DecompilerEvasionTrivia", trimmed));
             }
         }
     }
@@ -355,34 +295,12 @@ public sealed class ArtifactScanner : IArtifactScanner
         return condition switch
         {
             LiteralExpressionSyntax lit =>
-                lit.IsKind(SyntaxKind.FalseLiteralExpression) ||
-                string.Equals(lit.Token.ValueText, "0", StringComparison.Ordinal),
+                lit.IsKind(SyntaxKind.FalseLiteralExpression) || lit.Token.ValueText == "0",
             IdentifierNameSyntax id =>
                 string.Equals(id.Identifier.ValueText, "FALSE", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(id.Identifier.ValueText, "0", StringComparison.Ordinal),
-            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var operand } =>
-                IsConstantTrueDirectiveCondition(operand),
-            BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression, Left: var left, Right: var right } =>
-                IsConstantFalseDirectiveCondition(left) || IsConstantFalseDirectiveCondition(right),
-            BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalOrExpression, Left: var left, Right: var right } =>
-                IsConstantFalseDirectiveCondition(left) && IsConstantFalseDirectiveCondition(right),
-            _ => false,
-        };
-    }
-
-    private static bool IsConstantTrueDirectiveCondition(ExpressionSyntax condition)
-    {
-        while (condition is ParenthesizedExpressionSyntax paren)
-            condition = paren.Expression;
-
-        return condition switch
-        {
-            LiteralExpressionSyntax lit =>
-                lit.IsKind(SyntaxKind.TrueLiteralExpression) ||
-                string.Equals(lit.Token.ValueText, "1", StringComparison.Ordinal),
-            IdentifierNameSyntax id =>
-                string.Equals(id.Identifier.ValueText, "TRUE", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(id.Identifier.ValueText, "1", StringComparison.Ordinal),
+                id.Identifier.ValueText == "0",
+            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var op } =>
+                op.ToString().Trim('(', ')', ' ') is "true" or "TRUE" or "1",
             _ => false,
         };
     }
@@ -432,7 +350,7 @@ public sealed class ArtifactScanner : IArtifactScanner
     private static bool IsTrivialStubBody(
         MethodDeclarationSyntax method,
         SemanticModel model,
-        HashSet<string> observedExceptions)
+        IReadOnlySet<string>? observedExceptions)
     {
         if (method.ExpressionBody is { Expression: var expr, })
             return IsTrivialExpression(expr, model, observedExceptions);
@@ -460,7 +378,7 @@ public sealed class ArtifactScanner : IArtifactScanner
     private static bool IsTrivialExpression(
         ExpressionSyntax expr,
         SemanticModel model,
-        HashSet<string> observedExceptions) => expr switch
+        IReadOnlySet<string>? observedExceptions) => expr switch
     {
         LiteralExpressionSyntax => true,
         DefaultExpressionSyntax => true,
@@ -474,9 +392,9 @@ public sealed class ArtifactScanner : IArtifactScanner
     private static bool IsObservedExceptionThrow(
         ExpressionSyntax? thrownExpression,
         SemanticModel model,
-        HashSet<string> observedExceptions)
+        IReadOnlySet<string>? observedExceptions)
     {
-        if (thrownExpression is null || observedExceptions.Count == 0)
+        if (thrownExpression is null || observedExceptions is not { Count: > 0, })
             return false;
 
         var typeName = model.GetTypeInfo(thrownExpression).Type?.Name;

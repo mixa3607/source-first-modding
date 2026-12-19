@@ -6,14 +6,7 @@ namespace Sfm.Tools.Services.Unity.Shaders;
 /// Parses a single AssetRipper Unity Shader JSON dump (properties, passes, LZ4 subprograms,
 /// variant selection, and DXBC payloads).
 /// </summary>
-public interface IUnityShaderDumpParser
-{
-    ShaderDumpParseResult Parse(JsonElement shaderRoot, string name, string fallback);
-
-    string MakeSlug(string shaderName);
-}
-
-internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
+internal sealed class UnityShaderDumpParser
 {
     public ShaderDumpParseResult Parse(JsonElement shaderRoot, string name, string fallback)
     {
@@ -73,7 +66,7 @@ internal sealed class UnityShaderDumpParser : IUnityShaderDumpParser
                                 commonParams,
                                 invNameIndices);
                         }
-                        catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException)
+                        catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException or OverflowException or IndexOutOfRangeException)
                         {
                             entry = new ShaderSubProgramEntry(
                                 [], [], [],

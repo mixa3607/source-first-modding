@@ -13,11 +13,11 @@ public sealed class LfsArchiveService
     private const int MaxLfsPointerBytes = 1024;
 
     private readonly ILogger<LfsArchiveService> _logger;
-    private readonly IRepoConfigService _configService;
+    private readonly RepoConfigService _configService;
 
     public LfsArchiveService(
         ILogger<LfsArchiveService> logger,
-        IRepoConfigService configService)
+        RepoConfigService configService)
     {
         _logger = logger;
         _configService = configService;
@@ -48,8 +48,8 @@ public sealed class LfsArchiveService
                 throw new InvalidOperationException($"Duplicate archive name in manifest: {entry.Name}");
             }
 
-            var archiveFull = PathSafety.ResolveWithin(repoRoot, entry.Archive, checkSymlinks: true);
-            var sourceFull = PathSafety.ResolveWithin(repoRoot, entry.Source, checkSymlinks: true);
+            var archiveFull = ResolveWithinRepo(repoRoot, entry.Archive, "archive");
+            var sourceFull = ResolveWithinRepo(repoRoot, entry.Source, "source");
 
             if (PathSafety.IsWithinRoot(sourceFull, archiveFull))
             {
@@ -128,7 +128,7 @@ public sealed class LfsArchiveService
 
         if (!sourceExists)
         {
-            var archiveFiles = ScanArchiveFiles(entry.ArchiveFullPath);
+            var (archiveFiles, _) = ScanArchiveFiles(entry.ArchiveFullPath);
             return new LfsArchiveResult
             {
                 Name = entry.Name,
@@ -142,7 +142,7 @@ public sealed class LfsArchiveService
         }
 
         var src = ScanSourceFiles(entry.SourceFullPath);
-        var arc = ScanArchiveFiles(entry.ArchiveFullPath);
+        var (arc, _) = ScanArchiveFiles(entry.ArchiveFullPath);
         var (added, modified, deleted) = Compare(src, arc);
 
         var inSync = added.Count == 0 && modified.Count == 0 && deleted.Count == 0;
@@ -177,9 +177,9 @@ public sealed class LfsArchiveService
         }
 
         var src = ScanSourceFiles(entry.SourceFullPath);
-        if (archiveExists && !IsLfsPointer(entry.ArchiveFullPath) && !force)
+        if (archiveExists && !force)
         {
-            var arc = ScanArchiveFiles(entry.ArchiveFullPath);
+            var (arc, _) = ScanArchiveFiles(entry.ArchiveFullPath);
             var (added, modified, deleted) = Compare(src, arc);
             if (added.Count == 0 && modified.Count == 0 && deleted.Count == 0)
             {
@@ -252,7 +252,7 @@ public sealed class LfsArchiveService
         }
 
         // First pass: validate all entries before mutating the destination.
-        var archiveFiles = ScanArchiveFiles(entry.ArchiveFullPath);
+        var (archiveFiles, entryOrder) = ScanArchiveFiles(entry.ArchiveFullPath);
         Directory.CreateDirectory(entry.SourceFullPath);
 
         var existingSource = ScanSourceFiles(entry.SourceFullPath);
@@ -262,6 +262,7 @@ public sealed class LfsArchiveService
         using (var fileStream = File.OpenRead(entry.ArchiveFullPath))
         using (var tarReader = new TarReader(fileStream, leaveOpen: false))
         {
+            var entryIndex = 0;
             while (tarReader.GetNextEntry() is { } tarEntry)
             {
                 if (tarEntry.EntryType == TarEntryType.Directory)
@@ -269,8 +270,8 @@ public sealed class LfsArchiveService
                     continue;
                 }
 
-                var relPath = NormalizeAndValidateEntryPath(tarEntry.Name, entry.ArchiveRelativePath);
-                var targetFull = PathSafety.ResolveWithin(entry.SourceFullPath, relPath);
+                var relPath = entryOrder[entryIndex++];
+                var targetFull = Path.Combine(entry.SourceFullPath, relPath.Replace('/', Path.DirectorySeparatorChar));
                 var expected = archiveFiles[relPath];
 
                 if (existingSource.TryGetValue(relPath, out var current)
@@ -320,7 +321,7 @@ public sealed class LfsArchiveService
         {
             foreach (var relPath in extra)
             {
-                var targetFull = PathSafety.ResolveWithin(entry.SourceFullPath, relPath);
+                var targetFull = Path.Combine(entry.SourceFullPath, relPath.Replace('/', Path.DirectorySeparatorChar));
                 if (File.Exists(targetFull))
                 {
                     File.Delete(targetFull);
@@ -366,14 +367,8 @@ public sealed class LfsArchiveService
     private static Dictionary<string, FileFingerprint> ScanSourceFiles(string sourceRoot)
     {
         var result = new Dictionary<string, FileFingerprint>(StringComparer.Ordinal);
-        var rootInfo = new DirectoryInfo(sourceRoot);
-        if (rootInfo.LinkTarget is not null)
-        {
-            throw new InvalidOperationException($"Source directory cannot be a symbolic link: {sourceRoot}");
-        }
-
         var stack = new Stack<DirectoryInfo>();
-        stack.Push(rootInfo);
+        stack.Push(new DirectoryInfo(sourceRoot));
 
         while (stack.Count > 0)
         {
@@ -405,9 +400,10 @@ public sealed class LfsArchiveService
         return result;
     }
 
-    private static Dictionary<string, FileFingerprint> ScanArchiveFiles(string archivePath)
+    private static (Dictionary<string, FileFingerprint> Files, List<string> EntryOrder) ScanArchiveFiles(string archivePath)
     {
         var result = new Dictionary<string, FileFingerprint>(StringComparer.Ordinal);
+        var entryOrder = new List<string>();
         using var fileStream = File.OpenRead(archivePath);
         using var tarReader = new TarReader(fileStream, leaveOpen: false);
 
@@ -441,9 +437,10 @@ public sealed class LfsArchiveService
             }
 
             result.Add(relPath, new FileFingerprint(entry.Length, hash));
+            entryOrder.Add(relPath);
         }
 
-        return result;
+        return (result, entryOrder);
     }
 
     private static (List<string> Added, List<string> Modified, List<string> Deleted) Compare(
@@ -480,23 +477,56 @@ public sealed class LfsArchiveService
         return (added, modified, deleted);
     }
 
-    private static string NormalizeAndValidateEntryPath(string entryName, string archiveLabel)
+    private static string ResolveWithinRepo(string repoRoot, string path, string fieldLabel)
     {
-        var stripped = entryName.Replace('\\', '/');
-        while (stripped.StartsWith("./", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(path))
         {
-            stripped = stripped[2..];
+            throw new InvalidOperationException($"Manifest {fieldLabel} path cannot be empty.");
         }
 
-        try
+        var fullPath = Path.GetFullPath(Path.Combine(repoRoot, path));
+        if (!PathSafety.IsWithinRoot(repoRoot, fullPath))
         {
-            return PathSafety.NormalizeRelativePath(stripped);
+            throw new InvalidOperationException($"Manifest {fieldLabel} path escapes repository root: '{path}'.");
         }
-        catch (InvalidDataException ex)
+
+        return fullPath;
+    }
+
+    private static string NormalizeAndValidateEntryPath(string entryName, string archiveLabel)
+    {
+        var normalized = entryName.Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
         {
-            throw new InvalidOperationException(
-                $"Unsafe archive entry path '{entryName}' in '{archiveLabel}': {ex.Message}", ex);
+            normalized = normalized[2..];
         }
+
+        if (string.IsNullOrEmpty(normalized))
+        {
+            throw new InvalidOperationException($"Unsafe archive entry path '{entryName}' in '{archiveLabel}': path is empty.");
+        }
+
+        if (normalized.Contains('\0'))
+        {
+            throw new InvalidOperationException($"Unsafe archive entry path '{entryName}' in '{archiveLabel}': path contains NUL character.");
+        }
+
+        if (normalized.StartsWith('/') || Path.IsPathRooted(normalized) || (normalized.Length >= 2 && normalized[1] == ':'))
+        {
+            throw new InvalidOperationException($"Unsafe archive entry path '{entryName}' in '{archiveLabel}': path must be relative.");
+        }
+
+        var segments = normalized.Split('/');
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0 || segment is "." or "..")
+            {
+                throw new InvalidOperationException(
+                    $"Unsafe archive entry path '{entryName}' in '{archiveLabel}': invalid path segment '{segment}'.");
+            }
+        }
+
+        return string.Join('/', segments);
     }
 
     private static UnixFileMode GetNormalizedMode(string fullPath)

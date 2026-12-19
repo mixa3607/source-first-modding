@@ -9,13 +9,13 @@ namespace Sfm.Tools.Commands.Lfs;
 internal sealed class CommandHandlers(
     ILogger<CommandHandlers> logger,
     LfsArchiveService archiveService,
-    ISerializationService serialization,
-    ICommandFileManager fileManager)
+    SerializationService serialization,
+    CommandFileManager fileManager)
 {
     private readonly ILogger<CommandHandlers> _logger = logger;
     private readonly LfsArchiveService _archiveService = archiveService;
-    private readonly ISerializationService _serialization = serialization;
-    private readonly ICommandFileManager _fileManager = fileManager;
+    private readonly SerializationService _serialization = serialization;
+    private readonly CommandFileManager _fileManager = fileManager;
 
     public int Diff(string? name, string outputPath) =>
         CommandExecution.RunJson(

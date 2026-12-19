@@ -58,7 +58,8 @@ public static class CommandRegistration
         {
             Description = "Show per-layer resolution trace for the selector",
         });
-        var repoRootOpt = AddRepoRootOption(command);
+        var repoRootOpt = command.AddRepoRootOption(
+            "Repository root or nested path (defaults to searching upward from current directory)");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Get(
@@ -69,7 +70,7 @@ public static class CommandRegistration
                 opts.GetValue(formatOpt),
                 opts.GetValue(defaultOpt),
                 opts.GetValue(explainOpt),
-                opts.GetValue(repoRootOpt)));
+                opts.GetValue(repoRootOpt)?.FullName));
     }
 
     private static void RegisterDump(Command parentCommand, IServiceCollection services)
@@ -87,7 +88,8 @@ public static class CommandRegistration
         {
             Description = "Include layer load statuses alongside the merged configuration",
         });
-        var repoRootOpt = AddRepoRootOption(command);
+        var repoRootOpt = command.AddRepoRootOption(
+            "Repository root or nested path (defaults to searching upward from current directory)");
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Dump(
@@ -96,7 +98,7 @@ public static class CommandRegistration
                 opts.GetValue(noLocalOpt),
                 opts.GetValue(formatOpt),
                 opts.GetValue(explainOpt),
-                opts.GetValue(repoRootOpt)));
+                opts.GetValue(repoRootOpt)?.FullName));
     }
 
     private static Option<string?> AddToolOption(Command command) =>
@@ -115,11 +117,5 @@ public static class CommandRegistration
         command.AddOption(new Option<bool>("--no-local")
         {
             Description = "Skip game.local.yaml and config/<tool>.local.yaml",
-        });
-
-    private static Option<string?> AddRepoRootOption(Command command) =>
-        command.AddOption(new Option<string?>("--repo-root")
-        {
-            Description = "Repository root or nested path (defaults to searching upward from current directory)",
         });
 }

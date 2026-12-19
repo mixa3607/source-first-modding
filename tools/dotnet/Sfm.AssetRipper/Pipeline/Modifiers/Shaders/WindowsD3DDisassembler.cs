@@ -191,20 +191,7 @@ internal static class WindowsD3DDisassembler
         }
         finally
         {
-            TryDeleteDirectory(tempDir);
-        }
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-                Directory.Delete(path, recursive: true);
-        }
-        catch
-        {
-            // Best-effort temp cleanup.
+            FileOps.TryDeleteDirectory(tempDir);
         }
     }
 }

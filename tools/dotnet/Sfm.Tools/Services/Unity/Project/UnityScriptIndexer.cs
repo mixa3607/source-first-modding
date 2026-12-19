@@ -9,17 +9,7 @@ namespace Sfm.Tools.Services.Unity.Project;
 
 public sealed record IndexedScript(string Guid, string FilePath, bool StemMatchesType);
 
-public interface IUnityScriptIndexer
-{
-    Dictionary<string, string> CollectTargetDllGuids(
-        IReadOnlyList<string> dllMetaPaths,
-        IReadOnlyList<string> dllMetaDirs,
-        IReadOnlyList<string> excludeDlls);
-
-    void IndexCSharpFile(string filePath, string guid, Dictionary<long, IndexedScript> scriptByFileId);
-}
-
-internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger) : IUnityScriptIndexer
+internal sealed class UnityScriptIndexer(ILogger<UnityScriptIndexer> logger)
 {
     private readonly ILogger<UnityScriptIndexer> _logger = logger;
 

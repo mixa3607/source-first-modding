@@ -12,21 +12,9 @@ namespace Sfm.Tools.Services.Mono;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record MonoIlReport(string Text);
 
-public interface IMonoIlDisassembler
+public sealed class MonoIlDisassembler(ReferenceModuleLoader moduleLoader)
 {
-    MonoIlReport Inspect(
-        string managedDir,
-        string assembly,
-        string fullType,
-        IReadOnlyList<string> targets,
-        bool raw,
-        int instructionOffset,
-        int instructionLimit);
-}
-
-public sealed class MonoIlDisassembler(IReferenceModuleLoader moduleLoader) : IMonoIlDisassembler
-{
-    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+    private readonly ReferenceModuleLoader _moduleLoader = moduleLoader;
 
     public MonoIlReport Inspect(
         string managedDir,
@@ -131,7 +119,7 @@ public sealed class MonoIlDisassembler(IReferenceModuleLoader moduleLoader) : IM
         {
             var mName = m.Name?.Value ?? "";
             var declFull = ReferenceModuleLoader.FormatDotFullName(m.DeclaringType);
-            var shortType = declFull.Contains('.') ? declFull[(declFull.LastIndexOf('.') + 1)..] : declFull;
+            var shortType = TypeNameHelper.GetShortName(declFull);
             var decl = MonoDeclarationFormatter.FormatMethodDeclaration(m);
 
             if (string.Equals(mName, query, StringComparison.OrdinalIgnoreCase) ||
@@ -178,7 +166,7 @@ public sealed class MonoIlDisassembler(IReferenceModuleLoader moduleLoader) : IM
             foreach (var t in module.GetAllTypes())
             {
                 var full = ReferenceModuleLoader.FormatDotFullName(t);
-                var shortName = full.Contains('.') ? full[(full.LastIndexOf('.') + 1)..] : full;
+                var shortName = TypeNameHelper.GetShortName(full);
                 if (!string.Equals(full, typeQuery, StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(shortName, typeQuery, StringComparison.OrdinalIgnoreCase))
                 {

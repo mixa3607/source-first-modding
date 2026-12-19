@@ -5,23 +5,7 @@ namespace Sfm.Tools.Services.Unity.Project;
 
 public readonly record struct YamlBatchStats(int FilesScanned, int FilesModified);
 
-public interface IUnityProjectFiles
-{
-    IReadOnlySet<string> AllYamlExtensions { get; }
-
-    (string ProjectDir, string AssetsDir) ResolveProjectDirs(string projectDir);
-
-    IEnumerable<string> EnumerateSourceAssets(string rootDir);
-
-    YamlBatchStats ProcessYamlFiles(
-        string projectDir,
-        IReadOnlyList<string> rootDirs,
-        IReadOnlySet<string> extensions,
-        bool dryRun,
-        Action<string, UnityYamlFile> visitor);
-}
-
-internal sealed class UnityProjectFiles : IUnityProjectFiles
+internal sealed class UnityProjectFiles
 {
     private static readonly HashSet<string> SourceAssetExtensionSet = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -50,7 +34,6 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         FileOps.EnumerateFilesDeterministic(rootDir, SourceAssetExtensionSet, skipDotDirs: true, skipBuildDirs: true);
 
     public YamlBatchStats ProcessYamlFiles(
-        string projectDir,
         IReadOnlyList<string> rootDirs,
         IReadOnlySet<string> extensions,
         bool dryRun,
@@ -81,16 +64,15 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
 
                 filesModified++;
                 if (!dryRun)
-                    WriteYamlSafely(projectDir, fullPath, yaml);
+                    WriteYamlSafely(fullPath, yaml);
             }
         }
 
         return new YamlBatchStats(filesScanned, filesModified);
     }
 
-    private static void WriteYamlSafely(string projectDir, string fullPath, UnityYamlFile yaml)
+    private static void WriteYamlSafely(string fullPath, UnityYamlFile yaml)
     {
-        ValidateProjectPath(projectDir, fullPath);
         var content = yaml.ToYamlString();
         var encoding = yaml.HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom;
         FileOps.WriteAtomic(fullPath, tmp => File.WriteAllText(tmp, content, encoding));
@@ -106,12 +88,4 @@ internal sealed class UnityProjectFiles : IUnityProjectFiles
         header.Contains("--- !u!258 ", StringComparison.Ordinal) ||
         header.Contains("--- !u!363 ", StringComparison.Ordinal) ||
         header.Contains("--- !u!1120 ", StringComparison.Ordinal);
-
-    private static void ValidateProjectPath(string projectDir, string fullPath)
-    {
-        if (!PathSafety.IsWithinRoot(projectDir, fullPath))
-            throw new InvalidDataException($"Path '{fullPath}' escapes Unity project root '{projectDir}'.");
-
-        PathSafety.EnsureNoSymlinks(projectDir, fullPath);
-    }
 }

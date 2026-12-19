@@ -15,16 +15,11 @@ public sealed record UnpackUnityPackageResult(
     int MetasWritten,
     int DirsCreated);
 
-public interface IUnityPackageUnpacker
-{
-    List<UnpackUnityPackageResult> UnpackConfiguredResources(ResolvedUnityBootstrapConfig config);
-}
-
 public sealed class UnityPackageUnpacker(
-    IUnityProjectFixesService fixes,
-    ILogger<UnityPackageUnpacker> logger) : IUnityPackageUnpacker
+    UnityProjectFixesService fixes,
+    ILogger<UnityPackageUnpacker> logger)
 {
-    private readonly IUnityProjectFixesService _fixes = fixes;
+    private readonly UnityProjectFixesService _fixes = fixes;
     private readonly ILogger<UnityPackageUnpacker> _logger = logger;
 
     private sealed class PackageAssetBucket

@@ -13,12 +13,7 @@ public sealed record UnityLogParseResult(
     int TotalWarnings,
     List<UnityLogError> ErrorsByCode);
 
-public interface IUnityCompileLogParser
-{
-    UnityLogParseResult Parse(string logPath);
-}
-
-internal sealed partial class UnityCompileLogParser : IUnityCompileLogParser
+internal sealed partial class UnityCompileLogParser
 {
     [GeneratedRegex(@"error\s+(CS\d+):\s*(.*)$")]
     private static partial Regex CompilerErrorRegex();

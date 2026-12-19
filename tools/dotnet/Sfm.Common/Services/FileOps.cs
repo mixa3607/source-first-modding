@@ -78,12 +78,25 @@ public static class FileOps
 
         foreach (var dir in Directory.EnumerateDirectories(rootDir))
         {
-            if (PathSafety.IsSymbolicLink(dir))
+            if (new DirectoryInfo(dir).LinkTarget is not null)
                 continue;
 
             PruneEmptyDirectories(dir);
             if (!Directory.EnumerateFileSystemEntries(dir).Any())
                 Directory.Delete(dir);
+        }
+    }
+
+    public static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // Best-effort temp cleanup.
         }
     }
 

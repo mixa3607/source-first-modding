@@ -3,9 +3,9 @@ using Sfm.Tools.Services.Reconstruction.Verification;
 
 namespace Sfm.Tools.Commands.Reconstruction;
 
-internal sealed class ReconstructConfigResolver(IRepoConfigService configService)
+internal sealed class ReconstructConfigResolver(RepoConfigService configService)
 {
-    private readonly IRepoConfigService _configService = configService;
+    private readonly RepoConfigService _configService = configService;
 
     public ResolvedConfig LoadConfig(string repoRoot) =>
         _configService.Load(repoRoot, new ConfigLoadOptions(Tool: "reconstruct"));

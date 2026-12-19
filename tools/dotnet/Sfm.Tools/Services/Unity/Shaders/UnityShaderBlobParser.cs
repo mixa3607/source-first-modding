@@ -196,57 +196,44 @@ internal static class UnityShaderBlobParser
         JsonElement? commonParameters = null,
         Dictionary<int, string>? invNameIndices = null)
     {
-        try
+        var reader = new BlobReader(chunk);
+        var version = reader.ReadU32();
+        _ = reader.ReadU32(); // programType
+        _ = reader.ReadU32(); // statsAlu
+        _ = reader.ReadU32(); // statsTex
+        _ = reader.ReadU32(); // statsFlow
+        _ = reader.ReadU32(); // tierOrFlags
+
+        if (version >= Unity2021SubProgramVersion)
         {
-            var reader = new BlobReader(chunk);
-            var version = reader.ReadU32();
-            _ = reader.ReadU32(); // programType
-            _ = reader.ReadU32(); // statsAlu
-            _ = reader.ReadU32(); // statsTex
-            _ = reader.ReadU32(); // statsFlow
-            _ = reader.ReadU32(); // tierOrFlags
+            var keywords = ReadAlignedStringList(ref reader);
 
-            if (version >= Unity2021SubProgramVersion)
-            {
-                var keywords = ReadAlignedStringList(ref reader, "keyword");
+            var code2021 = reader.ReadAlignedBytes();
+            var dxbc2021 = ExtractDxbcBytes(code2021);
+            var parameters2021 = new ShaderSubProgramParams();
 
-                var code2021 = reader.ReadAlignedBytes();
-                var dxbc2021 = ExtractDxbcBytes(code2021);
-                var parameters2021 = new ShaderSubProgramParams();
+            ParseChannelsTail(chunk, reader.Position, parameters2021);
+            if (commonParameters is { ValueKind: JsonValueKind.Object } common && invNameIndices is not null)
+                MergeCommonParameters(common, invNameIndices, parameters2021);
+            if (!paramBlob.IsEmpty)
+                MergeParameterBlob2021(paramBlob, parameters2021);
 
-                ParseChannelsTail(chunk, reader.Position, parameters2021);
-                if (commonParameters is { ValueKind: JsonValueKind.Object } common && invNameIndices is not null)
-                    MergeCommonParameters(common, invNameIndices, parameters2021);
-                if (!paramBlob.IsEmpty)
-                    MergeParameterBlob2021(paramBlob, parameters2021);
-
-                return new ShaderSubProgramEntry(keywords, [], dxbc2021, parameters2021);
-            }
-
-            var globalKeywords = ReadAlignedStringList(ref reader, "global keyword");
-            var localKeywords = ReadAlignedStringList(ref reader, "local keyword");
-
-            var code = reader.ReadAlignedBytes();
-            var dxbc = ExtractDxbcBytes(code);
-            var parameters = ParseParamsTail(chunk, reader.Position);
-
-            return new ShaderSubProgramEntry(globalKeywords, localKeywords, dxbc, parameters);
+            return new ShaderSubProgramEntry(keywords, [], dxbc2021, parameters2021);
         }
-        catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidDataException or OverflowException or IndexOutOfRangeException)
-        {
-            return new ShaderSubProgramEntry(
-                [],
-                [],
-                [],
-                new ShaderSubProgramParams { ParseError = $"{ex.GetType().Name}: {ex.Message}" });
-        }
+
+        var globalKeywords = ReadAlignedStringList(ref reader);
+        var localKeywords = ReadAlignedStringList(ref reader);
+
+        var code = reader.ReadAlignedBytes();
+        var dxbc = ExtractDxbcBytes(code);
+        var parameters = ParseParamsTail(chunk, reader.Position);
+
+        return new ShaderSubProgramEntry(globalKeywords, localKeywords, dxbc, parameters);
     }
 
-    private static List<string> ReadAlignedStringList(ref BlobReader reader, string kindLabel)
+    private static List<string> ReadAlignedStringList(ref BlobReader reader)
     {
         var count = (int)reader.ReadU32();
-        if (count < 0)
-            throw new InvalidDataException($"Negative {kindLabel} count ({count}) in ShaderSubProgram.");
         var items = new List<string>(count);
         for (var i = 0; i < count; i++)
             items.Add(reader.ReadAlignedString());

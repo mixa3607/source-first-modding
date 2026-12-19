@@ -1,6 +1,6 @@
-using Sfm.Common.Services;
 using System.Globalization;
 using JetBrains.Annotations;
+using Sfm.Common.Services;
 using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Services;
@@ -29,7 +29,7 @@ internal static class RunExportHelper
         string assembly,
         string taskKindLabel,
         string requiredArtifactFileName,
-        ISerializationService serializer,
+        SerializationService serializer,
         Func<TTask, string?> getStatus,
         Func<TTask, string?> getKey,
         Func<string, TTask, string> resolveTaskDir,
@@ -83,9 +83,9 @@ internal static class RunExportHelper
         return selected;
     }
 
-    public static string WriteArtifactWithin(string rootDir, string relativePath, string content)
+    public static string WriteArtifact(string rootDir, string relativePath, string content)
     {
-        var destPath = PathSafety.ResolveWithin(rootDir, relativePath, checkSymlinks: true);
+        var destPath = Path.GetFullPath(Path.Combine(rootDir, relativePath));
         FileOps.WriteAllTextUtf8(destPath, content);
         return destPath;
     }
@@ -94,17 +94,17 @@ internal static class RunExportHelper
         string outputDir,
         string assembly,
         object manifest,
-        ISerializationService serializer)
+        SerializationService serializer)
     {
         var manifestsDir = Path.Combine(outputDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
-        return WriteArtifactWithin(manifestsDir, $"{assembly}.json", serializer.Serialize(manifest) + "\n");
+        return WriteArtifact(manifestsDir, $"{assembly}.json", serializer.Serialize(manifest) + "\n");
     }
 
     public static IEnumerable<(string RunPath, TSummary Summary)> EnumerateMatchingRuns<TSummary>(
         string runsDir,
         string assembly,
-        ISerializationService serializer,
+        SerializationService serializer,
         Func<TSummary, string?> getAssembly,
         Func<TSummary, bool> hasTasks)
         where TSummary : class
@@ -116,7 +116,7 @@ internal static class RunExportHelper
             if (!File.Exists(summaryPath))
                 continue;
 
-            var summary = serializer.Deserialize<TSummary?>(File.ReadAllText(summaryPath), SerializationFormat.Json);
+            var summary = serializer.DeserializeJson<TSummary?>(File.ReadAllText(summaryPath));
             if (summary is null || !hasTasks(summary))
                 continue;
 
@@ -129,7 +129,7 @@ internal static class RunExportHelper
         }
     }
 
-    public static string ResolveTaskDirectoryWithinRun(
+    public static string ResolveTaskDirectory(
         string runPath,
         string? reportedDirectory,
         Func<string?> fallbackFinder,
@@ -139,24 +139,14 @@ internal static class RunExportHelper
 
         if (!string.IsNullOrWhiteSpace(reportedDirectory))
         {
-            var combined = PathSafety.ResolveWithin(fullRunPath, reportedDirectory, checkSymlinks: true);
+            var combined = Path.GetFullPath(Path.Combine(fullRunPath, reportedDirectory));
             if (Directory.Exists(combined))
                 return combined;
         }
 
         var fallback = fallbackFinder();
         if (fallback is not null)
-        {
-            var fullFallback = Path.GetFullPath(fallback);
-            if (!PathSafety.IsWithinRoot(fullRunPath, fullFallback))
-            {
-                throw new InvalidDataException(
-                    $"Fallback task directory '{fullFallback}' for '{taskLabel}' escapes run directory '{fullRunPath}'.");
-            }
-
-            PathSafety.EnsureNoSymlinks(fullRunPath, fullFallback);
-            return fullFallback;
-        }
+            return Path.GetFullPath(fallback);
 
         throw new DirectoryNotFoundException($"Could not find task directory for '{taskLabel}' in '{fullRunPath}'.");
     }
@@ -164,13 +154,17 @@ internal static class RunExportHelper
     public static int RemoveStaleFiles(string rootDir, string searchPattern, IReadOnlySet<string> keep)
     {
         var fullRoot = Path.GetFullPath(rootDir);
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
         var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(fullRoot, searchPattern, SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(fullRoot, searchPattern, options))
         {
             var full = Path.GetFullPath(file);
             if (keep.Contains(full))
                 continue;
-            PathSafety.EnsureNoSymlinks(fullRoot, full);
             File.Delete(full);
             removed++;
         }

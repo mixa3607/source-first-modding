@@ -1,15 +1,14 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
-using Sfm.Common.Services;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Polish;
 using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
-internal sealed class PolishRunExporter(ISerializationService serializer, ILogger<PolishRunExporter> logger)
+internal sealed class PolishRunExporter(SerializationService serializer, ILogger<PolishRunExporter> logger)
 {
-    private readonly ISerializationService _serializer = serializer;
+    private readonly SerializationService _serializer = serializer;
     private readonly ILogger<PolishRunExporter> _logger = logger;
 
     public PolishExportSummary Export(string runsDir, string outputDir, string assembly = "Assembly-CSharp")
@@ -36,7 +35,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
         foreach (var item in latestByFile.Values.OrderBy(c => c.Key, StringComparer.Ordinal))
         {
-            var plan = _serializer.Deserialize<PolishPlan?>(File.ReadAllText(item.ArtifactPath), SerializationFormat.Json)
+            var plan = _serializer.DeserializeJson<PolishPlan?>(File.ReadAllText(item.ArtifactPath))
                        ?? throw new InvalidDataException($"Polish plan '{item.ArtifactPath}' deserialized to null.");
             var hasEdits = plan.Renames.Count > 0 || plan.Comments.Count > 0;
             string? exportedPlanRelPath = null;
@@ -44,7 +43,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
             if (hasEdits)
             {
                 var relPlan = item.Key + ".json";
-                var destPath = RunExportHelper.WriteArtifactWithin(plansDir, relPlan, _serializer.Serialize(plan) + "\n");
+                var destPath = RunExportHelper.WriteArtifact(plansDir, relPlan, _serializer.Serialize(plan) + "\n");
                 writtenFiles.Add(destPath);
                 exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
                 plansWritten++;
@@ -97,7 +96,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
 
     private static string NormalizeRelativeCsPath(string rawPath)
     {
-        var normalized = PathSafety.NormalizeRelativePath(rawPath);
+        var normalized = rawPath.Replace('\\', '/').Trim().TrimStart('/');
         if (!normalized.EndsWith(".cs", StringComparison.Ordinal))
             throw new InvalidDataException($"Polish summary entry is not a .cs file: '{rawPath}'.");
 
@@ -105,7 +104,7 @@ internal sealed class PolishRunExporter(ISerializationService serializer, ILogge
     }
 
     private static string ResolveTaskDirectory(string runPath, PolishRunTaskJson task) =>
-        RunExportHelper.ResolveTaskDirectoryWithinRun(
+        RunExportHelper.ResolveTaskDirectory(
             runPath,
             task.Directory,
             () =>

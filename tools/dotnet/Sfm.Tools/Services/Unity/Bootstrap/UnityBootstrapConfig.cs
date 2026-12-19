@@ -54,7 +54,7 @@ public sealed class UnpackPackageResourceSpec
 public sealed class UnityBootstrapSectionConfig
 {
     public string? TargetDir { get; set; }
-    public string? TemplateDir { get; set; } = "unity-project/template";
+    public string? TemplateDir { get; set; }
     public string? PrimaryAssembly { get; set; } = "Assembly-CSharp";
     public string? PrimaryAssemblyDest { get; set; } = "Assets/Scripts/Assembly-CSharp";
     public List<string>? ExcludeFiles { get; set; } = ["Cpp2ILInjected/**", "*.csproj", "bin/**", "obj/**"];
@@ -73,28 +73,7 @@ public sealed class UnityBootstrapSectionConfig
     public bool DryRun { get; set; }
 }
 
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed class BootstrapGameSection
-{
-    public string UnityVersion { get; set; } = "";
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed class BootstrapDatasetsSection
-{
-    public string ExportedProjectDir { get; set; } = "";
-    public string LoweredRoot { get; set; } = "";
-}
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed class BootstrapUnityProjectSection
-{
-    public string? LocalDir { get; set; }
-    public string? UnityExe { get; set; }
-}
-
 public sealed record ResolvedUnityBootstrapConfig(
-    string RepoRoot,
     string UnityVersion,
     string TargetDir,
     string ExportedProjectDir,
@@ -118,17 +97,7 @@ public sealed record ResolvedUnityBootstrapConfig(
     UnityBootstrapPhase Phase,
     bool DryRun);
 
-public interface IUnityBootstrapConfigLoader
-{
-    ResolvedUnityBootstrapConfig Load(
-        string? repoRootOrStartPath,
-        IReadOnlyList<string> extraConfigFiles,
-        string? phaseOverride,
-        bool? dryRunOverride,
-        string? targetDirOverride);
-}
-
-public sealed class UnityBootstrapConfigLoader(IRepoConfigService configService) : IUnityBootstrapConfigLoader
+public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
 {
     private static readonly JsonSerializerOptions BindOptions = new()
     {
@@ -147,7 +116,7 @@ public sealed class UnityBootstrapConfigLoader(IRepoConfigService configService)
         ["unityProjectBootstrap", "localAssemblies", "*", "sourceDir"],
     ];
 
-    private readonly IRepoConfigService _configService = configService;
+    private readonly RepoConfigService _configService = configService;
 
     public static UnityBootstrapPhase ParsePhase(string raw) =>
         raw.Trim().ToLowerInvariant() switch
@@ -195,96 +164,65 @@ public sealed class UnityBootstrapConfigLoader(IRepoConfigService configService)
             YamlJsonConverter.MergeInto(merged, layer);
         }
 
-        var game = BindSection<BootstrapGameSection>(merged, "game")
-                   ?? throw new ConfigUsageException("Missing required configuration section 'game'.");
-        if (string.IsNullOrWhiteSpace(game.UnityVersion))
-            throw new ConfigUsageException("Missing required configuration value 'game.unityVersion'.");
+        var unityVersion = GetString(merged, "game", "unityVersion")
+                           ?? throw new ConfigUsageException("Missing required configuration value 'game.unityVersion'.");
+        var exportedProjectDir = GetString(merged, "datasets", "exportedProjectDir")
+                                 ?? throw new ConfigUsageException("Missing required configuration value 'datasets.exportedProjectDir'.");
+        var loweredRoot = GetString(merged, "datasets", "loweredRoot")
+                          ?? throw new ConfigUsageException("Missing required configuration value 'datasets.loweredRoot'.");
 
-        var datasets = BindSection<BootstrapDatasetsSection>(merged, "datasets")
-                       ?? throw new ConfigUsageException("Missing required configuration section 'datasets'.");
-        if (string.IsNullOrWhiteSpace(datasets.ExportedProjectDir))
-            throw new ConfigUsageException("Missing required configuration value 'datasets.exportedProjectDir'.");
-        if (string.IsNullOrWhiteSpace(datasets.LoweredRoot))
-            throw new ConfigUsageException("Missing required configuration value 'datasets.loweredRoot'.");
-
-        var unityProject = BindSection<BootstrapUnityProjectSection>(merged, "unityProject");
         var section = BindSection<UnityBootstrapSectionConfig>(merged, "unityProjectBootstrap")
                       ?? new UnityBootstrapSectionConfig();
 
         var resolvedTargetDir = !string.IsNullOrWhiteSpace(targetDirOverride)
-            ? Path.GetFullPath(targetDirOverride)
+            ? ResolvePath(Environment.CurrentDirectory, targetDirOverride)
             : !string.IsNullOrWhiteSpace(section.TargetDir)
                 ? section.TargetDir
-                : unityProject?.LocalDir;
+                : GetString(merged, "unityProject", "localDir");
         if (string.IsNullOrWhiteSpace(resolvedTargetDir))
         {
             throw new ConfigUsageException(
                 "Missing target Unity project directory. Set unityProject.localDir in game.local.yaml, unityProjectBootstrap.targetDir, or pass --target-dir.");
         }
 
-        var templateDir = ResolvePath(repoRoot, string.IsNullOrWhiteSpace(section.TemplateDir) ? "unity-project/template" : section.TemplateDir);
-        var primaryAssembly = string.IsNullOrWhiteSpace(section.PrimaryAssembly) ? null : section.PrimaryAssembly.Trim();
-        var primaryAssemblyDest = string.IsNullOrWhiteSpace(section.PrimaryAssemblyDest)
-            ? "Assets/Scripts/Assembly-CSharp"
-            : section.PrimaryAssemblyDest.Trim().Replace('\\', '/');
-
-        var localAssemblies = (section.LocalAssemblies ?? []).Select(asm => new LocalAssemblySpec
-        {
-            Name = asm.Name.Trim(),
-            SourceDir = string.IsNullOrWhiteSpace(asm.SourceDir) ? null : asm.SourceDir.Trim(),
-            DestDir = asm.DestDir.Trim().Replace('\\', '/'),
-            StubDll = string.IsNullOrWhiteSpace(asm.StubDll) ? null : asm.StubDll.Trim().Replace('\\', '/'),
-            References = (asm.References ?? []).Select(r => r.Trim()).Where(r => r.Length > 0).ToList(),
-            AllowUnsafeCode = asm.AllowUnsafeCode,
-            AutoReferenced = asm.AutoReferenced,
-            AllowUnresolved = asm.AllowUnresolved,
-        }).ToList();
-
-        var externalPlugins = (section.ExternalPlugins ?? []).Select(ext => new ExternalPluginSpec
-        {
-            Source = ResolvePath(repoRoot, ext.Source),
-            Dest = ext.Dest.Trim().Replace('\\', '/'),
-            PreserveMeta = ext.PreserveMeta,
-        }).ToList();
-
-        var rebindPlugins = (section.RebindPlugins ?? []).Select(p => new RebindPluginSpec
-        {
-            Dll = p.Dll.Trim().Replace('\\', '/'),
-            AllowUnresolved = p.AllowUnresolved,
-        }).ToList();
-
-        var unpackResources = (section.UnpackPackageResources ?? []).Select(spec => new UnpackPackageResourceSpec
-        {
-            PackagePrefix = spec.PackagePrefix.Trim(),
-            UnitypackageGlob = spec.UnitypackageGlob.Trim(),
-            IncludePrefix = spec.IncludePrefix.Trim().Replace('\\', '/').TrimEnd('/'),
-        }).ToList();
-
         return new ResolvedUnityBootstrapConfig(
-            RepoRoot: repoRoot,
-            UnityVersion: game.UnityVersion.Trim(),
-            TargetDir: IsWindowsDrivePath(resolvedTargetDir) ? resolvedTargetDir : Path.GetFullPath(resolvedTargetDir),
-            ExportedProjectDir: ResolvePath(repoRoot, datasets.ExportedProjectDir),
-            LoweredRoot: ResolvePath(repoRoot, datasets.LoweredRoot),
-            TemplateDir: templateDir,
-            PrimaryAssembly: primaryAssembly,
-            PrimaryAssemblyDest: primaryAssemblyDest,
+            UnityVersion: unityVersion,
+            TargetDir: resolvedTargetDir,
+            ExportedProjectDir: exportedProjectDir,
+            LoweredRoot: loweredRoot,
+            TemplateDir: string.IsNullOrWhiteSpace(section.TemplateDir)
+                ? Path.Combine(repoRoot, "unity-project", "template")
+                : section.TemplateDir,
+            PrimaryAssembly: string.IsNullOrWhiteSpace(section.PrimaryAssembly) ? null : section.PrimaryAssembly.Trim(),
+            PrimaryAssemblyDest: string.IsNullOrWhiteSpace(section.PrimaryAssemblyDest)
+                ? "Assets/Scripts/Assembly-CSharp"
+                : section.PrimaryAssemblyDest.Trim().Replace('\\', '/'),
             ExcludeFiles: section.ExcludeFiles ?? [],
             ExcludeAssets: section.ExcludeAssets ?? [],
             Packages: section.Packages ?? new Dictionary<string, string>(StringComparer.Ordinal),
-            LocalAssemblies: localAssemblies,
-            ExternalPlugins: externalPlugins,
-            RebindPlugins: rebindPlugins,
-            RemovePlugins: (section.RemovePlugins ?? []).Select(p => p.Trim().Replace('\\', '/')).ToList(),
-            UnpackPackageResources: unpackResources,
+            LocalAssemblies: section.LocalAssemblies ?? [],
+            ExternalPlugins: section.ExternalPlugins ?? [],
+            RebindPlugins: section.RebindPlugins ?? [],
+            RemovePlugins: section.RemovePlugins ?? [],
+            UnpackPackageResources: section.UnpackPackageResources ?? [],
             RemapShaders: section.RemapShaders,
-            DummyShaderDirs: (section.DummyShaderDirs ?? []).Select(p => p.Trim().Replace('\\', '/')).ToList(),
+            DummyShaderDirs: section.DummyShaderDirs ?? [],
             RemapComputes: section.RemapComputes,
-            DummyComputeDirs: (section.DummyComputeDirs ?? []).Select(p => p.Trim().Replace('\\', '/')).ToList(),
-            UnityExe: string.IsNullOrWhiteSpace(unityProject?.UnityExe) ? null : unityProject.UnityExe.Trim(),
+            DummyComputeDirs: section.DummyComputeDirs ?? [],
+            UnityExe: GetString(merged, "unityProject", "unityExe"),
             Phase: ParsePhase(phaseOverride ?? section.Phase ?? "all"),
             DryRun: dryRunOverride ?? section.DryRun);
     }
+
+    private static string? GetString(JsonObject root, string section, string key) =>
+        root.TryGetPropertyValue(section, out var secNode) &&
+        secNode is JsonObject secObj &&
+        secObj.TryGetPropertyValue(key, out var valNode) &&
+        valNode is JsonValue jv &&
+        jv.TryGetValue<string>(out var text) &&
+        !string.IsNullOrWhiteSpace(text)
+            ? text.Trim()
+            : null;
 
     internal static bool IsWindowsDrivePath(string path) =>
         path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/';

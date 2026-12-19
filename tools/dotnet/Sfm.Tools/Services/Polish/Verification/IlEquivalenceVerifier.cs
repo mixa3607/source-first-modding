@@ -5,51 +5,9 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace Sfm.Tools.Services.Polish.Verification;
 
-public interface IIlEquivalenceVerifier
-{
-    IlVerificationResult Verify(
-        CSharpCompilation beforeCompilation,
-        SyntaxTree originalTree,
-        string modifiedSource,
-        CSharpParseOptions parseOptions,
-        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
-        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
-
-    IlVerificationResult Verify(
-        CSharpCompilation beforeCompilation,
-        IReadOnlyList<(SyntaxTree OriginalTree, string ModifiedSource)> edits,
-        CSharpParseOptions parseOptions,
-        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
-        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null);
-
-    List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation);
-}
-
-internal sealed class IlEquivalenceVerifier : IIlEquivalenceVerifier
+internal sealed class IlEquivalenceVerifier
 {
     private const int MaxDiffs = 50;
-
-    public IlVerificationResult Verify(
-        CSharpCompilation beforeCompilation,
-        SyntaxTree originalTree,
-        string modifiedSource,
-        CSharpParseOptions parseOptions,
-        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
-        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
-        IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null) =>
-        Verify(
-            beforeCompilation,
-            [(originalTree, modifiedSource)],
-            parseOptions,
-            authorizedParamRenames,
-            authorizedLiftedRenames,
-            targetTypeFullNames,
-            authorizedPrivateMemberRenames);
 
     public IlVerificationResult Verify(
         CSharpCompilation beforeCompilation,

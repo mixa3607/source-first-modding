@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Sfm.Tools.Services.Roslyn;
 
@@ -209,6 +210,38 @@ public static class RoslynSymbolHelper
         }
 
         return false;
+    }
+
+    public static IEnumerable<(MemberDeclarationSyntax Declaration, string Namespace, string Name, TypeParameterListSyntax? TypeParameters)>
+        EnumerateTopLevelTypeDeclarations(SyntaxNode root)
+    {
+        foreach (var node in root.DescendantNodes())
+        {
+            if (node is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
+                continue;
+            if (node.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
+                continue;
+
+            var (name, typeParams) = node switch
+            {
+                TypeDeclarationSyntax td => (td.Identifier.ValueText, td.TypeParameterList),
+                DelegateDeclarationSyntax dd => (dd.Identifier.ValueText, dd.TypeParameterList),
+                BaseTypeDeclarationSyntax bt => (bt.Identifier.ValueText, null),
+                _ => (string.Empty, (TypeParameterListSyntax?)null),
+            };
+
+            if (string.IsNullOrEmpty(name))
+                continue;
+
+            var nsParts = new Stack<string>();
+            for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is BaseNamespaceDeclarationSyntax nsDecl)
+                    nsParts.Push(nsDecl.Name.ToString());
+            }
+
+            yield return ((MemberDeclarationSyntax)node, string.Join('.', nsParts), name, typeParams);
+        }
     }
 
     public static bool DerivesFrom(INamedTypeSymbol? derived, INamedTypeSymbol baseType)

@@ -6,31 +6,19 @@ using Sfm.Common.Services.Config;
 namespace Sfm.Tools.Commands.Config;
 
 internal sealed class CommandHandlers(
-    IRepoConfigService configService,
+    RepoConfigService configService,
     ILogger<CommandHandlers> logger)
 {
-    private readonly IRepoConfigService _configService = configService;
+    private readonly RepoConfigService _configService = configService;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
-    public int Root(string? fromPath)
-    {
-        try
+    public int Root(string? fromPath) =>
+        Execute("Config root", () =>
         {
             var root = _configService.FindRepoRoot(fromPath);
             Console.Out.WriteLine(root);
             return 0;
-        }
-        catch (ConfigUsageException ex)
-        {
-            _logger.LogError("{Message}", ex.Message);
-            return 2;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError("Config root failed: {Message}", ex.Message);
-            return 2;
-        }
-    }
+        });
 
     public int Get(
         string selectorText,
@@ -40,9 +28,8 @@ internal sealed class CommandHandlers(
         ConfigOutputFormat format,
         string? defaultValue,
         bool explain,
-        string? repoRoot)
-    {
-        try
+        string? repoRoot) =>
+        Execute("Config get", () =>
         {
             var selector = ConfigSelector.Parse(selectorText);
             var config = _configService.Load(repoRoot, new ConfigLoadOptions(tool, defaultsPath, IncludeLocal: !noLocal));
@@ -70,23 +57,7 @@ internal sealed class CommandHandlers(
 
             WriteValue(value, selectorText, format);
             return 0;
-        }
-        catch (ConfigQueryException ex)
-        {
-            _logger.LogError("{Message}", ex.Message);
-            return 1;
-        }
-        catch (ConfigUsageException ex)
-        {
-            _logger.LogError("{Message}", ex.Message);
-            return 2;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError("Config get failed: {Message}", ex.Message);
-            return 2;
-        }
-    }
+        });
 
     public int Dump(
         string? tool,
@@ -94,9 +65,8 @@ internal sealed class CommandHandlers(
         bool noLocal,
         ConfigOutputFormat format,
         bool explain,
-        string? repoRoot)
-    {
-        try
+        string? repoRoot) =>
+        Execute("Config dump", () =>
         {
             if (format == ConfigOutputFormat.Raw)
             {
@@ -113,6 +83,18 @@ internal sealed class CommandHandlers(
                 : YamlJsonConverter.ToYamlString(payload);
             Console.Out.WriteLine(rendered);
             return 0;
+        });
+
+    private int Execute(string operationLabel, Func<int> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (ConfigQueryException ex)
+        {
+            _logger.LogError("{Message}", ex.Message);
+            return 1;
         }
         catch (ConfigUsageException ex)
         {
@@ -121,7 +103,7 @@ internal sealed class CommandHandlers(
         }
         catch (Exception ex)
         {
-            _logger.LogError("Config dump failed: {Message}", ex.Message);
+            _logger.LogError("{Operation} failed: {Message}", operationLabel, ex.Message);
             return 2;
         }
     }
@@ -131,8 +113,7 @@ internal sealed class CommandHandlers(
         switch (format)
         {
             case ConfigOutputFormat.Raw:
-                YamlJsonConverter.TryFormatRaw(value, selectorText, out var lines);
-                foreach (var line in lines)
+                foreach (var line in YamlJsonConverter.FormatRaw(value, selectorText))
                 {
                     Console.Out.WriteLine(line);
                 }
@@ -146,9 +127,6 @@ internal sealed class CommandHandlers(
             case ConfigOutputFormat.Yaml:
                 Console.Out.WriteLine(YamlJsonConverter.ToYamlString(value));
                 break;
-
-            default:
-                throw new ConfigUsageException($"Unsupported output format '{format}'.");
         }
     }
 

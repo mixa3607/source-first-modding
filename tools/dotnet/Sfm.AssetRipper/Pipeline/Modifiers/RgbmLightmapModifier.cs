@@ -26,8 +26,13 @@ internal sealed class RgbmLightmapModifier : IRipperPipelineModifier
     public bool IsEnabled(RipperPipelineContext context) =>
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
-    public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
-        processors.InsertAfter<EditorFormatProcessor>(new RgbmLightmapProcessor(_logger));
+    public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context)
+    {
+        var idx = processors.FindIndex(static p => p is EditorFormatProcessor);
+        if (idx < 0)
+            throw new InvalidOperationException($"Pipeline anchor '{nameof(EditorFormatProcessor)}' was not found.");
+        processors.Insert(idx + 1, new RgbmLightmapProcessor(_logger));
+    }
 
     private sealed class RgbmLightmapProcessor : IAssetProcessor
     {

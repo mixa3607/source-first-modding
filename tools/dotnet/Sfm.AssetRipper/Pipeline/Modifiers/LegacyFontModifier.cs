@@ -19,8 +19,13 @@ internal sealed class LegacyFontModifier(ILogger<LegacyFontModifier> logger) : I
     public bool IsEnabled(RipperPipelineContext context) =>
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
-    public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context) =>
-        processors.InsertBefore<MainAssetProcessor>(new LegacyFontProcessor(_logger));
+    public void ConfigureProcessors(List<IAssetProcessor> processors, RipperPipelineContext context)
+    {
+        var idx = processors.FindIndex(static p => p is MainAssetProcessor);
+        if (idx < 0)
+            throw new InvalidOperationException($"Pipeline anchor '{nameof(MainAssetProcessor)}' was not found.");
+        processors.Insert(idx, new LegacyFontProcessor(_logger));
+    }
 
     private sealed class LegacyFontProcessor(ILogger logger) : IAssetProcessor
     {

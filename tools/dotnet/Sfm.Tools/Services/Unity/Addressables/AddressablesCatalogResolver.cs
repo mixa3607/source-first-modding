@@ -4,21 +4,8 @@ using Sfm.Tools.Services.Unity.Yaml;
 
 namespace Sfm.Tools.Services.Unity.Addressables;
 
-public interface IAddressablesCatalogResolver
+internal sealed class AddressablesCatalogResolver
 {
-    AddressablesCatalogResolution Resolve(
-        AddressablesCatalogData catalog,
-        string projectDir,
-        string assetsDir);
-}
-
-internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
-{
-    private const string BundledAssetProviderId =
-        "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
-    private const string SceneProviderId =
-        "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
-
     public AddressablesCatalogResolution Resolve(
         AddressablesCatalogData catalog,
         string projectDir,
@@ -32,26 +19,8 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
         var unmatchedSamples = new List<string>();
         var seenUnmatched = new HashSet<string>(StringComparer.Ordinal);
 
-        for (var idx = 0; idx < catalog.Entries.Count; idx++)
+        foreach (var (idx, entry, rawInternalId, baseId) in catalog.EnumerateAssetEntries())
         {
-            var entry = catalog.Entries[idx];
-            if (entry.InternalIdIndex < 0 || entry.InternalIdIndex >= catalog.InternalIds.Length)
-                continue;
-
-            var provider = entry.ProviderIndex >= 0 && entry.ProviderIndex < catalog.ProviderIds.Length
-                ? catalog.ProviderIds[entry.ProviderIndex]
-                : "";
-            var isBundledAssetOrScene =
-                string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) ||
-                string.Equals(provider, SceneProviderId, StringComparison.Ordinal);
-            if (!isBundledAssetOrScene)
-                continue;
-
-            var rawInternalId = catalog.InternalIds[entry.InternalIdIndex];
-            var baseId = StripSubAsset(rawInternalId);
-            if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
-                continue;
-
             var isSubAsset = !string.Equals(rawInternalId, baseId, StringComparison.Ordinal);
             var group = catalog.ResolveGroupName(entry.DependencyKeyIndex);
             var bundleId = catalog.ResolveBundleId(entry.DependencyKeyIndex);
@@ -78,7 +47,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
             var primaryKey = entry.PrimaryKeyIndex >= 0 && entry.PrimaryKeyIndex < catalog.Buckets.Count
                 ? catalog.Buckets[entry.PrimaryKeyIndex].Key.ToString() ?? matchedAssetPath
                 : matchedAssetPath;
-            var basePrimaryKey = StripSubAsset(primaryKey);
+            var basePrimaryKey = AddressablesCatalogData.StripSubAsset(primaryKey);
 
             if (!entriesByAssetPath.TryGetValue(matchedAssetPath, out var acc))
             {
@@ -104,8 +73,8 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
                         continue;
                     }
 
-                    var baseKey = StripSubAsset(ks);
-                    if (UnityMetaFileHelper.IsValidGuid(baseKey) ||
+                    var baseKey = AddressablesCatalogData.StripSubAsset(ks);
+                    if (AddressablesCatalogData.IsValidGuidHex(baseKey) ||
                         string.Equals(baseKey, acc.Address, StringComparison.Ordinal) ||
                         string.Equals(baseKey, basePrimaryKey, StringComparison.Ordinal))
                     {
@@ -160,8 +129,8 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
                 if (k is not string rawKey)
                     continue;
 
-                var baseGuid = StripSubAsset(rawKey);
-                if (UnityMetaFileHelper.IsValidGuid(baseGuid) &&
+                var baseGuid = AddressablesCatalogData.StripSubAsset(rawKey);
+                if (AddressablesCatalogData.IsValidGuidHex(baseGuid) &&
                     assetByGuid.TryGetValue(baseGuid.ToLowerInvariant(), out var found))
                 {
                     matchedPath = found;
@@ -188,7 +157,7 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
 
             if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } guid)
             {
-                var rel = PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, file));
+                var rel = PathSafety.GetRelativeUnixPath(projectDir, file);
                 byGuid.TryAdd(guid, rel);
             }
         }
@@ -203,12 +172,6 @@ internal sealed class AddressablesCatalogResolver : IAddressablesCatalogResolver
             .FirstOrDefault();
         return found is null
             ? null
-            : PathSafety.NormalizeRelativePath(Path.GetRelativePath(projectDir, found));
-    }
-
-    private static string StripSubAsset(string internalId)
-    {
-        var bracket = internalId.LastIndexOf('[');
-        return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
+            : PathSafety.GetRelativeUnixPath(projectDir, found);
     }
 }

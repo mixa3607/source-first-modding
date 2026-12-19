@@ -9,3 +9,9 @@ public interface ISyntaxLoweringPass
 
     CompilationUnitSyntax Apply(CompilationUnitSyntax root, Dictionary<string, int> stats);
 }
+
+internal static class LoweringStatsExtensions
+{
+    public static void Bump(this Dictionary<string, int> stats, string key) =>
+        stats[key] = stats.TryGetValue(key, out var count) ? count + 1 : 1;
+}

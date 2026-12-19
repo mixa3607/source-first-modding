@@ -195,11 +195,13 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         return true;
     }
 
-    private static bool IsUnderResources(string relUnixPath)
+    internal static bool IsUnderResources(string path)
     {
-        var lower = relUnixPath.ToLowerInvariant();
-        return lower.StartsWith("resources/", StringComparison.Ordinal) ||
-               lower.Contains("/resources/", StringComparison.Ordinal);
+        var normalized = path.Replace('\\', '/').Trim('/').ToLowerInvariant();
+        return normalized.Equals("resources", StringComparison.Ordinal) ||
+               normalized.StartsWith("resources/", StringComparison.Ordinal) ||
+               normalized.Contains("/resources/", StringComparison.Ordinal) ||
+               normalized.EndsWith("/resources", StringComparison.Ordinal);
     }
 
     private sealed class ExportFileImplementation(CaseInsensitiveExportFileSystem parent) : FileImplementation(parent)

@@ -34,8 +34,8 @@ public static class Program
         services
             .AddSfmCommonLogging(parseResult.GetValue(logLevelOpt))
             .AddSfmCommonServices()
-            .AddSingleton<IReferenceModuleLoader, ReferenceModuleLoader>()
-            .AddSingleton<IProjectLoader, ProjectLoader>()
+            .AddSingleton<ReferenceModuleLoader>()
+            .AddSingleton<ProjectLoader>()
             .AddGameProfilesServices()
             .AddLfsServices()
             .AddLoweringServices()

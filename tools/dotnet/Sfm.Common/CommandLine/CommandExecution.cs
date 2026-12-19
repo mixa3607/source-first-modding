@@ -7,8 +7,8 @@ namespace Sfm.Common.CommandLine;
 public static class CommandExecution
 {
     public static void WriteJson(
-        ICommandFileManager files,
-        ISerializationService serializer,
+        CommandFileManager files,
+        SerializationService serializer,
         object value,
         string outputPath = "-",
         bool overrideOutput = false) =>
@@ -42,8 +42,8 @@ public static class CommandExecution
 
     public static int RunJson<T>(
         ILogger logger,
-        ICommandFileManager files,
-        ISerializationService serializer,
+        CommandFileManager files,
+        SerializationService serializer,
         string operationLabel,
         Func<T> action,
         Func<T, int>? getExitCode = null,
@@ -59,8 +59,8 @@ public static class CommandExecution
 
     public static Task<int> RunJsonAsync<T>(
         ILogger logger,
-        ICommandFileManager files,
-        ISerializationService serializer,
+        CommandFileManager files,
+        SerializationService serializer,
         string operationLabel,
         Func<Task<T>> action,
         Func<T, int>? getExitCode = null,

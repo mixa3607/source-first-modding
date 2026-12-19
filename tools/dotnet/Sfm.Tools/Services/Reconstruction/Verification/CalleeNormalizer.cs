@@ -11,29 +11,10 @@ internal readonly record struct NormalizedCallee(
 
 internal static class CalleeNormalizer
 {
-    public static NormalizedCallee? TryNormalizeNative(string raw)
-    {
-        if (raw.StartsWith('?'))
-            return null;
-        var sep = raw.IndexOf("$$", StringComparison.Ordinal);
-        if (sep <= 0)
-            return null;
-
-        // Skip compiler-generated local functions, lambdas, closures, and iterator/async state machines
-        // before StripGenerics truncates names starting with '<' to empty strings.
-        var rawType = raw[..sep];
-        var rawMethod = raw[(sep + 2)..];
-        if (rawMethod.StartsWith('<') ||
-            rawType.StartsWith('<') ||
-            rawType.Contains(".<", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return Il2CppNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart)
+    public static NormalizedCallee? TryNormalizeNative(string raw) =>
+        !raw.StartsWith('?') && Il2CppNameHelper.TryParseNativeMethodName(raw, out var typePart, out var methodPart)
             ? TryNormalize(typePart, methodPart, requireValidCSharpNames: false)
             : null;
-    }
 
     public static NormalizedCallee? TryNormalize(
         string typePart,
@@ -44,6 +25,7 @@ internal static class CalleeNormalizer
             string.IsNullOrEmpty(methodPart) ||
             typePart.StartsWith('<') ||
             typePart.Contains(".<", StringComparison.Ordinal) ||
+            typePart.Contains("..", StringComparison.Ordinal) ||
             methodPart.StartsWith('<') ||
             typePart.EndsWith('.') ||
             methodPart is ".ctor" or ".cctor" ||

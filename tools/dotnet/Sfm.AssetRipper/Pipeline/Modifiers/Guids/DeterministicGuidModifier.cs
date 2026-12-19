@@ -17,8 +17,6 @@ namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 /// </summary>
 internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifier> logger) : IRipperPipelineModifier
 {
-    private static readonly string[] SpriteTextureExtensions = ["png", "tga", "jpg", "jpeg", "exr", "bmp", "texture2d"];
-
     private readonly ILogger<DeterministicGuidModifier> _logger = logger;
     private readonly Dictionary<string, int> _spriteNameCounters = new(StringComparer.Ordinal);
     private readonly HashSet<UnityGuid> _claimedGuids = [];
@@ -38,14 +36,6 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
 
     public void OnExportStarting(RipperPipelineContext context)
     {
-        _sceneGuidCount = 0;
-        _sceneBaselineCount = 0;
-        _sceneAddressablesCount = 0;
-        _spriteIdCount = 0;
-        _spriteBaselineCount = 0;
-        _audioMixerGuidCount = 0;
-        _claimedGuids.Clear();
-
         _baseline = !string.IsNullOrWhiteSpace(context.Options.GuidBaselineDir)
             ? GuidBaseline.Load(context.Options.GuidBaselineDir, _logger, _claimedGuids)
             : null;
@@ -140,7 +130,7 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
         {
             var textureDir = CollectionGuidAssigner.NormalizePath(FileSystem.FixInvalidPathCharacters(texture.GetBestDirectory()));
             var textureStem = CollectionGuidAssigner.NormalizeSanitizedFileName(texture).ToLowerInvariant();
-            foreach (var ext in SpriteTextureExtensions)
+            foreach (var ext in GuidBaseline.TextureExtensions)
             {
                 var relPath = $"{textureDir}/{textureStem}.{ext}";
                 if (_baseline.TryGetSpriteId(relPath, spriteName, out var baselineId))

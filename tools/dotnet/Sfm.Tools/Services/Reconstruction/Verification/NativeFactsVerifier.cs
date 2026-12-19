@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Tools.Services.Il2Cpp;
@@ -85,39 +84,30 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
                 c.StartsWith("System.ThrowHelper$$", StringComparison.Ordinal) ||
                 c.StartsWith("System.Threading.Monitor$$", StringComparison.Ordinal));
 
-            foreach (var rawCallee in method.Callees)
-            {
-                if (CalleeNormalizer.TryNormalizeNative(rawCallee) is not { } normalized)
-                    continue;
-                if (!checkedCallees.Add(normalized.FullKey))
-                    continue;
+            SemanticFactVerifier.CheckCallees(
+                method.Callees.Select(CalleeNormalizer.TryNormalizeNative).OfType<NormalizedCallee>(),
+                checkedCallees,
+                referencedCallees,
+                isExempt: normalized =>
+                    inlinedCallees.Contains(normalized.FullKey) ||
+                    inlinedCallees.Contains(normalized.ShortKey) ||
+                    IsInlinedNonCallableExternalOrPrivate(index, compilation, targetSymbol, strippedFullType,
+                        normalized.TypePart, normalized.MethodPart, assembly) ||
+                    IsComdatSatisfied(index, normalized.TypePart, normalized.MethodPart, referencedCallees,
+                        inlinedCallees, icfAliases),
+                evidenceKind: "native",
+                methodLabel: method.Name,
+                mismatches);
 
-                if (!referencedCallees.Contains(normalized.FullKey) &&
-                    !referencedCallees.Contains(normalized.ShortKey) &&
-                    !inlinedCallees.Contains(normalized.FullKey) &&
-                    !inlinedCallees.Contains(normalized.ShortKey) &&
-                    !IsInlinedNonCallableExternalOrPrivate(index, compilation, targetSymbol, strippedFullType,
-                        normalized.TypePart, normalized.MethodPart, assembly) &&
-                    !IsComdatSatisfied(index, normalized.TypePart, normalized.MethodPart, referencedCallees,
-                        inlinedCallees, icfAliases))
-                {
-                    mismatches.Add($"Missing native call '{normalized.FullKey}' (observed in {method.Name}).");
-                }
-            }
-
-            foreach (var str in method.Strings)
-            {
-                if (string.IsNullOrEmpty(str) || !checkedStrings.Add(str))
-                    continue;
-                if (hasInlinedBclThrow && IsBclInlinedString(str))
-                    continue;
-
-                if (!stringLiterals.Contains(str) && !inlinedStrings.Contains(str))
-                {
-                    mismatches.Add(
-                        $"Missing native string literal {JsonSerializer.Serialize(str)} (observed in {method.Name}).");
-                }
-            }
+            SemanticFactVerifier.CheckStrings(
+                method.Strings,
+                checkedStrings,
+                stringLiterals,
+                inlinedStrings,
+                shouldSkip: str => hasInlinedBclThrow && IsBclInlinedString(str),
+                evidenceKind: "native",
+                methodLabel: method.Name,
+                mismatches);
         }
 
         _semanticVerifier.Verify(

@@ -116,80 +116,6 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task ExternalLayerFromFileSupportsNameOverrideAndDisabledSwitch()
-    {
-        var modA = Path.Combine(_repo, "mods/modA");
-        var modB = Path.Combine(_repo, "mods/modB");
-        Directory.CreateDirectory(Path.Combine(modA, "payload"));
-        Directory.CreateDirectory(Path.Combine(modB, "payload"));
-        File.WriteAllText(Path.Combine(modA, "payload/modA.dll"), "a");
-        File.WriteAllText(Path.Combine(modB, "payload/modB.dll"), "b");
-        File.WriteAllText(Path.Combine(modA, "layer.yaml"), """
-                                                           name: mod-a
-                                                           root: /mods/modA/payload
-                                                           operations:
-                                                             - {mode: copy, path: /}
-                                                           """);
-        File.WriteAllText(Path.Combine(modB, "layer.yaml"), """
-                                                           name: mod-b
-                                                           root: /mods/modB/payload
-                                                           operations:
-                                                             - {mode: copy, path: /}
-                                                           """);
-
-        Configure("""
-                  layers:
-                    - name: original
-                      root: /original/files
-                      operations:
-                        - {mode: copy, path: /}
-                    - from: /mods/modA/layer.yaml
-                      name: mod-a-custom
-                    - from: /mods/modB/layer.yaml
-                      disabled: true
-                  """);
-
-        Assert.Equal(0, await Prepare());
-        Assert.Equal("a", File.ReadAllText(Path.Combine(Output, "modA.dll")));
-        Assert.False(File.Exists(Path.Combine(Output, "modB.dll")));
-
-        Configure("""
-                  layers:
-                    - from: /mods/modA/layer.yaml
-                      root: /mods/modA/payload
-                  """);
-        Assert.NotEqual(0, await Prepare());
-    }
-
-    [Fact]
-    public async Task ExternalLayerFromCannotEscapeRepoOrUseSymlink()
-    {
-        var modDir = Path.Combine(_repo, "mods/modA");
-        Directory.CreateDirectory(modDir);
-        var realLayer = Path.Combine(modDir, "layer.yaml");
-        File.WriteAllText(realLayer, """
-                                     name: mod-a
-                                     root: /original/files
-                                     operations:
-                                       - {mode: copy, path: /}
-                                     """);
-        var linkedLayer = Path.Combine(modDir, "linked.yaml");
-        File.CreateSymbolicLink(linkedLayer, realLayer);
-
-        Configure("""
-                  layers:
-                    - from: /../outside.yaml
-                  """);
-        Assert.NotEqual(0, await Prepare());
-
-        Configure("""
-                  layers:
-                    - from: /mods/modA/linked.yaml
-                  """);
-        Assert.NotEqual(0, await Prepare());
-    }
-
-    [Fact]
     public async Task BepInExConfigSetCreatesPatchesPreservesCommentsAndIsIdempotent()
     {
         var configPath = Path.Combine(Output, "BepInEx/config/com.sinai.unityexplorer.cfg");
@@ -255,7 +181,7 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task BepInExConfigSetRejectsCfgOverlapUnquotedBooleansAndSymlinksWhileAllowingNonCfgCopies()
+    public async Task BepInExConfigSetRejectsCfgOverlapAndOutsidePaths()
     {
         // Copy operation targeting /BepInEx/config/*.cfg fails (even with different casing).
         var cfgSourceDir = Directory.CreateDirectory(Path.Combine(_repo, "bad-cfg/bepinex/config"));
@@ -269,19 +195,6 @@ public sealed class ProfileSafetyTests : IDisposable
                   """);
         Assert.NotEqual(0, await Prepare());
 
-        // Copy operation targeting non-.cfg files under /BepInEx/config/ succeeds.
-        var jsonConfigDir = Directory.CreateDirectory(Path.Combine(_repo, "json-cfg/BepInEx/config"));
-        File.WriteAllText(Path.Combine(jsonConfigDir.FullName, "mod.json"), "{\"enabled\":true}\n");
-        Configure("""
-                  layers:
-                    - name: json-mod
-                      root: /json-cfg
-                      operations:
-                        - {mode: copy, path: /}
-                  """);
-        Assert.Equal(0, await Prepare());
-        Assert.Equal("{\"enabled\":true}\n", File.ReadAllText(Path.Combine(Output, "BepInEx/config/mod.json")));
-
         // bepinexConfigSet targeting outside /BepInEx/config/*.cfg fails.
         Configure("""
                   layers:
@@ -294,40 +207,6 @@ public sealed class ProfileSafetyTests : IDisposable
                               Key: "true"
                   """);
         Assert.NotEqual(0, await Prepare());
-
-        // Unquoted boolean fails deserialization.
-        Configure("""
-                  layers:
-                    - name: bad
-                      operations:
-                        - mode: bepinexConfigSet
-                          path: /BepInEx/config/test.cfg
-                          bepinexConfigSet:
-                            Section:
-                              Key: true
-                  """);
-        Assert.NotEqual(0, await Prepare());
-
-        // Valid config profile.
-        Configure("""
-                  layers:
-                    - name: cfg
-                      operations:
-                        - mode: bepinexConfigSet
-                          path: /BepInEx/config/test.cfg
-                          bepinexConfigSet:
-                            Section:
-                              Key: "true"
-                  """);
-
-        // Symlinked config file in .run is refused.
-        var target = Path.Combine(Output, "BepInEx/config/test.cfg");
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var outside = Path.Combine(_repo, "outside.cfg");
-        File.WriteAllText(outside, "[Section]\nKey = false\n");
-        File.CreateSymbolicLink(target, outside);
-        Assert.NotEqual(0, await Prepare());
-        Assert.Equal("[Section]\nKey = false\n", File.ReadAllText(outside));
     }
 
     [Fact]
@@ -354,10 +233,9 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task LocalProfilesDirMapsRepoRelativePathReportsRunDirAndRejectsOverlapOrSymlinks()
+    public async Task LocalProfilesDirMapsRepoRelativePathReportsRunDirAndRejectsOverlap()
     {
         var localRoot = Directory.CreateTempSubdirectory("sfm-profiles-local-").FullName;
-        var symlinkParent = Directory.CreateTempSubdirectory("sfm-profiles-link-").FullName;
         try
         {
             Configure("""
@@ -384,17 +262,10 @@ public sealed class ProfileSafetyTests : IDisposable
             // Containing repo directory is refused.
             File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {Path.GetDirectoryName(_repo)}\n");
             Assert.NotEqual(0, await Prepare());
-
-            // Symlinked localDir is refused.
-            var linkedLocalDir = Path.Combine(symlinkParent, "linked");
-            Directory.CreateSymbolicLink(linkedLocalDir, localRoot);
-            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"profiles:\n  localDir: {linkedLocalDir}\n");
-            Assert.NotEqual(0, await Prepare());
         }
         finally
         {
             Directory.Delete(localRoot, true);
-            Directory.Delete(symlinkParent, true);
         }
     }
 

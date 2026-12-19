@@ -20,8 +20,13 @@ internal sealed class SpritePackageModifier(ILogger<SpritePackageModifier> logge
     public bool IsEnabled(RipperPipelineContext context) =>
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
-    public void ConfigurePostExporters(List<IPostExporter> postExporters, RipperPipelineContext context) =>
-        postExporters.Replace<PackageManifestPostExporter>(new SpritePackageManifestPostExporter(_logger));
+    public void ConfigurePostExporters(List<IPostExporter> postExporters, RipperPipelineContext context)
+    {
+        var idx = postExporters.FindIndex(static p => p is PackageManifestPostExporter);
+        if (idx < 0)
+            throw new InvalidOperationException($"Pipeline item '{nameof(PackageManifestPostExporter)}' was not found.");
+        postExporters[idx] = new SpritePackageManifestPostExporter(_logger);
+    }
 
     private sealed class SpritePackageManifestPostExporter(ILogger logger) : IPostExporter
     {

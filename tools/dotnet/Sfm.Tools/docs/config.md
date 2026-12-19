@@ -26,7 +26,7 @@ Merge rules:
 
 - YAML mappings merge recursively by key; sequences replace earlier sequences wholesale; `null` overrides earlier values.
 - Empty or comment-only YAML files are treated as empty mappings (`{}`).
-- Duplicate YAML mapping keys, multi-document files, non-mapping roots, escaping `--tool` names, and symbolic links inside repository config paths are rejected.
+- Duplicate YAML mapping keys, multi-document files, and non-mapping roots are rejected.
 
 ## Commands
 
@@ -73,4 +73,4 @@ Prints the full merged configuration (default `--format yaml`). Rejects `--forma
 
 - `0` — command succeeded (including empty scalar arrays in `raw` and `--default` fallbacks).
 - `1` — key not found, value is `null` (without `--default`), or value cannot be represented in `raw` format.
-- `2` — invalid arguments, invalid selector or `--tool` name, missing `game.yaml`, missing explicit `--defaults`, invalid YAML, or symlink violation.
+- `2` — invalid arguments, invalid selector, missing `game.yaml`, missing explicit `--defaults`, or invalid YAML.

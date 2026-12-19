@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -63,41 +62,34 @@ internal sealed class MonoFactsVerifier
 
         foreach (var method in facts.Methods)
         {
+            var methodLabel = $"{method.DeclaringFullType}.{method.MethodName}";
+
             // 1. Callees (class-wide, matching NativeFactsVerifier semantics)
-            foreach (var callee in method.Callees)
-            {
-                if (callee.IsPrivateScopeOrObfuscatedHelper)
-                    continue;
-
-                if (CalleeNormalizer.TryNormalize(callee.TypeFull, callee.MethodName, requireValidCSharpNames: true) is not { } normalized)
-                    continue;
-
-                if (!checkedCallees.Add(normalized.FullKey))
-                    continue;
-
-                if (!referencedCallees.Contains(normalized.FullKey) &&
-                    !referencedCallees.Contains(normalized.ShortKey) &&
-                    !RoslynSymbolHelper.IsInaccessibleExternalCall(
-                        compilation, targetSymbol, strippedFullType,
-                        normalized.TypePart, normalized.MethodPart, assembly,
-                        CandidateCompiler.CandidateAssemblyName))
-                {
-                    mismatches.Add($"Missing CIL call '{normalized.FullKey}' (observed in {method.DeclaringFullType}.{method.MethodName}).");
-                }
-            }
+            SemanticFactVerifier.CheckCallees(
+                method.Callees
+                    .Where(c => !c.IsPrivateScopeOrObfuscatedHelper)
+                    .Select(c => CalleeNormalizer.TryNormalize(c.TypeFull, c.MethodName, requireValidCSharpNames: true))
+                    .OfType<NormalizedCallee>(),
+                checkedCallees,
+                referencedCallees,
+                isExempt: normalized => RoslynSymbolHelper.IsInaccessibleExternalCall(
+                    compilation, targetSymbol, strippedFullType,
+                    normalized.TypePart, normalized.MethodPart, assembly,
+                    CandidateCompiler.CandidateAssemblyName),
+                evidenceKind: "CIL",
+                methodLabel: methodLabel,
+                mismatches);
 
             // 2. String literals (class-wide)
-            foreach (var str in method.Strings)
-            {
-                if (string.IsNullOrEmpty(str) || !checkedStrings.Add(str))
-                    continue;
-
-                if (!stringLiterals.Contains(str))
-                {
-                    mismatches.Add(
-                        $"Missing CIL string literal {JsonSerializer.Serialize(str)} (observed in {method.DeclaringFullType}.{method.MethodName}).");
-                }
-            }
+            SemanticFactVerifier.CheckStrings(
+                method.Strings,
+                checkedStrings,
+                stringLiterals,
+                inlinedStrings: null,
+                shouldSkip: null,
+                evidenceKind: "CIL",
+                methodLabel: methodLabel,
+                mismatches);
 
             // 3. Own-type field writes (hard gate) and reads (warning, plus hard gate for obfuscated helpers)
             CSharpFactsBag? perMethodCs = null;
@@ -115,8 +107,7 @@ internal sealed class MonoFactsVerifier
                     matchedCandidateSymbols.Add(sym);
             }
 
-            var canCheckPerMethod = perMethodCs is not null;
-            var isUnmatchedObfuscatedMethod = !canCheckPerMethod &&
+            var isUnmatchedObfuscatedMethod = perMethodCs is null &&
                                               !method.IsCompilerGeneratedOwner &&
                                               !method.IsCompilerGeneratedMethod &&
                                               !TypeNameHelper.IsValidCSharpMethodName(method.MethodName);
@@ -130,25 +121,22 @@ internal sealed class MonoFactsVerifier
 
                 if (fa.IsWrite)
                 {
-                    var satisfiedByAutoAccessor = memberAccessors.IsWriteSatisfiedByAutoAccessor(
-                        method.MethodName, fa.LogicalName, fa.IsBackingField, fa.DeclaringTypeFull);
-
-                    var writtenInMethod = canCheckPerMethod
-                        ? perMethodCs!.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName))
-                        : classWideCs.FieldWrites.Contains((fa.DeclaringTypeFull, fa.LogicalName));
-
-                    if (!satisfiedByAutoAccessor && !writtenInMethod)
-                    {
-                        var key = canCheckPerMethod
-                            ? $"write:{method.DeclaringFullType}.{method.MethodName}:{fa.DeclaringTypeFull}.{fa.LogicalName}"
-                            : $"write:class:{fa.DeclaringTypeFull}.{fa.LogicalName}";
-                        if (reportedMismatches.Add(key))
-                        {
-                            var backingNote = fa.IsBackingField ? " (auto-property backing field)" : "";
-                            mismatches.Add(
-                                $"Missing CIL field write to '{fa.DeclaringTypeFull}.{fa.LogicalName}'{backingNote} in '{method.MethodName}' (observed in {method.DeclaringFullType}.{method.MethodName}).");
-                        }
-                    }
+                    SemanticFactVerifier.CheckOwnFieldWrite(
+                        memberAccessors,
+                        classWideCs,
+                        perMethodCs,
+                        method.DeclaringFullType,
+                        method.MethodName,
+                        fa.DeclaringTypeFull,
+                        fa.DeclaringTypeFull,
+                        fa.LogicalName,
+                        fa.IsBackingField,
+                        isInlined: false,
+                        evidenceKind: "CIL",
+                        detailNote: null,
+                        methodLabel: methodLabel,
+                        reportedMismatches,
+                        mismatches);
                 }
 
                 if (fa.IsRead && isUnmatchedObfuscatedMethod &&
@@ -158,60 +146,48 @@ internal sealed class MonoFactsVerifier
                     unmatchedObfuscatedFieldReads.Add((fa.DeclaringTypeFull, fa.LogicalName));
                 }
 
-                if (fa.IsRead && canCheckPerMethod)
+                if (fa.IsRead && perMethodCs is not null)
                 {
-                    var satisfiedByAutoAccessor = memberAccessors.IsReadSatisfiedByAutoAccessor(
-                        method.MethodName, fa.LogicalName, fa.IsBackingField, fa.DeclaringTypeFull);
-
-                    var readInMethod = perMethodCs!.FieldReads.Contains((fa.DeclaringTypeFull, fa.LogicalName));
-                    if (!satisfiedByAutoAccessor && !readInMethod)
-                    {
-                        var warnKey = $"read:{method.DeclaringFullType}.{method.MethodName}:{fa.DeclaringTypeFull}.{fa.LogicalName}";
-                        if (reportedWarnings.Add(warnKey))
-                        {
-                            warnings.Add(
-                                $"CIL field read of '{fa.DeclaringTypeFull}.{fa.LogicalName}' not observed in C# method '{method.MethodName}' (verify no wrong sibling field or dropped branch).");
-                        }
-                    }
+                    SemanticFactVerifier.CheckOwnFieldRead(
+                        memberAccessors,
+                        perMethodCs,
+                        method.DeclaringFullType,
+                        method.MethodName,
+                        fa.DeclaringTypeFull,
+                        fa.DeclaringTypeFull,
+                        fa.LogicalName,
+                        fa.IsBackingField,
+                        isInlined: false,
+                        evidenceKindCapitalized: "CIL",
+                        offsetNote: null,
+                        reportedWarnings,
+                        warnings);
                 }
             }
 
             // 4. Float/double constants (class-wide, exact same tolerances as SemanticFactVerifier)
-            foreach (var fc in method.FloatConstants)
-            {
-                if (FloatConstantMatcher.IsTrivialOrNoiseFloat(fc.Value))
-                    continue;
-
-                if (!FloatConstantMatcher.MatchesFloat(fc.Value, fc.NBytes, classWideCs, []))
-                {
-                    var bits = fc.NBytes == 4
-                        ? $"0x{BitConverter.SingleToUInt32Bits((float)fc.Value):X8}"
-                        : $"0x{BitConverter.DoubleToUInt64Bits(fc.Value):X16}";
-                    var key = $"float:{bits}:{fc.NBytes}";
-                    if (reportedMismatches.Add(key))
-                    {
-                        mismatches.Add(
-                            $"Missing CIL float constant {fc.Value:G9} ({bits}, {fc.NBytes}B) (observed in {method.DeclaringFullType}.{method.MethodName}).");
-                    }
-                }
-            }
+            SemanticFactVerifier.CheckFloatConstants(
+                method.FloatConstants.Select(fc => (fc.Value, fc.NBytes, (string?)null)),
+                classWideCs,
+                inlinedFloats: [],
+                reportedMismatches,
+                evidenceKind: "CIL",
+                methodLabel: methodLabel,
+                mismatches);
 
             // 5. Catch handler parity
-            if (method.CatchCount > 0)
-            {
-                var hasCatch = canCheckPerMethod ? perMethodCs!.CatchCount > 0 : classWideCs.CatchCount > 0;
-                if (!hasCatch)
-                {
-                    var key = canCheckPerMethod
-                        ? $"catch:{method.DeclaringFullType}.{method.MethodName}"
-                        : $"catch:token:{method.MetadataToken}";
-                    if (reportedMismatches.Add(key))
-                    {
-                        mismatches.Add(
-                            $"CIL method '{method.MethodName}' has {method.CatchCount} catch handler(s), but C# code has no try/catch block.");
-                    }
-                }
-            }
+            SemanticFactVerifier.CheckCatchParity(
+                method.CatchCount,
+                inlinedHasCatch: false,
+                perMethodCs,
+                classWideCs,
+                method.DeclaringFullType,
+                method.MethodName,
+                fallbackKey: $"catch:token:{method.MetadataToken}",
+                evidenceKindCapitalized: "CIL",
+                observedSuffix: null,
+                reportedMismatches,
+                mismatches);
         }
 
         if (hasUnmatchedObfuscatedMethods)

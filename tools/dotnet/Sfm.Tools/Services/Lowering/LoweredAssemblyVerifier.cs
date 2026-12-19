@@ -4,15 +4,7 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Lowering;
 
-public interface ILoweredAssemblyVerifier
-{
-    IReadOnlyList<string> VerifySemantics(
-        IReadOnlyList<SyntaxTree> syntaxTrees,
-        string dummyDllDir,
-        string assemblyName);
-}
-
-internal sealed class LoweredAssemblyVerifier : ILoweredAssemblyVerifier
+internal sealed class LoweredAssemblyVerifier
 {
     public IReadOnlyList<string> VerifySemantics(
         IReadOnlyList<SyntaxTree> syntaxTrees,

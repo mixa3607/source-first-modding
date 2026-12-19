@@ -5,22 +5,14 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-public interface ICandidateVerifier
-{
-    CheckResult CheckIl2Cpp(Il2CppVerificationOptions options);
-
-    CheckResult CheckMono(MonoVerificationOptions options);
-}
-
 internal sealed class CandidateVerifier(
-    IReferenceModuleLoader moduleLoader,
+    ReferenceModuleLoader moduleLoader,
     CandidateCompiler compiler,
-    IArtifactScanner artifactScanner,
-    Il2CppContractVerifier il2CppContractVerifier,
+    ArtifactScanner artifactScanner,
+    MemberContractVerifier memberContractVerifier,
     NativeFactsVerifier nativeFactsVerifier,
-    IMonoCilFactExtractor monoFactExtractor,
-    MonoContractVerifier monoContractVerifier,
-    MonoFactsVerifier monoFactsVerifier) : ICandidateVerifier
+    MonoCilFactExtractor monoFactExtractor,
+    MonoFactsVerifier monoFactsVerifier)
 {
     private static readonly string[] UnsafeCalleePrefixes =
     [
@@ -41,13 +33,12 @@ internal sealed class CandidateVerifier(
         "System.Runtime.CompilerServices.Unsafe$$InitBlock",
     ];
 
-    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+    private readonly ReferenceModuleLoader _moduleLoader = moduleLoader;
     private readonly CandidateCompiler _compiler = compiler;
-    private readonly IArtifactScanner _artifactScanner = artifactScanner;
-    private readonly Il2CppContractVerifier _il2CppContractVerifier = il2CppContractVerifier;
+    private readonly ArtifactScanner _artifactScanner = artifactScanner;
+    private readonly MemberContractVerifier _memberContractVerifier = memberContractVerifier;
     private readonly NativeFactsVerifier _nativeFactsVerifier = nativeFactsVerifier;
-    private readonly IMonoCilFactExtractor _monoFactExtractor = monoFactExtractor;
-    private readonly MonoContractVerifier _monoContractVerifier = monoContractVerifier;
+    private readonly MonoCilFactExtractor _monoFactExtractor = monoFactExtractor;
     private readonly MonoFactsVerifier _monoFactsVerifier = monoFactsVerifier;
 
     public CheckResult CheckMono(MonoVerificationOptions options)
@@ -72,7 +63,7 @@ internal sealed class CandidateVerifier(
             observedExceptions: monoFacts.ObservedExceptions,
             isMono: true);
 
-        var contractMismatches = _monoContractVerifier.Verify(
+        var contractMismatches = _memberContractVerifier.VerifyMono(
             options.ManagedDir, monoFacts.TargetType, options.FullType, compilation, syntaxTree, options.Assembly);
 
         var (semanticMismatches, semanticWarnings) = compileErrors.Count == 0
@@ -125,7 +116,7 @@ internal sealed class CandidateVerifier(
             allowUnsafe: allowUnsafe,
             observedExceptions: observedExceptions);
 
-        var contractMismatches = _il2CppContractVerifier.Verify(
+        var contractMismatches = _memberContractVerifier.VerifyIl2Cpp(
             index, options.FullType, compilation, syntaxTree, options.Assembly, options.Cpp2IlOutputDir);
 
         List<string> semanticMismatches = [];

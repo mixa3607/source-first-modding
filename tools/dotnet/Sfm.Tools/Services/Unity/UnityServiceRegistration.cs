@@ -13,18 +13,18 @@ public static class UnityServiceRegistration
 {
     public static IServiceCollection AddUnityServices(this IServiceCollection services) =>
         services
-            .AddSingleton<IUnityCompileLogParser, UnityCompileLogParser>()
-            .AddSingleton<IUnityProjectFiles, UnityProjectFiles>()
-            .AddSingleton<IUnityScriptIndexer, UnityScriptIndexer>()
-            .AddSingleton<IUnityAssetIndexer, UnityAssetIndexer>()
-            .AddSingleton<IAddressablesCatalogReader, AddressablesCatalogReader>()
-            .AddSingleton<IAddressablesCatalogResolver, AddressablesCatalogResolver>()
-            .AddSingleton<IUnityShaderDumpParser, UnityShaderDumpParser>()
-            .AddSingleton<IUnityShaderDecompilerRunner, UnityShaderDecompilerRunner>()
-            .AddSingleton<IUnityShaderHlslAnnotator, UnityShaderHlslAnnotator>()
-            .AddSingleton<IUnityBootstrapConfigLoader, UnityBootstrapConfigLoader>()
-            .AddSingleton<IUnityProjectFixesService, UnityProjectFixesService>()
-            .AddSingleton<IUnityPackageUnpacker, UnityPackageUnpacker>()
-            .AddSingleton<IUnityPluginFetcher, UnityPluginFetcher>()
-            .AddSingleton<IUnityAssetIndexService, UnityAssetIndexService>();
+            .AddSingleton<UnityCompileLogParser>()
+            .AddSingleton<UnityProjectFiles>()
+            .AddSingleton<UnityScriptIndexer>()
+            .AddSingleton<UnityAssetIndexer>()
+            .AddSingleton<AddressablesCatalogReader>()
+            .AddSingleton<AddressablesCatalogResolver>()
+            .AddSingleton<UnityShaderDumpParser>()
+            .AddSingleton<UnityShaderDecompilerRunner>()
+            .AddSingleton<UnityShaderHlslAnnotator>()
+            .AddSingleton<UnityBootstrapConfigLoader>()
+            .AddSingleton<UnityProjectFixesService>()
+            .AddSingleton<UnityPackageUnpacker>()
+            .AddSingleton<UnityPluginFetcher>()
+            .AddSingleton<UnityAssetIndexService>();
 }

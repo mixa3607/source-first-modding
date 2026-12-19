@@ -101,7 +101,7 @@ public static partial class YamlJsonConverter
         return YamlSerializer.Serialize(clr).TrimEnd('\r', '\n');
     }
 
-    public static bool TryFormatRaw(JsonNode? node, string selector, out IReadOnlyList<string> lines)
+    public static IReadOnlyList<string> FormatRaw(JsonNode? node, string selector)
     {
         if (node is null)
         {
@@ -111,8 +111,7 @@ public static partial class YamlJsonConverter
         switch (node)
         {
             case JsonValue scalar:
-                lines = [FormatRawScalar(scalar)];
-                return true;
+                return [FormatRawScalar(scalar)];
 
             case JsonArray array:
             {
@@ -135,8 +134,7 @@ public static partial class YamlJsonConverter
                     result.Add(text);
                 }
 
-                lines = result;
-                return true;
+                return result;
             }
 
             case JsonObject:

@@ -1,14 +1,14 @@
 using System.Globalization;
-using System.Text;
 using AsmResolver;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Reconstruction.Verification;
 
-internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoader)
+internal sealed class AttributeContractVerifier(ReferenceModuleLoader moduleLoader)
 {
     private static readonly HashSet<string> IgnoredAttributes = new(StringComparer.Ordinal)
     {
@@ -40,7 +40,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         "Sfm.ReconstructionAttribute",
     };
 
-    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+    private readonly ReferenceModuleLoader _moduleLoader = moduleLoader;
 
     public HashSet<string> Verify(
         string refDir,
@@ -131,7 +131,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
                 continue;
             }
 
-            if (IsCompilerGeneratedName(fname))
+            if (TypeNameHelper.IsCompilerGeneratedName(fname))
                 continue;
 
             if (!candFields.TryGetValue(fname, out var candField))
@@ -150,7 +150,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         foreach (var refProp in refType.Properties)
         {
             var pname = refProp.Name?.Value;
-            if (string.IsNullOrEmpty(pname) || IsCompilerGeneratedName(pname))
+            if (string.IsNullOrEmpty(pname) || TypeNameHelper.IsCompilerGeneratedName(pname))
                 continue;
             if (!HasSignificantAttributes(refProp.CustomAttributes))
                 continue;
@@ -171,7 +171,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         foreach (var refEvent in refType.Events)
         {
             var ename = refEvent.Name?.Value;
-            if (string.IsNullOrEmpty(ename) || IsCompilerGeneratedName(ename))
+            if (string.IsNullOrEmpty(ename) || TypeNameHelper.IsCompilerGeneratedName(ename))
                 continue;
             if (!HasSignificantAttributes(refEvent.CustomAttributes))
                 continue;
@@ -188,13 +188,14 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         foreach (var refMethod in refType.Methods)
         {
             var mname = refMethod.Name?.Value;
-            if (string.IsNullOrEmpty(mname) || IsCompilerGeneratedName(mname))
+            if (string.IsNullOrEmpty(mname) || TypeNameHelper.IsCompilerGeneratedName(mname))
                 continue;
 
+            var isExtension = refMethod.HasCustomAttribute("System.Runtime.CompilerServices.ExtensionAttribute");
             var needsMethodCheck = HasSignificantAttributes(refMethod.CustomAttributes)
-                                   || HasExtensionAttribute(refMethod)
+                                   || isExtension
                                    || refMethod.ParameterDefinitions.Any(p =>
-                                       HasSignificantAttributes(p.CustomAttributes) || HasParamArrayAttribute(p));
+                                       HasSignificantAttributes(p.CustomAttributes) || p.HasCustomAttribute("System.ParamArrayAttribute"));
             if (!needsMethodCheck)
                 continue;
 
@@ -203,7 +204,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
                 continue;
 
             var methodLabel = $"Method '{candType.Name}.{mname}'";
-            if (HasExtensionAttribute(refMethod) && !candMethod.IsExtensionMethod)
+            if (isExtension && !candMethod.IsExtensionMethod)
                 mismatches.Add($"{methodLabel} must be an extension method (first parameter requires 'this' modifier).");
 
             VerifyCustomAttributes(refMethod.CustomAttributes, candMethod.GetAttributes(), methodLabel, targetPrefix: null, mismatches);
@@ -218,7 +219,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
 
                 var candParam = candMethod.Parameters[paramIdx];
                 var paramLabel = $"Parameter '{candParam.Name}' of '{candType.Name}.{mname}'";
-                if (HasParamArrayAttribute(refParam) && !candParam.IsParams)
+                if (refParam.HasCustomAttribute("System.ParamArrayAttribute") && !candParam.IsParams)
                     mismatches.Add($"{paramLabel} requires 'params' modifier (from original metadata).");
 
                 VerifyCustomAttributes(refParam.CustomAttributes, candParam.GetAttributes(), paramLabel, targetPrefix: null, mismatches);
@@ -232,7 +233,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         foreach (var refNested in refType.NestedTypes)
         {
             var nname = refNested.Name?.Value;
-            if (string.IsNullOrEmpty(nname) || IsCompilerGeneratedName(nname))
+            if (string.IsNullOrEmpty(nname) || TypeNameHelper.IsCompilerGeneratedName(nname))
                 continue;
             if (candNested.TryGetValue(nname, out var candNestedType))
                 VerifyTypeRecursive(refNested, candNestedType, mismatches, serializedBackingProps: null);
@@ -360,7 +361,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
 
         return element switch
         {
-            Utf8String s => QuoteString(s.Value),
+            Utf8String s => SymbolDisplay.FormatLiteral(s.Value, quote: true),
             TypeSignature ts => "typeof(" + FormatAsmResolverType(ts) + ")",
             _ => FormatPrimitiveValue(element),
         };
@@ -396,7 +397,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
             ulong v => v.ToString(CultureInfo.InvariantCulture),
             float f => f.ToString("R", CultureInfo.InvariantCulture),
             double d => d.ToString("R", CultureInfo.InvariantCulture),
-            string s => QuoteString(s),
+            string s => SymbolDisplay.FormatLiteral(s, quote: true),
             _ => value.ToString() ?? "",
         };
 
@@ -418,23 +419,16 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
             case ArrayTypeSignature arr:
                 return FormatAsmResolverType(arr.BaseType) + "[" + new string(',', Math.Max(0, arr.Rank - 1)) + "]";
             case GenericInstanceTypeSignature gi:
-                var genBase = FormatAsmResolverTypeDefOrRef(gi.GenericType);
+                var genBase = gi.GenericType.FullName;
                 var genArgs = string.Join(",", gi.TypeArguments.Select(FormatAsmResolverType));
                 return $"{genBase}[{genArgs}]";
             case TypeDefOrRefSignature tdor:
-                return FormatAsmResolverTypeDefOrRef(tdor.Type);
+                return tdor.Type.FullName;
             case CorLibTypeSignature cor:
                 return cor.FullName;
             default:
                 return ts.FullName;
         }
-    }
-
-    private static string FormatAsmResolverTypeDefOrRef(ITypeDefOrRef? tdor)
-    {
-        if (tdor is null)
-            return "";
-        return tdor.FullName;
     }
 
     private static string FormatRoslynType(ITypeSymbol? symbol)
@@ -465,27 +459,6 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
         }
 
         return symbol.ToDisplayString();
-    }
-
-    private static string QuoteString(string s)
-    {
-        var sb = new StringBuilder(s.Length + 2);
-        sb.Append('"');
-        foreach (var ch in s)
-        {
-            switch (ch)
-            {
-                case '\\': sb.Append("\\\\"); break;
-                case '"': sb.Append("\\\""); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\t': sb.Append("\\t"); break;
-                default: sb.Append(ch); break;
-            }
-        }
-
-        sb.Append('"');
-        return sb.ToString();
     }
 
     private static IMethodSymbol? MatchMethod(List<IMethodSymbol> candMethods, MethodDefinition refMethod)
@@ -545,18 +518,9 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
             return !string.IsNullOrEmpty(full) && !IgnoredAttributes.Contains(full);
         });
 
-    private static bool HasExtensionAttribute(MethodDefinition m) =>
-        m.HasCustomAttribute("System.Runtime.CompilerServices.ExtensionAttribute");
-
-    private static bool HasParamArrayAttribute(ParameterDefinition p) =>
-        p.HasCustomAttribute("System.ParamArrayAttribute");
-
     private static bool HasNonSerialized(IFieldSymbol f) =>
         f.GetAttributes().Any(a =>
             string.Equals(FormatRoslynType(a.AttributeClass), "System.NonSerializedAttribute", StringComparison.Ordinal));
-
-    private static bool IsCompilerGeneratedName(string name) =>
-        TypeNameHelper.IsCompilerGeneratedName(name);
 
     private sealed record CanonicalAttribute(string TypeFullName, string[] CtorArgs, string[] NamedArgs)
     {
@@ -573,10 +537,7 @@ internal sealed class AttributeContractVerifier(IReferenceModuleLoader moduleLoa
 
         public string FormatForDisplay()
         {
-            var shortName = TypeFullName;
-            var lastDot = shortName.LastIndexOf('.');
-            if (lastDot >= 0)
-                shortName = shortName[(lastDot + 1)..];
+            var shortName = TypeNameHelper.GetShortName(TypeFullName);
             if (shortName.EndsWith("Attribute", StringComparison.Ordinal) && shortName.Length > "Attribute".Length)
                 shortName = shortName[..^"Attribute".Length];
 

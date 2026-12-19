@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -8,12 +9,62 @@ using Sfm.Common.Services;
 
 namespace Sfm.Tools.Services.Reconstruction.Triage;
 
-public interface IReconstructionTriageAnalyzer
-{
-    TriageReport Analyze(TriageAnalysisOptions options);
-}
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record TriageTypeEntry(
+    string FullType,
+    string RelativePath,
+    int Tier,
+    int Score,
+    bool Reconstructable,
+    string? Kind,
+    int? RvaMethodCount,
+    int CompileErrorCount,
+    Dictionary<string, int> CompileErrorCodes,
+    Dictionary<string, int> Artifacts,
+    Cpp2IlRecoveryTypeInfo? RecoveryReport);
 
-public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanner) : IReconstructionTriageAnalyzer
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record TriageRecommendedTypes(
+    List<string> Tier1,
+    List<string> Tier2);
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record TriageSummary(
+    int TotalFiles,
+    int ReconstructableTypes,
+    int NonReconstructableSkipped,
+    int Tier1Critical,
+    int Tier2High,
+    int Tier3Clean,
+    int TotalCompileErrors,
+    int TotalArtifactHits,
+    int TotalRecoveryFlaggedMethods,
+    Dictionary<string, int> CompileErrorsByCode,
+    Dictionary<string, int> ArtifactsByRule,
+    Dictionary<string, int> RecoveryIssuesByCode);
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record TriageReport(
+    string Assembly,
+    string Backend,
+    string ProjectPath,
+    bool RecoveryReportUsed,
+    bool Il2CppMetadataUsed,
+    TriageSummary Summary,
+    TriageRecommendedTypes RecommendedTypes,
+    List<TriageTypeEntry> Types);
+
+public sealed record TriageAnalysisOptions(
+    string Assembly,
+    string Backend,
+    LoadedProject LoadedProject,
+    IReadOnlyDictionary<string, Cpp2IlRecoveryTypeInfo>? RecoveryByMetadataType = null,
+    Il2CppIndex? Il2CppIndex = null,
+    bool IncludeClean = false,
+    bool IncludeNonReconstructable = false,
+    int? Top = null);
+
+public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner)
 {
     private static readonly HashSet<string> SkippedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -48,7 +99,7 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
         ArtifactScanner.Rules.EmptyIf,
     };
 
-    private readonly IArtifactScanner _artifactScanner = artifactScanner;
+    private readonly ArtifactScanner _artifactScanner = artifactScanner;
 
     public TriageReport Analyze(TriageAnalysisOptions options)
     {
@@ -467,15 +518,9 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
     {
         var types = new List<string>();
         string? primaryKind = null;
-        var root = tree.GetRoot();
-        foreach (var node in root.DescendantNodes())
+        foreach (var (decl, ns, name, typeParams) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(tree.GetRoot()))
         {
-            if (node is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
-                continue;
-            if (node.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
-                continue;
-
-            primaryKind ??= node switch
+            primaryKind ??= decl switch
             {
                 ClassDeclarationSyntax => "class",
                 StructDeclarationSyntax => "struct",
@@ -486,29 +531,10 @@ public sealed class ReconstructionTriageAnalyzer(IArtifactScanner artifactScanne
                 _ => null,
             };
 
-            var name = node switch
-            {
-                TypeDeclarationSyntax td => td.TypeParameterList is { Parameters.Count: > 0 } tp
-                    ? $"{td.Identifier.ValueText}<{string.Join(", ", tp.Parameters.Select(p => p.Identifier.ValueText))}>"
-                    : td.Identifier.ValueText,
-                DelegateDeclarationSyntax dd => dd.TypeParameterList is { Parameters.Count: > 0 } tp
-                    ? $"{dd.Identifier.ValueText}<{string.Join(", ", tp.Parameters.Select(p => p.Identifier.ValueText))}>"
-                    : dd.Identifier.ValueText,
-                BaseTypeDeclarationSyntax bt => bt.Identifier.ValueText,
-                _ => null,
-            };
-            if (string.IsNullOrEmpty(name))
-                continue;
-
-            var nsParts = new Stack<string>();
-            for (var parent = node.Parent; parent is not null; parent = parent.Parent)
-            {
-                if (parent is BaseNamespaceDeclarationSyntax ns)
-                    nsParts.Push(ns.Name.ToString());
-            }
-
-            var full = nsParts.Count > 0 ? $"{string.Join('.', nsParts)}.{name}" : name;
-            types.Add(full);
+            var genericName = typeParams is { Parameters.Count: > 0 }
+                ? $"{name}<{string.Join(", ", typeParams.Parameters.Select(p => p.Identifier.ValueText))}>"
+                : name;
+            types.Add(string.IsNullOrEmpty(ns) ? genericName : $"{ns}.{genericName}");
         }
 
         return (types, primaryKind);

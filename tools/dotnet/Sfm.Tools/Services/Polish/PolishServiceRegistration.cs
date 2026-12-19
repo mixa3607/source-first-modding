@@ -9,8 +9,8 @@ public static class PolishServiceRegistration
 {
     public static IServiceCollection AddPolishServices(this IServiceCollection services) =>
         services
-            .AddSingleton<ICompilationReferenceIndexBuilder, CompilationReferenceIndexBuilder>()
-            .AddSingleton<IPolishCodeInspector, PolishCodeInspector>()
-            .AddSingleton<IPolishPlanApplier, PolishPlanApplier>()
-            .AddSingleton<IIlEquivalenceVerifier, IlEquivalenceVerifier>();
+            .AddSingleton<CompilationReferenceIndexBuilder>()
+            .AddSingleton<PolishCodeInspector>()
+            .AddSingleton<PolishPlanApplier>()
+            .AddSingleton<IlEquivalenceVerifier>();
 }

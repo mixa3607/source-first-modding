@@ -7,12 +7,12 @@ namespace Sfm.Tools.Commands.Reconstruction;
 
 internal sealed class ReconstructionTriageService(
     ReconstructConfigResolver configResolver,
-    IProjectLoader projectLoader,
-    IReconstructionTriageAnalyzer analyzer)
+    ProjectLoader projectLoader,
+    ReconstructionTriageAnalyzer analyzer)
 {
     private readonly ReconstructConfigResolver _configResolver = configResolver;
-    private readonly IProjectLoader _projectLoader = projectLoader;
-    private readonly IReconstructionTriageAnalyzer _analyzer = analyzer;
+    private readonly ProjectLoader _projectLoader = projectLoader;
+    private readonly ReconstructionTriageAnalyzer _analyzer = analyzer;
 
     public TriageReport Triage(
         string repoRoot,

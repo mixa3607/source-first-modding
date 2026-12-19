@@ -93,17 +93,8 @@ public static class RenameEligibilityChecker
         int? line = null,
         bool checkNameof = true)
     {
-        if (symbol is not (IFieldSymbol or IMethodSymbol))
-            return FormatMemberReason("not a field or method", symbol, line);
-
-        if (symbol.DeclaredAccessibility != Accessibility.Private || symbol.IsImplicitlyDeclared)
-            return FormatMemberReason("member is not explicitly private", symbol, line);
-
         if (!UninformativeNames.IsObfuscatedIdentifier(symbol.Name))
             return FormatMemberReason("member name is not an obfuscated identifier", symbol, line);
-
-        if (symbol.ContainingType is null)
-            return FormatMemberReason("missing containing type", symbol, line);
 
         for (var cur = symbol.ContainingType; cur is not null; cur = cur.ContainingType)
         {
@@ -129,9 +120,6 @@ public static class RenameEligibilityChecker
         }
         else if (symbol is IMethodSymbol method)
         {
-            if (method.MethodKind != MethodKind.Ordinary)
-                return FormatMemberReason("special or compiler method", symbol, line);
-
             if (method.IsOverride || method.IsVirtual || method.IsAbstract || method.IsExtern ||
                 !method.ExplicitInterfaceImplementations.IsEmpty)
             {

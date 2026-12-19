@@ -20,16 +20,11 @@ public sealed record Il2CppIndexBuildSummary(
     int ScriptMetadata,
     int ScriptMetadataMethods);
 
-public interface IIl2CppMetadataIndexBuilder
-{
-    Il2CppIndexBuildSummary Build(string dataDir, string? outputPath = null);
-}
-
 public sealed class Il2CppMetadataIndexBuilder(
-    ISerializationService serializer,
-    ILogger<Il2CppMetadataIndexBuilder> logger) : IIl2CppMetadataIndexBuilder
+    SerializationService serializer,
+    ILogger<Il2CppMetadataIndexBuilder> logger)
 {
-    private readonly ISerializationService _serializer = serializer;
+    private readonly SerializationService _serializer = serializer;
     private readonly ILogger<Il2CppMetadataIndexBuilder> _logger = logger;
 
     public Il2CppIndexBuildSummary Build(string dataDir, string? outputPath = null)
@@ -48,9 +43,7 @@ public sealed class Il2CppMetadataIndexBuilder(
             ? Path.Combine(fullDataDir, "il2cpp.sqlite")
             : outputPath);
 
-        var scriptData = _serializer.Deserialize<Il2CppScriptJson>(
-            File.ReadAllText(scriptJsonPath),
-            SerializationFormat.Json);
+        var scriptData = _serializer.DeserializeJson<Il2CppScriptJson>(File.ReadAllText(scriptJsonPath));
         var dump = Il2CppDumpParser.Parse(dumpCsPath);
         var imageBase = dump.ImageBase;
 
@@ -62,9 +55,8 @@ public sealed class Il2CppMetadataIndexBuilder(
 
         if (scriptStrings.Count == 0 && File.Exists(stringLiteralPath))
         {
-            var rawLiterals = _serializer.Deserialize<List<Il2CppStringLiteralJson>>(
-                File.ReadAllText(stringLiteralPath),
-                SerializationFormat.Json);
+            var rawLiterals = _serializer.DeserializeJson<List<Il2CppStringLiteralJson>>(
+                File.ReadAllText(stringLiteralPath));
             scriptStrings = rawLiterals
                 .Select(item => new Il2CppScriptStringJson(ParseHexAddress(item.Address), item.Value))
                 .ToList();

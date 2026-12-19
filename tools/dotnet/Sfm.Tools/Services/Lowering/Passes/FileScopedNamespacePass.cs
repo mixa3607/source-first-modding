@@ -16,11 +16,9 @@ internal sealed class FileScopedNamespacePass : ISyntaxLoweringPass
     {
         private readonly Dictionary<string, int> _stats = stats;
 
-        private void Bump(string key) => _stats[key] = _stats.TryGetValue(key, out var c) ? c + 1 : 1;
-
         public override SyntaxNode VisitFileScopedNamespaceDeclaration(FileScopedNamespaceDeclarationSyntax node)
         {
-            Bump("file-scoped-namespace");
+            _stats.Bump("file-scoped-namespace");
             var visited = (FileScopedNamespaceDeclarationSyntax)base.VisitFileScopedNamespaceDeclaration(node)!;
 
             var eol = SyntaxTriviaHelper.DetectEndOfLine(visited);

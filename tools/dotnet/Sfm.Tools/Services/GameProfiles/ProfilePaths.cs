@@ -5,8 +5,6 @@ internal static class ProfilePaths
 {
     private const string VirtualRoot = "/__virtual__";
 
-    public static void CheckDirectories(string path) => PathSafety.EnsureNoSymlinksToFsRoot(path);
-
     public static string ResolvePath(string root, string path)
     {
         var resolved = Path.GetFullPath(path.TrimStart('/'), root);

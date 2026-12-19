@@ -36,7 +36,7 @@ Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2`
 
 ### `unity fetch-plugins`
 
-Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendor/unity-plugins/plugins.yaml`](../../../../vendor/unity-plugins/plugins.yaml) (raw `files`, `.zip`/`.nupkg` `archives` verified by SHA-256, and `git` repositories pinned to a 40-character commit SHA). Rejects path traversal and symlinks, stages installs atomically, and skips plugins whose files or `.sfm-plugin-stamp.json` hashes already match.
+Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendor/unity-plugins/plugins.yaml`](../../../../vendor/unity-plugins/plugins.yaml) (raw `files`, `.zip`/`.nupkg` `archives` verified by SHA-256, and `git` repositories pinned to a 40-character commit SHA). Skips plugins whose `.sfm-spec-sha256` stamp already matches.
 
 ```sh
 ./tools/sfm-tools.sh unity fetch-plugins

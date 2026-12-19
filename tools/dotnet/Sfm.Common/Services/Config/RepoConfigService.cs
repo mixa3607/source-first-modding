@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 
 namespace Sfm.Common.Services.Config;
 
@@ -138,19 +137,9 @@ public sealed class ResolvedConfig
     }
 }
 
-public interface IRepoConfigService
+public sealed class RepoConfigService(RepoManager repoManager)
 {
-    string FindRepoRoot(string? startPath = null);
-
-    ResolvedConfig Load(string? repoRootOrStartPath = null, ConfigLoadOptions? options = null);
-}
-
-public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoConfigService
-{
-    private readonly IRepoManager _repoManager = repoManager;
-
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$")]
-    private static partial Regex ToolSlugRegex();
+    private readonly RepoManager _repoManager = repoManager;
 
     public string FindRepoRoot(string? startPath = null)
     {
@@ -168,7 +157,7 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
     {
         options ??= new ConfigLoadOptions();
         var repoRoot = FindRepoRoot(repoRootOrStartPath);
-        var tool = NormalizeToolSlug(options.Tool);
+        var tool = string.IsNullOrWhiteSpace(options.Tool) ? null : options.Tool.Trim();
 
         var layerSpecs = BuildLayerSpecs(repoRoot, tool, options.DefaultsPath, options.IncludeLocal);
         var merged = new JsonObject();
@@ -193,11 +182,6 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
                 continue;
             }
 
-            if (spec.RequireWithinRepo)
-            {
-                EnsureContainedInRepo(repoRoot, spec.FullPath, spec.Label);
-            }
-
             var yamlText = File.ReadAllText(spec.FullPath);
             var parsed = YamlJsonConverter.ParseYamlObject(yamlText, spec.Label);
             YamlJsonConverter.MergeInto(merged, parsed);
@@ -205,23 +189,6 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
         }
 
         return new ResolvedConfig(repoRoot, merged, layerInfos);
-    }
-
-    private static string? NormalizeToolSlug(string? tool)
-    {
-        if (string.IsNullOrWhiteSpace(tool))
-        {
-            return null;
-        }
-
-        var trimmed = tool.Trim();
-        if (!ToolSlugRegex().IsMatch(trimmed) || trimmed.Contains("..", StringComparison.Ordinal))
-        {
-            throw new ConfigUsageException(
-                $"Invalid tool name '{tool}'. Expected a single slug matching [A-Za-z0-9][A-Za-z0-9._-]* without '..'.");
-        }
-
-        return trimmed;
     }
 
     private static List<LayerSpec> BuildLayerSpecs(
@@ -237,13 +204,13 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
         {
             var resolvedDefaults = Path.GetFullPath(defaultsPath);
             var label = TryMakeRepoRelative(repoRoot, resolvedDefaults);
-            specs.Add(new LayerSpec(label, resolvedDefaults, Required: true, SkipNoLocal: false, RequireWithinRepo: false));
+            specs.Add(new LayerSpec(label, resolvedDefaults, Required: true, SkipNoLocal: false));
         }
         else if (tool is not null)
         {
             var rel = $"tools/deno/{tool}/appsettings.yaml";
             specs.Add(new LayerSpec(rel, Path.Combine(repoRoot, "tools", "deno", tool, "appsettings.yaml"),
-                Required: false, SkipNoLocal: false, RequireWithinRepo: true));
+                Required: false, SkipNoLocal: false));
         }
 
         // 2. game.yaml (required root manifest)
@@ -251,15 +218,14 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
             RepoManager.RepoRootMarkerFile,
             Path.Combine(repoRoot, RepoManager.RepoRootMarkerFile),
             Required: true,
-            SkipNoLocal: false,
-            RequireWithinRepo: true));
+            SkipNoLocal: false));
 
         // 3. config/<tool>.yaml (optional project-level tool overrides)
         if (tool is not null)
         {
             var rel = $"config/{tool}.yaml";
             specs.Add(new LayerSpec(rel, Path.Combine(repoRoot, "config", $"{tool}.yaml"),
-                Required: false, SkipNoLocal: false, RequireWithinRepo: true));
+                Required: false, SkipNoLocal: false));
         }
 
         // 4. game.local.yaml (optional machine-local overrides)
@@ -267,35 +233,17 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
             "game.local.yaml",
             Path.Combine(repoRoot, "game.local.yaml"),
             Required: false,
-            SkipNoLocal: !includeLocal,
-            RequireWithinRepo: true));
+            SkipNoLocal: !includeLocal));
 
         // 5. config/<tool>.local.yaml (optional machine-local tool overrides)
         if (tool is not null)
         {
             var rel = $"config/{tool}.local.yaml";
             specs.Add(new LayerSpec(rel, Path.Combine(repoRoot, "config", $"{tool}.local.yaml"),
-                Required: false, SkipNoLocal: !includeLocal, RequireWithinRepo: true));
+                Required: false, SkipNoLocal: !includeLocal));
         }
 
         return specs;
-    }
-
-    private static void EnsureContainedInRepo(string repoRoot, string filePath, string label)
-    {
-        if (!PathSafety.IsWithinRoot(repoRoot, filePath))
-        {
-            throw new ConfigUsageException($"Configuration file '{label}' escapes repository root '{repoRoot}'.");
-        }
-
-        try
-        {
-            PathSafety.EnsureNoSymlinks(repoRoot, filePath, checkLeaf: true);
-        }
-        catch (IOException ex)
-        {
-            throw new ConfigUsageException($"Configuration path '{label}' cannot traverse or target a symbolic link: {ex.Message}", ex);
-        }
     }
 
     private static string TryMakeRepoRelative(string repoRoot, string fullPath) =>
@@ -307,6 +255,5 @@ public sealed partial class RepoConfigService(IRepoManager repoManager) : IRepoC
         string Label,
         string FullPath,
         bool Required,
-        bool SkipNoLocal,
-        bool RequireWithinRepo);
+        bool SkipNoLocal);
 }

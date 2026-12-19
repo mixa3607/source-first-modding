@@ -15,8 +15,6 @@ internal sealed class FieldKeywordAutoPropertyPass : ISyntaxLoweringPass
     {
         private readonly Dictionary<string, int> _stats = stats;
 
-        private void Bump(string key) => _stats[key] = _stats.TryGetValue(key, out var c) ? c + 1 : 1;
-
         public override SyntaxNode VisitPropertyDeclaration(PropertyDeclarationSyntax node)
         {
             var visited = (PropertyDeclarationSyntax)base.VisitPropertyDeclaration(node)!;
@@ -60,7 +58,7 @@ internal sealed class FieldKeywordAutoPropertyPass : ISyntaxLoweringPass
 
             if (allTrivial)
             {
-                Bump("csharp14-field-autoprop");
+                _stats.Bump("csharp14-field-autoprop");
                 var newAccessors = accessors.Select(acc =>
                     SyntaxFactory.AccessorDeclaration(
                         acc.Kind(),
@@ -83,7 +81,7 @@ internal sealed class FieldKeywordAutoPropertyPass : ISyntaxLoweringPass
                     .WithAccessorList(accessorList);
             }
 
-            Bump("csharp14-field-nontrivial-UNHANDLED");
+            _stats.Bump("csharp14-field-nontrivial-UNHANDLED");
             return visited;
         }
 

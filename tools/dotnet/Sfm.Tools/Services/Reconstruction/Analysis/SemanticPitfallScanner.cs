@@ -39,16 +39,12 @@ public static class SemanticPitfallScanner
 
             // 2. Unity Rect.xMin/yMin mutation before width/height read/write in same block corrupts width/height.
             CheckRectMinMutation(block, model, issues);
-
-            // 3. Direct unreachable statement following unconditional return/throw/break/continue in same block.
-            CheckUnreachableStatements(block, issues);
         }
 
-        // 4. Constant-false if (false) / while (false) dead-code blocks (IL2CPP only; impossible in compiled IL2CPP).
-        if (!isMono)
-            CheckConstantFalseBranches(root, issues);
+        // 3. Unreachable code / constant-false dead-code blocks via Roslyn's built-in CS0162 diagnostic.
+        CheckUnreachableCodeDiagnostics(root, model, issues, isMono);
 
-        // 5. Thin forwarding overload dropping a parameter while target overload accepts more parameters (optional args).
+        // 4. Thin forwarding overload dropping a parameter while target overload accepts more parameters (optional args).
         foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             CheckUnusedForwardingParameter(method, model, issues);
 
@@ -261,63 +257,26 @@ public static class SemanticPitfallScanner
         }
     }
 
-    private static void CheckConstantFalseBranches(SyntaxNode root, List<ArtifactIssue> issues)
+    private static void CheckUnreachableCodeDiagnostics(
+        SyntaxNode root,
+        SemanticModel model,
+        List<ArtifactIssue> issues,
+        bool isMono)
     {
-        foreach (var node in root.DescendantNodes())
+        foreach (var diag in model.Compilation.GetDiagnostics())
         {
-            var condition = node switch
-            {
-                IfStatementSyntax ifStmt => ifStmt.Condition,
-                WhileStatementSyntax whileStmt => whileStmt.Condition,
-                _ => null,
-            };
-            if (condition is null || !IsConstantFalseCondition(condition))
+            if (diag.Id != "CS0162" || diag.Location.SourceTree != root.SyntaxTree)
                 continue;
 
-            var lineNum = condition.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            issues.Add(new ArtifactIssue(
-                lineNum,
-                "ConstantFalseBranch",
-                $"Constant-false condition '{condition.ToString().Trim()}' creates dead code and is forbidden in reconstructed source."));
-        }
-    }
-
-    private static bool IsConstantFalseCondition(ExpressionSyntax expr)
-    {
-        while (expr is ParenthesizedExpressionSyntax paren)
-            expr = paren.Expression;
-
-        if (expr.IsKind(SyntaxKind.FalseLiteralExpression))
-            return true;
-
-        if (expr is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: var operand, })
-        {
-            while (operand is ParenthesizedExpressionSyntax paren)
-                operand = paren.Expression;
-            return operand.IsKind(SyntaxKind.TrueLiteralExpression);
-        }
-
-        return false;
-    }
-
-    private static void CheckUnreachableStatements(BlockSyntax block, List<ArtifactIssue> issues)
-    {
-        var stmts = block.Statements;
-        for (var i = 0; i + 1 < stmts.Count; i++)
-        {
-            if (stmts[i] is not (ReturnStatementSyntax or ThrowStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax))
+            var stmt = root.FindNode(diag.Location.SourceSpan).FirstAncestorOrSelf<StatementSyntax>();
+            var isConstantFalseBranch = stmt?.Parent is IfStatementSyntax or WhileStatementSyntax ||
+                                        stmt?.Parent is BlockSyntax { Parent: IfStatementSyntax or WhileStatementSyntax, };
+            if (isMono && isConstantFalseBranch)
                 continue;
 
-            var next = stmts[i + 1];
-            if (next is LabeledStatementSyntax)
-                continue;
-
-            var lineNum = next.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            var snippet = next.ToString().Trim().Split('\n')[0].Trim();
-            issues.Add(new ArtifactIssue(
-                lineNum,
-                "UnreachableStatement",
-                $"Statement '{snippet}' is unreachable after unconditional '{stmts[i].ToString().Trim().Split('\n')[0].Trim()}'."));
+            var lineNum = diag.Location.GetLineSpan().StartLinePosition.Line + 1;
+            var rule = isConstantFalseBranch ? "ConstantFalseBranch" : "UnreachableStatement";
+            issues.Add(new ArtifactIssue(lineNum, rule, diag.GetMessage()));
         }
     }
 }

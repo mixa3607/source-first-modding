@@ -6,16 +6,16 @@ using Sfm.Common.CommandLine;
 namespace Sfm.Tools.Commands.Polish;
 
 internal sealed class CommandHandlers(
-    IRepoManager repos,
-    ICommandFileManager files,
-    ISerializationService serializer,
+    RepoManager repos,
+    CommandFileManager files,
+    SerializationService serializer,
     PolishService service,
     PolishRunExporter exporter,
     ILogger<CommandHandlers> logger)
 {
-    private readonly IRepoManager _repos = repos;
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
+    private readonly RepoManager _repos = repos;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
     private readonly PolishService _service = service;
     private readonly PolishRunExporter _exporter = exporter;
     private readonly ILogger<CommandHandlers> _logger = logger;

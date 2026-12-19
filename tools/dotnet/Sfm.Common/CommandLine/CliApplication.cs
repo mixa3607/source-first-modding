@@ -36,10 +36,10 @@ public static class CliApplication
 
     public static IServiceCollection AddSfmCommonServices(this IServiceCollection services) =>
         services
-            .AddSingleton<ISerializationService, SerializationService>()
-            .AddSingleton<ICommandFileManager, CommandFileManager>()
-            .AddSingleton<IRepoManager, RepoManager>()
-            .AddSingleton<IRepoConfigService, RepoConfigService>();
+            .AddSingleton<SerializationService>()
+            .AddSingleton<CommandFileManager>()
+            .AddSingleton<RepoManager>()
+            .AddSingleton<RepoConfigService>();
 
     public static Task<int> InvokeAsync(ParseResult parseResult) =>
         parseResult.InvokeAsync(new InvocationConfiguration

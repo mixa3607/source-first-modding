@@ -14,11 +14,43 @@ using Sfm.Common.Services.Serialization;
 namespace Sfm.Tools.Commands.Polish;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed class ApplyResult
+internal abstract class PolishVerificationResult
 {
     [JsonPropertyName("passed")]
     public bool Passed { get; set; }
 
+    [JsonPropertyName("compileErrors")]
+    public List<string> CompileErrors { get; set; } = [];
+
+    [JsonPropertyName("ilDiffs")]
+    public List<IlDiffEntry> IlDiffs { get; set; } = [];
+
+    [JsonPropertyName("checkedTypes")]
+    public int CheckedTypes { get; set; }
+
+    [JsonPropertyName("checkedMethods")]
+    public int CheckedMethods { get; set; }
+
+    [JsonPropertyName("checkedInstructions")]
+    public int CheckedInstructions { get; set; }
+
+    [JsonPropertyName("elapsedMs")]
+    public long ElapsedMs { get; set; }
+
+    public void RecordVerification(IlVerificationResult verification)
+    {
+        CompileErrors.AddRange(verification.CompileErrors);
+        IlDiffs.AddRange(verification.Diffs);
+        CheckedTypes = verification.CheckedTypes;
+        CheckedMethods = verification.CheckedMethods;
+        CheckedInstructions = verification.CheckedInstructions;
+        Passed = verification.Passed;
+    }
+}
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+internal sealed class ApplyResult : PolishVerificationResult
+{
     [JsonPropertyName("targetFile")]
     public string TargetFile { get; set; } = "";
 
@@ -33,35 +65,14 @@ internal sealed class ApplyResult
 
     [JsonPropertyName("validationErrors")]
     public List<string> ValidationErrors { get; set; } = [];
-
-    [JsonPropertyName("compileErrors")]
-    public List<string> CompileErrors { get; set; } = [];
-
-    [JsonPropertyName("ilDiffs")]
-    public List<IlDiffEntry> IlDiffs { get; set; } = [];
-
-    [JsonPropertyName("checkedTypes")]
-    public int CheckedTypes { get; set; }
-
-    [JsonPropertyName("checkedMethods")]
-    public int CheckedMethods { get; set; }
-
-    [JsonPropertyName("checkedInstructions")]
-    public int CheckedInstructions { get; set; }
-
-    [JsonPropertyName("elapsedMs")]
-    public long ElapsedMs { get; set; }
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BatchFileError(string RelativePath, List<string> Errors);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed class BatchApplyResult
+internal sealed class BatchApplyResult : PolishVerificationResult
 {
-    [JsonPropertyName("passed")]
-    public bool Passed { get; set; }
-
     [JsonPropertyName("plansProcessed")]
     public int PlansProcessed { get; set; }
 
@@ -76,41 +87,23 @@ internal sealed class BatchApplyResult
 
     [JsonPropertyName("fileErrors")]
     public List<BatchFileError> FileErrors { get; set; } = [];
-
-    [JsonPropertyName("compileErrors")]
-    public List<string> CompileErrors { get; set; } = [];
-
-    [JsonPropertyName("ilDiffs")]
-    public List<IlDiffEntry> IlDiffs { get; set; } = [];
-
-    [JsonPropertyName("checkedTypes")]
-    public int CheckedTypes { get; set; }
-
-    [JsonPropertyName("checkedMethods")]
-    public int CheckedMethods { get; set; }
-
-    [JsonPropertyName("checkedInstructions")]
-    public int CheckedInstructions { get; set; }
-
-    [JsonPropertyName("elapsedMs")]
-    public long ElapsedMs { get; set; }
 }
 
 internal sealed class PolishService(
-    ISerializationService serializer,
-    IProjectLoader projectLoader,
-    ICompilationReferenceIndexBuilder indexBuilder,
-    IPolishCodeInspector codeInspector,
-    IPolishPlanApplier planApplier,
-    IIlEquivalenceVerifier ilVerifier,
+    SerializationService serializer,
+    ProjectLoader projectLoader,
+    CompilationReferenceIndexBuilder indexBuilder,
+    PolishCodeInspector codeInspector,
+    PolishPlanApplier planApplier,
+    IlEquivalenceVerifier ilVerifier,
     ILogger<PolishService> logger)
 {
-    private readonly ISerializationService _serializer = serializer;
-    private readonly IProjectLoader _projectLoader = projectLoader;
-    private readonly ICompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
-    private readonly IPolishCodeInspector _codeInspector = codeInspector;
-    private readonly IPolishPlanApplier _planApplier = planApplier;
-    private readonly IIlEquivalenceVerifier _ilVerifier = ilVerifier;
+    private readonly SerializationService _serializer = serializer;
+    private readonly ProjectLoader _projectLoader = projectLoader;
+    private readonly CompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
+    private readonly PolishCodeInspector _codeInspector = codeInspector;
+    private readonly PolishPlanApplier _planApplier = planApplier;
+    private readonly IlEquivalenceVerifier _ilVerifier = ilVerifier;
     private readonly ILogger<PolishService> _logger = logger;
 
     public ScanResult Scan(string projectPath, string? overridesDir, int top, bool renameObfuscatedPrivateMembers = false)
@@ -162,45 +155,23 @@ internal sealed class PolishService(
             return result;
         }
 
-        if (applied.AppliedRenames.Count == 0 && applied.AppliedComments == 0)
-        {
-            var baselineErrors = _ilVerifier.VerifyBaselineCompiles(project.Compilation);
-            if (baselineErrors.Count > 0)
-            {
-                result.CompileErrors.AddRange(baselineErrors);
-                result.Passed = false;
-                result.ElapsedMs = sw.ElapsedMilliseconds;
-                return result;
-            }
+        IReadOnlyList<(SyntaxTree OriginalTree, string ModifiedSource)> edits =
+            applied.AppliedRenames.Count == 0 && applied.AppliedComments == 0
+                ? []
+                : [(project.TreesByFullPath[fullTarget], applied.ModifiedSource!)];
 
-            result.Passed = true;
-            if (outputPath is not null)
-                WriteTextFile(Path.GetFullPath(outputPath), applied.ModifiedSource!);
-
-            result.ElapsedMs = sw.ElapsedMilliseconds;
-            return result;
-        }
-
-        var original = project.TreesByFullPath[fullTarget];
-        var verification = _ilVerifier.Verify(
-            project.Compilation,
-            original,
-            applied.ModifiedSource!,
-            project.ParseOptions,
+        var verification = VerifyEdits(
+            project,
+            edits,
             applied.AuthorizedParameterRenames,
             applied.AuthorizedLiftedLocalRenames,
             applied.TargetTypeFullNames,
             applied.AuthorizedPrivateMemberRenames);
 
-        result.CompileErrors.AddRange(verification.CompileErrors);
-        result.IlDiffs.AddRange(verification.Diffs);
-        result.CheckedTypes = verification.CheckedTypes;
-        result.CheckedMethods = verification.CheckedMethods;
-        result.CheckedInstructions = verification.CheckedInstructions;
-        result.Passed = verification.Passed;
+        result.RecordVerification(verification);
 
         if (result.Passed && outputPath is not null)
-            WriteTextFile(Path.GetFullPath(outputPath), applied.ModifiedSource!);
+            FileOps.WriteAllTextUtf8(Path.GetFullPath(outputPath), applied.ModifiedSource!);
 
         result.ElapsedMs = sw.ElapsedMilliseconds;
         return result;
@@ -257,7 +228,7 @@ internal sealed class PolishService(
             }
 
             var relativeCsPath = relativePlanPath[..^".json".Length];
-            var targetPath = PathSafety.ResolveWithin(project.ProjectDir, relativeCsPath);
+            var targetPath = Path.GetFullPath(Path.Combine(project.ProjectDir, relativeCsPath));
 
             PolishPlan plan;
             try
@@ -303,43 +274,21 @@ internal sealed class PolishService(
             return result;
         }
 
-        if (modifiedFiles.Count == 0)
-        {
-            var baselineErrors = _ilVerifier.VerifyBaselineCompiles(project.Compilation);
-            if (baselineErrors.Count > 0)
-            {
-                result.CompileErrors.AddRange(baselineErrors);
-                result.Passed = false;
-                result.ElapsedMs = sw.ElapsedMilliseconds;
-                return result;
-            }
-
-            result.Passed = true;
-            result.ElapsedMs = sw.ElapsedMilliseconds;
-            return result;
-        }
-
         var edits = modifiedFiles
             .Select(f => (f.OriginalTree, f.ModifiedSource))
             .ToList();
 
-        var verification = _ilVerifier.Verify(
-            project.Compilation,
+        var verification = VerifyEdits(
+            project,
             edits,
-            project.ParseOptions,
             allAuthParams,
             allAuthLifted,
             allTargetTypes,
             allAuthPrivateMembers);
 
-        result.CompileErrors.AddRange(verification.CompileErrors);
-        result.IlDiffs.AddRange(verification.Diffs);
-        result.CheckedTypes = verification.CheckedTypes;
-        result.CheckedMethods = verification.CheckedMethods;
-        result.CheckedInstructions = verification.CheckedInstructions;
-        result.Passed = verification.Passed;
+        result.RecordVerification(verification);
 
-        if (!result.Passed)
+        if (!result.Passed || modifiedFiles.Count == 0)
         {
             result.ElapsedMs = sw.ElapsedMilliseconds;
             return result;
@@ -347,8 +296,8 @@ internal sealed class PolishService(
 
         foreach (var (relativeCsPath, _, modifiedSource) in modifiedFiles)
         {
-            var destPath = PathSafety.ResolveWithin(fullOutputDir, relativeCsPath, checkSymlinks: true);
-            WriteTextFile(destPath, modifiedSource);
+            var destPath = Path.GetFullPath(Path.Combine(fullOutputDir, relativeCsPath));
+            FileOps.WriteAllTextUtf8(destPath, modifiedSource);
         }
 
         result.FilesModified = modifiedFiles.Count;
@@ -365,46 +314,38 @@ internal sealed class PolishService(
         return result;
     }
 
-    private PolishPlan DeserializePlan(string json, string sourcePath) =>
-        _serializer.Deserialize<PolishPlan?>(json, SerializationFormat.Json)
-        ?? throw new InvalidDataException($"Polish plan '{sourcePath}' deserialized to null.");
-
-    private static List<(string RelativePath, string FullPath)> EnumeratePlanFiles(string rootDir)
+    private IlVerificationResult VerifyEdits(
+        LoadedProject project,
+        IReadOnlyList<(SyntaxTree OriginalTree, string ModifiedSource)> edits,
+        IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
+        IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
+        IReadOnlySet<string> targetTypeFullNames,
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames)
     {
-        var files = new List<(string RelativePath, string FullPath)>();
-
-        void Walk(string dir)
+        if (edits.Count == 0)
         {
-            var dirInfo = new DirectoryInfo(dir);
-            if (dirInfo.LinkTarget is not null)
-                throw new InvalidDataException($"Refusing to traverse symlinked directory inside plans: '{dir}'.");
-
-            foreach (var entry in dirInfo.EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
-            {
-                if (entry.LinkTarget is not null)
-                    throw new InvalidDataException($"Refusing to read symlinked entry inside plans: '{entry.FullName}'.");
-
-                if (entry is DirectoryInfo subDir)
-                {
-                    Walk(subDir.FullName);
-                }
-                else if (entry is FileInfo file && file.Name.EndsWith(".json", StringComparison.Ordinal))
-                {
-                    var full = Path.GetFullPath(file.FullName);
-                    if (!PathSafety.IsWithinRoot(rootDir, full))
-                        throw new InvalidDataException($"Plan file escapes plans directory: '{full}'.");
-
-                    var rel = PathSafety.GetRelativeUnixPath(rootDir, full);
-                    files.Add((rel, full));
-                }
-            }
+            var baselineErrors = _ilVerifier.VerifyBaselineCompiles(project.Compilation);
+            return new IlVerificationResult(baselineErrors.Count == 0, baselineErrors, [], 0, 0, 0);
         }
 
-        Walk(rootDir);
-        files.Sort((a, b) => string.CompareOrdinal(a.RelativePath, b.RelativePath));
-        return files;
+        return _ilVerifier.Verify(
+            project.Compilation,
+            edits,
+            project.ParseOptions,
+            authorizedParamRenames,
+            authorizedLiftedRenames,
+            targetTypeFullNames,
+            authorizedPrivateMemberRenames);
     }
 
-    private static void WriteTextFile(string destinationPath, string content) =>
-        FileOps.WriteAllTextUtf8(destinationPath, content);
+    private PolishPlan DeserializePlan(string json, string sourcePath) =>
+        _serializer.DeserializeJson<PolishPlan?>(json)
+        ?? throw new InvalidDataException($"Polish plan '{sourcePath}' deserialized to null.");
+
+    private static List<(string RelativePath, string FullPath)> EnumeratePlanFiles(string rootDir) =>
+        Directory.EnumerateFiles(rootDir, "*.json", SearchOption.AllDirectories)
+            .Select(Path.GetFullPath)
+            .Select(full => (RelativePath: PathSafety.GetRelativeUnixPath(rootDir, full), FullPath: full))
+            .OrderBy(item => item.RelativePath, StringComparer.Ordinal)
+            .ToList();
 }

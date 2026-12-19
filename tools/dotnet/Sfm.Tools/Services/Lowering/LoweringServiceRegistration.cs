@@ -10,6 +10,6 @@ public static class LoweringServiceRegistration
             .AddSingleton<ISyntaxLoweringPass, FieldKeywordAutoPropertyPass>()
             .AddSingleton<ISyntaxLoweringPass, PrimaryConstructorPass>()
             .AddSingleton<ISyntaxLoweringPass, FileScopedNamespacePass>()
-            .AddSingleton<ICSharpSyntaxLowerer, CSharpSyntaxLowerer>()
-            .AddSingleton<ILoweredAssemblyVerifier, LoweredAssemblyVerifier>();
+            .AddSingleton<CSharpSyntaxLowerer>()
+            .AddSingleton<LoweredAssemblyVerifier>();
 }

@@ -4,15 +4,6 @@ internal static class Il2CppSchema
 {
     public const long DefaultImageBase = 0x180000000L;
 
-    public static readonly string[] RequiredTables =
-    [
-        "types",
-        "fields",
-        "dump_methods",
-        "script_methods",
-        "function_ranges",
-    ];
-
     public const string CreateTablesSql = """
         CREATE TABLE meta (
             key TEXT PRIMARY KEY,

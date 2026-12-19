@@ -8,20 +8,17 @@ namespace Sfm.Tools.Services.GameProfiles;
 
 internal sealed class ProfileLoader
 {
-    private readonly ICommandFileManager _files;
-    private readonly ISerializationService _serializer;
-    private readonly IEntryHandler[] _handlers;
+    private readonly CommandFileManager _files;
+    private readonly SerializationService _serializer;
     private readonly ILogger<ProfileLoader> _logger;
 
     public ProfileLoader(
-        ICommandFileManager files,
-        ISerializationService serializer,
-        IEnumerable<IEntryHandler> handlers,
+        CommandFileManager files,
+        SerializationService serializer,
         ILogger<ProfileLoader> logger)
     {
         _files = files;
         _serializer = serializer;
-        _handlers = handlers.ToArray();
         _logger = logger;
     }
 
@@ -30,7 +27,7 @@ internal sealed class ProfileLoader
         _logger.LogInformation("Read profile");
         var manifestPath = Path.Combine(profileDirPath, "profile.yaml");
         var yaml = _files.ReadString(manifestPath);
-        var manifest = _serializer.Deserialize<ProfileManifest>(yaml);
+        var manifest = _serializer.DeserializeYaml<ProfileManifest>(yaml);
 
         var layers = new List<Layer>(manifest.Layers.Count);
         foreach (var entry in manifest.Layers)
@@ -51,21 +48,11 @@ internal sealed class ProfileLoader
             return LoadExternalLayer(repoRootPath, entry);
         }
 
-        if (string.IsNullOrWhiteSpace(entry.Name))
-        {
-            throw new ArgumentException("Inline layer must specify 'name'.");
-        }
-
-        if (entry.Operations is null)
-        {
-            throw new ArgumentException($"Layer '{entry.Name}' must specify 'operations'.");
-        }
-
         var layer = new Layer
         {
-            Name = entry.Name,
+            Name = entry.Name!,
             Root = entry.Root,
-            Operations = entry.Operations,
+            Operations = entry.Operations!,
             Disabled = entry.Disabled,
         };
         ValidateLayer(layer);
@@ -90,14 +77,8 @@ internal sealed class ProfileLoader
         }
 
         var layerFilePath = ProfilePaths.ResolvePath(repoRootPath, entry.From);
-        ProfilePaths.CheckDirectories(Path.GetDirectoryName(layerFilePath)!);
-        if (File.Exists(layerFilePath) && File.GetAttributes(layerFilePath).HasFlag(FileAttributes.ReparsePoint))
-        {
-            throw new IOException($"Linked layer manifest is not supported: {layerFilePath}");
-        }
-
         var yaml = _files.ReadString(layerFilePath);
-        var external = _serializer.Deserialize<LayerManifest>(yaml);
+        var external = _serializer.DeserializeYaml<LayerManifest>(yaml);
 
         var layer = new Layer
         {
@@ -110,7 +91,7 @@ internal sealed class ProfileLoader
         return layer;
     }
 
-    private void ValidateLayer(Layer layer)
+    private static void ValidateLayer(Layer layer)
     {
         if (string.IsNullOrWhiteSpace(layer.Name))
         {
@@ -130,18 +111,54 @@ internal sealed class ProfileLoader
                 throw new ArgumentException($"Layer '{layer.Name}' operation must specify 'path'.");
             }
 
-            var handler = _handlers.FirstOrDefault(h => h.SupportsOperation(op.Mode))
-                          ?? throw new ArgumentException($"Unsupported operation mode in layer '{layer.Name}': {op.Mode}");
+            switch (op.Mode)
+            {
+                case OperationMode.Copy:
+                    requiresRoot = true;
+                    if (op.BepInExConfigSet is not null)
+                    {
+                        throw new ArgumentException(
+                            $"Layer '{layer.Name}' operation {op.Mode} cannot specify 'bepinexConfigSet'.");
+                    }
 
-            if (handler.RequiresLayerRoot(op.Mode))
-                requiresRoot = true;
+                    break;
 
-            handler.ValidateOperation(layer.Name, op);
+                case OperationMode.BepInExConfigSet:
+                    ValidateBepInExConfigSet(layer.Name, op);
+                    break;
+
+                default:
+                    throw new ArgumentException($"Unsupported operation mode in layer '{layer.Name}': {op.Mode}");
+            }
         }
 
         if (requiresRoot && string.IsNullOrWhiteSpace(layer.Root))
         {
             throw new ArgumentException($"Layer '{layer.Name}' must specify 'root'.");
+        }
+    }
+
+    private static void ValidateBepInExConfigSet(string layerName, Operation operation)
+    {
+        if (operation.BepInExConfigSet is null || operation.BepInExConfigSet.Count == 0)
+        {
+            throw new ArgumentException(
+                $"Layer '{layerName}' operation {operation.Mode} on '{operation.Path}' must specify non-empty 'bepinexConfigSet'.");
+        }
+
+        foreach (var (section, entries) in operation.BepInExConfigSet)
+        {
+            if (entries is null || entries.Count == 0)
+            {
+                throw new ArgumentException(
+                    $"Layer '{layerName}' config section '{section}' on '{operation.Path}' cannot be empty.");
+            }
+
+            foreach (var (key, value) in entries)
+            {
+                BepInExConfigDocument.ValidateDefinition(section, key);
+                BepInExConfigDocument.ValidateValue(section, key, value);
+            }
         }
     }
 }

@@ -13,11 +13,11 @@ using Sfm.Tools.Services.Unity.Bootstrap;
 namespace Sfm.Tools.Commands.Unity;
 
 internal sealed class UnityBootstrapService(
-    IUnityBootstrapConfigLoader configLoader,
-    IUnityProjectFixesService fixes,
-    IUnityPackageUnpacker packageUnpacker,
+    UnityBootstrapConfigLoader configLoader,
+    UnityProjectFixesService fixes,
+    UnityPackageUnpacker packageUnpacker,
     UnityRebindService rebindService,
-    IUnityCompileLogParser compileLogParser,
+    UnityCompileLogParser compileLogParser,
     ILogger<UnityBootstrapService> logger)
 {
     private static readonly JsonSerializerOptions AsmdefJsonOptions = new()
@@ -27,11 +27,11 @@ internal sealed class UnityBootstrapService(
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly IUnityBootstrapConfigLoader _configLoader = configLoader;
-    private readonly IUnityProjectFixesService _fixes = fixes;
-    private readonly IUnityPackageUnpacker _packageUnpacker = packageUnpacker;
+    private readonly UnityBootstrapConfigLoader _configLoader = configLoader;
+    private readonly UnityProjectFixesService _fixes = fixes;
+    private readonly UnityPackageUnpacker _packageUnpacker = packageUnpacker;
     private readonly UnityRebindService _rebindService = rebindService;
-    private readonly IUnityCompileLogParser _compileLogParser = compileLogParser;
+    private readonly UnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly ILogger<UnityBootstrapService> _logger = logger;
 
     public async Task<BootstrapSummary> RunAsync(
@@ -259,8 +259,8 @@ internal sealed class UnityBootstrapService(
         LocalAssemblySpec spec,
         IReadOnlyList<Regex> excludeMatchers)
     {
-        var srcDir = spec.SourceDir is not null
-            ? Path.GetFullPath(spec.SourceDir, config.RepoRoot)
+        var srcDir = !string.IsNullOrWhiteSpace(spec.SourceDir)
+            ? spec.SourceDir
             : Path.Combine(config.LoweredRoot, spec.Name);
         if (!Directory.Exists(srcDir))
             throw new DirectoryNotFoundException($"Local assembly source directory not found for '{spec.Name}': '{srcDir}'.");
@@ -300,7 +300,7 @@ internal sealed class UnityBootstrapService(
         if (!config.DryRun)
             _fixes.WriteAsmdefMetaIfMissing(config.TargetDir, asmdefPath);
 
-        if (spec.StubDll is null) return null;
+        if (string.IsNullOrWhiteSpace(spec.StubDll)) return null;
         var stubMeta = Path.Combine(config.TargetDir, $"{spec.StubDll}.meta".Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(stubMeta) || (config.DryRun && !Directory.Exists(destRoot)))
             return null;

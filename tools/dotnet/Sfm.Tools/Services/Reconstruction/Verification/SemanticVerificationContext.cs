@@ -126,13 +126,6 @@ internal sealed class SemanticVerificationContext
         return _otherUserTypesByMangledStem.GetValueOrDefault(stem);
     }
 
-    public CSharpFactsBag? GetMethodWithInlining(
-        INamedTypeSymbol declSym,
-        string methodName,
-        int? paramCount,
-        out List<IMethodSymbol> matchedSymbols) =>
-        MethodFactsCache.GetMethodWithInlining(declSym, methodName, paramCount, out matchedSymbols);
-
     public InlinedFactsBag GetInlinedFactsForMethod(CSharpFactsBag? perMethodCs, bool isCtor)
     {
         if (ExtraCalleeFacts is null || ExtraCalleeFacts.Count == 0)

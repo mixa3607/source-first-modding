@@ -5,40 +5,33 @@ using Sfm.Common.Services.Config;
 
 namespace Sfm.Common.Services.Serialization;
 
-public class SerializationService : ISerializationService
+public class SerializationService(ILogger<SerializationService> logger)
 {
-    private readonly ILogger<SerializationService> _logger;
-    private readonly JsonSerializerOptions _jsonOptions;
+    private readonly ILogger<SerializationService> _logger = logger;
 
-    public SerializationService(ILogger<SerializationService> logger)
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        _logger = logger;
-        _jsonOptions = new JsonSerializerOptions
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        Converters =
         {
-            WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            PropertyNameCaseInsensitive = true,
-            AllowTrailingCommas = true,
-            ReadCommentHandling = JsonCommentHandling.Skip,
-            Converters =
-            {
-                new JsonStringEnumConverter(),
-            },
-        };
+            new JsonStringEnumConverter(),
+        },
+    };
+
+    public T DeserializeYaml<T>(string input)
+    {
+        _logger.LogDebug("Converting YAML input to JSON");
+        var node = YamlJsonConverter.ParseYamlNode(input)
+            ?? throw new ArgumentException("YAML input must contain a document", nameof(input));
+        return node.Deserialize<T>(JsonOptions)!;
     }
 
-    public T Deserialize<T>(string input, SerializationFormat format = SerializationFormat.Auto)
-    {
-        if (format is SerializationFormat.Auto or SerializationFormat.Yaml)
-        {
-            _logger.LogDebug("Converting YAML input to JSON");
-            var node = YamlJsonConverter.ParseYamlNode(input)
-                ?? throw new ArgumentException("YAML input must contain a document", nameof(input));
-            return node.Deserialize<T>(_jsonOptions)!;
-        }
+    public T DeserializeJson<T>(string input) =>
+        JsonSerializer.Deserialize<T>(input, JsonOptions)!;
 
-        return JsonSerializer.Deserialize<T>(input, _jsonOptions)!;
-    }
-
-    public string Serialize(object data) => JsonSerializer.Serialize(data, _jsonOptions).Trim();
+    public string Serialize(object data) => JsonSerializer.Serialize(data, JsonOptions).Trim();
 }

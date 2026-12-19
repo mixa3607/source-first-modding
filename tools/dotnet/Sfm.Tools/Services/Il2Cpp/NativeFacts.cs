@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using JetBrains.Annotations;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Il2Cpp;
 
@@ -18,7 +19,6 @@ public sealed record NativeFieldAccess(
     [property: JsonPropertyName("offset")] int Offset,
     [property: JsonPropertyName("size")] int Size,
     [property: JsonPropertyName("kind")] string? Kind,
-    [property: JsonPropertyName("raw")] bool Raw,
     [property: JsonPropertyName("tainted")] bool Tainted = false,
     [property: JsonPropertyName("isZeroWrite")] bool IsZeroWrite = false);
 
@@ -27,12 +27,11 @@ public sealed record NativeFieldAccess(
 public sealed record NativeFloatConst(
     [property: JsonPropertyName("value")] double Value,
     [property: JsonPropertyName("bits")] string? Bits,
-    [property: JsonPropertyName("nbytes")] int NBytes,
-    [property: JsonPropertyName("source")] string? Source);
+    [property: JsonPropertyName("nbytes")] int NBytes);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
-public sealed record NativeFacts(int SchemaVersion, string? FullType, List<NativeFacts.Method?>? Methods)
+public sealed record NativeFacts(int SchemaVersion, string? FullType, List<NativeFacts.Method>? Methods)
 {
     [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     [method: JsonConstructor]
@@ -40,12 +39,12 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
         long Address,
         string? Name,
         long Size,
-        List<string?>? Callees,
-        List<string?>? Strings,
-        string? Exclusion,
+        List<string>? Callees,
+        List<string>? Strings,
+        string? Exclusion = null,
         string? Arg0Type = null,
-        List<NativeFieldAccess?>? FieldAccesses = null,
-        List<NativeFloatConst?>? FloatConstants = null,
+        List<NativeFieldAccess>? FieldAccesses = null,
+        List<NativeFloatConst>? FloatConstants = null,
         int CatchCount = 0);
 
     public static (List<NativeMethodFacts> Methods, NativeCoverage Coverage) Validate(
@@ -62,8 +61,7 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
         var exclusions = new List<NativeExclusion>();
         foreach (var method in facts.Methods)
         {
-            if (method is null || method.Address <= 0 ||
-                method.Size < 0 || string.IsNullOrEmpty(method.Name) ||
+            if (method.Address <= 0 || method.Size < 0 || string.IsNullOrEmpty(method.Name) ||
                 method.Callees is null || method.Strings is null || !addresses.Add(method.Address))
             {
                 throw new InvalidDataException("Native facts contain an invalid or repeated method.");
@@ -82,15 +80,7 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
             {
                 if (method.Size <= 0)
                     throw new InvalidDataException("Native facts contain an invalid or repeated method.");
-                methods.Add(new NativeMethodFacts(
-                    method.Address,
-                    method.Name,
-                    ReadEvidence(method.Callees),
-                    ReadEvidence(method.Strings),
-                    method.Arg0Type ?? "",
-                    ReadFieldAccesses(method.FieldAccesses),
-                    ReadFloatConstants(method.FloatConstants),
-                    method.CatchCount));
+                methods.Add(ToMethodFacts(method));
             }
         }
 
@@ -105,16 +95,13 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
         IReadOnlyList<NativeMethodFacts>? extraTargetMethods = null)
     {
         var observed = new HashSet<string>(StringComparer.Ordinal);
-        var allMethods = (nativeMethods ?? []).Concat(extraTargetMethods ?? []);
-
-        foreach (var method in allMethods)
+        foreach (var method in (nativeMethods ?? []).Concat(extraTargetMethods ?? []))
         {
             foreach (var callee in method.Callees)
             {
                 if (!Il2CppNameHelper.TryParseNativeMethodName(callee, out var typeSegment, out _))
                     continue;
-                var dot = typeSegment.LastIndexOf('.');
-                var simpleName = dot >= 0 ? typeSegment[(dot + 1)..] : typeSegment;
+                var simpleName = TypeNameHelper.GetShortName(typeSegment);
                 if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
                     observed.Add(simpleName);
             }
@@ -123,55 +110,31 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
         return observed;
     }
 
-    internal static string[] ReadEvidence(List<string?> values) =>
-        values.Select(value => value ?? throw new InvalidDataException("Native evidence contains a null entry."))
-            .ToArray();
-
-    internal static NativeFieldAccess[] ReadFieldAccesses(List<NativeFieldAccess?>? values)
+    internal static NativeMethodFacts ToMethodFacts(Method method)
     {
-        if (values is null) return [];
-        var list = new NativeFieldAccess[values.Count];
-        for (var i = 0; i < values.Count; i++)
+        var fieldAccesses = method.FieldAccesses ?? [];
+        foreach (var item in fieldAccesses)
         {
-            var item = values[i] ?? throw new InvalidDataException("Native field access contains a null entry.");
             if (item.Kind is not ("read" or "write" or "rw" or "ref"))
                 throw new InvalidDataException($"Invalid native field access kind '{item.Kind}'.");
-            list[i] = item;
         }
 
-        return list;
-    }
-
-    internal static NativeFloatConst[] ReadFloatConstants(List<NativeFloatConst?>? values)
-    {
-        if (values is null) return [];
-        var list = new NativeFloatConst[values.Count];
-        for (var i = 0; i < values.Count; i++)
-        {
-            list[i] = values[i] ?? throw new InvalidDataException("Native float constant contains a null entry.");
-        }
-
-        return list;
+        return new NativeMethodFacts(
+            method.Address,
+            method.Name!,
+            [.. method.Callees!],
+            [.. method.Strings!],
+            method.Arg0Type ?? "",
+            [.. fieldAccesses],
+            method.FloatConstants is { } fc ? [.. fc] : [],
+            method.CatchCount);
     }
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [method: JsonConstructor]
-public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.Method?>? Methods)
+public sealed record ExtraNativeFacts(int SchemaVersion, List<NativeFacts.Method>? Methods)
 {
-    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-    [method: JsonConstructor]
-    public sealed record Method(
-        long Address,
-        string? Name,
-        long Size,
-        List<string?>? Callees,
-        List<string?>? Strings,
-        string? Arg0Type = null,
-        List<NativeFieldAccess?>? FieldAccesses = null,
-        List<NativeFloatConst?>? FloatConstants = null,
-        int CatchCount = 0);
-
     public static List<NativeMethodFacts> Validate(ExtraNativeFacts? facts)
     {
         if (facts is null || facts.SchemaVersion is not (1 or 2) || facts.Methods is null)
@@ -180,25 +143,14 @@ public sealed record ExtraNativeFacts(int SchemaVersion, List<ExtraNativeFacts.M
         var methods = new List<NativeMethodFacts>();
         foreach (var method in facts.Methods)
         {
-            if (method is null || method.Address <= 0 ||
-                method.Size < 0 || string.IsNullOrEmpty(method.Name) ||
+            if (method.Address <= 0 || method.Size < 0 || string.IsNullOrEmpty(method.Name) ||
                 method.Callees is null || method.Strings is null)
             {
                 throw new InvalidDataException("Extra native facts contain an invalid method.");
             }
 
-            if (method.Size <= 0)
-                continue;
-
-            methods.Add(new NativeMethodFacts(
-                method.Address,
-                method.Name,
-                NativeFacts.ReadEvidence(method.Callees),
-                NativeFacts.ReadEvidence(method.Strings),
-                method.Arg0Type ?? "",
-                NativeFacts.ReadFieldAccesses(method.FieldAccesses),
-                NativeFacts.ReadFloatConstants(method.FloatConstants),
-                method.CatchCount));
+            if (method.Size > 0)
+                methods.Add(NativeFacts.ToMethodFacts(method));
         }
 
         return methods;

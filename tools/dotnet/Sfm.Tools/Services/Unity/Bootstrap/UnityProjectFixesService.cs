@@ -11,20 +11,7 @@ namespace Sfm.Tools.Services.Unity.Bootstrap;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ManifestPatchResult(int Configured, int Updated);
 
-public interface IUnityProjectFixesService
-{
-    void EnsureFolderMetaTree(string rootDir, string leafDir);
-    void WriteCsMetaIfMissing(string projectRoot, string csPath);
-    void WriteAsmdefMetaIfMissing(string projectRoot, string asmdefPath);
-    bool RemovePluginAndMeta(string targetDir, string relDll, bool dryRun);
-    ManifestPatchResult PatchManifestJson(
-        string targetDir,
-        string fallbackManifestDir,
-        IReadOnlyDictionary<string, string> packages,
-        bool dryRun);
-}
-
-public sealed class UnityProjectFixesService : IUnityProjectFixesService
+public sealed class UnityProjectFixesService
 {
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {

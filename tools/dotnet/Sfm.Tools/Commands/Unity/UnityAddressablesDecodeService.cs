@@ -27,16 +27,16 @@ internal sealed record UnityAddressablesDecodeResult(
     List<string> UnmatchedSamples);
 
 internal sealed class UnityAddressablesDecodeService(
-    ISerializationService serializer,
-    IUnityProjectFiles projectFiles,
-    IAddressablesCatalogReader catalogReader,
-    IAddressablesCatalogResolver catalogResolver,
+    SerializationService serializer,
+    UnityProjectFiles projectFiles,
+    AddressablesCatalogReader catalogReader,
+    AddressablesCatalogResolver catalogResolver,
     ILogger<UnityAddressablesDecodeService> logger)
 {
-    private readonly ISerializationService _serializer = serializer;
-    private readonly IUnityProjectFiles _projectFiles = projectFiles;
-    private readonly IAddressablesCatalogReader _catalogReader = catalogReader;
-    private readonly IAddressablesCatalogResolver _catalogResolver = catalogResolver;
+    private readonly SerializationService _serializer = serializer;
+    private readonly UnityProjectFiles _projectFiles = projectFiles;
+    private readonly AddressablesCatalogReader _catalogReader = catalogReader;
+    private readonly AddressablesCatalogResolver _catalogResolver = catalogResolver;
     private readonly ILogger<UnityAddressablesDecodeService> _logger = logger;
 
     public UnityAddressablesDecodeResult Decode(UnityAddressablesDecodeOptions options)

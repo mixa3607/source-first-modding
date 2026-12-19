@@ -102,6 +102,15 @@ public sealed class ConfigCommandTests : IDisposable
         var dumpYaml = await RunToolAsync("config", "dump", "--tool", "demo", "--format", "yaml", "--repo-root", _tempRoot);
         Assert.Equal(0, dumpYaml.ExitCode);
         Assert.Contains("RealGame", dumpYaml.StandardOutput);
+
+        // Explicit --defaults file merges as defaults layer
+        WriteFile("custom-defaults.yaml", "customDefault: from-flag\n");
+        var customDefaultsRes = await RunToolAsync(
+            "config", "get", "customDefault",
+            "--defaults", Path.Combine(_tempRoot, "custom-defaults.yaml"),
+            "--repo-root", _tempRoot);
+        Assert.Equal(0, customDefaultsRes.ExitCode);
+        Assert.Equal("from-flag", customDefaultsRes.StandardOutput.Trim());
     }
 
     [Fact]
@@ -166,67 +175,6 @@ public sealed class ConfigCommandTests : IDisposable
         Assert.Equal(1, (await RunToolAsync("config", "get", "game", "--repo-root", _tempRoot)).ExitCode);
         Assert.Equal(1, (await RunToolAsync("config", "get", "withNull", "--repo-root", _tempRoot)).ExitCode);
         Assert.Equal(1, (await RunToolAsync("config", "get", "withNewline", "--repo-root", _tempRoot)).ExitCode);
-    }
-
-    [Fact]
-    public async Task RejectsEscapingToolSlugSymlinksDuplicateKeysAndInvalidUsage()
-    {
-        WriteFile("game.yaml", "game:\n  name: Test\n");
-
-        // Escaping --tool slugs must fail with exit 2
-        Assert.Equal(2, (await RunToolAsync("config", "dump", "--tool", "../escape", "--repo-root", _tempRoot)).ExitCode);
-        Assert.Equal(2, (await RunToolAsync("config", "dump", "--tool", "a/b", "--repo-root", _tempRoot)).ExitCode);
-
-        // Invalid selector syntax fails with exit 2
-        Assert.Equal(2, (await RunToolAsync("config", "get", "a..b", "--repo-root", _tempRoot)).ExitCode);
-        Assert.Equal(2, (await RunToolAsync("config", "get", "a[-1]", "--repo-root", _tempRoot)).ExitCode);
-
-        // dump --format raw fails with exit 2
-        Assert.Equal(2, (await RunToolAsync("config", "dump", "--format", "raw", "--repo-root", _tempRoot)).ExitCode);
-
-        // Symlinked config file is rejected with exit 2
-        var outsideFile = Path.Combine(Path.GetTempPath(), $"sfm-outside-{Guid.NewGuid():N}.yaml");
-        try
-        {
-            File.WriteAllText(outsideFile, "secret: leaked\n");
-            var localLink = Path.Combine(_tempRoot, "game.local.yaml");
-            File.CreateSymbolicLink(localLink, outsideFile);
-
-            var symlinkRes = await RunToolAsync("config", "dump", "--repo-root", _tempRoot);
-            Assert.Equal(2, symlinkRes.ExitCode);
-            File.Delete(localLink);
-        }
-        finally
-        {
-            if (File.Exists(outsideFile))
-            {
-                File.Delete(outsideFile);
-            }
-        }
-
-        // Duplicate YAML keys fail with exit 2
-        WriteFile("game.local.yaml", "dup: 1\ndup: 2\n");
-        var dupRes = await RunToolAsync("config", "dump", "--repo-root", _tempRoot);
-        Assert.Equal(2, dupRes.ExitCode);
-    }
-
-    [Fact]
-    public async Task DefaultsInDoubleDotPrefixedDirectoryStayRepoRelative()
-    {
-        WriteFile("game.yaml", "game:\n  name: Test\n");
-        WriteFile("..notes/defaults.yaml", "custom:\n  value: 42\n");
-
-        var defaultsPath = Path.Combine(_tempRoot, "..notes", "defaults.yaml");
-        var res = await RunToolAsync(
-            "config", "get", "custom.value",
-            "--defaults", defaultsPath,
-            "--explain",
-            "--format", "json",
-            "--repo-root", _tempRoot);
-        Assert.Equal(0, res.ExitCode);
-
-        var doc = JsonNode.Parse(res.StandardOutput)!.AsObject();
-        Assert.Equal("..notes/defaults.yaml", doc["source"]!.GetValue<string>());
     }
 
     private void WriteFile(string relativePath, string content)

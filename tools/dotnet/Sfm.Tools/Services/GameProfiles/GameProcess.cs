@@ -12,24 +12,6 @@ internal sealed class GameProcess
     {
         _logger = logger;
     }
-    public static (string ProcessName, string ExecutableName) NormalizeExeName(string exeName)
-    {
-        var trimmed = exeName.Trim();
-        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[..^4];
-        }
-
-        if (string.IsNullOrWhiteSpace(trimmed)
-            || trimmed.Contains('/')
-            || trimmed.Contains('\\')
-            || trimmed.Contains("..", StringComparison.Ordinal))
-        {
-            throw new InvalidDataException($"Invalid game.exeName '{exeName}': expected a single executable name without path separators.");
-        }
-
-        return (trimmed, $"{trimmed}.exe");
-    }
 
     public int? GetPidOfGame(string workDir, string exeName)
     {
@@ -93,6 +75,17 @@ internal sealed class GameProcess
         return string.IsNullOrEmpty(output) ? null : int.Parse(output, CultureInfo.InvariantCulture);
     }
 
+    private static (string ProcessName, string ExecutableName) SplitExeName(string exeName)
+    {
+        var processName = exeName.Trim();
+        if (processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            processName = processName[..^4];
+        }
+
+        return (processName, $"{processName}.exe");
+    }
+
     private static bool TryPrepareExeQuery(
         string workDir,
         string exeName,
@@ -101,7 +94,7 @@ internal sealed class GameProcess
         out string psExecutablePath,
         out string psProcessName)
     {
-        var (normalizedProcessName, executableName) = NormalizeExeName(exeName);
+        var (normalizedProcessName, executableName) = SplitExeName(exeName);
         processName = normalizedProcessName;
         exePath = Path.Combine(workDir, executableName);
         if (!File.Exists(exePath))
@@ -118,7 +111,7 @@ internal sealed class GameProcess
 
     public int RunGameFromDir(string workDir, string exeName)
     {
-        var (_, executableName) = NormalizeExeName(exeName);
+        var (_, executableName) = SplitExeName(exeName);
         var psExecutableName = WslInterop.EscapePowerShellSingleQuoted(executableName);
         var script = $"""
                       $env:SEE_MASK_NOZONECHECKS = '1'

@@ -1,14 +1,11 @@
-using System.Text.RegularExpressions;
+using Sfm.Common.Services.Addressables;
 
 namespace Sfm.Tools.Services.Unity.Yaml;
 
-public static partial class UnityMetaFileHelper
+public static class UnityMetaFileHelper
 {
-    [GeneratedRegex(@"^[0-9a-fA-F]{32}$")]
-    private static partial Regex HexGuidRegex();
-
     public static bool IsValidGuid(string? value) =>
-        value is not null && HexGuidRegex().IsMatch(value);
+        value is not null && AddressablesCatalogData.IsValidGuidHex(value);
 
     public static string? TryReadGuid(string metaPath)
     {

@@ -25,12 +25,7 @@ public sealed record UnityAssetIndexSummary(
     int Shaders,
     int Settings);
 
-public interface IUnityAssetIndexService
-{
-    UnityAssetIndexSummary Build(string dataDir, string? outputPath = null, string? il2CppDbPath = null);
-}
-
-public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logger) : IUnityAssetIndexService
+public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logger)
 {
     private static readonly SearchValues<string> GuidNeedle =
         SearchValues.Create(["guid:"], StringComparison.Ordinal);
@@ -358,76 +353,17 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         Dictionary<(string Guid, long FileId), string> scriptLookup,
         Dictionary<int, string> layerNames)
     {
-        using var insertContainer = conn.CreateCommand();
-        insertContainer.Transaction = tx;
-        insertContainer.CommandText = """
-            INSERT INTO containers (asset_id, asset_path, kind, gameobject_count, component_count)
-            VALUES ($aid, $path, $kind, $goCount, $compCount);
-            SELECT last_insert_rowid();
-            """;
-        var pcAid = insertContainer.Parameters.Add("$aid", SqliteType.Integer);
-        var pcPath = insertContainer.Parameters.Add("$path", SqliteType.Text);
-        var pcKind = insertContainer.Parameters.Add("$kind", SqliteType.Text);
-        var pcGoCount = insertContainer.Parameters.Add("$goCount", SqliteType.Integer);
-        var pcCompCount = insertContainer.Parameters.Add("$compCount", SqliteType.Integer);
-        insertContainer.Prepare();
-
-        using var insertGo = conn.CreateCommand();
-        insertGo.Transaction = tx;
-        insertGo.CommandText = """
-            INSERT INTO gameobjects (container_id, file_id, name, parent_file_id, hierarchy_path, layer, layer_name, tag, is_active, line_start)
-            VALUES ($cid, $fid, $name, $pfid, $hpath, $layer, $lname, $tag, $active, $line);
-            SELECT last_insert_rowid();
-            """;
-        var pgCid = insertGo.Parameters.Add("$cid", SqliteType.Integer);
-        var pgFid = insertGo.Parameters.Add("$fid", SqliteType.Integer);
-        var pgName = insertGo.Parameters.Add("$name", SqliteType.Text);
-        var pgPfid = insertGo.Parameters.Add("$pfid", SqliteType.Integer);
-        var pgHpath = insertGo.Parameters.Add("$hpath", SqliteType.Text);
-        var pgLayer = insertGo.Parameters.Add("$layer", SqliteType.Integer);
-        var pgLname = insertGo.Parameters.Add("$lname", SqliteType.Text);
-        var pgTag = insertGo.Parameters.Add("$tag", SqliteType.Text);
-        var pgActive = insertGo.Parameters.Add("$active", SqliteType.Integer);
-        var pgLine = insertGo.Parameters.Add("$line", SqliteType.Integer);
-        insertGo.Prepare();
-
-        using var insertComp = conn.CreateCommand();
-        insertComp.Transaction = tx;
-        insertComp.CommandText = """
-            INSERT INTO components (container_id, file_id, go_id, class_id, unity_type, script_guid, script_file_id, script_name, name, enabled, line_start, line_end, yaml_body)
-            VALUES ($cid, $fid, $gid, $classId, $utype, $sguid, $sfid, $sname, $name, $enabled, $lstart, $lend, $body);
-            SELECT last_insert_rowid();
-            """;
-        var pmCid = insertComp.Parameters.Add("$cid", SqliteType.Integer);
-        var pmFid = insertComp.Parameters.Add("$fid", SqliteType.Integer);
-        var pmGid = insertComp.Parameters.Add("$gid", SqliteType.Integer);
-        var pmClassId = insertComp.Parameters.Add("$classId", SqliteType.Integer);
-        var pmUtype = insertComp.Parameters.Add("$utype", SqliteType.Text);
-        var pmSguid = insertComp.Parameters.Add("$sguid", SqliteType.Text);
-        var pmSfid = insertComp.Parameters.Add("$sfid", SqliteType.Integer);
-        var pmSname = insertComp.Parameters.Add("$sname", SqliteType.Text);
-        var pmName = insertComp.Parameters.Add("$name", SqliteType.Text);
-        var pmEnabled = insertComp.Parameters.Add("$enabled", SqliteType.Integer);
-        var pmLstart = insertComp.Parameters.Add("$lstart", SqliteType.Integer);
-        var pmLend = insertComp.Parameters.Add("$lend", SqliteType.Integer);
-        var pmBody = insertComp.Parameters.Add("$body", SqliteType.Text);
-        insertComp.Prepare();
-
-        using var insertRef = conn.CreateCommand();
-        insertRef.Transaction = tx;
-        insertRef.CommandText = """
-            INSERT INTO asset_refs (container_id, component_id, field_name, target_guid, target_file_id, target_asset_id, target_path, target_script_name)
-            VALUES ($cid, $compId, $field, $tguid, $tfid, $taid, $tpath, $tsname);
-            """;
-        var prCid = insertRef.Parameters.Add("$cid", SqliteType.Integer);
-        var prCompId = insertRef.Parameters.Add("$compId", SqliteType.Integer);
-        var prField = insertRef.Parameters.Add("$field", SqliteType.Text);
-        var prTguid = insertRef.Parameters.Add("$tguid", SqliteType.Text);
-        var prTfid = insertRef.Parameters.Add("$tfid", SqliteType.Integer);
-        var prTaid = insertRef.Parameters.Add("$taid", SqliteType.Integer);
-        var prTpath = insertRef.Parameters.Add("$tpath", SqliteType.Text);
-        var prTsname = insertRef.Parameters.Add("$tsname", SqliteType.Text);
-        insertRef.Prepare();
+        using var insertContainer = new PreparedInsert(conn, tx, "containers",
+            [("asset_id", SqliteType.Integer), ("asset_path", SqliteType.Text), ("kind", SqliteType.Text), ("gameobject_count", SqliteType.Integer), ("component_count", SqliteType.Integer)],
+            returningId: true);
+        using var insertGo = new PreparedInsert(conn, tx, "gameobjects",
+            [("container_id", SqliteType.Integer), ("file_id", SqliteType.Integer), ("name", SqliteType.Text), ("parent_file_id", SqliteType.Integer), ("hierarchy_path", SqliteType.Text), ("layer", SqliteType.Integer), ("layer_name", SqliteType.Text), ("tag", SqliteType.Text), ("is_active", SqliteType.Integer), ("line_start", SqliteType.Integer)],
+            returningId: true);
+        using var insertComp = new PreparedInsert(conn, tx, "components",
+            [("container_id", SqliteType.Integer), ("file_id", SqliteType.Integer), ("go_id", SqliteType.Integer), ("class_id", SqliteType.Integer), ("unity_type", SqliteType.Text), ("script_guid", SqliteType.Text), ("script_file_id", SqliteType.Integer), ("script_name", SqliteType.Text), ("name", SqliteType.Text), ("enabled", SqliteType.Integer), ("line_start", SqliteType.Integer), ("line_end", SqliteType.Integer), ("yaml_body", SqliteType.Text)],
+            returningId: true);
+        using var insertRef = new PreparedInsert(conn, tx, "asset_refs",
+            [("container_id", SqliteType.Integer), ("component_id", SqliteType.Integer), ("field_name", SqliteType.Text), ("target_guid", SqliteType.Text), ("target_file_id", SqliteType.Integer), ("target_asset_id", SqliteType.Integer), ("target_path", SqliteType.Text), ("target_script_name", SqliteType.Text)]);
 
         var containerCount = 0;
         var goTotal = 0;
@@ -466,7 +402,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 if (isNoise && ut is not ("GameObject" or "Transform" or "RectTransform") && !hasGuid &&
                     (doc.RawBody?.Length ?? 0) > 65536)
                 {
-                    parsedMeta[i] = ExtractFastHeaderMeta(doc.RawBody, scriptLookup, guidToPath);
+                    parsedMeta[i] = ExtractNoiseHeaderMeta(doc.RawBody);
                     continue;
                 }
 
@@ -480,10 +416,18 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     _logger.LogWarning(
                         "Failed to parse Unity YAML document in {AssetPath}:{LineStart} ({UnityType}): {Message}",
                         asset.AssetPath, doc.LineStart, ut, ex.Message);
-                    var fallback = ExtractFastHeaderMeta(doc.RawBody, scriptLookup, guidToPath);
+                    var fallback = ExtractNoiseHeaderMeta(doc.RawBody);
                     if (ut == "GameObject")
-                        goRaw[fid] = ExtractFastGameObject(doc.RawBody, doc.LineStart);
-                    parsedMeta[i] = fallback;
+                    {
+                        var goName = fallback.Name ?? string.Empty;
+                        goRaw[fid] = new GameObjectRaw(goName, null, null, null, doc.LineStart);
+                        parsedMeta[i] = new ComponentParsedMeta(fid, goName, null, null, null, null, []);
+                    }
+                    else
+                    {
+                        parsedMeta[i] = fallback;
+                    }
+
                     continue;
                 }
 
@@ -497,7 +441,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     var active = GetScalarInt(bodyMap, KeyIsActive);
                     goRaw[fid] = new GameObjectRaw(name, layer, tag, active, doc.LineStart);
                     var refs = hasGuid ? ExtractExternalRefs(root, skipKeys: null) : [];
-                    parsedMeta[i] = new ComponentParsedMeta(null, name, null, null, null, null, refs);
+                    parsedMeta[i] = new ComponentParsedMeta(fid, name, null, null, null, null, refs);
                 }
                 else if (ut is "Transform" or "RectTransform")
                 {
@@ -582,12 +526,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 return pathStr;
             }
 
-            pcAid.Value = assetIdByPath[asset.AssetPath];
-            pcPath.Value = asset.AssetPath;
-            pcKind.Value = containerKind;
-            pcGoCount.Value = goRaw.Count;
-            pcCompCount.Value = docs.Count;
-            var containerId = (long)insertContainer.ExecuteScalar()!;
+            var containerId = insertContainer.ExecuteScalarId(
+                assetIdByPath[asset.AssetPath], asset.AssetPath, containerKind, goRaw.Count, docs.Count);
             containerCount++;
 
             var goIdByFid = new Dictionary<long, long>(goRaw.Count);
@@ -596,20 +536,9 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 var layerName = go.Layer is { } layerIdx
                     ? layerNames.GetValueOrDefault(layerIdx, string.Empty)
                     : null;
-                var parentFid = goParentGo.GetValueOrDefault(goFid);
-
-                pgCid.Value = containerId;
-                pgFid.Value = goFid;
-                pgName.Value = go.Name;
-                pgPfid.Value = parentFid is { } pf ? pf : DBNull.Value;
-                pgHpath.Value = GetHierarchy(goFid);
-                pgLayer.Value = go.Layer is { } l ? l : DBNull.Value;
-                pgLname.Value = layerName is not null ? layerName : DBNull.Value;
-                pgTag.Value = go.Tag is not null ? go.Tag : DBNull.Value;
-                pgActive.Value = go.IsActive is { } act ? act : DBNull.Value;
-                pgLine.Value = go.LineStart;
-
-                var gid = (long)insertGo.ExecuteScalar()!;
+                var gid = insertGo.ExecuteScalarId(
+                    containerId, goFid, go.Name, goParentGo.GetValueOrDefault(goFid), GetHierarchy(goFid),
+                    go.Layer, layerName, go.Tag, go.IsActive, go.LineStart);
                 goIdByFid[goFid] = gid;
                 goTotal++;
             }
@@ -620,65 +549,21 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 var ut = doc.UnityType;
                 var fid = doc.FileId!.Value;
                 var meta = parsedMeta[i];
+                long? goId = meta.GoFileId is { } gf && goIdByFid.TryGetValue(gf, out var gid) ? gid : null;
+                var yamlBody = UnityAssetBodyCompactor.Compact(doc.RawBody, doc.LineStart, ut, meta.ScriptName);
 
-                long? goId;
-                string? compName;
-                int? enabled;
-                string? sguid;
-                long? sfid;
-                string? sname;
-
-                if (ut == "GameObject")
-                {
-                    goId = goIdByFid.TryGetValue(fid, out var gid) ? gid : null;
-                    compName = goRaw.TryGetValue(fid, out var goInfo) ? goInfo.Name : meta.Name;
-                    enabled = null;
-                    sguid = null;
-                    sfid = null;
-                    sname = null;
-                }
-                else
-                {
-                    goId = meta.GoFileId is { } gf && goIdByFid.TryGetValue(gf, out var gid) ? gid : null;
-                    compName = meta.Name;
-                    enabled = meta.Enabled;
-                    sguid = meta.ScriptGuid;
-                    sfid = meta.ScriptFileId;
-                    sname = meta.ScriptName;
-                }
-
-                var yamlBody = UnityAssetBodyCompactor.Compact(doc.RawBody, doc.LineStart, ut, sname);
-
-                pmCid.Value = containerId;
-                pmFid.Value = fid;
-                pmGid.Value = goId is { } g ? g : DBNull.Value;
-                pmClassId.Value = doc.ClassId!.Value;
-                pmUtype.Value = ut;
-                pmSguid.Value = sguid is not null ? sguid : DBNull.Value;
-                pmSfid.Value = sfid is { } sf ? sf : DBNull.Value;
-                pmSname.Value = sname is not null ? sname : DBNull.Value;
-                pmName.Value = compName is not null ? compName : DBNull.Value;
-                pmEnabled.Value = enabled is { } en ? en : DBNull.Value;
-                pmLstart.Value = doc.LineStart;
-                pmLend.Value = doc.LineEnd;
-                pmBody.Value = yamlBody is not null ? yamlBody : DBNull.Value;
-
-                var compId = (long)insertComp.ExecuteScalar()!;
+                var compId = insertComp.ExecuteScalarId(
+                    containerId, fid, goId, doc.ClassId!.Value, ut,
+                    meta.ScriptGuid, meta.ScriptFileId, meta.ScriptName, meta.Name, meta.Enabled,
+                    doc.LineStart, doc.LineEnd, yamlBody);
                 compTotal++;
 
                 foreach (var (fieldPath, tguid, tfid) in meta.Refs)
                 {
-                    prCid.Value = containerId;
-                    prCompId.Value = compId;
-                    prField.Value = fieldPath;
-                    prTguid.Value = tguid;
-                    prTfid.Value = tfid;
-                    prTaid.Value = assetIdByGuid.TryGetValue(tguid, out var taid) ? taid : DBNull.Value;
+                    long? taid = assetIdByGuid.TryGetValue(tguid, out var resolvedAid) ? resolvedAid : null;
                     var tpath = guidToPath.GetValueOrDefault(tguid) ?? BuiltinGuids.GetValueOrDefault(tguid);
-                    prTpath.Value = tpath is not null ? tpath : DBNull.Value;
                     var tsname = scriptLookup.GetValueOrDefault((tguid, tfid));
-                    prTsname.Value = tsname is not null ? tsname : DBNull.Value;
-                    insertRef.ExecuteNonQuery();
+                    insertRef.Execute(containerId, compId, fieldPath, tguid, tfid, taid, tpath, tsname);
                     refTotal++;
                 }
             }
@@ -716,42 +601,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         return refs;
     }
 
-    private static GameObjectRaw ExtractFastGameObject(string? rawBody, int lineStart)
-    {
-        var name = string.Empty;
-        int? layer = null;
-        string? tag = null;
-        int? isActive = null;
-
-        if (!string.IsNullOrEmpty(rawBody))
-        {
-            using var reader = new StringReader(rawBody);
-            for (var lineIdx = 0; lineIdx < 32 && reader.ReadLine() is { } line; lineIdx++)
-            {
-                if (!HasRootFieldIndent(line))
-                    continue;
-
-                var trimmed = line.AsSpan(2);
-                if (trimmed.StartsWith("m_Name:", StringComparison.Ordinal))
-                    name = UnquoteScalar(trimmed[7..].ToString());
-                else if (trimmed.StartsWith("m_Layer:", StringComparison.Ordinal) &&
-                         int.TryParse(trimmed[8..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedLayer))
-                    layer = parsedLayer;
-                else if (trimmed.StartsWith("m_TagString:", StringComparison.Ordinal))
-                    tag = UnquoteScalar(trimmed[12..].ToString());
-                else if (trimmed.StartsWith("m_IsActive:", StringComparison.Ordinal) &&
-                         int.TryParse(trimmed[11..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedActive))
-                    isActive = parsedActive;
-            }
-        }
-
-        return new GameObjectRaw(name, layer, tag, isActive, lineStart);
-    }
-
-    private static ComponentParsedMeta ExtractFastHeaderMeta(
-        string? rawBody,
-        Dictionary<(string Guid, long FileId), string> scriptLookup,
-        Dictionary<string, string> guidToPath)
+    private static ComponentParsedMeta ExtractNoiseHeaderMeta(string? rawBody)
     {
         if (string.IsNullOrEmpty(rawBody))
             return new ComponentParsedMeta(null, null, null, null, null, null, []);
@@ -759,73 +609,42 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         long? goFid = null;
         string? name = null;
         int? enabled = null;
-        string? scriptGuid = null;
-        long? scriptFid = null;
 
         using var reader = new StringReader(rawBody);
-        for (var lineIdx = 0; lineIdx < 32 && reader.ReadLine() is { } line; lineIdx++)
+        for (var i = 0; i < 32 && reader.ReadLine() is { } line; i++)
         {
-            if (!HasRootFieldIndent(line))
+            if (line.Length <= 2 || line[0] != ' ' || line[1] != ' ' || line[2] == ' ')
                 continue;
 
-            var trimmed = line[2..];
+            var trimmed = line.AsSpan(2);
             if (goFid is null && trimmed.StartsWith("m_GameObject:", StringComparison.Ordinal))
             {
-                var parsed = TryParseInlineFileId(trimmed);
-                if (parsed is { } v && v != 0)
+                if (TryParseInlineFileId(trimmed) is { } v && v != 0)
                     goFid = v;
             }
             else if (name is null && trimmed.StartsWith("m_Name:", StringComparison.Ordinal))
             {
-                var val = UnquoteScalar(trimmed[7..]);
-                if (val.Length > 0)
-                    name = val;
+                var val = trimmed[7..].Trim().Trim(['\'', '"']);
+                if (!val.IsEmpty)
+                    name = val.ToString();
             }
             else if (enabled is null && trimmed.StartsWith("m_Enabled:", StringComparison.Ordinal))
             {
                 if (int.TryParse(trimmed[10..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var en))
                     enabled = en;
             }
-            else if (scriptGuid is null && trimmed.StartsWith("m_Script:", StringComparison.Ordinal))
-            {
-                var parsedFid = TryParseInlineFileId(trimmed);
-                var parsedGuid = TryParseInlineGuid(trimmed);
-                if (parsedFid is { } sf && parsedGuid is not null)
-                {
-                    scriptFid = sf;
-                    scriptGuid = parsedGuid;
-                }
-            }
         }
 
-        var scriptName = ResolveScriptName(scriptGuid, scriptFid, scriptLookup, guidToPath);
-        return new ComponentParsedMeta(goFid, name, enabled, scriptGuid, scriptFid, scriptName, []);
+        return new ComponentParsedMeta(goFid, name, enabled, null, null, null, []);
     }
 
-    private static bool HasRootFieldIndent(string line) =>
-        line.Length > 2 && line[0] == ' ' && line[1] == ' ' && line[2] != ' ';
-
-    private static string? TryParseInlineGuid(string line)
-    {
-        var marker = line.IndexOf("guid:", StringComparison.Ordinal);
-        if (marker < 0)
-            return null;
-
-        var span = line.AsSpan(marker + 5).TrimStart();
-        if (span.Length < 32)
-            return null;
-
-        var candidate = span[..32].ToString();
-        return UnityMetaFileHelper.IsValidGuid(candidate) ? candidate.ToLowerInvariant() : null;
-    }
-
-    private static long? TryParseInlineFileId(string line)
+    private static long? TryParseInlineFileId(ReadOnlySpan<char> line)
     {
         var marker = line.IndexOf("fileID:", StringComparison.Ordinal);
         if (marker < 0)
             return null;
 
-        var span = line.AsSpan(marker + 7).TrimStart();
+        var span = line[(marker + 7)..].TrimStart();
         var end = 0;
         while (end < span.Length && (span[end] == '-' || char.IsAsciiDigit(span[end])))
             end++;
@@ -833,18 +652,6 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         return end > 0 && long.TryParse(span[..end], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var val)
             ? val
             : null;
-    }
-
-    private static string UnquoteScalar(string raw)
-    {
-        var trimmed = raw.Trim();
-        if (trimmed.Length >= 2 &&
-            ((trimmed[0] == '\'' && trimmed[^1] == '\'') || (trimmed[0] == '"' && trimmed[^1] == '"')))
-        {
-            return trimmed[1..^1];
-        }
-
-        return trimmed;
     }
 
     private static YamlMappingNode? GetDocumentBodyMapping(YamlMappingNode root)
@@ -934,23 +741,11 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             entries[prop.Name] = (collection, pathId);
         }
 
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO resources (resource_path, collection, path_id, asset_path) VALUES ($rpath, $coll, $pid, $apath);";
-        var pRpath = cmd.Parameters.Add("$rpath", SqliteType.Text);
-        var pColl = cmd.Parameters.Add("$coll", SqliteType.Text);
-        var pPid = cmd.Parameters.Add("$pid", SqliteType.Integer);
-        var pApath = cmd.Parameters.Add("$apath", SqliteType.Text);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "resources",
+            [("resource_path", SqliteType.Text), ("collection", SqliteType.Text), ("path_id", SqliteType.Integer), ("asset_path", SqliteType.Text)]);
 
         foreach (var (rpath, (collection, pathId)) in entries)
-        {
-            pRpath.Value = rpath;
-            pColl.Value = collection;
-            pPid.Value = pathId;
-            pApath.Value = resByStem.TryGetValue(rpath.ToLowerInvariant(), out var apath) ? apath : DBNull.Value;
-            cmd.ExecuteNonQuery();
-        }
+            insert.Execute(rpath, collection, pathId, resByStem.GetValueOrDefault(rpath.ToLowerInvariant()));
 
         return entries.Count;
     }
@@ -969,20 +764,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         if (candidates.Count == 0)
             return 0;
 
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = """
-            INSERT INTO shaders (name, json_path, fallback_name, subshader_count, keywords_json, properties_json, dependencies_json)
-            VALUES ($name, $jpath, $fallback, $subCount, $kw, $props, $deps);
-            """;
-        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
-        var pJpath = cmd.Parameters.Add("$jpath", SqliteType.Text);
-        var pFallback = cmd.Parameters.Add("$fallback", SqliteType.Text);
-        var pSubCount = cmd.Parameters.Add("$subCount", SqliteType.Integer);
-        var pKw = cmd.Parameters.Add("$kw", SqliteType.Text);
-        var pProps = cmd.Parameters.Add("$props", SqliteType.Text);
-        var pDeps = cmd.Parameters.Add("$deps", SqliteType.Text);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "shaders",
+            [("name", SqliteType.Text), ("json_path", SqliteType.Text), ("fallback_name", SqliteType.Text), ("subshader_count", SqliteType.Integer), ("keywords_json", SqliteType.Text), ("properties_json", SqliteType.Text), ("dependencies_json", SqliteType.Text)]);
 
         var count = 0;
         foreach (var sp in candidates)
@@ -1026,14 +809,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     ? SerializeElement(deps)
                     : "[]";
 
-                pName.Value = name;
-                pJpath.Value = PathSafety.GetRelativeUnixPath(dataDir, sp);
-                pFallback.Value = fallback;
-                pSubCount.Value = subCount;
-                pKw.Value = keywordsJson;
-                pProps.Value = propsJson;
-                pDeps.Value = depsJson;
-                cmd.ExecuteNonQuery();
+                insert.Execute(name, PathSafety.GetRelativeUnixPath(dataDir, sp), fallback, subCount, keywordsJson, propsJson, depsJson);
                 count++;
             }
         }
@@ -1061,14 +837,8 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         if (!Directory.Exists(pcAssets))
             return 0;
 
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO settings (category, name, json_path, json_body) VALUES ($cat, $name, $jpath, $body);";
-        var pCat = cmd.Parameters.Add("$cat", SqliteType.Text);
-        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
-        var pJpath = cmd.Parameters.Add("$jpath", SqliteType.Text);
-        var pBody = cmd.Parameters.Add("$body", SqliteType.Text);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "settings",
+            [("category", SqliteType.Text), ("name", SqliteType.Text), ("json_path", SqliteType.Text), ("json_body", SqliteType.Text)]);
 
         var count = 0;
         foreach (var cat in SettingsCategories)
@@ -1079,11 +849,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
 
             foreach (var jp in Directory.EnumerateFiles(cdir, "*.json").OrderBy(p => p, StringComparer.Ordinal))
             {
-                pCat.Value = cat;
-                pName.Value = Path.GetFileNameWithoutExtension(jp);
-                pJpath.Value = PathSafety.GetRelativeUnixPath(dataDir, jp);
-                pBody.Value = File.ReadAllText(jp);
-                cmd.ExecuteNonQuery();
+                insert.Execute(cat, Path.GetFileNameWithoutExtension(jp), PathSafety.GetRelativeUnixPath(dataDir, jp), File.ReadAllText(jp));
                 count++;
             }
         }
@@ -1099,28 +865,13 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var byPath = new Dictionary<string, long>(rows.Count, StringComparer.Ordinal);
         var byGuid = new Dictionary<string, long>(rows.Count, StringComparer.Ordinal);
 
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = """
-            INSERT INTO assets (guid, asset_path, name, kind, byte_size)
-            VALUES ($guid, $path, $name, $kind, $size);
-            SELECT last_insert_rowid();
-            """;
-        var pGuid = cmd.Parameters.Add("$guid", SqliteType.Text);
-        var pPath = cmd.Parameters.Add("$path", SqliteType.Text);
-        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
-        var pKind = cmd.Parameters.Add("$kind", SqliteType.Text);
-        var pSize = cmd.Parameters.Add("$size", SqliteType.Integer);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "assets",
+            [("guid", SqliteType.Text), ("asset_path", SqliteType.Text), ("name", SqliteType.Text), ("kind", SqliteType.Text), ("byte_size", SqliteType.Integer)],
+            returningId: true);
 
         foreach (var row in rows)
         {
-            pGuid.Value = row.Guid is not null ? row.Guid : DBNull.Value;
-            pPath.Value = row.AssetPath;
-            pName.Value = row.Name;
-            pKind.Value = row.Kind;
-            pSize.Value = row.ByteSize;
-            var id = (long)cmd.ExecuteScalar()!;
+            var id = insert.ExecuteScalarId(row.Guid, row.AssetPath, row.Name, row.Kind, row.ByteSize);
             byPath[row.AssetPath] = id;
             if (row.Guid is not null)
                 byGuid[row.Guid] = id;
@@ -1131,49 +882,62 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
 
     private static void InsertScripts(SqliteConnection conn, SqliteTransaction tx, List<UnityScriptRow> rows)
     {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = """
-            INSERT INTO scripts (guid, file_id, assembly, namespace, class_name, full_name, script_path)
-            VALUES ($guid, $fid, $asm, $ns, $cls, $full, $path);
-            """;
-        var pGuid = cmd.Parameters.Add("$guid", SqliteType.Text);
-        var pFid = cmd.Parameters.Add("$fid", SqliteType.Integer);
-        var pAsm = cmd.Parameters.Add("$asm", SqliteType.Text);
-        var pNs = cmd.Parameters.Add("$ns", SqliteType.Text);
-        var pCls = cmd.Parameters.Add("$cls", SqliteType.Text);
-        var pFull = cmd.Parameters.Add("$full", SqliteType.Text);
-        var pPath = cmd.Parameters.Add("$path", SqliteType.Text);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "scripts",
+            [("guid", SqliteType.Text), ("file_id", SqliteType.Integer), ("assembly", SqliteType.Text), ("namespace", SqliteType.Text), ("class_name", SqliteType.Text), ("full_name", SqliteType.Text), ("script_path", SqliteType.Text)]);
 
         foreach (var row in rows)
-        {
-            pGuid.Value = row.Guid;
-            pFid.Value = row.FileId;
-            pAsm.Value = row.Assembly;
-            pNs.Value = row.Namespace;
-            pCls.Value = row.ClassName;
-            pFull.Value = row.FullName;
-            pPath.Value = row.ScriptPath;
-            cmd.ExecuteNonQuery();
-        }
+            insert.Execute(row.Guid, row.FileId, row.Assembly, row.Namespace, row.ClassName, row.FullName, row.ScriptPath);
     }
 
     private static void InsertLayers(SqliteConnection conn, SqliteTransaction tx, Dictionary<int, string> layers)
     {
-        using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO layers (layer_index, name) VALUES ($idx, $name);";
-        var pIdx = cmd.Parameters.Add("$idx", SqliteType.Integer);
-        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
-        cmd.Prepare();
+        using var insert = new PreparedInsert(conn, tx, "layers",
+            [("layer_index", SqliteType.Integer), ("name", SqliteType.Text)]);
 
         foreach (var (idx, name) in layers.OrderBy(kv => kv.Key))
+            insert.Execute(idx, name);
+    }
+
+    private sealed class PreparedInsert : IDisposable
+    {
+        private readonly SqliteCommand _cmd;
+        private readonly SqliteParameter[] _parameters;
+
+        public PreparedInsert(
+            SqliteConnection conn,
+            SqliteTransaction tx,
+            string table,
+            (string Column, SqliteType Type)[] columns,
+            bool returningId = false)
         {
-            pIdx.Value = idx;
-            pName.Value = name;
-            cmd.ExecuteNonQuery();
+            _cmd = conn.CreateCommand();
+            _cmd.Transaction = tx;
+            var cols = string.Join(", ", columns.Select(static c => c.Column));
+            var vals = string.Join(", ", columns.Select(static (_, i) => $"$p{i}"));
+            _cmd.CommandText = returningId
+                ? $"INSERT INTO {table} ({cols}) VALUES ({vals}); SELECT last_insert_rowid();"
+                : $"INSERT INTO {table} ({cols}) VALUES ({vals});";
+            _parameters = new SqliteParameter[columns.Length];
+            for (var i = 0; i < columns.Length; i++)
+                _parameters[i] = _cmd.Parameters.Add($"$p{i}", columns[i].Type);
+            _cmd.Prepare();
         }
+
+        public void Execute(params ReadOnlySpan<object?> values)
+        {
+            for (var i = 0; i < values.Length; i++)
+                _parameters[i].Value = values[i] ?? DBNull.Value;
+            _cmd.ExecuteNonQuery();
+        }
+
+        public long ExecuteScalarId(params ReadOnlySpan<object?> values)
+        {
+            for (var i = 0; i < values.Length; i++)
+                _parameters[i].Value = values[i] ?? DBNull.Value;
+            return (long)_cmd.ExecuteScalar()!;
+        }
+
+        public void Dispose() => _cmd.Dispose();
     }
 
     private readonly record struct AssetRow(string? Guid, string AssetPath, string Name, string Kind, long ByteSize);

@@ -260,7 +260,7 @@ public sealed class Il2CppFieldLayout
 
             var isBacking = TypeNameHelper.TryExtractBackingPropertyName(rf.Name, out var backingPropName);
             var logicalName = isBacking ? backingPropName : rf.Name;
-            var isCompilerGen = !isBacking && (rf.Name.StartsWith('<') || rf.Name.StartsWith('$') || rf.Name.StartsWith("CS$<>", StringComparison.Ordinal));
+            var isCompilerGen = !isBacking && TypeNameHelper.IsCompilerGeneratedName(rf.Name);
             var isExternal = !string.Equals(image, _assemblyImage, StringComparison.OrdinalIgnoreCase);
             var isExternalInaccessible = isExternal && (
                 rField is null

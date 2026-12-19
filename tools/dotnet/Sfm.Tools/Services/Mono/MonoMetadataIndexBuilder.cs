@@ -16,16 +16,11 @@ public sealed record MonoIndexBuildSummary(
     int MethodsIndexed,
     int StringsIndexed);
 
-public interface IMonoMetadataIndexBuilder
-{
-    MonoIndexBuildSummary Build(string managedDir, string targetAssembly, string outputPath);
-}
-
 public sealed class MonoMetadataIndexBuilder(
-    IReferenceModuleLoader moduleLoader,
-    ILogger<MonoMetadataIndexBuilder> logger) : IMonoMetadataIndexBuilder
+    ReferenceModuleLoader moduleLoader,
+    ILogger<MonoMetadataIndexBuilder> logger)
 {
-    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+    private readonly ReferenceModuleLoader _moduleLoader = moduleLoader;
     private readonly ILogger<MonoMetadataIndexBuilder> _logger = logger;
 
     public MonoIndexBuildSummary Build(string managedDir, string targetAssembly, string outputPath)

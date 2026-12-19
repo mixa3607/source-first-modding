@@ -9,11 +9,6 @@ namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 
 internal sealed class AddressablesGuidMap
 {
-    private const string BundledAssetProviderId =
-        "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
-    private const string SceneProviderId =
-        "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
-
     private readonly Dictionary<string, UnityGuid> _byExactPath = new(StringComparer.Ordinal);
 
     public static AddressablesGuidMap? LoadFromInputs(IReadOnlyList<string> inputs, ILogger logger)
@@ -101,26 +96,11 @@ internal sealed class AddressablesGuidMap
         }
 
         var normalized = NormalizePath(originalPath);
-        if (_byExactPath.TryGetValue(normalized, out guid))
-            return true;
-
-        if (!normalized.StartsWith("assets/", StringComparison.Ordinal) &&
-            _byExactPath.TryGetValue($"assets/{normalized}", out guid))
+        if (_byExactPath.TryGetValue(normalized, out guid) ||
+            (!normalized.StartsWith("assets/", StringComparison.Ordinal) &&
+             _byExactPath.TryGetValue($"assets/{normalized}", out guid)))
         {
             return true;
-        }
-
-        var sanitized = NormalizePath(FileSystem.FixInvalidPathCharacters(originalPath));
-        if (!sanitized.Equals(normalized, StringComparison.Ordinal))
-        {
-            if (_byExactPath.TryGetValue(sanitized, out guid))
-                return true;
-
-            if (!sanitized.StartsWith("assets/", StringComparison.Ordinal) &&
-                _byExactPath.TryGetValue($"assets/{sanitized}", out guid))
-            {
-                return true;
-            }
         }
 
         guid = default;
@@ -168,27 +148,9 @@ internal sealed class AddressablesGuidMap
         AddressablesCatalogData catalog,
         Dictionary<string, UnityGuid> byExactPath)
     {
-        for (var idx = 0; idx < catalog.Entries.Count; idx++)
+        foreach (var (idx, _, _, baseId) in catalog.EnumerateAssetEntries())
         {
-            var entry = catalog.Entries[idx];
-            if (entry.InternalIdIndex < 0 || entry.InternalIdIndex >= catalog.InternalIds.Length)
-                continue;
-
             if (!catalog.KeysByEntryIndex.TryGetValue(idx, out var keys))
-                continue;
-
-            var provider = entry.ProviderIndex >= 0 && entry.ProviderIndex < catalog.ProviderIds.Length
-                ? catalog.ProviderIds[entry.ProviderIndex]
-                : string.Empty;
-
-            if (!string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) &&
-                !string.Equals(provider, SceneProviderId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var baseId = StripSubAsset(catalog.InternalIds[entry.InternalIdIndex]);
-            if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var normalizedPath = NormalizePath(baseId);
@@ -199,8 +161,8 @@ internal sealed class AddressablesGuidMap
                 if (key is not string rawKey)
                     continue;
 
-                var hex = StripSubAsset(rawKey);
-                if (GuidHex.IsValid(hex.AsSpan()))
+                var hex = AddressablesCatalogData.StripSubAsset(rawKey);
+                if (AddressablesCatalogData.IsValidGuidHex(hex.AsSpan()))
                 {
                     parsedGuid = UnityGuid.Parse(hex);
                     hasGuid = !parsedGuid.IsZero;
@@ -218,12 +180,6 @@ internal sealed class AddressablesGuidMap
             if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal))
                 byExactPath.TryAdd(sanitizedPath, parsedGuid);
         }
-    }
-
-    private static string StripSubAsset(string internalId)
-    {
-        var bracket = internalId.LastIndexOf('[');
-        return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
     }
 
     private static string NormalizePath(string path) =>

@@ -49,17 +49,7 @@ public sealed class CompilationReferenceIndex(
     }
 }
 
-public interface ICompilationReferenceIndexBuilder
-{
-    CompilationReferenceIndex Build(
-        CSharpCompilation compilation,
-        bool includeNamedArguments = true,
-        bool includeStringLiterals = false);
-
-    HashSet<string> BuildStringLiteralIndex(CSharpCompilation compilation);
-}
-
-internal sealed class CompilationReferenceIndexBuilder : ICompilationReferenceIndexBuilder
+internal sealed class CompilationReferenceIndexBuilder
 {
     public CompilationReferenceIndex Build(
         CSharpCompilation compilation,

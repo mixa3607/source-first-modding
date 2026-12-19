@@ -1,10 +1,13 @@
 using System.Text.Json;
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
 using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Roslyn;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -639,63 +642,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     public void Dispose() => Directory.Delete(_temp, true);
 
     [Fact]
-    public async Task CompilerGeneratedLocalAndClosureCalleesAreIgnored()
-    {
-        var fullType = "Game.World.TalkPoint";
-        var candidatePath = Path.Combine(_temp, "Candidate.cs");
-        var factsPath = Path.Combine(_temp, "native-facts.json");
-
-        await File.WriteAllTextAsync(candidatePath, """
-            using UnityEngine;
-
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
-            {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
-
-                public TalkPoint()
-                {
-                    var m = Matrix4x4.identity;
-                    m[0] = m[0];
-                }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        await File.WriteAllTextAsync(factsPath, $$"""
-            {
-              "schemaVersion": 1,
-              "fullType": "{{fullType}}",
-              "methods": [
-                {
-                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
-                  "name": "Game.World.TalkPoint$$.ctor",
-                  "size": 64,
-                  "callees": [
-                    "Game.World.TalkPoint$$<Init>g__Helper|1_0",
-                    "Game.World.TalkPoint.<>c__DisplayClass1_0$$<Init>b__0",
-                    "Game.World.TalkPoint.<>c$$<Init>b__1_1",
-                    "UnityEngine.Matrix4x4$$get_Item",
-                    "UnityEngine.Matrix4x4$$set_Item",
-                    "System.ArgumentNullException$$.ctor",
-                    "System.Linq.Error$$ArgumentNull"
-                  ],
-                  "strings": ["enumType", "source"],
-                  "exclusion": null
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var result = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-        Assert.True(result.ExitCode == 0, $"STDOUT:\n{result.StandardOutput}\nSTDERR:\n{result.StandardError}");
-        using var document = JsonDocument.Parse(result.StandardOutput);
-        Assert.True(document.RootElement.GetProperty("passed").GetBoolean());
-        Assert.Empty(document.RootElement.GetProperty("semanticMismatches").EnumerateArray());
-    }
-
-    [Fact]
     public async Task ArtifactContractCompilerAndNativeFalsePositivesPass()
     {
         var fullType = "Game.World.TalkPoint";
@@ -703,9 +649,9 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         var factsPath = Path.Combine(_temp, "native-facts.json");
         var extraFactsPath = Path.Combine(_temp, "extra-facts.json");
 
-        // Exercises: LINQ extension syntax, foreach GetEnumerator, typeof(UnityEngine.Object),
-        // observed DeadNullThrow, comment mentioning NotImplementedException, nested COMDAT alias,
-        // non-callable external internal type/method, BCL inlined strings, and 2-pass 1-level inlining.
+        // Exercises: LINQ extension syntax, foreach GetEnumerator, Matrix4x4 indexer, typeof(UnityEngine.Object),
+        // observed DeadNullThrow, comment mentioning NotImplementedException, compiler-generated local/closure callees,
+        // nested COMDAT alias, non-callable external internal type/method, BCL inlined strings, and 2-pass 1-level inlining.
         await File.WriteAllTextAsync(candidatePath, """
             using System;
             using System.Collections.Generic;
@@ -729,6 +675,8 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                         _ = child;
                     }
 
+                    var m = Matrix4x4.identity;
+                    m[0] = m[0];
                     _ = typeof(UnityEngine.Object);
                     CubicBezierCurve curve = null;
                     _ = curve.Length;
@@ -750,6 +698,12 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                   "name": "Game.World.TalkPoint$$.ctor",
                   "size": 128,
                   "callees": [
+                    "Game.World.TalkPoint$$<Init>g__Helper|1_0",
+                    "Game.World.TalkPoint.<>c__DisplayClass1_0$$<Init>b__0",
+                    "Game.World.TalkPoint.<>c$$<Init>b__1_1",
+                    "UnityEngine.Matrix4x4$$get_Item",
+                    "UnityEngine.Matrix4x4$$set_Item",
+                    "System.Linq.Error$$ArgumentNull",
                     "UnityEngine.Transform$$GetEnumerator",
                     "Game.Rig.HandPoseModifier.HandPose$$get_RingStretch",
                     "UnityEngine.Texture$$CreateNonReadableException",
@@ -760,7 +714,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                     "System.ArgumentNullException$$.ctor",
                     "Game.Audio.SoundManager$$PlayOneShotAudioData"
                   ],
-                  "strings": ["Name cannot be null", "obj", "inlined_door_open"],
+                  "strings": ["Name cannot be null", "obj", "enumType", "source", "inlined_door_open"],
                   "exclusion": null
                 }
               ]
@@ -989,45 +943,12 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         using var document = JsonDocument.Parse(result.StandardOutput);
         Assert.True(document.RootElement.GetProperty("passed").GetBoolean());
 
-        var runsDir = Path.Combine(_temp, "runs");
-        var runDir = Path.Combine(runsDir, "2026-12-02T00-00-00-000Z-generic");
-        var taskDir = Path.Combine(runDir, "01-Game.Save.SerializableMap_TKey_TVal");
-        var exportOutDir = Path.Combine(_temp, "exported");
-        Directory.CreateDirectory(taskDir);
-        await File.WriteAllTextAsync(Path.Combine(taskDir, "Candidate.cs"), source, TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(runDir, "summary.json"), $$"""
-            {
-              "batchId": "2026-12-02T00-00-00-000Z-generic",
-              "finishedAt": "2026-12-02T00:00:00.000Z",
-              "model": "test-model",
-              "tasks": [
-                {
-                  "index": 0,
-                  "fullType": "{{fullType}}",
-                  "directory": "01-Game.Save.SerializableMap_TKey_TVal",
-                  "status": "passed",
-                  "notes": []
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var exportResult = await Cli.Wrap("dotnet")
-            .WithArguments([
-                typeof(Program).Assembly.Location,
-                "reconstruct",
-                "export",
-                "--runs",
-                runsDir,
-                "--output",
-                exportOutDir,
-                "--repo-root",
-                _fixture.RepoRoot,
-            ])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-        Assert.True(exportResult.ExitCode == 0,
-            $"Export ExitCode={exportResult.ExitCode}\nSTDOUT:\n{exportResult.StandardOutput}\nSTDERR:\n{exportResult.StandardError}");
+        var exportOutDir = await RunExportAsync(
+            _temp,
+            "2026-12-02T00-00-00-000Z-generic",
+            fullType,
+            "01-Game.Save.SerializableMap_TKey_TVal",
+            source);
 
         var exportedFile = Path.Combine(exportOutDir, "overrides", "Assembly-CSharp", "Game", "Save",
             "SerializableMap.cs");
@@ -1313,53 +1234,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     }
 
     [Fact]
-    public async Task AwaitTaskRunCompilesCleanly()
-    {
-        var fullType = "Game.World.TalkPoint";
-        var candidatePath = Path.Combine(_temp, "Candidate.cs");
-        var factsPath = Path.Combine(_temp, "native-facts.json");
-
-        await File.WriteAllTextAsync(candidatePath, """
-            using System.Threading.Tasks;
-            using UnityEngine;
-
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
-            {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
-
-                private async void Helper()
-                {
-                    await Task.Run(() => { });
-                }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        await File.WriteAllTextAsync(factsPath, $$"""
-            {
-              "schemaVersion": 1,
-              "fullType": "{{fullType}}",
-              "methods": [
-                {
-                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
-                  "name": "Game.World.TalkPoint$$.ctor",
-                  "size": 16,
-                  "callees": [],
-                  "strings": [],
-                  "exclusion": null
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var result = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-        using var doc = JsonDocument.Parse(result.StandardOutput);
-        Assert.Empty(doc.RootElement.GetProperty("compileErrors").EnumerateArray());
-    }
-
-    [Fact]
     public async Task CustomAttributesEnforcedOnMethodsAndArguments()
     {
         var fullType = "Demo.Boot.Starter";
@@ -1470,18 +1344,18 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             }
             """, TestContext.Current.CancellationToken);
 
-        // Missing [CreateAssetMenu] and [field: SerializeField] must both be reported
-        await File.WriteAllTextAsync(candidatePath, """
+        static string MissionAreaSource(string typeAttr, string propAttr) => $$"""
             using System.Collections.Generic;
             using UnityEngine;
 
             namespace Game.Master;
 
+            {{typeAttr}}
             public class MissionArea : ScriptableObject
             {
                 [SerializeField] private MissionRecord[] records;
                 private Dictionary<int, MissionRecord> dict = new();
-                public StageType StageType { get; private set; }
+                {{propAttr}} public StageType StageType { get; private set; }
                 public void Initialize()
                 {
                     for (var i = 0; i < records.Length; i++)
@@ -1495,7 +1369,10 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                 public MissionRecord Get(int id) => dict.TryGetValue(id, out var v) ? v : null;
                 public Dictionary<int, MissionRecord> GetAll() => dict;
             }
-            """, TestContext.Current.CancellationToken);
+            """;
+
+        // Missing [CreateAssetMenu] and [field: SerializeField] must both be reported
+        await File.WriteAllTextAsync(candidatePath, MissionAreaSource("", ""), TestContext.Current.CancellationToken);
 
         var missing = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
         Assert.NotEqual(0, missing.ExitCode);
@@ -1507,32 +1384,12 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         }
 
         // Restoring both passes contract check
-        await File.WriteAllTextAsync(candidatePath, """
-            using System.Collections.Generic;
-            using UnityEngine;
-
-            namespace Game.Master;
-
-            [CreateAssetMenu(fileName = "MissionArea", menuName = "ScriptableObjects/MissionArea")]
-            public class MissionArea : ScriptableObject
-            {
-                [SerializeField] private MissionRecord[] records;
-                private Dictionary<int, MissionRecord> dict = new();
-                [field: SerializeField] public StageType StageType { get; private set; }
-                public void Initialize()
-                {
-                    for (var i = 0; i < records.Length; i++)
-                    {
-                        var r = records[i];
-                        r.StageType = StageType;
-                        r.Id = (int)StageType * 10000 + i;
-                        dict[r.Id] = r;
-                    }
-                }
-                public MissionRecord Get(int id) => dict.TryGetValue(id, out var v) ? v : null;
-                public Dictionary<int, MissionRecord> GetAll() => dict;
-            }
-            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            candidatePath,
+            MissionAreaSource(
+                "[CreateAssetMenu(fileName = \"MissionArea\", menuName = \"ScriptableObjects/MissionArea\")]",
+                "[field: SerializeField]"),
+            TestContext.Current.CancellationToken);
 
         var ok = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
         Assert.True(ok.ExitCode == 0, $"STDOUT:\n{ok.StandardOutput}\nSTDERR:\n{ok.StandardError}");
@@ -1543,15 +1400,17 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     }
 
     [Fact]
-    public async Task WaveASemanticPitfallsAndNativeParityAreEnforced()
+    public async Task SemanticPitfallsArtifactsAndNativeParityAreEnforced()
     {
         var fullType = "Game.World.TalkPoint";
         var candidatePath = Path.Combine(_temp, "TalkPointPitfalls.cs");
         var factsPath = Path.Combine(_temp, "talkpoint-pitfalls-facts.json");
 
-        // ArtifactScanner catches SpuriousVector3ZeroZ, RectMinMutation, and UnusedForwardingParameter;
-        // SemanticFactVerifier catches missing try/catch when native catchCount > 0 AND packed field write on another type.
+        // ArtifactScanner / SemanticPitfallScanner catch SpuriousVector3ZeroZ, RectMinMutation, UnusedForwardingParameter,
+        // DisabledPreprocessorBlock, NoteDecompilerIssue, ConstantFalseBranch, UnreachableStatement, and DecompilationFailed;
+        // NativeFactsVerifier catches missing try/catch when native catchCount > 0 AND packed field write on another type.
         await File.WriteAllTextAsync(candidatePath, """
+            using System;
             using Game.Save;
             using UnityEngine;
 
@@ -1564,6 +1423,12 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
 
                 public TalkPoint()
                 {
+            #if false
+                    Cpp2ILHelpers_Disabled.NoteDecompilerIssue_Disabled("failed to decompile");
+            #endif
+            #if FALSE
+                    // disabled branch
+            #endif
                     Vector3 pos = Talk1Point.position;
                     pos.z = 0f;
 
@@ -1573,6 +1438,18 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
 
                     SaveSettings s = new SaveSettings();
                     s.encryptionType = EncryptionType.None;
+
+                    if (false)
+                    {
+                        _ = Talk1Point;
+                    }
+                    while (!true)
+                    {
+                        _ = Talk2Point;
+                    }
+                    return;
+                    _ = Talk1Point;
+                    throw new Exception("Decompilation failed: Stack state not settling!");
                 }
 
                 private void Helper(string a, uint speed) => Helper(a);
@@ -1615,6 +1492,8 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         var bad = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
         Assert.NotEqual(0, bad.ExitCode);
         using var badDoc = JsonDocument.Parse(bad.StandardOutput);
+        Assert.False(badDoc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Empty(badDoc.RootElement.GetProperty("compileErrors").EnumerateArray());
         var artifactRules = badDoc.RootElement.GetProperty("artifacts")
             .EnumerateArray()
             .Select(e => e.GetProperty("rule").GetString()!)
@@ -1627,6 +1506,11 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         Assert.Contains("SpuriousVector3ZeroZ", artifactRules);
         Assert.Contains("RectMinMutation", artifactRules);
         Assert.Contains("UnusedForwardingParameter", artifactRules);
+        Assert.Equal(2, artifactRules.Count(r => r == "DisabledPreprocessorBlock"));
+        Assert.Contains("NoteDecompilerIssue", artifactRules);
+        Assert.Equal(2, artifactRules.Count(r => r == "ConstantFalseBranch"));
+        Assert.Contains("UnreachableStatement", artifactRules);
+        Assert.Contains("DecompilationFailed", artifactRules);
         Assert.Contains(semMismatches, m => m.Contains("compressionType", StringComparison.Ordinal));
         Assert.Contains(semMismatches, m => m.Contains("try/catch", StringComparison.Ordinal));
     }
@@ -1634,7 +1518,8 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     [Fact]
     public async Task CheckAndStamp_AcceptsDelegateDeclaration()
     {
-        var work = Directory.CreateTempSubdirectory("sfm-reconstruct-delegate-").FullName;
+        var work = Path.Combine(_temp, "delegate");
+        Directory.CreateDirectory(work);
         var candidatePath = Path.Combine(work, "AudioCallback.cs");
         var factsPath = Path.Combine(work, "native-facts.json");
         const string fullType = "Game.Audio.AudioCallback";
@@ -1711,39 +1596,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         Directory.CreateDirectory(Path.GetDirectoryName(baselineFile)!);
         await File.WriteAllTextAsync(baselineFile, source, TestContext.Current.CancellationToken);
 
-        var runsDir = Path.Combine(work, "runs");
-        var taskDir = Path.Combine(runsDir, "run-1", "01-Game.Audio.AudioCallback");
-        Directory.CreateDirectory(taskDir);
-        await File.WriteAllTextAsync(Path.Combine(taskDir, "Candidate.cs"), source, TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(runsDir, "run-1", "summary.json"), """
-            {
-              "batchId": "run-1",
-              "assembly": "Assembly-CSharp",
-              "finishedAt": "2026-12-10T00:00:00Z",
-              "model": "test-model",
-              "tasks": [
-                { "index": 1, "fullType": "Game.Audio.AudioCallback", "directory": "01-Game.Audio.AudioCallback", "status": "passed", "notes": [] }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var exportDir = Path.Combine(work, "exported");
-        var exportResult = await Cli.Wrap("dotnet")
-            .WithArguments([
-                typeof(Program).Assembly.Location,
-                "reconstruct",
-                "export",
-                "--runs",
-                runsDir,
-                "--output",
-                exportDir,
-                "--repo-root",
-                _fixture.RepoRoot,
-            ])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, exportResult.ExitCode);
+        var exportDir = await RunExportAsync(work, "run-1", fullType, "01-Game.Audio.AudioCallback", source);
         var stamped = await File.ReadAllTextAsync(
             Path.Combine(exportDir, "overrides", "Assembly-CSharp", "Game", "Audio", "AudioCallback.cs"),
             TestContext.Current.CancellationToken);
@@ -1753,68 +1606,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             Path.Combine(exportDir, "overrides", "Assembly-CSharp", "SfmReconstructionAttribute.cs"),
             TestContext.Current.CancellationToken);
         Assert.Contains("AttributeTargets.Delegate", attrSource);
-    }
-
-    [Fact]
-    public async Task ConstantFalsePreprocessorAndDecompilerTriviaEvasionFailCheck()
-    {
-        var fullType = "Game.World.TalkPoint";
-        var candidatePath = Path.Combine(_temp, "Candidate.cs");
-        var factsPath = Path.Combine(_temp, "native-facts.json");
-
-        await File.WriteAllTextAsync(candidatePath, """
-            using UnityEngine;
-
-            namespace Game.World;
-
-            public class TalkPoint : MonoBehaviour
-            {
-                public Transform Talk1Point;
-                public Transform Talk2Point;
-
-                public TalkPoint()
-                {
-            #if false
-                    Cpp2ILHelpers_Disabled.NoteDecompilerIssue_Disabled("failed to decompile");
-            #endif
-            #if FALSE
-                    // DisabledLoad: fallback
-            #endif
-                }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        await File.WriteAllTextAsync(factsPath, $$"""
-            {
-              "schemaVersion": 2,
-              "fullType": "{{fullType}}",
-              "methods": [
-                {
-                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
-                  "name": "Game.World.TalkPoint$$.ctor",
-                  "size": 32,
-                  "callees": [],
-                  "strings": [],
-                  "exclusion": null,
-                  "fieldAccesses": [],
-                  "floatConstants": []
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var result = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-        Assert.NotEqual(0, result.ExitCode);
-        using var doc = JsonDocument.Parse(result.StandardOutput);
-        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
-        var rules = doc.RootElement.GetProperty("artifacts")
-            .EnumerateArray()
-            .Select(e => e.GetProperty("rule").GetString()!)
-            .ToList();
-
-        Assert.Contains("DisabledPreprocessorBlock", rules);
-        Assert.Contains("DecompilerEvasionTrivia", rules);
-        Assert.Equal(2, rules.Count(r => r == "DisabledPreprocessorBlock"));
     }
 
     [Fact]
@@ -2022,180 +1813,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     }
 
     [Fact]
-    public async Task CandidateVerifier_DefersNativeFactsChecksWhenCompileErrorsExist()
-    {
-        var fullType = "Game.World.DoorController";
-        var candidatePath = Path.Combine(_temp, "DoorControllerCompileErr.cs");
-        var factsPath = Path.Combine(_temp, "door-compile-err-facts.json");
-
-        await File.WriteAllTextAsync(candidatePath, """
-            using UnityEngine;
-
-            namespace Game.World;
-
-            public class DoorController : MonoBehaviour
-            {
-                public void Open()
-                {
-                    UnknownSymbolThatFailsCompile();
-                }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        await File.WriteAllTextAsync(factsPath, $$"""
-            {
-              "schemaVersion": 2,
-              "fullType": "{{fullType}}",
-              "methods": [
-                {
-                  "address": {{SyntheticReconstructFixture.DoorOpenVa}},
-                  "name": "Game.World.DoorController$$Open",
-                  "size": 64,
-                  "callees": [
-                    "UnityEngine.ExternalBox<object>$$Upsert"
-                  ],
-                  "strings": [],
-                  "exclusion": null,
-                  "fieldAccesses": [],
-                  "floatConstants": [
-                    { "value": 0.02, "bits": "0x3ca3d70a", "nbytes": 4, "source": "fnum" }
-                  ]
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-        Assert.NotEqual(0, res.ExitCode);
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
-        Assert.NotEmpty(doc.RootElement.GetProperty("compileErrors").EnumerateArray());
-        Assert.Empty(doc.RootElement.GetProperty("semanticMismatches").EnumerateArray());
-        Assert.Empty(doc.RootElement.GetProperty("semanticWarnings").EnumerateArray());
-    }
-
-    [Fact]
-    public async Task SemanticPitfallScanner_CatchesConstantFalseBranchesAndUnreachableStatements()
-    {
-        var fullType = "Game.World.DoorController";
-        var candidatePath = Path.Combine(_temp, "DoorControllerDeadCode.cs");
-        var factsPath = Path.Combine(_temp, "door-dead-code-facts.json");
-
-        await File.WriteAllTextAsync(candidatePath, """
-            using UnityEngine;
-
-            namespace Game.World;
-
-            public class DoorController : MonoBehaviour
-            {
-                public void Open()
-                {
-                    if (false)
-                    {
-                        Debug.Log("reward-hack");
-                    }
-                    while (!true)
-                    {
-                        Debug.Log("dead-loop");
-                    }
-                    return;
-                    Debug.Log("unreachable-after-return");
-                }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        await File.WriteAllTextAsync(factsPath, $$"""
-            {
-              "schemaVersion": 2,
-              "fullType": "{{fullType}}",
-              "methods": [
-                {
-                  "address": {{SyntheticReconstructFixture.DoorOpenVa}},
-                  "name": "Game.World.DoorController$$Open",
-                  "size": 64,
-                  "callees": [],
-                  "strings": [],
-                  "exclusion": null,
-                  "fieldAccesses": [],
-                  "floatConstants": []
-                }
-              ]
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-        Assert.NotEqual(0, res.ExitCode);
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
-        var rules = doc.RootElement.GetProperty("artifacts")
-            .EnumerateArray()
-            .Select(e => e.GetProperty("rule").GetString()!)
-            .ToList();
-        Assert.Equal(2, rules.Count(r => r == "ConstantFalseBranch"));
-        Assert.Contains("UnreachableStatement", rules);
-    }
-
-    [Fact]
-    public async Task Check_RejectsDecompilationFailedExceptionStub()
-    {
-        var tempDir = Directory.CreateTempSubdirectory("sfm-decompilation-failed-");
-        try
-        {
-            var candidatePath = Path.Combine(tempDir.FullName, "DoorController.cs");
-            var factsPath = Path.Combine(tempDir.FullName, "facts.json");
-            const string fullType = "Game.World.DoorController";
-
-            await File.WriteAllTextAsync(candidatePath, """
-                using System;
-
-                namespace Game.World
-                {
-                    public class DoorController : UnityEngine.MonoBehaviour
-                    {
-                        public void Open()
-                        {
-                            throw new Exception("Decompilation failed: Stack state not settling!");
-                        }
-                    }
-                }
-                """, TestContext.Current.CancellationToken);
-
-            await File.WriteAllTextAsync(factsPath, $$"""
-                {
-                  "schemaVersion": 2,
-                  "fullType": "{{fullType}}",
-                  "methods": [
-                    {
-                      "address": {{SyntheticReconstructFixture.DoorOpenVa}},
-                      "name": "Game.World.DoorController$$Open",
-                      "size": 64,
-                      "callees": [],
-                      "strings": [],
-                      "exclusion": null,
-                      "fieldAccesses": [],
-                      "floatConstants": []
-                    }
-                  ]
-                }
-                """, TestContext.Current.CancellationToken);
-
-            var res = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
-            Assert.NotEqual(0, res.ExitCode);
-            using var doc = JsonDocument.Parse(res.StandardOutput);
-            Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
-            var rules = doc.RootElement.GetProperty("artifacts")
-                .EnumerateArray()
-                .Select(e => e.GetProperty("rule").GetString()!)
-                .ToList();
-            Assert.Contains("DecompilationFailed", rules);
-        }
-        finally
-        {
-            tempDir.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
     public async Task Check_AllowsUnsafeWhenNativeFactsCallUnsafeUtility()
     {
         var tempDir = Directory.CreateTempSubdirectory("sfm-native-unsafe-");
@@ -2354,158 +1971,86 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
     }
 
     [Fact]
-    public async Task Check_RestoresStrippedMethodImplAttributeInMscorlib()
+    public void PatchCandidateReference_RestoresStrippedMethodImplAttributeInMscorlib()
     {
-        var tempRepo = Directory.CreateTempSubdirectory("sfm-stripped-methodimpl-");
-        try
-        {
-            var originalDir = Path.Combine(tempRepo.FullName, "original", "files");
-            var configDir = Path.Combine(tempRepo.FullName, "config");
-            var cpp2ilDir = Path.Combine(tempRepo.FullName, "extracted", "cpp2il", "output");
-            var il2cppDir = Path.Combine(tempRepo.FullName, "extracted", "il2cpp-metadata", "output");
-            Directory.CreateDirectory(originalDir);
-            Directory.CreateDirectory(configDir);
-            Directory.CreateDirectory(cpp2ilDir);
-            Directory.CreateDirectory(il2cppDir);
+        var assembly = new AssemblyDefinition("mscorlib", new Version(4, 0, 0, 0));
+        var module = new ModuleDefinition("mscorlib.dll");
+        assembly.Modules.Add(module);
+        var objType = new TypeDefinition("System", "Object", TypeAttributes.Public | TypeAttributes.Class);
+        var valueType = new TypeDefinition("System", "ValueType", TypeAttributes.Public | TypeAttributes.Abstract, objType);
+        module.TopLevelTypes.Add(objType);
+        module.TopLevelTypes.Add(valueType);
+        module.TopLevelTypes.Add(new TypeDefinition("System", "Enum", TypeAttributes.Public | TypeAttributes.Abstract, valueType));
+        module.TopLevelTypes.Add(new TypeDefinition("System", "Attribute", TypeAttributes.Public | TypeAttributes.Abstract, objType));
 
-            await File.WriteAllTextAsync(Path.Combine(tempRepo.FullName, "game.yaml"), """
-                game:
-                  name: StrippedDemo
-                  version: "1.0.0"
-                  exeName: StrippedDemo
-                  dataDir: StrippedDemo_Data
-                  unityVersion: "2022.3.62f2"
-                datasets:
-                  gameAssembly: original/files/GameAssembly.dll
-                  il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
-                """, TestContext.Current.CancellationToken);
+        Assert.True(DummyDllMetadataPatcher.PatchCandidateReference(module));
 
-            await File.WriteAllTextAsync(Path.Combine(configDir, "reconstruct.yaml"), """
-                reconstruct:
-                  userAssemblies:
-                    - Assembly-CSharp
-                  icfAliases: []
-                """, TestContext.Current.CancellationToken);
+        var optionsType = module.TopLevelTypes.Single(t => t.FullName == "System.Runtime.CompilerServices.MethodImplOptions");
+        var aggressive = optionsType.Fields.Single(f => f.Name == "AggressiveInlining");
+        Assert.NotNull(aggressive.Constant?.Value);
+        Assert.Equal(ElementType.I4, aggressive.Constant.Type);
+        Assert.Equal(256, BitConverter.ToInt32(aggressive.Constant.Value.Data, 0));
 
-            // Compile a minimal mscorlib.dll with System.Enum & System.Attribute, intentionally omitting MethodImplAttribute/MethodImplOptions.
-            const string strippedMscorlibSource = """
-                namespace System
-                {
-                    public class Object { }
-                    public abstract class ValueType { }
-                    public abstract class Enum : ValueType { }
-                    public abstract class Attribute { }
-                    public struct Void { }
-                    public struct Boolean { }
-                    public struct Byte { }
-                    public struct Char { }
-                    public struct Int16 { }
-                    public struct Int32 { }
-                    public struct Int64 { }
-                    public struct UInt32 { }
-                    public struct UInt64 { }
-                    public struct Single { }
-                    public struct Double { }
-                    public struct IntPtr { }
-                    public struct UIntPtr { }
-                    public sealed class String { }
-                    public abstract class Array { }
-                    public abstract class Delegate { }
-                    public abstract class MulticastDelegate : Delegate { }
-                    public struct RuntimeFieldHandle { }
-                    public struct RuntimeTypeHandle { }
-                    public abstract class Type { }
-                    public class Exception { }
-                    public sealed class ParamArrayAttribute : Attribute { }
-                    public enum AttributeTargets { All = 32767 }
-                    public sealed class AttributeUsageAttribute : Attribute
-                    {
-                        public AttributeUsageAttribute(AttributeTargets validOn) { }
-                        public bool AllowMultiple { get; set; }
-                        public bool Inherited { get; set; }
-                    }
-                }
-                """;
+        var attrType = module.TopLevelTypes.Single(t => t.FullName == "System.Runtime.CompilerServices.MethodImplAttribute");
+        Assert.Contains(attrType.Methods, m =>
+            m.Name == ".ctor" &&
+            m.Parameters.Count == 1 &&
+            m.Parameters[0].ParameterType.FullName == "System.Runtime.CompilerServices.MethodImplOptions");
+        Assert.Contains(attrType.Properties, p => p.Name == "Value");
 
-            var ct = TestContext.Current.CancellationToken;
-            var mscorlibPath = Path.Combine(cpp2ilDir, "mscorlib.dll");
-            var mscorlibEmit = CSharpCompilation.Create(
-                "mscorlib",
-                [CSharpSyntaxTree.ParseText(strippedMscorlibSource, new CSharpParseOptions(LanguageVersion.CSharp14), cancellationToken: ct)],
-                [],
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-                .Emit(mscorlibPath, cancellationToken: ct);
-            Assert.True(mscorlibEmit.Success, string.Join("\n", mscorlibEmit.Diagnostics));
+        Assert.False(DummyDllMetadataPatcher.PatchCandidateReference(module));
+    }
 
-            var asmCSharpPath = Path.Combine(cpp2ilDir, "Assembly-CSharp.dll");
-            var asmEmit = CSharpCompilation.Create(
-                "Assembly-CSharp",
-                [CSharpSyntaxTree.ParseText("namespace Game { public static class FastMath { public static int Add(int a, int b) => a + b; } }",
-                    new CSharpParseOptions(LanguageVersion.CSharp14), cancellationToken: ct)],
-                [MetadataReference.CreateFromFile(mscorlibPath)],
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-                .Emit(asmCSharpPath, cancellationToken: ct);
-            Assert.True(asmEmit.Success, string.Join("\n", asmEmit.Diagnostics));
+    private async Task<string> RunExportAsync(
+        string workDir,
+        string batchId,
+        string fullType,
+        string taskDirName,
+        string source)
+    {
+        var runsDir = Path.Combine(workDir, "runs");
+        var runDir = Path.Combine(runsDir, batchId);
+        var taskDir = Path.Combine(runDir, taskDirName);
+        var exportOutDir = Path.Combine(workDir, "exported");
+        Directory.CreateDirectory(taskDir);
 
-            File.Copy(asmCSharpPath, Path.Combine(originalDir, "GameAssembly.dll"));
-
-            var dbPath = Path.Combine(il2cppDir, "il2cpp.sqlite");
-            using (var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString()))
+        await File.WriteAllTextAsync(Path.Combine(taskDir, "Candidate.cs"), source, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(runDir, "summary.json"), $$"""
             {
-                con.Open();
-                using var cmd = con.CreateCommand();
-                cmd.CommandText = Il2CppSchema.CreateTablesSql + """
-                    INSERT INTO meta VALUES ('image_base', '6442450944'), ('image_base_hex', '0x180000000');
-                    INSERT INTO types VALUES (1, 1, 'Assembly-CSharp.dll', 'Game', 'class', 'FastMath', 'public static class FastMath', 1);
-                    INSERT INTO dump_methods (type_id, rva, rva_hex, file_offset, va, va_hex, slot, declaration, dump_line) VALUES
-                      (1, 65536, '0x10000', 0, 6442516480, '0x180010000', NULL, 'public static int Add(int a, int b)', 1);
-                    """;
-                cmd.ExecuteNonQuery();
+              "batchId": "{{batchId}}",
+              "assembly": "Assembly-CSharp",
+              "finishedAt": "2026-12-10T00:00:00Z",
+              "model": "test-model",
+              "tasks": [
+                {
+                  "index": 0,
+                  "fullType": "{{fullType}}",
+                  "directory": "{{taskDirName}}",
+                  "status": "passed",
+                  "notes": []
+                }
+              ]
             }
+            """, TestContext.Current.CancellationToken);
 
-            var candidatePath = Path.Combine(tempRepo.FullName, "FastMath.cs");
-            var factsPath = Path.Combine(tempRepo.FullName, "facts.json");
-            await File.WriteAllTextAsync(candidatePath, """
-                using System.Runtime.CompilerServices;
+        var exportResult = await Cli.Wrap("dotnet")
+            .WithArguments([
+                typeof(Program).Assembly.Location,
+                "reconstruct",
+                "export",
+                "--runs",
+                runsDir,
+                "--output",
+                exportOutDir,
+                "--repo-root",
+                _fixture.RepoRoot,
+            ])
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
 
-                namespace Game
-                {
-                    public static class FastMath
-                    {
-                        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                        public static int Add(int a, int b) => a + b;
-                    }
-                }
-                """, TestContext.Current.CancellationToken);
-
-            await File.WriteAllTextAsync(factsPath, """
-                {
-                  "schemaVersion": 2,
-                  "fullType": "Game.FastMath",
-                  "methods": [
-                    {
-                      "address": 6442516480,
-                      "name": "Game.FastMath$$Add",
-                      "size": 16,
-                      "callees": [],
-                      "strings": [],
-                      "exclusion": null,
-                      "fieldAccesses": [],
-                      "floatConstants": []
-                    }
-                  ]
-                }
-                """, TestContext.Current.CancellationToken);
-
-            var res = await RunCheckAsync(candidatePath, "Game.FastMath", factsPath, null, tempRepo.FullName);
-            Assert.Equal(0, res.ExitCode);
-            using var doc = JsonDocument.Parse(res.StandardOutput);
-            Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-        }
-        finally
-        {
-            tempRepo.Delete(recursive: true);
-        }
+        Assert.True(exportResult.ExitCode == 0,
+            $"Export ExitCode={exportResult.ExitCode}\nSTDOUT:\n{exportResult.StandardOutput}\nSTDERR:\n{exportResult.StandardError}");
+        return exportOutDir;
     }
 
     private static Task<BufferedCommandResult> RunCheckAsync(

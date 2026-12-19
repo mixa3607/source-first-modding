@@ -39,18 +39,18 @@ internal sealed record UnityShaderExtractResult(
     List<UnityShaderExtractSummary> Shaders);
 
 internal sealed class UnityShaderExtractService(
-    IRepoManager repoManager,
-    ISerializationService serializer,
-    IUnityShaderDumpParser dumpParser,
-    IUnityShaderDecompilerRunner decompilerRunner,
-    IUnityShaderHlslAnnotator hlslAnnotator,
+    RepoManager repoManager,
+    SerializationService serializer,
+    UnityShaderDumpParser dumpParser,
+    UnityShaderDecompilerRunner decompilerRunner,
+    UnityShaderHlslAnnotator hlslAnnotator,
     ILogger<UnityShaderExtractService> logger)
 {
-    private readonly IRepoManager _repoManager = repoManager;
-    private readonly ISerializationService _serializer = serializer;
-    private readonly IUnityShaderDumpParser _dumpParser = dumpParser;
-    private readonly IUnityShaderDecompilerRunner _decompilerRunner = decompilerRunner;
-    private readonly IUnityShaderHlslAnnotator _hlslAnnotator = hlslAnnotator;
+    private readonly RepoManager _repoManager = repoManager;
+    private readonly SerializationService _serializer = serializer;
+    private readonly UnityShaderDumpParser _dumpParser = dumpParser;
+    private readonly UnityShaderDecompilerRunner _decompilerRunner = decompilerRunner;
+    private readonly UnityShaderHlslAnnotator _hlslAnnotator = hlslAnnotator;
     private readonly ILogger<UnityShaderExtractService> _logger = logger;
 
     public async Task<UnityShaderExtractResult> ExtractAsync(
@@ -78,7 +78,7 @@ internal sealed class UnityShaderExtractService(
 
         foreach (var (name, jsonPath, fallback) in shaderRows)
         {
-            var fullJsonPath = PathSafety.ResolveWithin(primaryRoot, jsonPath);
+            var fullJsonPath = Path.Combine(primaryRoot, jsonPath);
             if (!File.Exists(fullJsonPath))
                 throw new FileNotFoundException($"Shader JSON dump not found: '{fullJsonPath}'.", fullJsonPath);
 

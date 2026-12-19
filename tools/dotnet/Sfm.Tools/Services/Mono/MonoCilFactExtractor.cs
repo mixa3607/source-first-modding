@@ -46,14 +46,9 @@ public sealed record MonoTypeFacts(
     HashSet<string> ObservedExceptions,
     List<MonoMethodFacts> Methods);
 
-public interface IMonoCilFactExtractor
+public sealed class MonoCilFactExtractor(ReferenceModuleLoader moduleLoader)
 {
-    MonoTypeFacts Extract(string managedDir, string assembly, string fullType);
-}
-
-public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : IMonoCilFactExtractor
-{
-    private readonly IReferenceModuleLoader _moduleLoader = moduleLoader;
+    private readonly ReferenceModuleLoader _moduleLoader = moduleLoader;
 
     public MonoTypeFacts Extract(string managedDir, string assembly, string fullType)
     {
@@ -149,7 +144,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
             var nestedIsCompilerGen = isCompilerGenOwner ||
                                       nestedName.Contains('<') ||
                                       nestedName.Contains('>') ||
-                                      HasCompilerGeneratedAttribute(nested);
+                                      nested.IsCompilerGenerated();
             if (ReferenceModuleLoader.TypeUsesUnsafe(nested))
                 targetUsesUnsafe = true;
 
@@ -274,8 +269,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
 
         if ((isNewObj || mName == ".ctor") && !string.IsNullOrEmpty(declType))
         {
-            var dot = declType.LastIndexOf('.');
-            var simpleName = dot >= 0 ? declType[(dot + 1)..] : declType;
+            var simpleName = TypeNameHelper.GetShortName(declType);
             if (simpleName.EndsWith("Exception", StringComparison.Ordinal))
                 observedExceptions.Add(simpleName);
         }
@@ -303,7 +297,7 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
             return;
         }
 
-        if (rawName.StartsWith('<') || rawName.StartsWith('$') || rawName.StartsWith("CS$<>", StringComparison.Ordinal))
+        if (TypeNameHelper.IsCompilerGeneratedName(rawName))
             return;
         if (!TypeNameHelper.IsValidCSharpIdentifier(rawName))
             return;
@@ -342,6 +336,4 @@ public sealed class MonoCilFactExtractor(IReferenceModuleLoader moduleLoader) : 
 
         return seenRet;
     }
-
-    private static bool HasCompilerGeneratedAttribute(IHasCustomAttribute target) => target.IsCompilerGenerated();
 }

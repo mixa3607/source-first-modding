@@ -3,32 +3,23 @@ using Microsoft.Extensions.Logging;
 
 namespace Sfm.Common.Services;
 
-public class CommandFileManager : ICommandFileManager
+public class CommandFileManager(ILogger<CommandFileManager> logger)
 {
-    private readonly ILogger<CommandFileManager> _logger;
-
-    public CommandFileManager(ILogger<CommandFileManager> logger)
-    {
-        _logger = logger;
-    }
-
+    private readonly ILogger<CommandFileManager> _logger = logger;
 
     public string ReadString(string input, Encoding? encoding = null)
     {
-        using var stream = GetReadingStream(input);
-        using var reader = new StreamReader(stream, encoding);
-        return reader.ReadToEnd();
+        if (!File.Exists(input))
+            throw new FileNotFoundException($"File '{input}' does not exist.", input);
+
+        _logger.LogInformation("Reading data from {file}", input);
+        return File.ReadAllText(input, encoding ?? Encoding.UTF8);
     }
 
     public void Write(string dataString, string output, bool overrideOutput = false, Encoding? encoding = null)
     {
         encoding ??= Encoding.UTF8;
         var dataBytes = encoding.GetBytes(dataString + Environment.NewLine);
-        Write(dataBytes, output, overrideOutput);
-    }
-
-    private void Write(ReadOnlySpan<byte> dataBytes, string output, bool overrideOutput)
-    {
         if (string.Equals(output, "-", StringComparison.Ordinal))
         {
             _logger.LogInformation("Writing output to {out}", "console");
@@ -38,41 +29,13 @@ public class CommandFileManager : ICommandFileManager
         }
 
         _logger.LogInformation("Writing output to {out}", output);
-        if (File.Exists(output))
-        {
-            if (!overrideOutput)
-            {
-                throw new Exception($"File {output} already exist");
-            }
+        if (File.Exists(output) && !overrideOutput)
+            throw new IOException($"File '{output}' already exists.");
 
-            File.Delete(output);
-        }
-        else
-        {
-            var dir = Path.GetDirectoryName(output);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-        }
+        var dir = Path.GetDirectoryName(output);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
 
         File.WriteAllBytes(output, dataBytes);
-    }
-
-    private Stream GetReadingStream(string input)
-    {
-        if (string.Equals(input, "-", StringComparison.Ordinal))
-        {
-            _logger.LogInformation("Reading data from {file}", "console");
-            return Console.OpenStandardInput();
-        }
-
-        if (File.Exists(input))
-        {
-            _logger.LogInformation("Reading data from {file}", input);
-            return File.OpenRead(input);
-        }
-
-        throw new Exception($"File {input} not exist");
     }
 }

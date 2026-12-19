@@ -17,6 +17,57 @@ public sealed record AddressablesCatalogData(
     List<AddressablesCatalogEntry> Entries,
     Dictionary<int, List<object>> KeysByEntryIndex)
 {
+    public const string BundledAssetProviderId =
+        "UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider";
+    public const string SceneProviderId =
+        "UnityEngine.ResourceManagement.ResourceProviders.SceneProvider";
+
+    public static string StripSubAsset(string internalId)
+    {
+        var bracket = internalId.LastIndexOf('[');
+        return bracket > 0 && internalId.EndsWith(']') ? internalId[..bracket] : internalId;
+    }
+
+    public static bool IsValidGuidHex(ReadOnlySpan<char> value)
+    {
+        if (value.Length != 32)
+            return false;
+
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+                return false;
+        }
+
+        return true;
+    }
+
+    public IEnumerable<(int Index, AddressablesCatalogEntry Entry, string RawInternalId, string BaseId)> EnumerateAssetEntries()
+    {
+        for (var idx = 0; idx < Entries.Count; idx++)
+        {
+            var entry = Entries[idx];
+            if (entry.InternalIdIndex < 0 || entry.InternalIdIndex >= InternalIds.Length)
+                continue;
+
+            var provider = entry.ProviderIndex >= 0 && entry.ProviderIndex < ProviderIds.Length
+                ? ProviderIds[entry.ProviderIndex]
+                : "";
+            if (!string.Equals(provider, BundledAssetProviderId, StringComparison.Ordinal) &&
+                !string.Equals(provider, SceneProviderId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var rawInternalId = InternalIds[entry.InternalIdIndex];
+            var baseId = StripSubAsset(rawInternalId);
+            if (!baseId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            yield return (idx, entry, rawInternalId, baseId);
+        }
+    }
+
     public string? ResolveBundleId(int depKeyIndex)
     {
         if (depKeyIndex < 0 || depKeyIndex >= Buckets.Count)
@@ -57,12 +108,7 @@ public sealed record AddressablesCatalogData(
     }
 }
 
-public interface IAddressablesCatalogReader
-{
-    AddressablesCatalogData Read(string catalogPath);
-}
-
-public sealed class AddressablesCatalogReader : IAddressablesCatalogReader
+public sealed class AddressablesCatalogReader
 {
     public AddressablesCatalogData Read(string catalogPath)
     {

@@ -3,12 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
-public interface IUnityShaderHlslAnnotator
-{
-    string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters);
-}
-
-internal sealed partial class UnityShaderHlslAnnotator : IUnityShaderHlslAnnotator
+internal sealed partial class UnityShaderHlslAnnotator
 {
     private const string CompNames = "xyzw";
 

@@ -5,16 +5,7 @@ using AsmResolver.PE.DotNet.Cil;
 
 namespace Sfm.Tools.Services.Roslyn;
 
-public interface IReferenceModuleLoader
-{
-    ModuleDefinition Load(string dllPath);
-
-    TypeDefinition? TryLoadType(string dir, string assembly, string fullType);
-
-    TypeDefinition LoadRequiredType(string dir, string assembly, string fullType);
-}
-
-public sealed class ReferenceModuleLoader : IReferenceModuleLoader
+public sealed class ReferenceModuleLoader
 {
     private readonly ConcurrentDictionary<(string Path, long LastWriteTicks), ModuleDefinition> _cache = new();
 
@@ -186,5 +177,23 @@ public sealed class ReferenceModuleLoader : IReferenceModuleLoader
         }
 
         return false;
+    }
+}
+
+internal static class AsmResolverExtensions
+{
+    extension(IHasCustomAttribute target)
+    {
+        public bool HasCustomAttribute(string fullName) =>
+            target.CustomAttributes.Any(ca =>
+                string.Equals(ca.Constructor?.DeclaringType?.FullName, fullName, StringComparison.Ordinal));
+    }
+
+    extension(ModuleDefinition module)
+    {
+        public TypeDefinition? FindTopLevelType(string ns, string name) =>
+            module.TopLevelTypes.FirstOrDefault(t =>
+                string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
+                string.Equals(t.Name, name, StringComparison.Ordinal));
     }
 }

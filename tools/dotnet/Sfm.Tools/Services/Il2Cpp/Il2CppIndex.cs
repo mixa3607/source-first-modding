@@ -38,18 +38,14 @@ public sealed class Il2CppIndex : IDisposable
     private readonly Dictionary<string, IReadOnlyList<Il2CppTypeRow>> _typeResolveCache = new(StringComparer.Ordinal);
     private readonly Dictionary<long, IReadOnlyList<Il2CppFieldRow>> _fieldsCache = new();
 
-    public string DatabasePath { get; }
-
     public Il2CppIndex(string dbPath)
     {
-        DatabasePath = dbPath;
         _connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
             Mode = SqliteOpenMode.ReadOnly,
         }.ToString());
         _connection.Open();
-        ValidateSchema();
     }
 
     public void Dispose() => _connection.Dispose();
@@ -327,7 +323,7 @@ public sealed class Il2CppIndex : IDisposable
     public HashSet<long> ResolveMethodVas(string fullType, string methodName)
     {
         var vas = new HashSet<long>();
-        var shortName = fullType.Contains('.') ? fullType[(fullType.LastIndexOf('.') + 1)..] : fullType;
+        var shortName = TypeNameHelper.GetShortName(fullType);
         foreach (var typeRow in ResolveTypes(fullType))
         {
             var rows = GetDumpMethodsByName(
@@ -473,21 +469,31 @@ public sealed class Il2CppIndex : IDisposable
             vas.Add(r.GetInt64(0));
         return vas;
     }
+}
 
-    private void ValidateSchema()
+public static class Il2CppNameHelper
+{
+    public static bool TryParseNativeMethodName(string rawName, out string typeName, out string methodName)
     {
-        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            present.Add(r.GetString(0));
-
-        var missing = Il2CppSchema.RequiredTables.Where(t => !present.Contains(t)).ToList();
-        if (missing.Count > 0)
+        var sep = rawName.IndexOf("$$", StringComparison.Ordinal);
+        if (sep <= 0)
         {
-            throw new InvalidDataException(
-                $"Invalid il2cpp.sqlite schema at '{DatabasePath}': missing table(s): {string.Join(", ", missing)}.");
+            typeName = "";
+            methodName = "";
+            return false;
         }
+
+        typeName = TypeNameHelper.StripGenericArgs(rawName[..sep]);
+        methodName = TypeNameHelper.StripGenericArgs(rawName[(sep + 2)..]);
+
+        // Strip IDA collision address suffixes such as Foo$$Bar_6447405072
+        var us = methodName.LastIndexOf('_');
+        if (us > 0 && long.TryParse(methodName[(us + 1)..], out _))
+            methodName = methodName[..us];
+
+        return true;
     }
+
+    public static string MangleIl2CppName(string fullName) =>
+        fullName.Replace('.', '_').Replace('+', '_');
 }

@@ -239,11 +239,7 @@ internal static class ShaderSubProgramMapper
 
             existing.Size = Math.Max(existing.Size, buffer.Size);
             existing.Partial |= buffer.Partial;
-            foreach (var member in buffer.Members)
-            {
-                if (!existing.Members.Exists(x => x.Name == member.Name && x.Offset == member.Offset))
-                    existing.Members.Add(member);
-            }
+            MergeMembers(existing, buffer.Members);
         }
     }
 
@@ -269,10 +265,15 @@ internal static class ShaderSubProgramMapper
         }
 
         existing.Size = Math.Max(existing.Size, estimatedSize);
-        foreach (var member in buffer.Members)
+        MergeMembers(existing, buffer.Members);
+    }
+
+    private static void MergeMembers(AssetConstantBuffer target, List<AssetCbMember> members)
+    {
+        foreach (var member in members)
         {
-            if (!existing.Members.Exists(x => x.Name == member.Name && x.Offset == member.Offset))
-                existing.Members.Add(member);
+            if (!target.Members.Exists(x => x.Name == member.Name && x.Offset == member.Offset))
+                target.Members.Add(member);
         }
     }
 

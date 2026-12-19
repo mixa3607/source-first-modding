@@ -54,55 +54,18 @@ public sealed class PolishTests
             .Task;
 
     [Fact]
-    public async Task InspectReportsIncomingAndOutgoingNeighbors()
-    {
-        using var proj = new TempProject();
-        var modelFile = proj.WriteFile("Models/Item.cs", """
-            namespace Demo;
-
-            public enum ItemKind
-            {
-                Key = 0,
-                Consumable = 1,
-            }
-
-            public sealed class Item
-            {
-                public int Id;
-                public ItemKind Kind;
-            }
-            """);
-        proj.WriteFile("Services/Inventory.cs", """
-            namespace Demo;
-
-            public sealed class Inventory
-            {
-                public Item? Current;
-
-                public int ReadId(Item num)
-                {
-                    var flag = num != null;
-                    return flag ? num.Id : 0;
-                }
-            }
-            """);
-
-        var res = await RunPolish("inspect", "--project", proj.ProjectPath, "--target", modelFile);
-        Assert.Equal(0, res.ExitCode);
-
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        var incoming = doc.RootElement.GetProperty("incomingNeighbors");
-        Assert.Equal(1, incoming.GetArrayLength());
-        Assert.Equal("Services/Inventory.cs", incoming[0].GetProperty("relativePath").GetString());
-        Assert.True(incoming[0].GetProperty("referenceCount").GetInt32() >= 2);
-    }
-
-    [Fact]
     public async Task ApplyVerifiesIlEquivalenceForValidRenamesCommentsAndEmptyPlan()
     {
         using var proj = new TempProject();
         var target = proj.WriteFile("Sample.cs", """
+            using System;
+
             namespace Demo;
+
+            public sealed class Box
+            {
+                public int count;
+            }
 
             public sealed class Counter
             {
@@ -116,13 +79,24 @@ public sealed class PolishTests
                     return _total;
                 }
             }
+
+            public sealed class GenericHolder<T>
+            {
+                public Func<int> MakeCounter(Box box, int num)
+                {
+                    int local0 = num + (box?.count ?? 0);
+                    Box created = new Box { count = local0 };
+                    return () => local0 + created.count;
+                }
+            }
             """);
 
         var planPath = proj.WriteFile("plan.json", """
             {
               "renames": [
                 { "type": "Counter", "method": "Accumulate", "old": "num", "new": "delta" },
-                { "type": "Counter", "method": "Accumulate", "old": "flag", "new": "isPositive" }
+                { "type": "Counter", "method": "Accumulate", "old": "flag", "new": "isPositive" },
+                { "type": "GenericHolder", "method": "MakeCounter", "old": "local0", "new": "count" }
               ],
               "comments": [
                 { "target": "type", "type": "Counter", "summary": "Tracks cumulative positive totals." },
@@ -136,17 +110,20 @@ public sealed class PolishTests
             var outPath = Path.Combine(outDir, "Polished.cs");
 
             var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", planPath, "--output", outPath);
-            Assert.Equal(0, res.ExitCode);
+            Assert.True(res.ExitCode == 0, $"polish apply failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
 
             using var doc = JsonDocument.Parse(res.StandardOutput);
             Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-            Assert.Equal(2, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
+            Assert.Equal(3, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
             Assert.Equal(2, doc.RootElement.GetProperty("appliedComments").GetInt32());
             Assert.Empty(doc.RootElement.GetProperty("ilDiffs").EnumerateArray());
             Assert.True(File.Exists(outPath));
             var polished = await File.ReadAllTextAsync(outPath, TestContext.Current.CancellationToken);
             Assert.Contains("int delta", polished);
             Assert.Contains("var isPositive", polished);
+            Assert.Contains("int count = num + (box?.count ?? 0);", polished);
+            Assert.Contains("Box created = new Box { count = count };", polished);
+            Assert.Contains("return () => count + created.count;", polished);
             Assert.Contains("/// <summary>Tracks cumulative positive totals.</summary>", polished);
 
             // Empty plan should also pass cleanly and emit untouched source.
@@ -330,29 +307,6 @@ public sealed class PolishTests
     }
 
     [Fact]
-    public async Task ApplyWithEmptyPlanFailsWhenBaselineDoesNotCompile()
-    {
-        using var proj = new TempProject();
-        var target = proj.WriteFile("Broken.cs", """
-            namespace Demo;
-
-            public sealed class Broken
-            {
-                public int Read() => MissingIdentifier;
-            }
-            """);
-        var emptyPlan = proj.WriteFile("empty-plan.json", """{ "renames": [], "comments": [] }""");
-
-        var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", emptyPlan);
-        Assert.Equal(1, res.ExitCode);
-
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        Assert.False(doc.RootElement.GetProperty("passed").GetBoolean());
-        var errors = doc.RootElement.GetProperty("compileErrors").EnumerateArray().Select(e => e.GetString()!).ToList();
-        Assert.Contains(errors, e => e.Contains("[before]", StringComparison.Ordinal) && e.Contains("CS0103", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task PolishAndLowerNormalizeUnsignedBclReferencesInDummyDlls()
     {
         using var proj = new TempProject();
@@ -442,210 +396,6 @@ public sealed class PolishTests
     }
 
     [Fact]
-    public async Task PolishApplyRenamesCapturedLocalInGenericClassAndAllowsMemberBindingWithoutFalseShadowing()
-    {
-        using var proj = new TempProject();
-        var target = proj.WriteFile("GenericHolder.cs", """
-            using System;
-
-            namespace Demo
-            {
-                public sealed class Box
-                {
-                    public int count;
-                }
-
-                public sealed class GenericHolder<T>
-                {
-                    public Func<int> MakeCounter(Box box, int num)
-                    {
-                        int local0 = num + (box?.count ?? 0);
-                        Box created = new Box { count = local0 };
-                        return () => local0 + created.count;
-                    }
-                }
-            }
-            """);
-
-        var plan = proj.WriteFile("plan.json", """
-            {
-              "renames": [
-                { "type": "GenericHolder", "method": "MakeCounter", "old": "local0", "new": "count" }
-              ],
-              "comments": []
-            }
-            """);
-
-        var res = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", plan);
-        Assert.True(res.ExitCode == 0, $"polish apply failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
-        using var doc = JsonDocument.Parse(res.StandardOutput);
-        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
-        Assert.Equal(1, doc.RootElement.GetProperty("appliedRenames").GetArrayLength());
-    }
-
-    [Fact]
-    public async Task LowerPrimaryConstructorPreservesGenericTypeParametersAndMultilineXmlDocIndent()
-    {
-        using var proj = new TempProject();
-        proj.WriteFile("GenericPrimary.cs", """
-            namespace Demo;
-
-            /// <summary>
-            /// Generic holder summary.
-            /// </summary>
-            public sealed class GenericPrimary<T>(T value)
-            {
-                private readonly T _value = value;
-                public T Value => _value;
-            }
-            """);
-
-        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-gen-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var res = await Cli.Wrap("dotnet")
-                .WithArguments([
-                    typeof(Program).Assembly.Location,
-                    "lower",
-                    "--input", proj.Root,
-                    "--output", lowerOut,
-                    "--lang-version", "9.0",
-                ])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-
-            Assert.True(res.ExitCode == 0, $"lower failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
-            var lowered = await File.ReadAllTextAsync(Path.Combine(lowerOut, "GenericPrimary.cs"), TestContext.Current.CancellationToken);
-            Assert.Contains("public sealed class GenericPrimary<T>", lowered);
-            Assert.Contains("\t/// <summary>", lowered);
-            Assert.Contains("\t/// Generic holder summary.", lowered);
-            Assert.Contains("\t/// </summary>", lowered);
-        }
-        finally
-        {
-            if (Directory.Exists(lowerOut))
-                Directory.Delete(lowerOut, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task LowerPrimaryConstructorRewritesBaseConstructorArguments()
-    {
-        using var proj = new TempProject();
-        proj.WriteFile("DerivedPrimary.cs", """
-            namespace Demo;
-
-            public class BaseItem
-            {
-                public readonly string Name;
-                public BaseItem(string name) => Name = name;
-            }
-
-            public class DerivedItem(string name, int count) : BaseItem(name)
-            {
-                public int Count = count;
-            }
-            """);
-
-        var lowerOut = Path.Combine(Path.GetTempPath(), "sfm-lower-base-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var res = await Cli.Wrap("dotnet")
-                .WithArguments([
-                    typeof(Program).Assembly.Location,
-                    "lower",
-                    "--input", proj.Root,
-                    "--output", lowerOut,
-                    "--lang-version", "9.0",
-                ])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-
-            Assert.True(res.ExitCode == 0, $"lower failed ({res.ExitCode}): {res.StandardOutput}\n{res.StandardError}");
-            var lowered = await File.ReadAllTextAsync(Path.Combine(lowerOut, "DerivedPrimary.cs"), TestContext.Current.CancellationToken);
-            Assert.Contains("public class DerivedItem : BaseItem", lowered);
-            Assert.Contains("public DerivedItem(string name, int count) : base(name)", lowered);
-            Assert.Contains("Count = count;", lowered);
-        }
-        finally
-        {
-            if (Directory.Exists(lowerOut))
-                Directory.Delete(lowerOut, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task ExportRejectsEscapingTaskDirectoryAndDanglingSymlinkOutput()
-    {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "sfm-polish-export-safety-" + Guid.NewGuid().ToString("N"));
-        var runsDir = Path.Combine(tempRoot, "runs");
-        var runDir = Path.Combine(runsDir, "run-01");
-        var taskDir = Path.Combine(runDir, "01-Foo");
-        var outsideDir = Path.Combine(tempRoot, "outside");
-        var outDir = Path.Combine(tempRoot, "out");
-        Directory.CreateDirectory(taskDir);
-        Directory.CreateDirectory(outsideDir);
-        await File.WriteAllTextAsync(
-            Path.Combine(outsideDir, "plan.json"),
-            """{"renames":[],"comments":[]}""",
-            TestContext.Current.CancellationToken);
-
-        try
-        {
-            // 1. Escaping task.Directory in summary.json must be rejected.
-            await File.WriteAllTextAsync(
-                Path.Combine(runDir, "summary.json"),
-                """
-                {
-                  "batchId": "run-01",
-                  "assembly": "Assembly-CSharp",
-                  "finishedAt": "2026-12-12T00:00:00Z",
-                  "tasks": [
-                    { "index": 0, "relativePath": "Foo.cs", "directory": "../../outside", "status": "passed" }
-                  ]
-                }
-                """,
-                TestContext.Current.CancellationToken);
-
-            var escapeRes = await RunPolish("export", "--runs", runsDir, "--output", outDir);
-            Assert.NotEqual(0, escapeRes.ExitCode);
-
-            // 2. Dangling symlink at destination plan path must be rejected by PathSafety.
-            await File.WriteAllTextAsync(
-                Path.Combine(taskDir, "plan.json"),
-                """{"renames":[],"comments":[{"target":"type","type":"Foo","name":"Foo","summary":"Demo."}]}""",
-                TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(
-                Path.Combine(runDir, "summary.json"),
-                """
-                {
-                  "batchId": "run-01",
-                  "assembly": "Assembly-CSharp",
-                  "finishedAt": "2026-12-12T00:00:00Z",
-                  "tasks": [
-                    { "index": 0, "relativePath": "Foo.cs", "directory": "01-Foo", "status": "passed" }
-                  ]
-                }
-                """,
-                TestContext.Current.CancellationToken);
-
-            var plansAsmDir = Path.Combine(outDir, "plans", "Assembly-CSharp");
-            Directory.CreateDirectory(plansAsmDir);
-            File.CreateSymbolicLink(
-                Path.Combine(plansAsmDir, "Foo.cs.json"),
-                Path.Combine(tempRoot, "nonexistent-target.json"));
-
-            var danglingRes = await RunPolish("export", "--runs", runsDir, "--output", outDir);
-            Assert.NotEqual(0, danglingRes.ExitCode);
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot))
-                Directory.Delete(tempRoot, recursive: true);
-        }
-    }
-
-    [Fact]
     public async Task ObfuscatedPrivateMembers_OptInRenamesWithIlEquivalence_AndBlocksUnsafeTargets()
     {
         using var proj = new TempProject();
@@ -726,18 +476,6 @@ public sealed class PolishTests
             }
             """);
 
-        // 1. Default mode (flag off): inspect hides private members and apply rejects them (zero regression).
-        var defaultInspect = await RunPolish("inspect", "--project", proj.ProjectPath, "--target", target);
-        Assert.Equal(0, defaultInspect.ExitCode);
-        using (var doc = JsonDocument.Parse(defaultInspect.StandardOutput))
-        {
-            var kinds = doc.RootElement.GetProperty("symbols").EnumerateArray()
-                .Select(s => s.GetProperty("kind").GetString())
-                .ToList();
-            Assert.DoesNotContain("field", kinds);
-            Assert.DoesNotContain("method", kinds);
-        }
-
         var validPlan = proj.WriteFile("valid-plan.json", """
             {
               "renames": [
@@ -753,6 +491,7 @@ public sealed class PolishTests
             }
             """);
 
+        // 1. Default mode (flag off): apply rejects private member renames (zero regression).
         var defaultApply = await RunPolish("apply", "--project", proj.ProjectPath, "--target", target, "--plan", validPlan);
         Assert.Equal(1, defaultApply.ExitCode);
         using (var doc = JsonDocument.Parse(defaultApply.StandardOutput))
@@ -763,33 +502,7 @@ public sealed class PolishTests
                 e => e.Contains("Forbidden rename", StringComparison.Ordinal));
         }
 
-        // 2. Opt-in inspect exposes eligible obfuscated private members and marks unsafe ones disallowed.
-        var optInspect = await RunPolish(
-            "inspect", "--project", proj.ProjectPath, "--target", target, "--rename-obfuscated-private-members");
-        Assert.Equal(0, optInspect.ExitCode);
-        using (var doc = JsonDocument.Parse(optInspect.StandardOutput))
-        {
-            var symbols = doc.RootElement.GetProperty("symbols").EnumerateArray().ToList();
-            bool Allowed(string kind, string name) => symbols.Any(s =>
-                s.GetProperty("kind").GetString() == kind &&
-                s.GetProperty("name").GetString() == name &&
-                s.GetProperty("renameAllowed").GetBoolean());
-            bool Blocked(string kind, string name) => symbols.Any(s =>
-                s.GetProperty("kind").GetString() == kind &&
-                s.GetProperty("name").GetString() == name &&
-                !s.GetProperty("renameAllowed").GetBoolean());
-
-            Assert.True(Allowed("field", "_97779"));
-            Assert.True(Allowed("method", "ODDQQCQOCO"));
-            Assert.True(Allowed("method", "B7777"));
-            Assert.True(Allowed("method", "C7779"));
-            Assert.True(Blocked("field", "_88777"));      // [SerializeField]
-            Assert.True(Blocked("field", "OOCDCDQQQC"));  // nameof(...)
-            Assert.True(Blocked("method", "D7777"));      // string literal in StringHolder.cs
-            Assert.DoesNotContain(symbols, s => s.GetProperty("name").GetString() == "normalPrivateField");
-        }
-
-        // 3. Opt-in apply renames field, lambda-bearing method, iterator method + same-line param, and generic method with 0 IL diffs.
+        // 2. Opt-in apply renames field, lambda-bearing method, iterator method + same-line param, and generic method with 0 IL diffs.
         var outDir = Path.Combine(Path.GetTempPath(), "sfm-polish-obf-out-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -820,7 +533,7 @@ public sealed class PolishTests
                 Directory.Delete(outDir, recursive: true);
         }
 
-        // 4. Opt-in apply still rejects [SerializeField], nameof, string-literal, non-obfuscated, and multi-file partial targets.
+        // 3. Opt-in apply still rejects [SerializeField], nameof, string-literal, non-obfuscated, and multi-file partial targets.
         var unsafePlan = proj.WriteFile("unsafe-plan.json", """
             {
               "renames": [

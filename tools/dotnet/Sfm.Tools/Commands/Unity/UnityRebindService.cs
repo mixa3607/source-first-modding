@@ -46,14 +46,14 @@ internal sealed record UnityRebindResult(
     List<UnityRebindUnresolvedSample> UnresolvedSamples);
 
 internal sealed class UnityRebindService(
-    IUnityProjectFiles projectFiles,
-    IUnityScriptIndexer scriptIndexer,
-    IUnityAssetIndexer assetIndexer,
+    UnityProjectFiles projectFiles,
+    UnityScriptIndexer scriptIndexer,
+    UnityAssetIndexer assetIndexer,
     ILogger<UnityRebindService> logger)
 {
-    private readonly IUnityProjectFiles _projectFiles = projectFiles;
-    private readonly IUnityScriptIndexer _scriptIndexer = scriptIndexer;
-    private readonly IUnityAssetIndexer _assetIndexer = assetIndexer;
+    private readonly UnityProjectFiles _projectFiles = projectFiles;
+    private readonly UnityScriptIndexer _scriptIndexer = scriptIndexer;
+    private readonly UnityAssetIndexer _assetIndexer = assetIndexer;
     private readonly ILogger<UnityRebindService> _logger = logger;
 
     public UnityRebindResult Rebind(UnityRebindOptions options)
@@ -80,30 +80,26 @@ internal sealed class UnityRebindService(
         var shaderByName = new Dictionary<string, string>(StringComparer.Ordinal);
         var computeByStem = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        if (dllNameByGuid.Count > 0 || doShaders || doComputes)
+        var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
+        foreach (var root in sourceRoots)
         {
-            var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
-
-            foreach (var root in sourceRoots)
+            foreach (var file in _projectFiles.EnumerateSourceAssets(root))
             {
-                foreach (var file in _projectFiles.EnumerateSourceAssets(root))
+                var ext = Path.GetExtension(file);
+                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
                 {
-                    var ext = Path.GetExtension(file);
-                    if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (dllNameByGuid.Count == 0)
-                            continue;
-                        if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } guid)
-                            _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
-                    }
-                    else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
-                    {
-                        _assetIndexer.IndexShaderFile(file, dummyShaderDirs, shaderByName);
-                    }
-                    else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
-                    {
-                        _assetIndexer.IndexComputeFile(file, computeByStem);
-                    }
+                    if (dllNameByGuid.Count == 0)
+                        continue;
+                    if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } guid)
+                        _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
+                }
+                else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
+                {
+                    _assetIndexer.IndexShaderFile(file, dummyShaderDirs, shaderByName);
+                }
+                else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
+                {
+                    _assetIndexer.IndexComputeFile(file, computeByStem);
                 }
             }
         }
@@ -136,7 +132,6 @@ internal sealed class UnityRebindService(
 
         var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
         var batchStats = _projectFiles.ProcessYamlFiles(
-            projectDir,
             [assetsDir, projectSettingsDir],
             _projectFiles.AllYamlExtensions,
             options.DryRun,

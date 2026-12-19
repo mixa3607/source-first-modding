@@ -6,13 +6,13 @@ using Sfm.Common.CommandLine;
 namespace Sfm.Tools.Commands.Lower;
 
 internal sealed class CommandHandlers(
-    ICommandFileManager files,
-    ISerializationService serializer,
+    CommandFileManager files,
+    SerializationService serializer,
     CSharpLowerService lowerService,
     ILogger<CommandHandlers> logger)
 {
-    private readonly ICommandFileManager _files = files;
-    private readonly ISerializationService _serializer = serializer;
+    private readonly CommandFileManager _files = files;
+    private readonly SerializationService _serializer = serializer;
     private readonly CSharpLowerService _lowerService = lowerService;
     private readonly ILogger<CommandHandlers> _logger = logger;
 

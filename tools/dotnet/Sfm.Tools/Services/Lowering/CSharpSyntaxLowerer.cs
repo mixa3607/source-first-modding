@@ -9,18 +9,7 @@ public sealed record LoweredSource(
     bool Modified,
     SyntaxTree TargetSyntaxTree);
 
-public interface ICSharpSyntaxLowerer
-{
-    LanguageVersion ParseTargetLanguageVersion(string langVersion);
-
-    LoweredSource LowerSource(
-        string sourceText,
-        string relativePath,
-        LanguageVersion targetVersion,
-        Dictionary<string, int> rewriteStats);
-}
-
-internal sealed class CSharpSyntaxLowerer(IEnumerable<ISyntaxLoweringPass> passes) : ICSharpSyntaxLowerer
+internal sealed class CSharpSyntaxLowerer(IEnumerable<ISyntaxLoweringPass> passes)
 {
     private static readonly CSharpParseOptions ParseLatest =
         CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp14);

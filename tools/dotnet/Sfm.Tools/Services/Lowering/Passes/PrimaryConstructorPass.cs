@@ -17,8 +17,6 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
     {
         private readonly Dictionary<string, int> _stats = stats;
 
-        private void Bump(string key) => _stats[key] = _stats.TryGetValue(key, out var c) ? c + 1 : 1;
-
         public override SyntaxNode VisitClassDeclaration(ClassDeclarationSyntax node)
         {
             var visited = (ClassDeclarationSyntax)base.VisitClassDeclaration(node)!;
@@ -33,7 +31,7 @@ internal sealed class PrimaryConstructorPass : ISyntaxLoweringPass
 
         private TypeDeclarationSyntax LowerPrimaryConstructor(TypeDeclarationSyntax typeDecl)
         {
-            Bump("primary-constructor");
+            _stats.Bump("primary-constructor");
             var paramList = typeDecl.ParameterList!;
             var paramNames = paramList.Parameters.Select(p => p.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
             var eol = SyntaxTriviaHelper.DetectEndOfLine(typeDecl);
