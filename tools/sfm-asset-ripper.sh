@@ -16,8 +16,14 @@ out_dir="$project_dir/bin/linux/Release/net11.0"
 dll="$out_dir/Sfm.AssetRipper.dll"
 release_stamp="$out_dir/.release-csproj.stamp"
 
-if [[ ! -s "$asset_ripper_proj" ]]; then
-    echo "vendor/asset-ripper/install/Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj is missing. Run: ./vendor/asset-ripper/fetch.sh" >&2
+if [[ ! -s "$asset_ripper_proj" || ! -f "$asset_ripper_stamp" ]]; then
+    echo "vendor/asset-ripper/install is missing. Run: ./vendor/asset-ripper/fetch.sh" >&2
+    exit 1
+fi
+
+expected_ripper_patch_hash="$(cd "$repo_root/vendor/asset-ripper" && sha256sum patches/*.patch | sha256sum | awk '{print $1}')"
+if [[ "$(cat "$asset_ripper_stamp")" != *":${expected_ripper_patch_hash}" ]]; then
+    echo "vendor/asset-ripper/install is out of date with vendor/asset-ripper/patches/*.patch. Run: ./vendor/asset-ripper/fetch.sh" >&2
     exit 1
 fi
 

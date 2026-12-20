@@ -87,7 +87,7 @@ Before declaring Stage 3a complete, run a two-phase bug hunting pass. Confirm wi
 Delegate three disjoint read-only audit domains to subagents so the coordinator's context stays clean:
 
 1. **C#, OSS plugins & scene wiring**:
-   - Inspect Stage 2 surgical fixes (`manifests/*.json`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
+   - Inspect Stage 2 surgical fixes (`audit-verified/surgical-fix` in `extracted/reconstructed-cs/overrides/`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
    - Compare UPM and vendored third-party plugins against `extracted/decompiled-cs/output/{cpp2il,managed}/` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
    - Audit `Awake`/`Start`/`OnEnable`/`OnDisable`/`OnDestroy` lifecycles for fresh-install `PlayerPrefs` nulls, destroyed Unity object checks through interfaces, and event subscription leaks (`+=` in `OnDestroy`).
 2. **Shaders, materials, fonts & rendering**:

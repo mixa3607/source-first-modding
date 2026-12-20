@@ -5,6 +5,19 @@ using Microsoft.Extensions.Logging;
 
 namespace Sfm.Common.Services;
 
+public sealed class BinaryCommandResult(
+    int exitCode,
+    DateTimeOffset startTime,
+    DateTimeOffset exitTime,
+    byte[] standardOutput,
+    string standardError)
+    : CommandResult(exitCode, startTime, exitTime)
+{
+    public byte[] StandardOutput { get; } = standardOutput;
+
+    public string StandardError { get; } = standardError;
+}
+
 public static class WslInterop
 {
     private const string PowerShellPrelude = """
@@ -25,31 +38,92 @@ public static class WslInterop
     public static string EscapePowerShellSingleQuoted(string value) =>
         value.Replace("'", "''", StringComparison.Ordinal);
 
-    public static async Task<BufferedCommandResult> RunWindowsExeAsync(
+    public static Task<BufferedCommandResult> RunWindowsExeAsync(
         string executablePath,
         IEnumerable<string> arguments,
         string? workingDirectory = null,
         TimeSpan? timeout = null,
         CommandResultValidation validation = CommandResultValidation.ZeroExitCode,
         bool stripCarriageReturns = true,
+        PipeSource? standardInput = null,
+        CancellationToken cancellationToken = default) =>
+        RunExeAsync(
+            executablePath,
+            arguments,
+            isWindowsExe: true,
+            workingDirectory: workingDirectory,
+            timeout: timeout,
+            validation: validation,
+            stripCarriageReturns: stripCarriageReturns,
+            standardInput: standardInput,
+            cancellationToken: cancellationToken);
+
+    public static async Task<BufferedCommandResult> RunExeAsync(
+        string executablePath,
+        IEnumerable<string> arguments,
+        bool isWindowsExe,
+        string? workingDirectory = null,
+        TimeSpan? timeout = null,
+        CommandResultValidation validation = CommandResultValidation.ZeroExitCode,
+        bool stripCarriageReturns = false,
+        PipeSource? standardInput = null,
         CancellationToken cancellationToken = default)
     {
-        var resolvedExe = OperatingSystem.IsLinux() && IsWindowsPath(executablePath)
+        var resolvedExe = isWindowsExe && OperatingSystem.IsLinux() && IsWindowsPath(executablePath)
             ? await ToWslPathAsync(executablePath, cancellationToken)
             : executablePath;
 
         var command = Cli.Wrap(resolvedExe)
             .WithArguments(arguments)
-            .WithStandardInputPipe(PipeSource.Null)
+            .WithStandardInputPipe(standardInput ?? PipeSource.Null)
             .WithValidation(validation);
 
-        var resolvedWorkingDirectory = await ResolveWorkingDirectoryAsync(workingDirectory, cancellationToken);
-        if (resolvedWorkingDirectory is not null)
+        var resolvedWorkingDirectory = isWindowsExe
+            ? await ResolveWorkingDirectoryAsync(workingDirectory, cancellationToken)
+            : workingDirectory;
+        if (!string.IsNullOrEmpty(resolvedWorkingDirectory))
             command = command.WithWorkingDirectory(resolvedWorkingDirectory);
 
         using var cts = CreateTimeoutCts(timeout, cancellationToken);
         var result = await command.ExecuteBufferedAsync(FileOps.Utf8NoBom, FileOps.Utf8NoBom, cts.Token);
         return stripCarriageReturns ? StripCarriageReturns(result) : result;
+    }
+
+    public static async Task<BinaryCommandResult> RunExeBinaryAsync(
+        string executablePath,
+        IEnumerable<string> arguments,
+        bool isWindowsExe,
+        string? workingDirectory = null,
+        PipeSource? standardInput = null,
+        TimeSpan? timeout = null,
+        CommandResultValidation validation = CommandResultValidation.ZeroExitCode,
+        CancellationToken cancellationToken = default)
+    {
+        var resolvedExe = isWindowsExe && OperatingSystem.IsLinux() && IsWindowsPath(executablePath)
+            ? await ToWslPathAsync(executablePath, cancellationToken)
+            : executablePath;
+
+        using var outMs = new MemoryStream();
+        using var errMs = new MemoryStream();
+        var command = Cli.Wrap(resolvedExe)
+            .WithArguments(arguments)
+            .WithStandardInputPipe(standardInput ?? PipeSource.Null)
+            .WithStandardOutputPipe(PipeTarget.ToStream(outMs))
+            .WithStandardErrorPipe(PipeTarget.ToStream(errMs))
+            .WithValidation(validation);
+
+        var resolvedWorkingDirectory = isWindowsExe
+            ? await ResolveWorkingDirectoryAsync(workingDirectory, cancellationToken)
+            : workingDirectory;
+        if (!string.IsNullOrEmpty(resolvedWorkingDirectory))
+            command = command.WithWorkingDirectory(resolvedWorkingDirectory);
+
+        using var cts = CreateTimeoutCts(timeout, cancellationToken);
+        var res = await command.ExecuteAsync(cts.Token);
+        var err = FileOps.Utf8NoBom.GetString(errMs.ToArray());
+        if (isWindowsExe && err.Contains('\r'))
+            err = err.Replace("\r", string.Empty, StringComparison.Ordinal);
+        return new BinaryCommandResult(res.ExitCode, res.StartTime, res.ExitTime, outMs.ToArray(), err);
     }
 
     public static Task<BufferedCommandResult> RunPowerShellAsync(

@@ -90,17 +90,6 @@ internal static class RunExportHelper
         return destPath;
     }
 
-    public static string WriteManifest(
-        string outputDir,
-        string assembly,
-        object manifest,
-        SerializationService serializer)
-    {
-        var manifestsDir = Path.Combine(outputDir, "manifests");
-        Directory.CreateDirectory(manifestsDir);
-        return WriteArtifact(manifestsDir, $"{assembly}.json", serializer.Serialize(manifest) + "\n");
-    }
-
     public static IEnumerable<(string RunPath, TSummary Summary)> EnumerateMatchingRuns<TSummary>(
         string runsDir,
         string assembly,
@@ -149,29 +138,6 @@ internal static class RunExportHelper
             return Path.GetFullPath(fallback);
 
         throw new DirectoryNotFoundException($"Could not find task directory for '{taskLabel}' in '{fullRunPath}'.");
-    }
-
-    public static int RemoveStaleFiles(string rootDir, string searchPattern, IReadOnlySet<string> keep)
-    {
-        var fullRoot = Path.GetFullPath(rootDir);
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-        };
-        var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(fullRoot, searchPattern, options))
-        {
-            var full = Path.GetFullPath(file);
-            if (keep.Contains(full))
-                continue;
-            File.Delete(full);
-            removed++;
-        }
-
-        FileOps.PruneEmptyDirectories(fullRoot);
-
-        return removed;
     }
 
     private static int CompareTimestamps(string left, string right)

@@ -22,35 +22,50 @@ public sealed class UnityProjectFixesService
     private static string DeterministicGuid(string seed) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)).AsSpan(0, 16));
 
+    public bool WriteFolderMetaIfMissing(string projectRoot, string dirPath, ISet<string>? reservedGuids = null)
+    {
+        var metaPath = $"{dirPath}.meta";
+        if (File.Exists(metaPath) ||
+            !PathSafety.TryGetRelativeUnixPath(projectRoot, dirPath, out var rel) ||
+            !rel.StartsWith("Assets/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var guid = DeterministicGuid($"sfm-folder:{rel}");
+        if (reservedGuids is not null)
+        {
+            var attempt = 0;
+            while (!reservedGuids.Add(guid))
+            {
+                attempt++;
+                guid = DeterministicGuid($"sfm-folder:{rel}:{attempt}");
+            }
+        }
+
+        FileOps.WriteAllTextUtf8(metaPath, $$"""
+            fileFormatVersion: 2
+            guid: {{guid}}
+            folderAsset: yes
+            DefaultImporter:
+              externalObjects: {}
+              userData: 
+              assetBundleName: 
+              assetBundleVariant: 
+            """ + "\n");
+        return true;
+    }
+
     public void EnsureFolderMetaTree(string rootDir, string leafDir)
     {
         if (!PathSafety.TryGetRelativeUnixPath(rootDir, leafDir, out var rel))
             return;
 
         var cur = PathSafety.NormalizeDirectoryPath(rootDir);
-        var relCur = "";
         foreach (var part in rel.Split('/'))
         {
             cur = Path.Combine(cur, part);
-            relCur = relCur.Length == 0 ? part : $"{relCur}/{part}";
-            if (!relCur.StartsWith("Assets/", StringComparison.Ordinal))
-                continue;
-
-            var metaPath = $"{cur}.meta";
-            if (File.Exists(metaPath))
-                continue;
-
-            var guid = DeterministicGuid($"sfm-folder:{relCur}");
-            FileOps.WriteAllTextUtf8(metaPath, $$"""
-                fileFormatVersion: 2
-                guid: {{guid}}
-                folderAsset: yes
-                DefaultImporter:
-                  externalObjects: {}
-                  userData: 
-                  assetBundleName: 
-                  assetBundleVariant: 
-                """ + "\n");
+            WriteFolderMetaIfMissing(rootDir, cur);
         }
     }
 

@@ -14,11 +14,13 @@ internal static class CommandRegistration
             .AddSingleton<UnityShaderExtractService>()
             .AddSingleton<UnityAddressablesDecodeService>()
             .AddSingleton<UnityBootstrapService>()
+            .AddSingleton<UnityUpgradeService>()
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity project bootstrap, asset indexing, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, upgrade, asset indexing, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
+        RegisterUpgrade(command, services);
         RegisterFetchPlugins(command, services);
         RegisterIndex(command, services);
         RegisterRebind(command, services);
@@ -40,14 +42,15 @@ internal static class CommandRegistration
         {
             Description = "Preview planned bootstrap operations without modifying files or launching Unity",
         });
-        var targetDirOpt = command.AddOption(new Option<DirectoryInfo?>("--target-dir")
-        {
-            Description = "Override target Unity project directory (defaults to unityProjectBootstrap.targetDir or unityProject.localDir)",
-        });
+        var targetDirOpt = AddBootstrapTargetDirOption(command);
         var configOpt = command.AddOption(new Option<string[]>("--config")
         {
             Description = "Additional YAML/JSON configuration file layered over config/unity-project-bootstrap.yaml (repeatable)",
             AllowMultipleArgumentsPerToken = false,
+        });
+        var cleanOpt = command.AddOption(new Option<bool>("--clean")
+        {
+            Description = "Remove extraneous files under Assets/, Packages/, and ProjectSettings/ while preserving .git/ and Library/",
         });
         var repoRootOpt = command.AddRepoRootOption();
 
@@ -58,8 +61,44 @@ internal static class CommandRegistration
                 opts.GetValue(phaseOpt),
                 opts.GetValue(dryRunOpt),
                 opts.GetValue(targetDirOpt),
+                opts.GetValue(cleanOpt),
                 ct));
     }
+
+    private static void RegisterUpgrade(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("upgrade",
+            "Stage a GUID-mapped 3-way merge (--no-commit) between two upstream Git refs onto the working branch");
+
+        var fromOpt = command.AddOption(new Option<string?>("--from")
+        {
+            Description = "Explicit base Git ref (tag, branch, or commit; defaults to merge-base of HEAD and --to)",
+        });
+        var toOpt = command.AddOption(new Option<string>("--to")
+        {
+            Description = "Target upstream Git ref (tag, branch, or commit) to merge onto HEAD",
+            DefaultValueFactory = _ => "sfm/upstream",
+        });
+        var dryRunOpt = AddDryRunOption(command, "Preview GUID-mapped upgrade actions without modifying files or Git index");
+        var targetDirOpt = AddBootstrapTargetDirOption(command);
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.UpgradeAsync(
+                new UnityUpgradeOptions(
+                    RepoRootOrStartPath: opts.GetValue(repoRootOpt)?.FullName,
+                    TargetDirOverride: opts.GetValue(targetDirOpt)?.FullName,
+                    FromRef: opts.GetValue(fromOpt),
+                    ToRef: opts.GetRequiredValue(toOpt),
+                    DryRun: opts.GetValue(dryRunOpt)),
+                ct));
+    }
+
+    private static Option<DirectoryInfo?> AddBootstrapTargetDirOption(Command command) =>
+        command.AddOption(new Option<DirectoryInfo?>("--target-dir")
+        {
+            Description = "Override target Unity project directory (defaults to unityProjectBootstrap.targetDir or unityProject.localDir)",
+        });
 
     private static void RegisterFetchPlugins(Command parentCommand, IServiceCollection services)
     {

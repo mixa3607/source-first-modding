@@ -65,6 +65,24 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
         return ResolveDatasetPath(config, "datasets.decompiledRoot", defaultDecompiledRoot);
     }
 
+    public string ResolveReferenceDir(ResolvedConfig config, string repoRoot, string backend) =>
+        backend == "mono"
+            ? ResolveManagedDir(config, repoRoot)
+            : Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "DummyDll");
+
+    public string ResolvePrevDecompiledRoot(string repoRoot, string backend, string? prevVersion, string? prevDir)
+    {
+        var hasVer = !string.IsNullOrWhiteSpace(prevVersion);
+        var hasDir = !string.IsNullOrWhiteSpace(prevDir);
+        if (hasVer == hasDir)
+            throw new ConfigUsageException("Specify exactly one of --prev <version> or --prev-dir <dir>.");
+
+        var sub = backend == "mono" ? "managed" : "cpp2il";
+        return hasDir
+            ? Path.GetFullPath(prevDir!)
+            : Path.Combine(repoRoot, "extracted", $".prev-{prevVersion!.Trim()}", "decompiled-cs", "output", sub);
+    }
+
     public string ResolveIl2CppDatabasePath(ResolvedConfig config, string repoRoot) =>
         ResolveDatasetPath(
             config,
@@ -120,25 +138,34 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
         return map;
     }
 
+    public IReadOnlyList<string> LoadConfiguredUserAssemblies(ResolvedConfig config)
+    {
+        if (!config.TryBind<List<string>>("reconstruct.userAssemblies", out var configured) || configured is null)
+            return [];
+
+        var list = new List<string>(configured.Count);
+        foreach (var name in configured)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ConfigUsageException("Configuration key 'reconstruct.userAssemblies' contains an empty assembly name.");
+
+            list.Add(name.Trim());
+        }
+
+        return list;
+    }
+
     public IReadOnlySet<string> LoadUserAssemblies(ResolvedConfig config, string targetAssembly)
     {
         var set = new HashSet<string>(StringComparer.Ordinal) { targetAssembly, };
-        if (!config.TryBind<List<string>>("reconstruct.userAssemblies", out var configured) || configured is null)
+        var configured = LoadConfiguredUserAssemblies(config);
+        if (configured.Count == 0)
         {
             set.Add("Assembly-CSharp");
             return set;
         }
 
-        foreach (var name in configured)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                throw new ConfigUsageException("Configuration key 'reconstruct.userAssemblies' contains an empty assembly name.");
-            }
-
-            set.Add(name.Trim());
-        }
-
+        set.UnionWith(configured);
         return set;
     }
 }

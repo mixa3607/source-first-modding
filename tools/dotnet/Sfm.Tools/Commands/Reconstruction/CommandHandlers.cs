@@ -16,6 +16,7 @@ internal sealed class CommandHandlers(
     ReconstructConfigResolver configResolver,
     CandidateVerifier verifier,
     ReconstructionExporter exporter,
+    ReconstructionMigrator migrator,
     ReconstructionTriageService triage,
     Il2CppMetadataIndexBuilder il2CppIndexBuilder,
     MonoMetadataIndexBuilder monoIndexBuilder,
@@ -31,6 +32,7 @@ internal sealed class CommandHandlers(
     private readonly ReconstructConfigResolver _configResolver = configResolver;
     private readonly CandidateVerifier _verifier = verifier;
     private readonly ReconstructionExporter _exporter = exporter;
+    private readonly ReconstructionMigrator _migrator = migrator;
     private readonly ReconstructionTriageService _triage = triage;
     private readonly Il2CppMetadataIndexBuilder _il2CppIndexBuilder = il2CppIndexBuilder;
     private readonly MonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
@@ -195,6 +197,34 @@ internal sealed class CommandHandlers(
                 var resolvedRuns = runsDir?.FullName ?? Path.Combine(repoRoot, "tools", "deno", "class-reconstruct", "runs");
                 var resolvedOutput = outputDir?.FullName ?? Path.Combine(repoRoot, "extracted", "reconstructed-cs");
                 return _exporter.Export(repoRoot, resolvedRuns, resolvedOutput, assembly);
+            });
+
+    public Task<int> MigrateOverridesAsync(
+        DirectoryInfo? root,
+        DirectoryInfo? datasetDir,
+        string? prevVersion,
+        DirectoryInfo? prevDir,
+        string assembly,
+        bool allAssemblies,
+        bool dryRun,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Reconstruction migrate",
+            () =>
+            {
+                var repoRoot = _repos.GetRepoRoot(root?.FullName ?? datasetDir?.FullName);
+                return _migrator.MigrateAsync(
+                    repoRoot,
+                    datasetDir?.FullName,
+                    prevVersion,
+                    prevDir?.FullName,
+                    assembly,
+                    allAssemblies,
+                    dryRun,
+                    cancellationToken);
             });
 
     public int TriageAssembly(

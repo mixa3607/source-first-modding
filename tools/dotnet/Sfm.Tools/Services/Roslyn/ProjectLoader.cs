@@ -18,7 +18,10 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
 {
     private readonly ILogger<ProjectLoader> _logger = logger;
 
-    public LoadedProject Load(string projectPath)
+    public LoadedProject Load(
+        string projectPath,
+        IReadOnlyList<string>? overrideReferenceDlls = null,
+        Func<string, SyntaxTree, bool>? includeTree = null)
     {
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -44,19 +47,29 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
 
         var parseOptions = new CSharpParseOptions(langVersion, preprocessorSymbols: defineConstants);
 
-        var hintDllPaths = new List<string>();
-        foreach (var hintEl in doc.Descendants().Where(e =>
-                     string.Equals(e.Name.LocalName, "HintPath", StringComparison.OrdinalIgnoreCase)))
+        IReadOnlyList<string> hintDllPaths;
+        if (overrideReferenceDlls is not null)
         {
-            var rawHint = hintEl.Value.Trim().Replace('\\', Path.DirectorySeparatorChar);
-            if (string.IsNullOrEmpty(rawHint))
-                continue;
+            hintDllPaths = overrideReferenceDlls;
+        }
+        else
+        {
+            var resolvedHints = new List<string>();
+            foreach (var hintEl in doc.Descendants().Where(e =>
+                         string.Equals(e.Name.LocalName, "HintPath", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rawHint = hintEl.Value.Trim().Replace('\\', Path.DirectorySeparatorChar);
+                if (string.IsNullOrEmpty(rawHint))
+                    continue;
 
-            var full = Path.GetFullPath(Path.Combine(projectDir, rawHint));
-            if (!File.Exists(full))
-                throw new FileNotFoundException($"Referenced assembly not found: {full}", full);
+                var full = Path.GetFullPath(Path.Combine(projectDir, rawHint));
+                if (!File.Exists(full))
+                    throw new FileNotFoundException($"Referenced assembly not found: {full}", full);
 
-            hintDllPaths.Add(full);
+                resolvedHints.Add(full);
+            }
+
+            hintDllPaths = resolvedHints;
         }
 
         var references = RoslynReferenceLoader.LoadBclAndPatchedReferences(hintDllPaths);
@@ -70,9 +83,16 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
             parsed[i] = CSharpSyntaxTree.ParseText(text, parseOptions, path: filePath, encoding: FileOps.Utf8NoBom);
         });
 
+        var keptTrees = new List<SyntaxTree>(csFiles.Count);
         var treesByPath = new Dictionary<string, SyntaxTree>(csFiles.Count, StringComparer.Ordinal);
         for (var i = 0; i < csFiles.Count; i++)
+        {
+            if (includeTree is not null && !includeTree(csFiles[i], parsed[i]))
+                continue;
+
+            keptTrees.Add(parsed[i]);
             treesByPath[csFiles[i]] = parsed[i];
+        }
 
         var compilationOptions = new CSharpCompilationOptions(
             OutputKind.DynamicallyLinkedLibrary,
@@ -85,13 +105,13 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
 
         var compilation = CSharpCompilation.Create(
             assemblyName,
-            parsed,
+            keptTrees,
             references,
             compilationOptions);
 
         _logger.LogDebug(
             "Loaded {AssemblyName}: {FileCount} source files, {RefCount} references",
-            assemblyName, csFiles.Count, references.Count);
+            assemblyName, keptTrees.Count, references.Count);
 
         return new LoadedProject(fullProjectPath, projectDir, parseOptions, compilation, treesByPath);
     }

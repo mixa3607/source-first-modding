@@ -247,14 +247,17 @@ public sealed class PolishTests
     }
 
     [Fact]
-    public async Task ExportSelectsLatestPassedAndPrunesStalePlans()
+    public async Task ExportSelectsLatestPassedPreservesExistingPlansAndRemovesClearedPlan()
     {
         using var proj = new TempProject();
         var runsDir = Path.Combine(proj.Root, "runs");
         var outputDir = Path.Combine(proj.Root, "dataset");
 
-        // Stale plan that should be removed
-        var stalePlan = proj.WriteFile("dataset/plans/Assembly-CSharp/Old/Stale.cs.json", """{ "renames": [], "comments": [] }""");
+        // Pre-existing migrated plan absent from runs/ must be preserved, while B.cs (cleared to empty in run-2) is deleted
+        var keptMigratedPlan = proj.WriteFile("dataset/plans/Assembly-CSharp/Migrated/Kept.cs.json",
+            """{ "renames": [{ "type": "Kept", "method": "M", "old": "x", "new": "value" }], "comments": [] }""");
+        var clearedOldPlan = proj.WriteFile("dataset/plans/Assembly-CSharp/Dir/B.cs.json",
+            """{ "renames": [{ "type": "B", "method": "M", "old": "y", "new": "oldY" }], "comments": [] }""");
 
         // Older run with rename
         proj.WriteFile("runs/run-1/01-A/plan.json", """
@@ -293,17 +296,12 @@ public sealed class PolishTests
         var res = await RunPolish("export", "--runs", runsDir, "--output", outputDir, "--repo-root", proj.Root);
         Assert.Equal(0, res.ExitCode);
 
-        Assert.False(File.Exists(stalePlan));
+        Assert.True(File.Exists(keptMigratedPlan));
+        Assert.False(File.Exists(clearedOldPlan));
         var exportedA = Path.Combine(outputDir, "plans", "Assembly-CSharp", "Dir", "A.cs.json");
-        var exportedB = Path.Combine(outputDir, "plans", "Assembly-CSharp", "Dir", "B.cs.json");
         Assert.True(File.Exists(exportedA));
-        Assert.False(File.Exists(exportedB));
         Assert.Contains("newName", await File.ReadAllTextAsync(exportedA, TestContext.Current.CancellationToken));
-
-        using var manifest = JsonDocument.Parse(
-            await File.ReadAllTextAsync(Path.Combine(outputDir, "manifests", "Assembly-CSharp.json"), TestContext.Current.CancellationToken));
-        Assert.Equal(2, manifest.RootElement.GetProperty("count").GetInt32());
-        Assert.Equal(1, manifest.RootElement.GetProperty("withEditsCount").GetInt32());
+        Assert.False(Directory.Exists(Path.Combine(outputDir, "manifests")));
     }
 
     [Fact]

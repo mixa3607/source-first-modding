@@ -72,4 +72,4 @@ Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, 
   [--repo-root .]
 ```
 
-Selects the latest `passed` run per relative file for `--assembly` (defaults to `Assembly-CSharp`) across `runs/*/summary.json`, writes canonical non-empty plans to `plans/<assembly>/<relative>.cs.json`, prunes stale `.json` files and empty directories under `plans/<assembly>/`, and writes `manifests/<assembly>.json` (recording passed empty-plan files with `planPath: null`).
+Selects the latest `passed` run per relative file for `--assembly` (defaults to `Assembly-CSharp`) across `runs/*/summary.json`, writes canonical non-empty plans to `plans/<assembly>/<relative>.cs.json` (preserving pre-existing plans for files absent from `runs/`), and removes any previously exported plan whose latest run produced an empty plan.

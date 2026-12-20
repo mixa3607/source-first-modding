@@ -1,0 +1,13 @@
+diff --git a/Source/AssetRipper.Export.UnityProjects/Meta.cs b/Source/AssetRipper.Export.UnityProjects/Meta.cs
+index 20f551d09..47456ec6f 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Meta.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Meta.cs
+@@ -7,7 +7,7 @@ namespace AssetRipper.Export.UnityProjects;
+ 
+ public readonly struct Meta
+ {
+-	public Meta(UnityGuid guid, IUnityObjectBase importer) : this(guid, importer, true) { }
++	public Meta(UnityGuid guid, IUnityObjectBase importer) : this(guid, importer, false) { }
+ 
+ 	public Meta(UnityGuid guid, IUnityObjectBase importer, bool hasLicense) : this(guid, importer, hasLicense, false) { }
+ 

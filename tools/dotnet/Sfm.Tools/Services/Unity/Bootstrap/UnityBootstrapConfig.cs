@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using JetBrains.Annotations;
+using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
 
 namespace Sfm.Tools.Services.Unity.Bootstrap;
@@ -224,9 +225,6 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
             ? text.Trim()
             : null;
 
-    internal static bool IsWindowsDrivePath(string path) =>
-        path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/';
-
     private static JsonObject ParseConfigLayer(string fullPath)
     {
         var ext = Path.GetExtension(fullPath).ToLowerInvariant();
@@ -299,7 +297,7 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
     private static string ResolvePath(string baseDir, string raw)
     {
         var trimmed = raw.Trim();
-        if (IsWindowsDrivePath(trimmed))
+        if (WslInterop.IsWindowsPath(trimmed))
             return trimmed;
         return Path.IsPathRooted(trimmed) ? Path.GetFullPath(trimmed) : Path.GetFullPath(trimmed, baseDir);
     }

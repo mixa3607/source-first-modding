@@ -34,7 +34,6 @@ Write the selected target assemblies into [`config/reconstruct.yaml`](../../conf
    - If LLM provider setup was deferred in Stage 0, configure `opencode.providers` / `opencode.env` in `game.local.yaml` now (using `sk-replace-me` placeholders so the operator pastes keys directly into the file).
    - Estimate class volume, rough wall time, and token/dollar/quota impact using [`docs/tested-stack.md`](../tested-stack.md) (recommend setting an API spend cap).
    - Recommend an **errors-first policy**: reconstruct artifact-bearing classes first (plus any compile-broken classes caught in Step 4.3), treating already-clean classes as an optional follow-up pass. Polishing entire assemblies is usually cheap enough to run on all files.
-   - **Zero-artifact assemblies**: if a modular `.asmdef` assembly has zero classes to reconstruct, it will not produce a `reconstructed-cs/manifests/<asm>.json` — either wire it directly at Hard-Lock #2 via `localAssemblies` (`sourceDir: extracted/decompiled-cs/output/cpp2il/<asm>`), or run 1 class if you want it passed through `polish`.
 
 ## 3. Persist batch configs under `config/runs/`
 
@@ -65,7 +64,7 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
    deno task run --config ../../../config/runs/class-reconstruct/01-<asm>-errors.yaml
    ```
    - **Audit worker notes between every batch**: inspect `notes.jsonl` (`reconstruct_report_note`), slow tasks, and `check-failed` `check.json` files. Add verified MSVC `/OPT:ICF` COMDAT aliases to `config/reconstruct.yaml` (`reconstruct.icfAliases`) before launching the next batch so later workers do not fight the same folded symbol.
-   - **Retry & partial batches**: interrupted or quota-aborted batches still record passed tasks in `summary.json` and are picked up by `reconstruct export`, so follow-up batch configs only need to include failed or unstarted types (with a higher step cap if needed). For genuine checker edge cases closed via manual surgical edits verified by 2-pass `reconstruct check` (`audit-verified/surgical-fix`), write the edited `.cs` directly into `extracted/reconstructed-cs/overrides/<asm>/` and record it in `manifests/<asm>.json` **after** the final `reconstruct export` for that assembly (a subsequent `reconstruct export` regenerates the manifest and prunes overrides absent from `runs/`).
+   - **Retry & partial batches**: interrupted or quota-aborted batches still record passed tasks in `summary.json` and are picked up by `reconstruct export`, so follow-up batch configs only need to include failed or unstarted types (with a higher step cap if needed). For genuine checker edge cases closed via manual surgical edits verified by 2-pass `reconstruct check` (`audit-verified/surgical-fix`), write the edited `.cs` directly into `extracted/reconstructed-cs/overrides/<asm>/`.
 2. **Export & materialize `reconstructed-cs`**:
    ```bash
    ./tools/sfm-tools.sh reconstruct export --assembly <asm>
@@ -98,7 +97,7 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
 Process remaining assemblies **bottom-up by domain dependency** (leaf data/format/utility assemblies first, top-level gameplay/UI assemblies last) so domain types are already understood before tackling callers (note: Stage 2 compiles each assembly against `DummyDll/*.dll`, not sibling `reconstructed-cs` outputs):
 
 - Audit `notes.jsonl` and `check.json` between batches to harvest `/OPT:ICF` aliases early.
-- Commit `config/runs/`, `extracted/reconstructed-cs/{overrides,manifests}/`, and `extracted/polished-cs/{plans,manifests}/` incrementally per assembly.
+- Commit `config/runs/`, `extracted/reconstructed-cs/overrides/`, and `extracted/polished-cs/plans/` incrementally per assembly.
 
 (Known semantic blind spots of deterministic Stage 2 gates are documented in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots) and audited in Stage 3a.)
 

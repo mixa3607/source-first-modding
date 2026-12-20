@@ -34,7 +34,10 @@ internal sealed record BootstrapCompileLogReport(
     int UnityExitCode,
     int Errors,
     int Warnings,
-    List<UnityLogError> SampleErrors);
+    List<UnityLogError> SampleErrors)
+{
+    public bool Succeeded => UnityExitCode == 0 && Errors == 0;
+}
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapSummary(

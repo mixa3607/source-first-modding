@@ -128,7 +128,7 @@ internal static class CommandRegistration
     private static void RegisterExport(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("export",
-            "Export latest passed polish plans from class-polish runs into plans/ and manifests/<assembly>.json");
+            "Export latest passed polish plans from class-polish runs into plans/<assembly>/");
 
         var runsOpt = command.AddOption(new Option<DirectoryInfo?>("--runs")
         {
@@ -136,7 +136,7 @@ internal static class CommandRegistration
         });
         var outputOpt = command.AddOption(new Option<DirectoryInfo?>("--output")
         {
-            Description = "Dataset directory receiving plans/ and manifests/<assembly>.json (defaults to extracted/polished-cs)",
+            Description = "Dataset directory receiving plans/<assembly>/ (defaults to extracted/polished-cs)",
         });
         var assemblyOpt = command.AddAssemblyOption();
         var repoRootOpt = command.AddRepoRootOption();

@@ -13,11 +13,13 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<ReconstructConfigResolver>()
             .AddSingleton<ReconstructionExporter>()
+            .AddSingleton<ReconstructionMigrator>()
             .AddSingleton<ReconstructionTriageService>();
 
         var command = parentCommand.AddCommand("reconstruct", "Class reconstruction commands (IL2CPP and Mono)");
         RegisterCheck(command, services);
         RegisterExport(command, services);
+        RegisterMigrate(command, services);
         RegisterTriage(command, services);
         RegisterIl2CppIndex(command, services);
         RegisterMonoIndex(command, services);
@@ -269,7 +271,7 @@ internal static class CommandRegistration
     private static void RegisterExport(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("export",
-            "Export latest verified reconstructed classes as stamped C# overrides and manifest.json");
+            "Export latest verified reconstructed classes as stamped C# overrides");
 
         var runsOpt = command.AddOption(new Option<DirectoryInfo?>("--runs")
         {
@@ -277,7 +279,7 @@ internal static class CommandRegistration
         });
         var outputOpt = command.AddOption(new Option<DirectoryInfo?>("--output")
         {
-            Description = "Dataset directory receiving overrides/ and manifest.json (defaults to extracted/reconstructed-cs)",
+            Description = "Dataset directory receiving overrides/<assembly>/ (defaults to extracted/reconstructed-cs)",
         });
         var assemblyOpt = command.AddAssemblyOption();
         var repoRootOpt = command.AddRepoRootOption();
@@ -289,6 +291,46 @@ internal static class CommandRegistration
                 opts.GetValue(repoRootOpt),
                 opts.GetRequiredValue(assemblyOpt)
             ));
+    }
+
+    private static void RegisterMigrate(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("migrate",
+            "Carry over unchanged reconstructed overrides across a game version update, 3-way merge Mono overrides, and stash stale overrides");
+
+        var assemblyOpt = command.AddAssemblyOption();
+        var allOpt = command.AddOption(new Option<bool>("--all")
+        {
+            Description = "Migrate overrides for all configured reconstruct.userAssemblies and overrides/* directories",
+        });
+        var prevOpt = command.AddOption(new Option<string?>("--prev")
+        {
+            Description = "Previous version suffix under extracted/.prev-<ver>/decompiled-cs/output/<backend>",
+        });
+        var prevDirOpt = command.AddOption(new Option<DirectoryInfo?>("--prev-dir")
+        {
+            Description = "Explicit path to previous decompiled root directory (<dir>/<assembly>/<assembly>.csproj)",
+        });
+        var datasetOpt = command.AddOption(new Option<DirectoryInfo?>("--dataset")
+        {
+            Description = "Reconstructed dataset directory (defaults to extracted/reconstructed-cs)",
+        });
+        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
+        {
+            Description = "Report planned override migration actions without modifying files",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.MigrateOverridesAsync(
+                opts.GetValue(repoRootOpt),
+                opts.GetValue(datasetOpt),
+                opts.GetValue(prevOpt),
+                opts.GetValue(prevDirOpt),
+                opts.GetRequiredValue(assemblyOpt),
+                opts.GetValue(allOpt),
+                opts.GetValue(dryRunOpt),
+                ct));
     }
 
     private static void RegisterTriage(Command parentCommand, IServiceCollection services)

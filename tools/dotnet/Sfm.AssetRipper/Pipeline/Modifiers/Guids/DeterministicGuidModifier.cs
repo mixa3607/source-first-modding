@@ -19,6 +19,7 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
 {
     private readonly ILogger<DeterministicGuidModifier> _logger = logger;
     private readonly Dictionary<string, int> _spriteNameCounters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UnityGuid> _assignedSceneGuids = new(StringComparer.Ordinal);
     private readonly HashSet<UnityGuid> _claimedGuids = [];
     private GuidBaseline? _baseline;
     private AddressablesGuidMap? _addressables;
@@ -65,6 +66,7 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
         _baseline = null;
         _addressables = null;
         _spriteNameCounters.Clear();
+        _assignedSceneGuids.Clear();
         _claimedGuids.Clear();
     }
 
@@ -94,22 +96,29 @@ internal sealed class DeterministicGuidModifier(ILogger<DeterministicGuidModifie
             : $"{normalizedPath}.unity";
         _sceneGuidCount++;
 
+        if (_assignedSceneGuids.TryGetValue(relUnityPath, out var alreadyAssigned))
+            return alreadyAssigned;
+
         if (_baseline is not null && _baseline.TryClaimExactPath(relUnityPath, out var baselineGuid))
         {
             _sceneBaselineCount++;
+            _assignedSceneGuids[relUnityPath] = baselineGuid;
             return baselineGuid;
         }
 
         if (_addressables is not null && _addressables.TryClaimScene(relUnityPath, _claimedGuids, out var aaGuid))
         {
             _sceneAddressablesCount++;
+            _assignedSceneGuids[relUnityPath] = aaGuid;
             return aaGuid;
         }
 
-        return CollectionGuidAssigner.AllocateUnique(
+        var allocated = CollectionGuidAssigner.AllocateUnique(
             UnityGuid.Md5Hash($"sfm:scene:v1|{normalizedPath}"),
             normalizedPath,
             _claimedGuids);
+        _assignedSceneGuids[relUnityPath] = allocated;
+        return allocated;
     }
 
     private UnityGuid GenerateAudioMixerGuid(IAudioMixer mixer, string subKey)

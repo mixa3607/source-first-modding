@@ -3,7 +3,7 @@
 Run from the repository root:
 
 ```bash
-./extracted/unity-assets/extract.sh
+./extracted/unity-assets/extract.sh [--guid-baseline <dir> | --prev <ver>]
 ```
 
 Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), .NET 11 SDK, and the initialized

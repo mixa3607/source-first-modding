@@ -955,7 +955,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         var stamped = await File.ReadAllTextAsync(exportedFile, TestContext.Current.CancellationToken);
         Assert.Contains("[Sfm.Reconstruction(Model = \"test-model\", Run = \"2026-12-02T00-00-00-000Z-generic\", Notes = 0)]",
             stamped, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(exportOutDir, "manifests", "Assembly-CSharp.json")));
     }
 
     [Fact]

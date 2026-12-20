@@ -76,13 +76,9 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         var refGroup = new XElement(ns + "ItemGroup");
         var referencesWritten = 0;
 
-        foreach (var dll in Directory.EnumerateFiles(fullRefDir, "*.dll")
-                     .OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        foreach (var dll in EnumerateReferenceDlls(fullRefDir, resolvedAssembly))
         {
             var stem = Path.GetFileNameWithoutExtension(dll);
-            if (IsSkippedReference(stem, resolvedAssembly))
-                continue;
-
             var hintPath = PathSafety.GetRelativeUnixPath(fullHintBaseDir, dll);
             refGroup.Add(new XElement(
                 ns + "Reference",
@@ -148,6 +144,18 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         });
     }
 
+    internal static IReadOnlyList<string> EnumerateReferenceDlls(string fullRefDir, string targetAssembly) =>
+        Directory.EnumerateFiles(fullRefDir, "*.dll")
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .Where(dll => !IsSkippedReference(Path.GetFileNameWithoutExtension(dll), targetAssembly))
+            .ToList();
+
+    internal static bool IsGeneratedBoilerplateTree(Microsoft.CodeAnalysis.SyntaxTree tree)
+    {
+        var types = RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(tree.GetRoot()).ToList();
+        return types.Count > 0 && types.All(t => IsGeneratedBoilerplateType(t.Declaration, t.Namespace, t.Name));
+    }
+
     private void CleanGeneratedSources(string projectDir)
     {
         var propsDir = Path.Combine(projectDir, "Properties");
@@ -158,11 +166,7 @@ public sealed class CsprojRetargeter(ILogger<CsprojRetargeter> logger)
         foreach (var csFile in RoslynReferenceLoader.EnumerateCSharpFiles(projectDir))
         {
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(csFile));
-            var types = RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(tree.GetRoot()).ToList();
-            if (types.Count == 0)
-                continue;
-
-            if (types.All(t => IsGeneratedBoilerplateType(t.Declaration, t.Namespace, t.Name)))
+            if (IsGeneratedBoilerplateTree(tree))
             {
                 File.Delete(csFile);
                 removed++;

@@ -40,16 +40,11 @@ internal sealed class UnityBootstrapService(
         string? phaseOverride,
         bool? dryRunOverride,
         string? targetDirOverride,
+        bool clean,
         CancellationToken cancellationToken)
     {
-        var config = _configLoader.Load(
-            repoRootOrStartPath,
-            extraConfigFiles,
-            phaseOverride,
-            dryRunOverride,
-            targetDirOverride);
-
         var sw = Stopwatch.StartNew();
+        var config = _configLoader.Load(repoRootOrStartPath, extraConfigFiles, phaseOverride, dryRunOverride, targetDirOverride);
         var needsUnityPhase = ShouldRun(config.Phase, UnityBootstrapPhase.ResolvePackages) ||
                               ShouldRun(config.Phase, UnityBootstrapPhase.Rebind) ||
                               ShouldRun(config.Phase, UnityBootstrapPhase.VerifyCompile);
@@ -80,7 +75,7 @@ internal sealed class UnityBootstrapService(
         BootstrapCompileLogReport? verifyCompile = null;
 
         if (ShouldRun(config.Phase, UnityBootstrapPhase.Prepare))
-            prepare = await RunPreparePhaseAsync(config, cancellationToken);
+            prepare = await RunPreparePhaseAsync(config, clean, cancellationToken);
 
         if (ShouldRun(config.Phase, UnityBootstrapPhase.ResolvePackages))
             resolvePackages = await RunResolvePackagesPhaseAsync(config, unityExe, cancellationToken);
@@ -119,7 +114,7 @@ internal sealed class UnityBootstrapService(
                 $"Unity {config.UnityVersion} executable is not configured. Set unityProject.unityExe in game.local.yaml or UNITY_EXE.");
         }
 
-        var resolved = OperatingSystem.IsLinux() && UnityBootstrapConfigLoader.IsWindowsDrivePath(raw)
+        var resolved = OperatingSystem.IsLinux() && WslInterop.IsWindowsPath(raw)
             ? await WslInterop.ToWslPathAsync(raw, cancellationToken)
             : raw;
         if (!File.Exists(resolved))
@@ -130,6 +125,7 @@ internal sealed class UnityBootstrapService(
 
     private async Task<BootstrapPrepareResult> RunPreparePhaseAsync(
         ResolvedUnityBootstrapConfig config,
+        bool clean,
         CancellationToken cancellationToken)
     {
         _logger.LogInformation("=== Phase 1: prepare ===");
@@ -152,22 +148,26 @@ internal sealed class UnityBootstrapService(
 
         foreach (var sub in (string[])["Assets", "Packages", "ProjectSettings"])
         {
-            var excludes = sub == "Assets"
-                ? config.ExcludeAssets
-                : [];
+            var excludes = sub switch
+            {
+                "Assets" => config.ExcludeAssets,
+                "Packages" when clean => ["packages-lock.json"],
+                _ => [],
+            };
             await SyncDirectoryAsync(
                 Path.Combine(config.ExportedProjectDir, sub),
                 Path.Combine(config.TargetDir, sub),
                 config.DryRun,
                 excludes,
+                deleteExtraneous: clean,
                 cancellationToken);
         }
 
-        await SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], cancellationToken);
+        await SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], deleteExtraneous: false, cancellationToken);
         EnsureUnityScriptExecutable(config.TargetDir, config.DryRun);
 
         var (primaryCopied, primarySkipped) = primarySrc is not null
-            ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun, generateMetas: false)
+            ? OverlayScripts(primarySrc, Path.Combine(config.TargetDir, config.PrimaryAssemblyDest.Replace('/', Path.DirectorySeparatorChar)), config.TargetDir, excludeMatchers, config.DryRun)
             : (0, 0);
 
         var localAssembliesInstalled = new List<string>(config.LocalAssemblies.Count);
@@ -202,6 +202,9 @@ internal sealed class UnityBootstrapService(
             .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
             .ToList();
 
+        if (!config.DryRun)
+            EnsureAssetFolderMetas(config.TargetDir);
+
         return new BootstrapPrepareResult(
             PrimaryScriptsCopied: primaryCopied,
             PrimaryScriptsSkipped: primarySkipped,
@@ -217,8 +220,7 @@ internal sealed class UnityBootstrapService(
         string destRoot,
         string projectRoot,
         IReadOnlyList<Regex> excludeMatchers,
-        bool dryRun,
-        bool generateMetas)
+        bool dryRun)
     {
         var copied = 0;
         var skipped = 0;
@@ -235,16 +237,9 @@ internal sealed class UnityBootstrapService(
             var destFile = Path.Combine(destRoot, rel.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
             {
-                var destParent = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrEmpty(destParent))
-                {
-                    Directory.CreateDirectory(destParent);
-                    if (generateMetas)
-                        _fixes.EnsureFolderMetaTree(projectRoot, destParent);
-                }
-
+                Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
                 FileOps.CopyFileIfChanged(srcFile, destFile);
-                if (generateMetas && rel.EndsWith(".cs", StringComparison.Ordinal))
+                if (rel.EndsWith(".cs", StringComparison.Ordinal))
                     _fixes.WriteCsMetaIfMissing(projectRoot, destFile);
             }
 
@@ -269,12 +264,9 @@ internal sealed class UnityBootstrapService(
         _logger.LogInformation("Installing local assembly '{Name}' -> {DestDir}", spec.Name, spec.DestDir);
 
         if (!config.DryRun)
-        {
             Directory.CreateDirectory(destRoot);
-            _fixes.EnsureFolderMetaTree(config.TargetDir, destRoot);
-        }
 
-        OverlayScripts(srcDir, destRoot, config.TargetDir, excludeMatchers, config.DryRun, generateMetas: true);
+        OverlayScripts(srcDir, destRoot, config.TargetDir, excludeMatchers, config.DryRun);
 
         var asmdefPath = Path.Combine(destRoot, $"{spec.Name}.asmdef");
         if (!File.Exists(Path.Combine(srcDir, $"{spec.Name}.asmdef")) && !config.DryRun)
@@ -466,18 +458,31 @@ internal sealed class UnityBootstrapService(
         }
     }
 
+    private void EnsureAssetFolderMetas(string projectRoot)
+    {
+        var assetsDir = Path.Combine(projectRoot, "Assets");
+        if (!Directory.Exists(assetsDir))
+            return;
+
+        foreach (var dir in Directory.EnumerateDirectories(assetsDir, "*", SearchOption.AllDirectories))
+            _fixes.WriteFolderMetaIfMissing(projectRoot, dir);
+    }
+
     private async Task SyncDirectoryAsync(
         string src,
         string dest,
         bool dryRun,
         IReadOnlyList<string> excludes,
+        bool deleteExtraneous,
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Syncing {Src} -> {Dest}", src, dest);
+        _logger.LogInformation("Syncing {Src} -> {Dest} (delete={Delete})", src, dest, deleteExtraneous);
         if (dryRun) return;
         Directory.CreateDirectory(dest);
 
-        var args = new List<string>(excludes.Count + 4) { "-rlt", "--exclude=.git" };
+        var args = new List<string>(excludes.Count + 5) { "-rc", "--exclude=.git" };
+        if (deleteExtraneous)
+            args.Add("--delete");
         foreach (var pattern in excludes)
             args.Add($"--exclude={pattern}");
         args.Add($"{src.TrimEnd('/', '\\')}/");
@@ -504,6 +509,10 @@ internal sealed class UnityBootstrapService(
         CancellationToken cancellationToken)
     {
         if (dryRun) return 0;
+        var logPath = Path.Combine(targetDir, "Logs", "batch-compile.log");
+        if (File.Exists(logPath))
+            File.Delete(logPath);
+
         var unitySh = Path.Combine(targetDir, "Tools", "unity.sh");
         var cmd = Cli.Wrap("bash")
             .WithArguments([unitySh, "compile"])
@@ -519,6 +528,8 @@ internal sealed class UnityBootstrapService(
             var detail = !string.IsNullOrWhiteSpace(result.StandardError)
                 ? result.StandardError.Trim()
                 : result.StandardOutput.Trim();
+            if (!File.Exists(logPath))
+                throw new InvalidOperationException($"Tools/unity.sh compile did not produce a compile log (exit {result.ExitCode}): {detail}");
             if (!string.IsNullOrEmpty(detail))
                 _logger.LogWarning("Tools/unity.sh compile exited {ExitCode}: {Output}", result.ExitCode, detail);
         }

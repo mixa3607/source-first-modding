@@ -140,6 +140,7 @@ run_unity_batch() {
     cd "$REPO_ROOT"
     UNITY_MCP_DISABLE=1 WSLENV="$wslenv_val" "${cmd_prefix[@]}" "$UNITY_EXE" \
       -batchmode \
+      -disable-assembly-updater \
       -projectPath "$WIN_PROJECT" \
       "$@" \
       -logFile "$WIN_LOG_DIR\\${log_name}" </dev/null
@@ -210,6 +211,7 @@ case "$cmd" in
     run_ps "
       \$env:SEE_MASK_NOZONECHECKS = '1'
       \$args = @(
+        '-disable-assembly-updater',
         '-projectPath', '${ps_win_project}',
         '-logFile', '${ps_win_log_dir}\\editor.log',
         '-UNITY_MCP_CONNECTION_MODE=Custom',

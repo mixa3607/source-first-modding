@@ -18,6 +18,7 @@ internal sealed class CommandHandlers(
     UnityShaderExtractService shaderExtractService,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
+    UnityUpgradeService upgradeService,
     UnityPluginFetcher pluginFetcher,
     UnityAssetIndexService assetIndexService,
     ILogger<CommandHandlers> logger)
@@ -30,6 +31,7 @@ internal sealed class CommandHandlers(
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
+    private readonly UnityUpgradeService _upgradeService = upgradeService;
     private readonly UnityPluginFetcher _pluginFetcher = pluginFetcher;
     private readonly UnityAssetIndexService _assetIndexService = assetIndexService;
     private readonly ILogger<CommandHandlers> _logger = logger;
@@ -40,6 +42,7 @@ internal sealed class CommandHandlers(
         string? phase,
         bool? dryRun,
         DirectoryInfo? targetDir,
+        bool clean,
         CancellationToken cancellationToken) =>
         CommandExecution.RunJsonAsync(
             _logger,
@@ -52,8 +55,20 @@ internal sealed class CommandHandlers(
                 phase,
                 dryRun,
                 targetDir?.FullName,
+                clean,
                 cancellationToken),
-            summary => summary.VerifyCompile is { } vc && (vc.UnityExitCode != 0 || vc.Errors > 0) ? 1 : 0);
+            summary => summary.VerifyCompile is { Succeeded: false } ? 1 : 0);
+
+    public Task<int> UpgradeAsync(
+        UnityUpgradeOptions options,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity project upgrade",
+            () => _upgradeService.RunAsync(options, cancellationToken),
+            summary => summary.Conflicts.Count > 0 ? 1 : 0);
 
     public Task<int> FetchPluginsAsync(
         DirectoryInfo? repoRoot,

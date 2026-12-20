@@ -66,7 +66,7 @@ Support commands used by Stage 1/2 extraction recipes and [mcp-reconstruct](../.
 Options:
 
 - `--runs` — directory of `class-reconstruct` batch runs (defaults to `tools/deno/class-reconstruct/runs`).
-- `--output` — dataset directory receiving `overrides/<assembly>/` and `manifests/<assembly>.json` (defaults to `extracted/reconstructed-cs`).
+- `--output` — dataset directory receiving `overrides/<assembly>/` (defaults to `extracted/reconstructed-cs`).
 - `--assembly` — target assembly name without `.dll` (defaults to `Assembly-CSharp`).
 - `--repo-root` — repository root (defaults to the repository enclosing the working directory).
 
@@ -75,10 +75,25 @@ Requires `datasets.decompiledRoot/<assembly>/` (`output/cpp2il/` on `il2cpp`, `o
 Contracts:
 
 - Picks the latest passed candidate per type across all run directories (by `verifiedAt`).
-- Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp) and writes `SfmReconstructionAttribute.cs`.
-- Removes stale `.cs` files under `overrides/<assembly>/` that are no longer in the exported set and prunes empty directories.
-- Writes `manifests/<assembly>.json` with per-class provenance and recorded `reconstruct_report_note` entries, and prints a JSON summary to `stdout`.
+- Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp), writes `SfmReconstructionAttribute.cs`, and preserves existing overrides for types absent from `runs/`.
 - Exits `0` on success, `2` on invalid input, missing baseline/candidate files, or syntax errors.
+
+## `reconstruct migrate`
+
+```sh
+./tools/sfm-tools.sh reconstruct migrate \
+  (--prev <version> | --prev-dir <dir>) \
+  [--assembly Assembly-CSharp | --all] \
+  [--dataset extracted/reconstructed-cs] \
+  [--dry-run] \
+  [--repo-root .]
+```
+
+Carries over committed `extracted/reconstructed-cs/overrides/` across a game version bump by comparing `--prev <version>` (`extracted/.prev-<ver>/decompiled-cs/output/{managed|cpp2il}`) or `--prev-dir <dir>` against `datasets.decompiledRoot` (normalizing volatile RVA/VA/token annotations) and verifying whole-assembly Roslyn compilation in memory against the new assembly references:
+
+- **`keptUnchanged`** — upstream decompiled body is unchanged and the override still compiles against the new assemblies.
+- **`merged3Way`** (`mono`) — upstream body changed, `git merge-file` merged the override cleanly without conflicts, and the merged source compiles cleanly.
+- **`deletedUpstream` / `stashedStale`** — target file or assembly was removed upstream, had a merge/compile conflict, or (`il2cpp`) changed upstream and needs delta reconstruction; moved out of active `overrides/<assembly>/` into `stale/<assembly>/` (gitignored).
 
 ## `reconstruct triage`
 

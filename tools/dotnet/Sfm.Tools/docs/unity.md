@@ -12,9 +12,10 @@ Bootstraps a standalone Unity Editor project on Windows NTFS from [`extracted/un
 # All four phases end-to-end (prepare -> resolve-packages -> rebind -> verify-compile)
 ./tools/sfm-tools.sh unity bootstrap
 
-# Single phase, dry-run, explicit target directory, or extra config overlays
+# Single phase, clean sync, dry-run, explicit target directory, or extra config overlays
 ./tools/sfm-tools.sh unity bootstrap \
   --phase prepare \
+  --clean \
   --dry-run \
   --target-dir /mnt/d/Projects/MyGame-unity-project \
   --config path/to/override.yaml
@@ -33,6 +34,32 @@ Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2`
 
 > [!NOTE]
 > `unity bootstrap` passes `UNITY_EXE` only to its own `Tools/unity.sh` invocations and does not write `Tools/.env` in `targetDir`. Create `<targetDir>/Tools/.env` from `Tools/.env.example` before running `./Tools/unity.sh` directly.
+
+### `unity upgrade`
+
+Stages a GUID-mapped 3-way merge (`git merge --no-commit` equivalent) between two upstream Git refs (`--from` -> `--to`, where `--to` defaults to `sfm/upstream` and `--from` defaults to `git merge-base HEAD <to>`) onto the active Unity working branch.
+
+```sh
+# 1. Materialize and converge the new version on sfm/upstream in a separate git worktree (keeping Library/ warm across config tweaks), then commit and tag:
+#    git worktree add ../unity-upstream sfm/upstream
+#    ./tools/sfm-tools.sh unity bootstrap --clean --target-dir ../unity-upstream
+#    git -C ../unity-upstream add -A && git -C ../unity-upstream commit -m "sfm/upstream: v1.1.0"
+#    git -C ../unity-upstream tag -a sfm/upstream-v1.1.0 -m "sfm/upstream-v1.1.0"
+#    git worktree remove ../unity-upstream
+
+# 2. Stage the GUID-mapped 3-way merge onto the active working branch (main):
+./tools/sfm-tools.sh unity upgrade [--from sfm/upstream-v1.0.0] [--to sfm/upstream-v1.1.0] [--target-dir /path/to/unity] [--dry-run]
+
+# 3. Verify compile/shaders on main, resolve any conflicts if reported, and commit the merge:
+#    ./Tools/unity.sh compile && git commit --no-edit
+```
+
+Contracts and invariants:
+
+- **Ref selection (`--from` / `--to`)**: `--to` defaults to `sfm/upstream`; `--from` defaults to `git merge-base HEAD <to>`. Both accept annotated tags (`sfm/upstream-v<version>`), branches, or commits. When `baseCommit == targetCommit`, exits `0` with `noUpstreamChanges: true` without touching the working tree or index.
+- **Preconditions**: refuses to mutate when `Temp/UnityLockfile` exists, `MERGE_HEAD` is already present, tracked files have uncommitted edits, or the repository is checked out directly on `--to` (untracked user files are ignored and untouched).
+- **GUID-keyed 3-way projection**: matches `Assets/` items by `.meta` GUID across `<from> -> <to>` and `HEAD` so reorganized scripts and assets update in-place at their moved paths without creating duplicate GUIDs, protects recovered shaders from being overwritten by upstream `DummyShader` stubs, and stages clean updates/3-way text merges at `.git/index` stage `0` and binary/LFS or text conflicts at stages `1/2/3`.
+- **Merge state (`--no-commit`)**: writes `MERGE_HEAD` (`<targetCommit>`) and `MERGE_MSG` via `git rev-parse --git-path` without auto-committing, so the caller can run `./Tools/unity.sh compile` / `verify-shaders` (and resolve any conflicts) before finalizing the 2-parent merge with `git commit`. Exits `0` when `conflicts == 0`, `1` when conflicts require resolution.
 
 ### `unity fetch-plugins`
 

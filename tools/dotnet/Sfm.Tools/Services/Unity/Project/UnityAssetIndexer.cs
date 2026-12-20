@@ -87,10 +87,14 @@ internal sealed partial class UnityAssetIndexer
         return new DummyAssetRemapPlan(guidMap, remappedFiles);
     }
 
+    public static bool IsDummyShaderSource(string text) =>
+        text.Contains("DummyShader", StringComparison.Ordinal) ||
+        text.Contains("Hidden/InternalErrorShader", StringComparison.Ordinal);
+
     private static bool TryInspectShader(string filePath, out string shaderName, out bool isDummy)
     {
         var text = File.ReadAllText(filePath);
-        isDummy = text.Contains("DummyShader", StringComparison.Ordinal);
+        isDummy = IsDummyShaderSource(text);
         var match = ShaderNameRegex().Match(text);
         if (match.Success)
         {

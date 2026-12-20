@@ -351,6 +351,11 @@ public sealed class LfsArchiveService
         };
     }
 
+    public static bool IsLfsPointer(ReadOnlySpan<byte> bytes) =>
+        bytes.Length <= MaxLfsPointerBytes &&
+        (bytes.StartsWith("version https://git-lfs.github.com/spec/v1\n"u8) ||
+         bytes.StartsWith("version https://git-lfs.github.com/spec/v1\r\n"u8));
+
     public static bool IsLfsPointer(string path)
     {
         var info = new FileInfo(path);

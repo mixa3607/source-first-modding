@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.PE;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -63,8 +64,18 @@ internal sealed class IlEquivalenceVerifier
         if (afterBytes is null)
             return new IlVerificationResult(false, compileErrors, [], 0, 0, 0);
 
-        var beforeModule = ModuleDefinition.FromBytes(beforeBytes);
-        var afterModule = ModuleDefinition.FromBytes(afterBytes);
+        var searchDirs = beforeCompilation.References
+            .OfType<PortableExecutableReference>()
+            .Select(static r => r.FilePath)
+            .Where(static p => !string.IsNullOrEmpty(p))
+            .Select(static p => Path.GetDirectoryName(p!))
+            .Where(static d => !string.IsNullOrEmpty(d))
+            .Select(static d => d!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        var beforeModule = LoadModuleWithReferences(beforeBytes, searchDirs);
+        var afterModule = LoadModuleWithReferences(afterBytes, searchDirs);
 
         return CompareModules(
             beforeModule,
@@ -73,6 +84,14 @@ internal sealed class IlEquivalenceVerifier
             authorizedLiftedRenames,
             targetTypeFullNames,
             authorizedPrivateMemberRenames ?? []);
+    }
+
+    private static ModuleDefinition LoadModuleWithReferences(byte[] bytes, string[] searchDirs)
+    {
+        var image = PEImage.FromBytes(bytes);
+        var context = new RuntimeContext(image, searchDirectories: searchDirs);
+        return context.LoadAssembly(image).ManifestModule
+               ?? throw new InvalidDataException("Compiled assembly has no manifest module.");
     }
 
     private static byte[]? TryEmitAssembly(CSharpCompilation compilation, string label, List<string> compileErrors)

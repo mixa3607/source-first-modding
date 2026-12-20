@@ -1,8 +1,9 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Polish;
-using Sfm.Common.Services.Serialization;
 
 namespace Sfm.Tools.Commands.Polish;
 
@@ -24,12 +25,9 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
             resolveTaskDir: ResolveTaskDirectory,
             getTaskFinishedAt: t => t.FinishedAt);
 
-        var fullOutputDir = Path.GetFullPath(outputDir);
-        var plansDir = Path.Combine(fullOutputDir, "plans", assembly);
+        var plansDir = Path.Combine(Path.GetFullPath(outputDir), "plans", assembly);
         Directory.CreateDirectory(plansDir);
 
-        var writtenFiles = new HashSet<string>(StringComparer.Ordinal);
-        var manifestEntries = new List<PolishManifestEntry>(latestByFile.Count);
         var plansWritten = 0;
         var emptyPlansCount = 0;
 
@@ -37,61 +35,36 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
         {
             var plan = _serializer.DeserializeJson<PolishPlan?>(File.ReadAllText(item.ArtifactPath))
                        ?? throw new InvalidDataException($"Polish plan '{item.ArtifactPath}' deserialized to null.");
-            var hasEdits = plan.Renames.Count > 0 || plan.Comments.Count > 0;
-            string? exportedPlanRelPath = null;
+            var relPlan = item.Key + ".json";
 
-            if (hasEdits)
+            if (plan.Renames.Count > 0 || plan.Comments.Count > 0)
             {
-                var relPlan = item.Key + ".json";
-                var destPath = RunExportHelper.WriteArtifact(plansDir, relPlan, _serializer.Serialize(plan) + "\n");
-                writtenFiles.Add(destPath);
-                exportedPlanRelPath = $"plans/{assembly}/{relPlan}";
+                RunExportHelper.WriteArtifact(plansDir, relPlan, _serializer.Serialize(plan) + "\n");
                 plansWritten++;
             }
             else
             {
+                var clearedPath = Path.Combine(plansDir, relPlan.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(clearedPath))
+                    File.Delete(clearedPath);
                 emptyPlansCount++;
             }
-
-            var primaryType = string.IsNullOrWhiteSpace(item.Task.PrimaryType)
-                ? Path.GetFileNameWithoutExtension(item.Key)
-                : item.Task.PrimaryType;
-
-            manifestEntries.Add(new PolishManifestEntry(
-                RelativePath: item.Key,
-                PrimaryType: primaryType,
-                PlanPath: exportedPlanRelPath,
-                Renames: plan.Renames.Count,
-                Comments: plan.Comments.Count,
-                Model: item.Model,
-                Run: item.RunId,
-                VerifiedAt: item.VerifiedAt));
         }
 
-        var removedStale = RunExportHelper.RemoveStaleFiles(plansDir, "*.json", writtenFiles);
-        var manifest = new PolishManifestDocument(
-            SchemaVersion: 1,
-            Assembly: assembly,
-            Count: manifestEntries.Count,
-            WithEditsCount: plansWritten,
-            Files: manifestEntries);
-        var manifestPath = RunExportHelper.WriteManifest(fullOutputDir, assembly, manifest, _serializer);
+        FileOps.PruneEmptyDirectories(plansDir);
 
         _logger.LogInformation(
-            "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans, {Stale} stale removed) to {PlansDir}",
-            manifestEntries.Count,
+            "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans) to {PlansDir}",
+            latestByFile.Count,
             plansWritten,
             emptyPlansCount,
-            removedStale,
             plansDir);
 
         return new PolishExportSummary(
-            ExportedCount: manifestEntries.Count,
+            ExportedCount: latestByFile.Count,
             PlansWritten: plansWritten,
             EmptyPlansCount: emptyPlansCount,
-            RemovedStaleFiles: removedStale,
-            PlansDirectory: plansDir,
-            ManifestPath: manifestPath);
+            PlansDirectory: plansDir);
     }
 
     private static string NormalizeRelativeCsPath(string rawPath)
@@ -120,7 +93,6 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
     {
         public int Index { get; set; }
         public string? RelativePath { get; set; }
-        public string? PrimaryType { get; set; }
         public string? Directory { get; set; }
         public string? Status { get; set; }
         public string? FinishedAt { get; set; }
@@ -128,29 +100,8 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record PolishManifestEntry(
-    string RelativePath,
-    string PrimaryType,
-    string? PlanPath,
-    int Renames,
-    int Comments,
-    string Model,
-    string Run,
-    string VerifiedAt);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-internal sealed record PolishManifestDocument(
-    int SchemaVersion,
-    string Assembly,
-    int Count,
-    int WithEditsCount,
-    List<PolishManifestEntry> Files);
-
-[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record PolishExportSummary(
     int ExportedCount,
     int PlansWritten,
     int EmptyPlansCount,
-    int RemovedStaleFiles,
-    string PlansDirectory,
-    string ManifestPath);
+    string PlansDirectory);

@@ -64,7 +64,7 @@ Verify in the JSON summary:
 - `verifyCompile.errors`: **`0`**.
 - **NTFS case-collision check**: Stage 1 `Sfm.AssetRipper` automatically disambiguates case-only filename collisions as `*__case<N>.<ext>`; check `extracted/unity-assets/output/asset-ripper.log` for any collision warnings under `Assets/Resources/` (since `Resources.Load` resolves by asset path).
 
-Common first-compile issues to resolve before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
+Resolve any remaining first-compile issues before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).
 - Cross-assembly namespace collisions (`CS0104`) exposed by unstripped third-party DLLs — qualify ambiguous type names cleanly.
 - Empty AssetRipper stubs left in `Assets/Plugins/Assembly-CSharp-firstpass/` — restore missing logic if referenced.
@@ -91,7 +91,7 @@ Triage findings before committing the handoff baseline:
 
 ## 6. Commit the handoff baseline
 
-1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the initial baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation).
+1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the converged handoff baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation), then anchor `sfm/upstream` and annotated tag `sfm/upstream-v<game.version>` on that commit (`git branch sfm/upstream HEAD && git tag -a "sfm/upstream-v<ver>" -m "sfm/upstream-v<ver>"`) for future game version upgrades via [`sfm-tools unity upgrade`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-upgrade).
 2. Update `unityProject.repo` / `unityProject.branch` (or pin `unity-project/sources` submodule commit) and check off **Hard-Lock #2** in [`STATUS.md`](../../STATUS.md).
 3. Commit `config/unity-project-bootstrap.yaml`, `vendor/unity-plugins/plugins.yaml`, and `STATUS.md` in the main repository.
 4. Proceed to [Stage 3a: Unity Recovery](stage3-unity-recovery.md) (and independently [Stage 3b: Runtime Mods](stage3-mods.md)).
