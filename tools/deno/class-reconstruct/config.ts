@@ -77,9 +77,7 @@ const sectionSchema = z.strictObject({
 });
 
 const schema = z.object({
-  game: gameIdentitySchema.extend({
-    dataDir: optionalNonEmptyString,
-  }),
+  game: gameIdentitySchema,
   mcp: reconstructMcpConfigSchema,
   datasets: reconstructDatasetsSchema,
   mcpReconstruct: z.object({
@@ -143,7 +141,6 @@ export async function loadConfig(
   const layout = buildGameLayout({
     repoRoot,
     scriptingBackend: game.scriptingBackend,
-    dataDir: game.dataDir,
     assembly: classReconstruct.assembly,
     sourceRootOverride: mcpReconstruct?.sourceRoot,
     datasets,

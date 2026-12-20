@@ -205,6 +205,8 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
       [
         "game:",
         "  scriptingBackend: mono",
+        "datasets:",
+        "  managedDir: original/files/Demo_Data/Managed",
         "mcp:",
         "  idaPro:",
         "    url: null",

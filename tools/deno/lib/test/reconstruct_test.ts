@@ -310,13 +310,14 @@ Deno.test("createMonoIndex summarizes types and resolves enum, type, field, and 
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(`
-      CREATE TABLE types (id INTEGER PRIMARY KEY, image TEXT, namespace TEXT, name TEXT, kind TEXT, declaration TEXT);
+      CREATE TABLE types (id INTEGER PRIMARY KEY, image TEXT, namespace TEXT, name TEXT, kind TEXT, enclosing_type_id INTEGER, declaration TEXT);
       CREATE TABLE fields (type_id INTEGER, name TEXT, is_static INTEGER, is_const INTEGER, declaration TEXT);
       CREATE TABLE methods (type_id INTEGER, token_hex TEXT, name TEXT, declaration TEXT);
       CREATE TABLE strings (id INTEGER PRIMARY KEY, method_label TEXT, value TEXT);
       CREATE VIRTUAL TABLE fts_strings USING fts5(value, content='strings', content_rowid='id');
-      INSERT INTO types VALUES (1, 'Assembly-CSharp.dll', 'Demo', 'Worker', 'class', 'public class Worker');
-      INSERT INTO types VALUES (2, 'Assembly-CSharp.dll', 'Demo', 'Mode', 'enum', 'public enum Mode');
+      INSERT INTO types VALUES (1, 'Assembly-CSharp.dll', 'Demo', 'Worker', 'class', NULL, 'public class Worker');
+      INSERT INTO types VALUES (2, 'Assembly-CSharp.dll', 'Demo', 'Mode', 'enum', NULL, 'public enum Mode');
+      INSERT INTO types VALUES (3, 'Assembly-CSharp.dll', 'Demo', 'Worker.State', 'enum', 1, 'public enum Worker.State');
       INSERT INTO fields VALUES (1, 'speed', 0, 0, 'public float speed;');
       INSERT INTO fields VALUES (2, 'Fast', 1, 1, 'Fast = 1');
       INSERT INTO methods VALUES (1, '0x06000001', 'Run', 'public void Run()');
@@ -326,7 +327,9 @@ Deno.test("createMonoIndex summarizes types and resolves enum, type, field, and 
     const index = createMonoIndex(db, createCSharpReference("/tmp"), "Assembly-CSharp.dll");
     assert(index.hasType("Demo.Worker"));
     assertFalse(index.hasType("Demo.Missing"));
-    assertStringIncludes(index.summarizeType("Demo.Worker").join("\n"), "[0x06000001] public void Run()");
+    const summary = index.summarizeType("Demo.Worker").join("\n");
+    assertStringIncludes(summary, "[0x06000001] public void Run()");
+    assertStringIncludes(summary, "Worker.State");
     assertStringIncludes(await index.lookupEnum("Mode"), "Fast = 1");
     assertStringIncludes(await index.lookupType("Worker"), "public float speed;");
     assertStringIncludes(index.lookupField("speed"), "Demo.Worker: public float speed;");

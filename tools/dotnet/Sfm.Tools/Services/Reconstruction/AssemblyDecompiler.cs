@@ -73,7 +73,6 @@ public sealed class AssemblyDecompiler(ILogger<AssemblyDecompiler> logger)
         IReadOnlyList<string> referenceDirs,
         LanguageVersion langVersion,
         string? targetFramework = null,
-        bool forceLibrary = false,
         string? hintBaseDir = null)
     {
         var fullInputDir = Path.GetFullPath(inputDir);
@@ -119,7 +118,6 @@ public sealed class AssemblyDecompiler(ILogger<AssemblyDecompiler> logger)
                 asmOutDir,
                 displayLangVersion,
                 targetFramework,
-                forceLibrary,
                 fullHintBaseDir is null ? null : Path.Combine(fullHintBaseDir, asmName));
 
             var sourceFileCount = Directory.EnumerateFiles(asmOutDir, "*.cs", SearchOption.AllDirectories).Count();
@@ -199,15 +197,13 @@ public sealed class AssemblyDecompiler(ILogger<AssemblyDecompiler> logger)
         string actualProjectDir,
         string langVersion,
         string? targetFramework,
-        bool forceLibrary,
         string? finalHintBaseDir)
     {
         var doc = XDocument.Load(csprojPath, LoadOptions.None);
         var root = doc.Root ?? throw new InvalidDataException($"Project XML has no root element: '{csprojPath}'.");
         var ns = root.Name.Namespace;
 
-        if (forceLibrary)
-            CsprojRetargeter.SetOrAddProperty(root, ns, "OutputType", "Library");
+        CsprojRetargeter.SetOrAddProperty(root, ns, "OutputType", "Library");
         if (!string.IsNullOrWhiteSpace(targetFramework))
             CsprojRetargeter.SetOrAddProperty(root, ns, "TargetFramework", targetFramework.Trim());
 

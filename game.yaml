@@ -20,7 +20,7 @@ datasets:
   unityDatabase: extracted/unity-assets/output/unity-assets.sqlite
   exportedProjectDir: extracted/unity-assets/output/unity-project/ExportedProject
   guidBaselineDir: null
-  decompiledRoot: extracted/decompiled-cs/output/cpp2il
+  decompiledRoot: extracted/decompiled-cs/output/cs-code
   reconstructedRoot: extracted/reconstructed-cs/output
   polishedRoot: extracted/polished-cs/output
 

@@ -57,14 +57,14 @@ internal sealed class ReconstructionMigrator(
     {
         var config = _configResolver.LoadConfig(repoRoot);
         var backend = _configResolver.ResolveScriptingBackend(config);
-        var nextDecompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot, backend);
+        var nextDecompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot);
         if (!Directory.Exists(nextDecompiledRoot))
         {
             throw new DirectoryNotFoundException(
                 $"New decompiled root not found: '{nextDecompiledRoot}'. Run ./extracted/decompiled-cs/extract.sh first.");
         }
 
-        var prevDecompiledRoot = _configResolver.ResolvePrevDecompiledRoot(repoRoot, backend, prevVersion, prevDir);
+        var prevDecompiledRoot = _configResolver.ResolvePrevDecompiledRoot(repoRoot, prevVersion, prevDir);
         if (!Directory.Exists(prevDecompiledRoot))
         {
             throw new DirectoryNotFoundException(
@@ -84,7 +84,6 @@ internal sealed class ReconstructionMigrator(
         {
             reports.Add(await MigrateAssemblyAsync(
                 asm,
-                backend,
                 prevDecompiledRoot,
                 nextDecompiledRoot,
                 resolvedDataset,
@@ -123,7 +122,6 @@ internal sealed class ReconstructionMigrator(
 
     private async Task<AssemblyMigrationReport> MigrateAssemblyAsync(
         string assembly,
-        string backend,
         string prevDecompiledRoot,
         string nextDecompiledRoot,
         string datasetDir,
@@ -181,7 +179,7 @@ internal sealed class ReconstructionMigrator(
 
                 var normalizedNext = NormalizeDecompiled(nextText);
                 var unchangedUpstream = string.Equals(NormalizeDecompiled(prevText), normalizedNext, StringComparison.Ordinal) &&
-                                        !(backend == "il2cpp" && ContainsOpaqueDecompilerStub(nextText));
+                                        !ContainsOpaqueDecompilerStub(nextText);
 
                 if (unchangedUpstream || string.Equals(NormalizeDecompiled(overrideText), normalizedNext, StringComparison.Ordinal))
                 {

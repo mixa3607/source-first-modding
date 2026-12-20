@@ -74,7 +74,7 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
   }
 
   async function inspectMethod(fullType: string, query: NativeQuery): Promise<string> {
-    const { targets, mode, raw, instructionOffset, instructionLimit } = query;
+    const { targets, mode = "pseudocode", raw, instructionOffset, instructionLimit } = query;
     const limit = targets.length > 1 ? 2 : 4;
     const seen = new Set<number>();
     const sections: string[] = [];
@@ -174,7 +174,10 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
       getTargetAddresses(fullType);
     },
     inspectMethod,
-    prepareCheck(fullType: string, sourcePath: string, factsPath: string) {
+    prepareCheck(fullType: string, sourcePath: string, factsPath: string | null) {
+      if (!factsPath) {
+        throw new Error("IL2CPP reconstruction check requires a nativeFactsPath");
+      }
       const addresses = getTargetAddresses(fullType);
       return prepareCheckBase(fullType, addresses, sourcePath, factsPath);
     },

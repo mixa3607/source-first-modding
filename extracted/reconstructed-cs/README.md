@@ -18,7 +18,7 @@ Run from the repository root:
 ./extracted/reconstructed-cs/extract.sh
 ```
 
-Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cpp2il/<assembly>/` on `il2cpp` or `output/managed/<assembly>/` on `mono`), and reference DLLs from [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/` on `il2cpp`) or `datasets.managedDir` (`mono`).
+Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cs-code/<assembly>/`), and reference DLLs from [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/` on `il2cpp`) or `datasets.managedDir` (`mono`).
 
 Outputs:
 

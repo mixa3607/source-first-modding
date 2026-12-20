@@ -2,7 +2,6 @@ using AsmResolver.DotNet;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Mono;
 using Sfm.Tools.Services.Roslyn;
 
@@ -22,37 +21,8 @@ internal sealed class MemberContractVerifier(AttributeContractVerifier attribute
         Dictionary<string, IEventSymbol> EventsByName,
         HashSet<(string Name, int ParamCount)> Methods);
 
-    public List<string> VerifyIl2Cpp(
-        Il2CppIndex index,
-        string fullType,
-        CSharpCompilation compilation,
-        SyntaxTree syntaxTree,
-        string assembly,
-        string cpp2ilOutputDir)
-    {
-        var typeRow = index.FindRequiredAssemblyType(fullType, assembly);
-
-        var fields = index.GetFields(typeRow.Id)
-            .Select(f => new ExpectedFieldContract(f.Name, f.Declaration))
-            .ToList();
-
-        var methods = index.GetMethods(typeRow.Id)
-            .Select(m => new ExpectedMethodContract(m.Name, m.ParamCount, m.Declaration))
-            .ToList();
-
-        return Verify(
-            fields,
-            methods,
-            isEnum: string.Equals(typeRow.Kind, "enum", StringComparison.Ordinal),
-            fullType,
-            compilation,
-            syntaxTree,
-            cpp2ilOutputDir,
-            assembly);
-    }
-
-    public List<string> VerifyMono(
-        string managedDir,
+    public List<string> Verify(
+        string refDir,
         TypeDefinition refType,
         string fullType,
         CSharpCompilation compilation,
@@ -94,10 +64,10 @@ internal sealed class MemberContractVerifier(AttributeContractVerifier attribute
             methods.Add(new ExpectedMethodContract(mName, method.Parameters.Count, method.Signature?.ToString() ?? ""));
         }
 
-        return Verify(fields, methods, refType.IsEnum, fullType, compilation, syntaxTree, managedDir, assembly);
+        return VerifyCore(fields, methods, refType.IsEnum, fullType, compilation, syntaxTree, refDir, assembly);
     }
 
-    private List<string> Verify(
+    private List<string> VerifyCore(
         IReadOnlyList<ExpectedFieldContract> expectedFields,
         IReadOnlyList<ExpectedMethodContract> expectedMethods,
         bool isEnum,

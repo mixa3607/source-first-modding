@@ -10,6 +10,8 @@ check_repo() {
     local unity_version=""
     local unity_exe_cfg=""
     local data_dir=""
+    local managed_dir_cfg=""
+    local game_assembly_cfg=""
     scripting_backend="il2cpp"
 
     if [[ -f "$repo_root/game.yaml" ]]; then
@@ -19,6 +21,8 @@ check_repo() {
             unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion --repo-root "$repo_root" 2>/dev/null || true)"
             scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" 2>/dev/null || true)"
             data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir --repo-root "$repo_root" 2>/dev/null || true)"
+            managed_dir_cfg="$("$tools_dir/sfm-tools.sh" config get datasets.managedDir --default "" --repo-root "$repo_root" 2>/dev/null || true)"
+            game_assembly_cfg="$("$tools_dir/sfm-tools.sh" config get datasets.gameAssembly --default "" --repo-root "$repo_root" 2>/dev/null || true)"
             case "$scripting_backend" in
                 il2cpp|mono)
                     ok "game.scriptingBackend = $scripting_backend"
@@ -63,17 +67,29 @@ check_repo() {
 
     if [[ -d "$repo_root/original/files" && -f "$repo_root/original/manifest.json" ]]; then
         ok "original/files/ and original/manifest.json present"
-        if [[ "$scripting_backend" == "mono" && -n "$data_dir" ]]; then
-            if [[ -d "$repo_root/original/files/$data_dir/Managed" ]]; then
-                ok "Mono Managed assemblies present (original/files/$data_dir/Managed)"
+        if [[ "$scripting_backend" == "mono" ]]; then
+            if [[ -z "$managed_dir_cfg" ]]; then
+                fail "game.scriptingBackend is 'mono' but datasets.managedDir is not configured in game.yaml"
             else
-                fail "game.scriptingBackend is 'mono' but original/files/$data_dir/Managed is missing"
+                local managed_dir
+                managed_dir="$([[ "$managed_dir_cfg" = /* ]] && printf '%s' "$managed_dir_cfg" || printf '%s/%s' "$repo_root" "$managed_dir_cfg")"
+                if [[ -d "$managed_dir" ]]; then
+                    ok "Mono Managed assemblies present ($managed_dir_cfg)"
+                else
+                    fail "game.scriptingBackend is 'mono' but datasets.managedDir ($managed_dir_cfg) is missing"
+                fi
             fi
         elif [[ "$scripting_backend" == "il2cpp" && -n "$data_dir" ]]; then
-            if [[ -f "$repo_root/original/files/GameAssembly.dll" && -f "$repo_root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" ]]; then
-                ok "IL2CPP baseline files present (GameAssembly.dll, global-metadata.dat)"
+            if [[ -z "$game_assembly_cfg" ]]; then
+                fail "game.scriptingBackend is 'il2cpp' but datasets.gameAssembly is not configured in game.yaml"
             else
-                warn "game.scriptingBackend is 'il2cpp' but GameAssembly.dll or global-metadata.dat is missing under original/files/"
+                local game_assembly_path
+                game_assembly_path="$([[ "$game_assembly_cfg" = /* ]] && printf '%s' "$game_assembly_cfg" || printf '%s/%s' "$repo_root" "$game_assembly_cfg")"
+                if [[ -f "$game_assembly_path" && -f "$repo_root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" ]]; then
+                    ok "IL2CPP baseline files present ($game_assembly_cfg, global-metadata.dat)"
+                else
+                    fail "game.scriptingBackend is 'il2cpp' but $game_assembly_cfg or global-metadata.dat is missing"
+                fi
             fi
         fi
     else

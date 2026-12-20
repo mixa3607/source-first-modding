@@ -9,13 +9,13 @@ if [[ -e output || -L output ]]; then
     exit 1
 fi
 
+"$root/original/check.sh"
 decompiled_rel="$("$root/tools/sfm-tools.sh" config get datasets.decompiledRoot)"
 decompiled_root="$([[ "$decompiled_rel" = /* ]] && printf '%s' "$decompiled_rel" || printf '%s/%s' "$root" "$decompiled_rel")"
 
 scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend)"
 case "$scripting_backend" in
     mono)
-        "$root/original/check.sh"
         managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir)"
         ref_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
         ;;

@@ -11,7 +11,7 @@ export type ReconstructLogger = Pick<Logger, "info" | "warn">;
 
 export interface NativeQuery {
   targets: string[];
-  mode: "pseudocode" | "disasm" | "both";
+  mode?: "pseudocode" | "disasm" | "both";
   raw: boolean;
   instructionOffset: number;
   instructionLimit: number;
@@ -31,7 +31,7 @@ export interface ReconstructionBackend extends AsyncDisposable {
   prepareCheck(
     fullType: string,
     sourcePath: string,
-    factsPath: string,
+    factsPath: string | null,
   ): (signal?: AbortSignal) => Promise<CheckReport>;
 }
 

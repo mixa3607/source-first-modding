@@ -41,7 +41,7 @@ public sealed class SyntheticReconstructFixture : IDisposable
         var configDir = Path.Combine(RepoRoot, "config");
         var cpp2ilDir = Path.Combine(RepoRoot, "extracted", "cpp2il", "output");
         var il2cppDir = Path.Combine(RepoRoot, "extracted", "il2cpp-metadata", "output");
-        var decompiledDir = Path.Combine(RepoRoot, "extracted", "decompiled-cs", "output", "cpp2il", "Assembly-CSharp", "Game", "Save");
+        var decompiledDir = Path.Combine(RepoRoot, "extracted", "decompiled-cs", "output", "cs-code", "Assembly-CSharp", "Game", "Save");
 
         Directory.CreateDirectory(originalDir);
         Directory.CreateDirectory(configDir);
@@ -1604,7 +1604,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             "extracted",
             "decompiled-cs",
             "output",
-            "cpp2il",
+            "cs-code",
             "Assembly-CSharp",
             "Game",
             "Audio",
@@ -2418,7 +2418,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                     inDir,
                     "--lang-version",
                     "8.0",
-                    "--force-library",
                     "--target-framework",
                     "net472",
                 ])

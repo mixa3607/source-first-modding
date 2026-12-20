@@ -58,7 +58,7 @@ export function reconstructDatasetPathAnchors(root: string): Record<string, stri
 
 export function validateBackendDatasetConfig(
   cfg: {
-    game: { scriptingBackend: ScriptingBackend; dataDir?: string | null };
+    game: { scriptingBackend: ScriptingBackend };
     mcp?: { idaPro?: { url?: string | null } };
     datasets: z.infer<typeof reconstructDatasetsSchema>;
   },
@@ -93,11 +93,11 @@ export function validateBackendDatasetConfig(
         message: "datasets.il2cppDatabase is required when game.scriptingBackend is 'il2cpp'",
       });
     }
-  } else if (!cfg.datasets.managedDir && !cfg.game.dataDir) {
+  } else if (!cfg.datasets.managedDir) {
     ctx.addIssue({
       code: "custom",
       path: ["datasets", "managedDir"],
-      message: "datasets.managedDir (or game.dataDir) is required when game.scriptingBackend is 'mono'",
+      message: "datasets.managedDir is required when game.scriptingBackend is 'mono'",
     });
   }
 }
@@ -118,14 +118,11 @@ export interface GameLayout {
 export function buildGameLayout(options: {
   repoRoot: string;
   scriptingBackend: ScriptingBackend;
-  dataDir?: string | null;
   assembly: string;
   sourceRootOverride?: string | null;
   datasets: z.infer<typeof reconstructDatasetsSchema>;
 }): GameLayout {
-  const { repoRoot, scriptingBackend, dataDir, assembly, sourceRootOverride, datasets } = options;
-  const managedDir = datasets.managedDir ??
-    (dataDir ? join(repoRoot, "original", "files", dataDir, "Managed") : null);
+  const { repoRoot, scriptingBackend, assembly, sourceRootOverride, datasets } = options;
   const sourceRoot = sourceRootOverride ?? join(datasets.decompiledRoot, assembly);
   return {
     repoRoot,
@@ -134,7 +131,7 @@ export function buildGameLayout(options: {
     idaDatabase: datasets.idaDatabase ?? null,
     il2cppDatabase: datasets.il2cppDatabase ?? null,
     cpp2ilOutput: datasets.cpp2ilOutput ?? null,
-    managedDir,
+    managedDir: datasets.managedDir ?? null,
     unityDatabase: datasets.unityDatabase ?? null,
     decompiledRoot: datasets.decompiledRoot,
     sourceRoot,

@@ -25,18 +25,16 @@ internal sealed class ReconstructionTriageService(
     {
         var config = _configResolver.LoadConfig(repoRoot);
         var backend = _configResolver.ResolveScriptingBackend(config);
-        var projectPath = ResolveProjectPath(repoRoot, config, backend, assembly, projectPathOverride);
+        var projectPath = ResolveProjectPath(repoRoot, config, assembly, projectPathOverride);
         var loaded = _projectLoader.Load(projectPath);
 
-        var recoveryByMetadataType = LoadRecoveryReport(repoRoot, config, backend, assembly, recoveryReportOverride);
+        var recoveryByMetadataType = LoadRecoveryReport(config, assembly, recoveryReportOverride);
 
-        using var il2CppIndex = TryOpenIl2CppIndex(repoRoot, config, backend);
         return _analyzer.Analyze(new TriageAnalysisOptions(
             Assembly: assembly,
             Backend: backend,
             LoadedProject: loaded,
             RecoveryByMetadataType: recoveryByMetadataType,
-            Il2CppIndex: il2CppIndex,
             IncludeClean: includeClean,
             IncludeNonReconstructable: includeNonReconstructable,
             Top: top));
@@ -45,14 +43,13 @@ internal sealed class ReconstructionTriageService(
     private string ResolveProjectPath(
         string repoRoot,
         ResolvedConfig config,
-        string backend,
         string assembly,
         string? projectPathOverride)
     {
         if (!string.IsNullOrWhiteSpace(projectPathOverride))
             return Path.GetFullPath(projectPathOverride);
 
-        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot, backend);
+        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot);
         var projectPath = Path.GetFullPath(Path.Combine(decompiledRoot, assembly, $"{assembly}.csproj"));
         if (!File.Exists(projectPath))
         {
@@ -64,10 +61,8 @@ internal sealed class ReconstructionTriageService(
         return projectPath;
     }
 
-    private IReadOnlyDictionary<string, Cpp2IlRecoveryTypeInfo>? LoadRecoveryReport(
-        string repoRoot,
+    private static IReadOnlyDictionary<string, Cpp2IlRecoveryTypeInfo>? LoadRecoveryReport(
         ResolvedConfig config,
-        string backend,
         string assembly,
         string? explicitPath)
     {
@@ -78,10 +73,10 @@ internal sealed class ReconstructionTriageService(
             if (!File.Exists(reportPath))
                 throw new FileNotFoundException($"Recovery report not found: {reportPath}", reportPath);
         }
-        else if (backend == "il2cpp")
+        else if (config.TryBind<string>("datasets.cpp2ilOutput", out var configuredCpp2Il) &&
+                 !string.IsNullOrWhiteSpace(configuredCpp2Il))
         {
-            var cpp2IlDir = _configResolver.ResolveCpp2IlOutputDir(config, repoRoot);
-            reportPath = Path.Combine(cpp2IlDir, "recovery-report.json");
+            reportPath = Path.Combine(config.ResolvePath(configuredCpp2Il), "recovery-report.json");
             if (!File.Exists(reportPath))
                 return null;
         }
@@ -91,14 +86,5 @@ internal sealed class ReconstructionTriageService(
         }
 
         return Cpp2IlRecoveryReportReader.ReadByMetadataType(reportPath, assembly);
-    }
-
-    private Il2CppIndex? TryOpenIl2CppIndex(string repoRoot, ResolvedConfig config, string backend)
-    {
-        if (backend != "il2cpp")
-            return null;
-
-        var sqlitePath = _configResolver.ResolveIl2CppDatabasePath(config, repoRoot);
-        return File.Exists(sqlitePath) ? new Il2CppIndex(sqlitePath) : null;
     }
 }

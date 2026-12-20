@@ -52,7 +52,7 @@ Perform a read-only inspection of `original/files/`:
    - `game.dataDir`: `<Name>_Data`.
    - `game.unityVersion`: exact Unity version string matching `20\d\d\.\d+\.\d+[abfp]\d+` inside `<DataDir>/globalgamemanagers` (also note the 12-hex changeset `<unityVersion>_([0-9a-f]{12})` embedded in `UnityPlayer.dll` for Step 5).
    - `game.langVersion`: C# language version supported by `game.unityVersion`.
-   - On `mono`, set `datasets.managedDir: original/files/<dataDir>/Managed`, `datasets.decompiledRoot: extracted/decompiled-cs/output/managed`, and `datasets.il2cppDatabase: null`.
+   - On `mono`, set `datasets.managedDir: original/files/<dataDir>/Managed`, `datasets.il2cppDatabase: null`, and `datasets.cpp2ilOutput: null`.
 2. Inspect `<DataDir>/ScriptingAssemblies.json` early to see whether the game uses `Assembly-CSharp.dll` or modular `.asmdef` user assemblies (pure-`.asmdef` games have no `Assembly-CSharp.dll`).
 3. Update [`game.yaml`](../../game.yaml) and verify resolution:
    ```bash

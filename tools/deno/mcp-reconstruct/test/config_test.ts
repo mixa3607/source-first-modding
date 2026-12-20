@@ -18,7 +18,7 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
       ["game.scriptingBackend", "il2cpp"],
       ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
       ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
-      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cpp2il"],
+      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
       ["mcpReconstruct.workspaceRoot", workspace],
       ["mcpReconstruct.workRoot", join(root, "work")],
@@ -31,14 +31,14 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
     assertEquals(config.workRoot, join(root, "work"));
     assertEquals(config.tasks[0].fullType, "Example.Other");
     assertEquals(config.tasks[0].sourcePath, join(taskDir, "Candidate.cs"));
-    assert(config.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Assembly-CSharp"));
+    assert(config.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Assembly-CSharp"));
 
     // Mono backend does not require IDA or IL2CPP datasets and derives managedDir + sourceRoot cleanly.
     const monoConfig = await loadConfig([], [
       ["game.scriptingBackend", "mono"],
       ["mcp.idaPro.url", null],
       ["datasets.il2cppDatabase", null],
-      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/managed"],
+      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.managedDir", "original/files/Demo_Data/Managed"],
       ["mcpReconstruct.assembly", "Example.Plugin"],
       ["mcpReconstruct.workspaceRoot", workspace],
@@ -46,7 +46,7 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
     ]);
     assertEquals(monoConfig.scriptingBackend, "mono");
     assertEquals(monoConfig.idaUrl, null);
-    assert(monoConfig.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/managed/Example.Plugin"));
+    assert(monoConfig.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Example.Plugin"));
     assert(monoConfig.layout.managedDir?.endsWith("/original/files/Demo_Data/Managed"));
 
     // Derives sourceRoot from datasets.decompiledRoot + assembly and parses hexraysHelpers overrides.
@@ -54,7 +54,7 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
       ["game.scriptingBackend", "il2cpp"],
       ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
       ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
-      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cpp2il"],
+      ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
       ["mcpReconstruct.assembly", "Example.Plugin"],
       ["mcpReconstruct.workspaceRoot", workspace],
@@ -62,7 +62,7 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
       ["mcpReconstruct.hexraysHelpers.metadataInit", "sub_180001110"],
       ["mcpReconstruct.hexraysHelpers.gcWriteBarrierGlobals", ["0x182000010"]],
     ]);
-    assert(defaultDerived.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cpp2il/Example.Plugin"));
+    assert(defaultDerived.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Example.Plugin"));
     assertEquals(defaultDerived.hexraysHelpers.metadataInit, "sub_180001110");
     assertEquals(defaultDerived.hexraysHelpers.gcWriteBarrierGlobals, [0x182000010]);
 

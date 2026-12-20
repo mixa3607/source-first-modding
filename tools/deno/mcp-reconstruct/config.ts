@@ -25,7 +25,6 @@ const taskSchema = z.strictObject({
 const schema = z.object({
   game: z.object({
     scriptingBackend: scriptingBackendSchema.default("il2cpp"),
-    dataDir: optionalNonEmptyString,
   }).default({ scriptingBackend: "il2cpp" }),
   mcp: reconstructMcpConfigSchema,
   datasets: reconstructDatasetsSchema,
@@ -84,7 +83,6 @@ export async function loadConfig(
   const layout = buildGameLayout({
     repoRoot,
     scriptingBackend: game.scriptingBackend,
-    dataDir: game.dataDir,
     assembly: mcpReconstruct.assembly,
     sourceRootOverride: mcpReconstruct.sourceRoot,
     datasets,

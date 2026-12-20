@@ -48,6 +48,7 @@ public sealed class MonoMetadataIndexBuilder(
                 namespace TEXT NOT NULL,
                 name TEXT NOT NULL,
                 kind TEXT NOT NULL,
+                enclosing_type_id INTEGER,
                 declaration TEXT NOT NULL
             );
             CREATE TABLE fields (
@@ -76,11 +77,12 @@ public sealed class MonoMetadataIndexBuilder(
             using var insertType = conn.CreateCommand();
             insertType.Transaction = tx;
             insertType.CommandText =
-                "INSERT INTO types (image, namespace, name, kind, declaration) VALUES ($img, $ns, $name, $kind, $decl); SELECT last_insert_rowid();";
+                "INSERT INTO types (image, namespace, name, kind, enclosing_type_id, declaration) VALUES ($img, $ns, $name, $kind, $enc, $decl); SELECT last_insert_rowid();";
             var pImg = insertType.Parameters.Add("$img", SqliteType.Text);
             var pNs = insertType.Parameters.Add("$ns", SqliteType.Text);
             var pName = insertType.Parameters.Add("$name", SqliteType.Text);
             var pKind = insertType.Parameters.Add("$kind", SqliteType.Text);
+            var pEnc = insertType.Parameters.Add("$enc", SqliteType.Integer);
             var pDecl = insertType.Parameters.Add("$decl", SqliteType.Text);
 
             using var insertField = conn.CreateCommand();
@@ -136,8 +138,9 @@ public sealed class MonoMetadataIndexBuilder(
                         image,
                         outerNamespace: top.Namespace?.Value ?? "",
                         nestedPrefix: null,
+                        enclosingTypeId: null,
                         indexStrings,
-                        insertType, pImg, pNs, pName, pKind, pDecl,
+                        insertType, pImg, pNs, pName, pKind, pEnc, pDecl,
                         insertField, pfTid, pfName, pfStatic, pfConst, pfDecl,
                         insertMethod, pmTid, pmTok, pmName, pmDecl,
                         insertString, psLabel, psVal,
@@ -149,6 +152,7 @@ public sealed class MonoMetadataIndexBuilder(
                 INSERT INTO fts_strings(fts_strings) VALUES('rebuild');
                 CREATE INDEX idx_types_ns_name_img ON types(namespace, name, image);
                 CREATE INDEX idx_types_name ON types(name);
+                CREATE INDEX idx_types_enclosing ON types(enclosing_type_id);
                 CREATE INDEX idx_types_kind ON types(kind);
                 CREATE INDEX idx_fields_type ON fields(type_id);
                 CREATE INDEX idx_fields_name ON fields(name);
@@ -170,9 +174,10 @@ public sealed class MonoMetadataIndexBuilder(
         string image,
         string outerNamespace,
         string? nestedPrefix,
+        long? enclosingTypeId,
         bool indexStrings,
         SqliteCommand insertType, SqliteParameter pImg, SqliteParameter pNs, SqliteParameter pName,
-        SqliteParameter pKind, SqliteParameter pDecl,
+        SqliteParameter pKind, SqliteParameter pEnc, SqliteParameter pDecl,
         SqliteCommand insertField, SqliteParameter pfTid, SqliteParameter pfName, SqliteParameter pfStatic,
         SqliteParameter pfConst, SqliteParameter pfDecl,
         SqliteCommand insertMethod, SqliteParameter pmTid, SqliteParameter pmTok, SqliteParameter pmName,
@@ -193,6 +198,7 @@ public sealed class MonoMetadataIndexBuilder(
         pNs.Value = outerNamespace;
         pName.Value = fullLocalName;
         pKind.Value = kind;
+        pEnc.Value = enclosingTypeId is { } parentId ? parentId : DBNull.Value;
         pDecl.Value = decl;
         var typeId = (long)insertType.ExecuteScalar()!;
         typesIndexed++;
@@ -254,8 +260,9 @@ public sealed class MonoMetadataIndexBuilder(
                 image,
                 outerNamespace,
                 fullLocalName,
+                enclosingTypeId: typeId,
                 indexStrings,
-                insertType, pImg, pNs, pName, pKind, pDecl,
+                insertType, pImg, pNs, pName, pKind, pEnc, pDecl,
                 insertField, pfTid, pfName, pfStatic, pfConst, pfDecl,
                 insertMethod, pmTid, pmTok, pmName, pmDecl,
                 insertString, psLabel, psVal,

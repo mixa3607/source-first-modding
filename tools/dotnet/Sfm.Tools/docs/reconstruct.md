@@ -51,7 +51,7 @@ Support commands used by Stage 1/2 extraction recipes and [mcp-reconstruct](../.
 - `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
 - `reconstruct pe-inspect --game-assembly <path> [--funclet-va <hex>]...` — reads PE image bounds (`imageBase`, `imageEnd`) and MSVC x64 FH3/FH4 catch funclets from `GameAssembly.dll` via streaming `PEReader`.
 - `reconstruct retarget-csproj --project <csproj> --ref-dir <dir> [--assembly <name>] [--hint-base-dir <dir>] [--clean-generated]` — updates a decompiled `.csproj` in place to `Library`/`net10.0`, rewrites non-BCL `<Reference><HintPath>` entries against `DummyDll/` or `Managed/`, and optionally strips `Properties/` and compiler/Cpp2IL-generated `.cs` files via Roslyn syntax inspection.
-- `reconstruct decompile --input-dir <dir> --output-dir <dir> [--reference-dir <dir>]... [--lang-version <ver>] [--target-framework <tfm>] [--force-library] [--hint-base-dir <dir>]` — decompiles `*.dll` assemblies into compilable C# projects at the target C# version using embedded `ICSharpCode.Decompiler`.
+- `reconstruct decompile --input-dir <dir> --output-dir <dir> [--reference-dir <dir>]... [--lang-version <ver>] [--target-framework <tfm>] [--hint-base-dir <dir>]` — decompiles `*.dll` assemblies into compilable `Library` C# projects at the target C# version using embedded `ICSharpCode.Decompiler`.
 
 ## `reconstruct export`
 
@@ -70,7 +70,7 @@ Options:
 - `--assembly` — target assembly name without `.dll` (defaults to `Assembly-CSharp`).
 - `--repo-root` — repository root (defaults to the repository enclosing the working directory).
 
-Requires `datasets.decompiledRoot/<assembly>/` (`output/cpp2il/` on `il2cpp`, `output/managed/` on `mono`) to map each type name to its relative C# file path.
+Requires `datasets.decompiledRoot/<assembly>/` (`extracted/decompiled-cs/output/cs-code/<assembly>/`) to map each type name to its relative C# file path.
 
 Contracts:
 
@@ -89,7 +89,7 @@ Contracts:
   [--repo-root .]
 ```
 
-Carries over committed `extracted/reconstructed-cs/overrides/` across a game version bump by comparing `--prev <version>` (`extracted/.prev-<ver>/decompiled-cs/output/{managed|cpp2il}`) or `--prev-dir <dir>` against `datasets.decompiledRoot` (normalizing volatile RVA/VA/token annotations) and verifying whole-assembly Roslyn compilation in memory against the new assembly references:
+Carries over committed `extracted/reconstructed-cs/overrides/` across a game version bump by comparing `--prev <version>` (`extracted/.prev-<ver>/decompiled-cs/output/cs-code`) or `--prev-dir <dir>` against `datasets.decompiledRoot` (normalizing volatile RVA/VA/token annotations) and verifying whole-assembly Roslyn compilation in memory against the new assembly references:
 
 - **`keptUnchanged`** — upstream decompiled body is unchanged and the override still compiles against the new assemblies.
 - **`deletedUpstream` / `stashedStale`** — target file or assembly was removed upstream, changed upstream and needs delta reconstruction, or failed to compile against the new assemblies; moved out of active `overrides/<assembly>/` into `stale/<assembly>/` (gitignored).
@@ -111,7 +111,7 @@ Prioritizes classes for Stage 2 reconstruction across both `il2cpp` and `mono` b
 
 1. Whole-assembly Roslyn compile diagnostics (loaded with `DummyDllMetadataPatcher` via `ProjectLoader`), separating hard compile errors from `CS0122`/`CS1061` accessibility/backing-field cascades.
 2. Static decompiler artifact and silent-corruption patterns (`ArtifactScanner`: `NoteDecompilerIssue`, `ILSpyError`, `DecompilationFailed`, `ILLabel`, `NullInitDeref`, `NullReceiverCall`, `DiscardedOut`, `PtrDerefCast`, `UnsafeArtifact`, `ConstCondBranch`, `EmptyIf`, `MangledCompilerName`, `BackingFieldArtifact`).
-3. Cpp2IL's `recovery-report.json` (auto-detected under `datasets.cpp2ilOutput` on `il2cpp`, rolling nested/compiler-generated types such as `Outer+<Run>d__1` up to their enclosing top-level type).
-4. Optional `il2cpp.sqlite` RVA counts to exclude non-reconstructable `enum`, `interface`, and zero-RVA POD types (unless they fail to compile or `--include-non-reconstructable` is set).
+3. Cpp2IL's `recovery-report.json` (auto-detected under `datasets.cpp2ilOutput` when present, rolling nested/compiler-generated types such as `Outer+<Run>d__1` up to their enclosing top-level type).
+4. Roslyn AST executable-member counts to exclude non-reconstructable `enum`, `interface`, `delegate`, and methodless POD types (unless they fail to compile or `--include-non-reconstructable` is set).
 
 Assigns every type to a tier (`1` critical broken bodies / missing native EH / hard compile errors, `2` cleanup / `CS0122`/`CS1061` cascades / `goto IL_`, `3` clean) and emits JSON with `summary`, `recommendedTypes` (`tier1`, `tier2`), and sorted per-type `types` entries. Exits `0` on success, `2` on invalid input or missing project.

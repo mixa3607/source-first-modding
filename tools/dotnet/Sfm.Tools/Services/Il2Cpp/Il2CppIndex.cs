@@ -3,14 +3,13 @@ using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Il2Cpp;
 
-public readonly record struct Il2CppTypeRow(long Id, string Image, string Kind);
+public readonly record struct Il2CppTypeRow(long Id, string Image);
 
 public readonly record struct Il2CppNestedTypeRow(long Id, string QualifiedName);
 
 public readonly record struct Il2CppFieldRow(
     string Name,
     string TypeName,
-    string Declaration,
     int? Offset,
     bool IsStatic,
     bool IsConst,
@@ -22,7 +21,6 @@ public readonly record struct Il2CppMethodRow(
     bool IsStatic,
     bool IsPrivate,
     int ParamCount,
-    string Declaration,
     long? Rva,
     long? Va,
     string? VaHex,
@@ -33,14 +31,6 @@ public readonly record struct Il2CppComdatAlias(
     string Namespace,
     string TypeName,
     string MethodName);
-
-public readonly record struct Il2CppAssemblyTypeSummary(
-    long Id,
-    long? EnclosingTypeId,
-    string Namespace,
-    string Name,
-    string Kind,
-    int RvaMethodCount);
 
 public sealed class Il2CppIndex : IDisposable
 {
@@ -89,45 +79,12 @@ public sealed class Il2CppIndex : IDisposable
     private Il2CppTypeRow? QueryExactAssemblyType(string image, string ns, string name)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT id, image, kind FROM types WHERE image = $image AND namespace = $ns AND name = $name LIMIT 1";
+        cmd.CommandText = "SELECT id, image FROM types WHERE image = $image AND namespace = $ns AND name = $name LIMIT 1";
         cmd.Parameters.AddWithValue("$image", image);
         cmd.Parameters.AddWithValue("$ns", ns);
         cmd.Parameters.AddWithValue("$name", name);
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new Il2CppTypeRow(r.GetInt64(0), r.GetString(1), r.GetString(2)) : null;
-    }
-
-    public List<Il2CppAssemblyTypeSummary> GetAssemblyTypeSummaries(string assembly = "Assembly-CSharp")
-    {
-        var image = assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-            ? assembly
-            : $"{assembly}.dll";
-
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-                          SELECT t.id, t.enclosing_type_id, t.namespace, t.name, t.kind,
-                                 COUNT(CASE WHEN m.rva IS NOT NULL AND m.rva > 0 THEN 1 END)
-                          FROM types t
-                          LEFT JOIN methods m ON m.type_id = t.id
-                          WHERE t.image = $image
-                          GROUP BY t.id
-                          """;
-        cmd.Parameters.AddWithValue("$image", image);
-
-        var rows = new List<Il2CppAssemblyTypeSummary>();
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-        {
-            rows.Add(new Il2CppAssemblyTypeSummary(
-                r.GetInt64(0),
-                r.IsDBNull(1) ? null : r.GetInt64(1),
-                r.GetString(2),
-                r.GetString(3),
-                r.GetString(4),
-                r.GetInt32(5)));
-        }
-
-        return rows;
+        return r.Read() ? new Il2CppTypeRow(r.GetInt64(0), r.GetString(1)) : null;
     }
 
     public Il2CppTypeRow? FindType(string fullType, string? preferImage)
@@ -161,7 +118,7 @@ public sealed class Il2CppIndex : IDisposable
         {
             using var cmd = _connection.CreateCommand();
             cmd.CommandText =
-                "SELECT id, image, kind FROM types WHERE namespace = $ns AND (name = $name OR name LIKE $genPat ESCAPE '\\')";
+                "SELECT id, image FROM types WHERE namespace = $ns AND (name = $name OR name LIKE $genPat ESCAPE '\\')";
             cmd.Parameters.AddWithValue("$ns", ns);
             cmd.Parameters.AddWithValue("$name", name);
             cmd.Parameters.AddWithValue("$genPat", EscapeLike(name) + "<%");
@@ -170,7 +127,7 @@ public sealed class Il2CppIndex : IDisposable
             {
                 var id = r.GetInt64(0);
                 if (seen.Add(id))
-                    results.Add(new Il2CppTypeRow(id, r.GetString(1), r.GetString(2)));
+                    results.Add(new Il2CppTypeRow(id, r.GetString(1)));
             }
         }
 
@@ -218,12 +175,12 @@ public sealed class Il2CppIndex : IDisposable
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = includeRanges
             ? """
-              SELECT m.name, m.is_static, m.is_private, m.param_count, m.declaration, m.rva, m.va, m.va_hex, fr.start_rva, fr.end_rva
+              SELECT m.name, m.is_static, m.is_private, m.param_count, m.rva, m.va, m.va_hex, fr.start_rva, fr.end_rva
               FROM methods m
               LEFT JOIN function_ranges fr ON m.rva IS NOT NULL AND fr.start_rva <= m.rva AND m.rva < fr.end_rva
               WHERE m.type_id = $tid
               """
-            : "SELECT name, is_static, is_private, param_count, declaration, rva, va, va_hex, NULL, NULL FROM methods WHERE type_id = $tid";
+            : "SELECT name, is_static, is_private, param_count, rva, va, va_hex, NULL, NULL FROM methods WHERE type_id = $tid";
         cmd.Parameters.AddWithValue("$tid", typeId);
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -233,12 +190,11 @@ public sealed class Il2CppIndex : IDisposable
                 IsStatic: r.GetInt32(1) != 0,
                 IsPrivate: r.GetInt32(2) != 0,
                 ParamCount: r.GetInt32(3),
-                Declaration: r.GetString(4),
-                Rva: r.IsDBNull(5) ? null : r.GetInt64(5),
-                Va: r.IsDBNull(6) ? null : r.GetInt64(6),
-                VaHex: r.IsDBNull(7) ? null : r.GetString(7),
-                RangeStartRva: r.IsDBNull(8) ? null : r.GetInt64(8),
-                RangeEndRva: r.IsDBNull(9) ? null : r.GetInt64(9)));
+                Rva: r.IsDBNull(4) ? null : r.GetInt64(4),
+                Va: r.IsDBNull(5) ? null : r.GetInt64(5),
+                VaHex: r.IsDBNull(6) ? null : r.GetString(6),
+                RangeStartRva: r.IsDBNull(7) ? null : r.GetInt64(7),
+                RangeEndRva: r.IsDBNull(8) ? null : r.GetInt64(8)));
         }
 
         return rows;
@@ -249,7 +205,7 @@ public sealed class Il2CppIndex : IDisposable
         var rows = new List<Il2CppMethodRow>();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-                          SELECT name, is_static, is_private, param_count, declaration, rva, va, va_hex
+                          SELECT name, is_static, is_private, param_count, rva, va, va_hex
                           FROM methods
                           WHERE type_id = $tid AND name = $name
                           """;
@@ -263,10 +219,9 @@ public sealed class Il2CppIndex : IDisposable
                 IsStatic: r.GetInt32(1) != 0,
                 IsPrivate: r.GetInt32(2) != 0,
                 ParamCount: r.GetInt32(3),
-                Declaration: r.GetString(4),
-                Rva: r.IsDBNull(5) ? null : r.GetInt64(5),
-                Va: r.IsDBNull(6) ? null : r.GetInt64(6),
-                VaHex: r.IsDBNull(7) ? null : r.GetString(7),
+                Rva: r.IsDBNull(4) ? null : r.GetInt64(4),
+                Va: r.IsDBNull(5) ? null : r.GetInt64(5),
+                VaHex: r.IsDBNull(6) ? null : r.GetString(6),
                 RangeStartRva: null,
                 RangeEndRva: null));
         }
@@ -282,15 +237,15 @@ public sealed class Il2CppIndex : IDisposable
         var rows = new List<Il2CppFieldRow>();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText =
-            "SELECT name, type_name, declaration, offset, is_static, is_const, is_private, is_internal FROM fields WHERE type_id = $tid";
+            "SELECT name, type_name, offset, is_static, is_const, is_private, is_internal FROM fields WHERE type_id = $tid";
         cmd.Parameters.AddWithValue("$tid", typeId);
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
             int? offset = null;
-            if (!r.IsDBNull(3))
+            if (!r.IsDBNull(2))
             {
-                var rawOff = r.GetInt64(3);
+                var rawOff = r.GetInt64(2);
                 if (rawOff is >= 0 and <= 0x100000)
                     offset = (int)rawOff;
             }
@@ -298,12 +253,11 @@ public sealed class Il2CppIndex : IDisposable
             rows.Add(new Il2CppFieldRow(
                 Name: r.GetString(0),
                 TypeName: r.IsDBNull(1) ? "" : r.GetString(1),
-                Declaration: r.IsDBNull(2) ? "" : r.GetString(2),
                 Offset: offset,
-                IsStatic: !r.IsDBNull(4) && r.GetInt32(4) != 0,
-                IsConst: !r.IsDBNull(5) && r.GetInt32(5) != 0,
-                IsPrivate: !r.IsDBNull(6) && r.GetInt32(6) != 0,
-                IsInternal: !r.IsDBNull(7) && r.GetInt32(7) != 0));
+                IsStatic: !r.IsDBNull(3) && r.GetInt32(3) != 0,
+                IsConst: !r.IsDBNull(4) && r.GetInt32(4) != 0,
+                IsPrivate: !r.IsDBNull(5) && r.GetInt32(5) != 0,
+                IsInternal: !r.IsDBNull(6) && r.GetInt32(6) != 0));
         }
 
         _fieldsCache[typeId] = rows;

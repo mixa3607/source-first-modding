@@ -11,12 +11,14 @@ const lookupInput = pageInput.extend({
   kind: lookupKind,
   queries: z.array(z.string().trim().min(1).max(512)).min(1).max(12),
 });
-const nativeInput = pageInput.extend({
+const monoNativeInput = pageInput.extend({
   targets: z.array(z.string().trim().min(1).max(512)).min(1).max(10),
-  mode: z.enum(["pseudocode", "disasm", "both"]).default("pseudocode"),
   raw: z.boolean().default(false),
   instructionOffset: z.number().int().min(0).max(1_000_000).default(0),
   instructionLimit: z.number().int().min(20).max(600).default(180),
+});
+const il2CppNativeInput = monoNativeInput.extend({
+  mode: z.enum(["pseudocode", "disasm", "both"]).default("pseudocode"),
 });
 const noteCategory = z.enum(["checker-bug", "mcp-bug", "workaround", "ambiguity"]);
 const noteInput = z.object({
@@ -144,9 +146,9 @@ export function createCandidateMcp(
       description: isMono
         ? "Inspect target or cross-class Mono CIL disassembly by method name, Type.Method, or token (0x06...). Use raw to disable proxy-call resolution."
         : "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
-      inputSchema: nativeInput.shape,
+      inputSchema: isMono ? monoNativeInput.shape : il2CppNativeInput.shape,
     },
-    (query: z.infer<typeof nativeInput>) =>
+    (query: z.infer<typeof monoNativeInput> & { mode?: "pseudocode" | "disasm" | "both" }) =>
       runMcpTool("get_native", async () => {
         const { fullType } = resolveCandidate();
         return textResult(await backend.inspectMethod(fullType, query), query.page);

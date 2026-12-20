@@ -63,7 +63,7 @@ internal sealed class CandidateVerifier(
             observedExceptions: monoFacts.ObservedExceptions,
             isMono: true);
 
-        var contractMismatches = _memberContractVerifier.VerifyMono(
+        var contractMismatches = _memberContractVerifier.Verify(
             options.ManagedDir, monoFacts.TargetType, options.FullType, compilation, syntaxTree, options.Assembly);
 
         var (semanticMismatches, semanticWarnings) = compileErrors.Count == 0
@@ -88,7 +88,8 @@ internal sealed class CandidateVerifier(
         var (methods, coverage) = NativeFacts.Validate(options.Facts, options.FullType, binaryMeta.NativeAddresses);
         var validatedExtra = options.ExtraFacts is not null ? ExtraNativeFacts.Validate(options.ExtraFacts) : null;
 
-        var allowUnsafe = TargetTypeUsesUnsafe(options.Cpp2IlOutputDir, options.Assembly, options.FullType) ||
+        var refType = _moduleLoader.LoadRequiredType(options.Cpp2IlOutputDir, options.Assembly, options.FullType);
+        var allowUnsafe = ReferenceModuleLoader.TypeTreeUsesUnsafe(refType) ||
                           NativeFactsUseUnsafe(methods, validatedExtra);
         var (compilation, syntaxTree, compileErrors) = _compiler.Compile(
             options.Cpp2IlOutputDir,
@@ -116,8 +117,8 @@ internal sealed class CandidateVerifier(
             allowUnsafe: allowUnsafe,
             observedExceptions: observedExceptions);
 
-        var contractMismatches = _memberContractVerifier.VerifyIl2Cpp(
-            index, options.FullType, compilation, syntaxTree, options.Assembly, options.Cpp2IlOutputDir);
+        var contractMismatches = _memberContractVerifier.Verify(
+            options.Cpp2IlOutputDir, refType, options.FullType, compilation, syntaxTree, options.Assembly);
 
         List<string> semanticMismatches = [];
         List<string> semanticWarnings = [];
@@ -159,12 +160,6 @@ internal sealed class CandidateVerifier(
             semanticWarnings,
             coverage,
             requestedExtraFacts);
-    }
-
-    private bool TargetTypeUsesUnsafe(string refDir, string assembly, string fullType)
-    {
-        var refType = _moduleLoader.TryLoadType(refDir, assembly, fullType);
-        return refType is not null && ReferenceModuleLoader.TypeTreeUsesUnsafe(refType);
     }
 
     private static bool NativeFactsUseUnsafe(

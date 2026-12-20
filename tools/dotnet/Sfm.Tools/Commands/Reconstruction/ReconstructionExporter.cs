@@ -23,9 +23,8 @@ internal sealed class ReconstructionExporter(
         string assembly = "Assembly-CSharp")
     {
         var config = _configResolver.LoadConfig(repoRoot);
-        var scriptingBackend = _configResolver.ResolveScriptingBackend(config);
         var langVersion = _configResolver.ResolveLanguageVersion(config);
-        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot, scriptingBackend);
+        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot);
         var baselineDir = Path.GetFullPath(Path.Combine(decompiledRoot, assembly));
         if (!Directory.Exists(baselineDir))
         {

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CSharpReference } from "./csharp.ts";
-import { splitTopLevel } from "./types.ts";
+import { splitTopLevel, splitTypeCandidates } from "./types.ts";
 
 export type BaseTypeRow = {
   id: number;
@@ -33,43 +33,59 @@ export function unmangleIlspyName(name: string): string {
     .replaceAll("$$", ".");
 }
 
-export interface MetadataDialect<TType extends BaseTypeRow, TField, TMethod, TFieldMatch, TString> {
+export function createTypeRowsResolver(database: DatabaseSync) {
+  const selectExactType = database.prepare(
+    "SELECT id, image, namespace, name, declaration FROM types WHERE namespace = ? AND name = ? AND image = ?",
+  );
+  const selectNestedTypes = database.prepare(
+    `WITH RECURSIVE tree(id, image, namespace, name, declaration) AS (
+       SELECT id, image, namespace, name, declaration FROM types WHERE enclosing_type_id = ?
+       UNION ALL
+       SELECT t.id, t.image, t.namespace, t.name, t.declaration
+       FROM types t JOIN tree ON t.enclosing_type_id = tree.id
+     )
+     SELECT id, image, namespace, name, declaration FROM tree`,
+  );
+
+  function resolveExact(fullType: string, image: string): BaseTypeRow | undefined {
+    for (const { namespace, name } of splitTypeCandidates(fullType)) {
+      const direct = selectExactType.get(namespace, name, image) as BaseTypeRow | undefined;
+      if (direct) return direct;
+    }
+    return undefined;
+  }
+
+  function getTypeRows(fullType: string, image: string): BaseTypeRow[] {
+    const main = resolveExact(fullType, image);
+    if (!main) return [];
+    const nested = selectNestedTypes.all(main.id) as BaseTypeRow[];
+    return [main, ...nested];
+  }
+
+  return { resolveExact, getTypeRows };
+}
+
+export interface MetadataDialect<TField, TMethod, TFieldMatch, TString> {
   fieldsSelect: string;
   fieldsOrderBy: string;
-  methodsTable: string;
   methodsSelect: string;
   methodsOrderBy?: string;
   lookupFieldsSelect: string;
   stringsSelect: string;
   stringsSelectQualified: string;
-  fallbackToSourceOnMiss: boolean;
-  blockSeparator: string;
-  formatSummaryHeader(main: TType): string;
-  formatMissingSummary(fullType: string): string[];
-  nestedSectionTitle: string;
-  includeNestedOverflowNotice: boolean;
   formatField(field: TField): string;
   formatMethod(method: TMethod): string;
   formatNestedMethodTag(method: TMethod): string;
-  formatTypeLookupHeader(row: TType, file: string | null): string;
   formatFieldMatch(row: TFieldMatch): string;
   formatString(row: TString): string;
-  notFoundFieldMessage(query: string): string;
-  notFoundStringMessage(query: string): string;
   lookupStringDirect?(query: string): string | null;
 }
 
-export function createSharedMetadataQueries<
-  TType extends BaseTypeRow,
-  TField,
-  TMethod,
-  TFieldMatch,
-  TString,
->(
+export function createSharedMetadataQueries<TField, TMethod, TFieldMatch, TString>(
   database: DatabaseSync,
   source: CSharpReference,
-  getTypeRows: (fullType: string) => TType[],
-  dialect: MetadataDialect<TType, TField, TMethod, TFieldMatch, TString>,
+  getTypeRows: (fullType: string) => BaseTypeRow[],
+  dialect: MetadataDialect<TField, TMethod, TFieldMatch, TString>,
 ) {
   const methodsOrder = dialect.methodsOrderBy ? ` ORDER BY ${dialect.methodsOrderBy}` : "";
 
@@ -77,7 +93,7 @@ export function createSharedMetadataQueries<
     `SELECT ${dialect.fieldsSelect} FROM fields WHERE type_id = ? ORDER BY ${dialect.fieldsOrderBy}`,
   );
   const selectAllMethods = database.prepare(
-    `SELECT ${dialect.methodsSelect} FROM ${dialect.methodsTable} WHERE type_id = ?${methodsOrder}`,
+    `SELECT ${dialect.methodsSelect} FROM methods WHERE type_id = ?${methodsOrder}`,
   );
   const selectEnumsExact = database.prepare(
     `SELECT id, namespace, name FROM types
@@ -113,7 +129,7 @@ export function createSharedMetadataQueries<
     `SELECT ${dialect.fieldsSelect} FROM fields WHERE type_id = ? ORDER BY ${dialect.fieldsOrderBy} LIMIT 80`,
   );
   const selectTypeMethods = database.prepare(
-    `SELECT ${dialect.methodsSelect} FROM ${dialect.methodsTable} WHERE type_id = ?${methodsOrder} LIMIT 80`,
+    `SELECT ${dialect.methodsSelect} FROM methods WHERE type_id = ?${methodsOrder} LIMIT 80`,
   );
   const selectFields = database.prepare(
     `SELECT ${dialect.lookupFieldsSelect}
@@ -132,9 +148,9 @@ export function createSharedMetadataQueries<
 
   function summarizeType(fullType: string): string[] {
     const [main, ...nested] = getTypeRows(fullType);
-    if (!main) return dialect.formatMissingSummary(fullType);
+    if (!main) return [`Type '${fullType}' was not found in metadata.`];
 
-    const lines = [dialect.formatSummaryHeader(main)];
+    const lines = [`\n## Type: ${main.declaration} (${main.image})`];
     const fields = selectAllFields.all(main.id) as TField[];
     if (fields.length > 0) {
       lines.push("Fields:", ...fields.slice(0, 80).map((f) => dialect.formatField(f)));
@@ -148,13 +164,13 @@ export function createSharedMetadataQueries<
     }
 
     if (nested.length > 0) {
-      lines.push(dialect.nestedSectionTitle);
+      lines.push("Nested Types:");
       for (const type of nested.slice(0, 14)) {
         const nestedMethods = selectAllMethods.all(type.id) as TMethod[];
         const summary = nestedMethods.map((m) => dialect.formatNestedMethodTag(m));
         lines.push(`  ${type.name}: ${type.declaration}${summary.length ? ` -> ${summary.join(", ")}` : ""}`);
       }
-      if (dialect.includeNestedOverflowNotice && nested.length > 14) {
+      if (nested.length > 14) {
         lines.push(`  ... (${nested.length - 14} more nested types)`);
       }
     }
@@ -172,7 +188,7 @@ export function createSharedMetadataQueries<
       rows = selectEnumsFuzzy.all(`%${escapedName}%`, `%${escapedName}%`) as typeof rows;
     }
     if (rows.length === 0) {
-      return dialect.fallbackToSourceOnMiss ? await source.lookup(name) : `No enum found matching '${name}'.`;
+      return await source.lookup(name);
     }
 
     const blocks: string[] = [];
@@ -185,7 +201,7 @@ export function createSharedMetadataQueries<
       if (members.length > 120) lines.push(`  ... (${members.length - 120} more members)`);
       blocks.push(lines.join("\n"));
     }
-    return blocks.join(dialect.blockSeparator);
+    return blocks.join("\n\n");
   }
 
   async function lookupType(query: string): Promise<string> {
@@ -202,9 +218,9 @@ export function createSharedMetadataQueries<
       name,
       `%.${escapedShort}`,
       `${escapedName}%`,
-    ) as unknown as TType[];
+    ) as unknown as BaseTypeRow[];
     if (rows.length === 0) {
-      return dialect.fallbackToSourceOnMiss ? await source.lookup(query) : `No type found matching '${query}'.`;
+      return await source.lookup(query);
     }
 
     const exactQualified = name.includes(".") ? rows.filter((row) => qualify(row) === name) : [];
@@ -216,19 +232,19 @@ export function createSharedMetadataQueries<
       const methods = selectTypeMethods.all(row.id) as TMethod[];
       blocks.push(
         [
-          dialect.formatTypeLookupHeader(row, file),
+          `${qualify(row)} (${row.image}) — ${row.declaration}${file ? `  [cs: ${file}]` : ""}`,
           ...fields.map((f) => dialect.formatField(f)),
           ...methods.map((m) => dialect.formatMethod(m)),
         ].join("\n"),
       );
     }
-    return blocks.join(dialect.blockSeparator);
+    return blocks.join("\n\n");
   }
 
   function lookupField(query: string): string {
     const escaped = escapeLike(query);
     const rows = selectFields.all(query, `%${escaped}%`, `%${escaped}%`, query) as TFieldMatch[];
-    if (rows.length === 0) return dialect.notFoundFieldMessage(query);
+    if (rows.length === 0) return `No fields matching '${query}'.`;
     return rows.map((row) => dialect.formatFieldMatch(row)).join("\n");
   }
 
@@ -247,7 +263,7 @@ export function createSharedMetadataQueries<
     if (rows.length === 0) {
       rows = selectStringsLike.all(`%${escapeLike(query)}%`) as TString[];
     }
-    if (rows.length === 0) return dialect.notFoundStringMessage(query);
+    if (rows.length === 0) return `No strings matching '${query}'.`;
     return rows.map((row) => dialect.formatString(row)).join("\n");
   }
 

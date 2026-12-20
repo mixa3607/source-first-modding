@@ -65,7 +65,7 @@ Verify in the JSON summary:
 - **NTFS case-collision check**: Stage 1 `Sfm.AssetRipper` automatically disambiguates case-only filename collisions as `*__case<N>.<ext>`; check `extracted/unity-assets/output/asset-ripper.log` for any collision warnings under `Assets/Resources/` (since `Resources.Load` resolves by asset path).
 
 Resolve any remaining first-compile issues before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
-- Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cpp2il/<Plugin>/`).
+- Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cs-code/<Plugin>/`).
 - Cross-assembly namespace collisions (`CS0104`) exposed by unstripped third-party DLLs — qualify ambiguous type names cleanly.
 - Empty AssetRipper stubs left in `Assets/Plugins/Assembly-CSharp-firstpass/` — restore missing logic if referenced.
 

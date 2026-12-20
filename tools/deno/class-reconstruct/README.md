@@ -13,7 +13,7 @@ finishes.
 - Extracted [decompiled C#](../../../extracted/decompiled-cs/README.md) dataset.
 - On `il2cpp`: a running IDA MCP server (`mcp.idaPro.url` in [`game.yaml`](../../../game.yaml), overridable in
   `game.local.yaml`) and extracted [IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md).
-- On `mono`: `datasets.managedDir` (or `game.dataDir`) pointing at `original/files/<dataDir>/Managed`.
+- On `mono`: `datasets.managedDir` pointing at `original/files/<dataDir>/Managed`.
 - A Release build of [Sfm.Tools](../../dotnet/Sfm.Tools/README.md).
 - Provider definitions and credentials under `opencode.providers` and `opencode.env` in gitignored `game.local.yaml`
   (see [`game.local.example.yaml`](../../../game.local.example.yaml)).

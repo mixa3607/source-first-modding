@@ -1,5 +1,4 @@
 import { join, relative } from "@std/path";
-import { DatabaseSync } from "node:sqlite";
 import { runWithSlots } from "../lib/concurrency.ts";
 import type { GameIdentity, ScriptingBackend } from "../lib/config.ts";
 import {
@@ -33,7 +32,6 @@ import type { CheckReport } from "../lib/reconstruct/checker.ts";
 import type { GameLayout } from "../lib/reconstruct/config.ts";
 import { createCSharpReference } from "../lib/reconstruct/csharp.ts";
 import { emptyHexRaysHelpers, type HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
-import { resolveAssemblyType } from "../lib/reconstruct/il2cpp.ts";
 import type { TaskNote } from "../lib/reconstruct/mcp_tools.ts";
 import { type ReconstructionSlotHandle, startReconstructionServer } from "../lib/reconstruct/server.ts";
 import { parseFullType, splitTypeCandidates } from "../lib/reconstruct/types.ts";
@@ -173,7 +171,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
     ...emptyHexRaysHelpers,
     gcWriteBarrierGlobals: [],
   };
-  const sources = await resolveTypeSources(layout, options.types, assembly);
+  const sources = await resolveTypeSources(layout, options.types);
 
   const startedAt = new Date().toISOString();
   const batchId = makeBatchId(startedAt);
@@ -307,75 +305,39 @@ async function resolveTypeSources(
   layout: {
     repoRoot: string;
     sourceRoot: string;
-    scriptingBackend: ScriptingBackend;
-    il2cppDatabase: string | null;
   },
   types: string[],
-  assembly: string,
 ): Promise<ResolvedSource[]> {
-  const image = `${assembly}.dll`;
   const csharp = createCSharpReference(layout.sourceRoot);
-  if (layout.scriptingBackend === "mono") {
-    const resolved: ResolvedSource[] = [];
-    for (const fullType of types) {
-      parseFullType(fullType);
-      let matchedNs = "";
-      let matchedName = fullType;
-      let sourcePath: string | null = null;
-      for (const { namespace, name } of splitTypeCandidates(fullType)) {
-        const candidate = await csharp.findTypeSource(namespace, name);
-        if (candidate) {
-          matchedNs = namespace;
-          matchedName = name;
-          sourcePath = candidate;
-          break;
-        }
+  const resolved: ResolvedSource[] = [];
+  for (const fullType of types) {
+    parseFullType(fullType);
+    let matchedNs = "";
+    let matchedName = fullType;
+    let sourcePath: string | null = null;
+    for (const { namespace, name } of splitTypeCandidates(fullType)) {
+      const candidate = await csharp.findTypeSource(namespace, name);
+      if (candidate) {
+        matchedNs = namespace;
+        matchedName = name;
+        sourcePath = candidate;
+        break;
       }
-      if (!sourcePath) {
-        throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
-      }
-      const sourceBytes = (await Deno.stat(sourcePath)).size;
-      resolved.push({
-        fullType,
-        namespace: matchedNs,
-        name: matchedName,
-        sourcePath,
-        sourceRelative: relative(layout.repoRoot, sourcePath),
-        sourceBytes,
-      });
     }
-    return resolved;
-  }
-
-  if (!layout.il2cppDatabase) {
-    throw new Error("IL2CPP reconstruction requires datasets.il2cppDatabase");
-  }
-  const database = new DatabaseSync(layout.il2cppDatabase, { readOnly: true });
-  try {
-    const resolved: ResolvedSource[] = [];
-    for (const fullType of types) {
-      parseFullType(fullType);
-      const match = resolveAssemblyType(database, fullType, image);
-      if (!match) throw new Error(`Type '${fullType}' is not present in ${image}`);
-
-      const sourcePath = await csharp.findTypeSource(match.namespace, match.name);
-      if (!sourcePath) {
-        throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
-      }
-      const sourceBytes = (await Deno.stat(sourcePath)).size;
-      resolved.push({
-        fullType,
-        namespace: match.namespace,
-        name: match.name,
-        sourcePath,
-        sourceRelative: relative(layout.repoRoot, sourcePath),
-        sourceBytes,
-      });
+    if (!sourcePath) {
+      throw new Error(`No decompiled source for '${fullType}' under ${layout.sourceRoot}`);
     }
-    return resolved;
-  } finally {
-    database.close();
+    const sourceBytes = (await Deno.stat(sourcePath)).size;
+    resolved.push({
+      fullType,
+      namespace: matchedNs,
+      name: matchedName,
+      sourcePath,
+      sourceRelative: relative(layout.repoRoot, sourcePath),
+      sourceBytes,
+    });
   }
+  return resolved;
 }
 
 function assertServerTaskOrder(
@@ -640,13 +602,15 @@ async function runFinalCheck(
   }
 
   let nativeFacts = false;
-  try {
-    await copyFileNew(serverTask.nativeFactsPath, join(outputDir, "native-facts.json"));
-    nativeFacts = true;
-  } catch (caught) {
-    if (!(caught instanceof Deno.errors.NotFound)) {
-      const copyError = redactSecrets(String(caught), secrets);
-      error = error ? `${error}; ${copyError}` : copyError;
+  if (serverTask.nativeFactsPath !== null) {
+    try {
+      await copyFileNew(serverTask.nativeFactsPath, join(outputDir, "native-facts.json"));
+      nativeFacts = true;
+    } catch (caught) {
+      if (!(caught instanceof Deno.errors.NotFound)) {
+        const copyError = redactSecrets(String(caught), secrets);
+        error = error ? `${error}; ${copyError}` : copyError;
+      }
     }
   }
   return { ...(report ? { report } : {}), ...(error ? { error } : {}), nativeFacts, checkFile, checkErrorFile };

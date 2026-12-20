@@ -20,6 +20,7 @@ case "$scripting_backend" in
 esac
 
 lang_version="$("$root/tools/sfm-tools.sh" config get game.langVersion)"
+"$root/original/check.sh"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
@@ -28,7 +29,6 @@ log="$work/extract.log"
 : > "$log"
 
 if [[ "$scripting_backend" == "mono" ]]; then
-    "$root/original/check.sh"
     managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir)"
     managed_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
     test -s "$managed_dir/UnityEngine.CoreModule.dll"
@@ -36,11 +36,11 @@ if [[ "$scripting_backend" == "mono" ]]; then
     echo "Decompiling Mono managed assemblies from $managed_dir (C# $lang_version)..."
     "$root/tools/sfm-tools.sh" reconstruct decompile \
         --input-dir "$managed_dir" \
-        --output-dir "$work/managed" \
+        --output-dir "$work/cs-code" \
         --reference-dir "$managed_dir" \
         --lang-version "$lang_version" \
-        --hint-base-dir "$here/output/managed" >> "$log" 2>&1
-    test -s "$work/managed/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
+        --hint-base-dir "$here/output/cs-code" >> "$log" 2>&1
+    test -s "$work/cs-code/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
 else
     cpp2il_rel="$("$root/tools/sfm-tools.sh" config get datasets.cpp2ilOutput)"
     cpp2il_dir="$([[ "$cpp2il_rel" = /* ]] && printf '%s' "$cpp2il_rel" || printf '%s/%s' "$root" "$cpp2il_rel")"
@@ -53,12 +53,11 @@ else
     echo "Decompiling Cpp2IL assemblies (C# $lang_version)..."
     "$root/tools/sfm-tools.sh" reconstruct decompile \
         --input-dir "$cpp2il_dir" \
-        --output-dir "$work/cpp2il" \
+        --output-dir "$work/cs-code" \
         --reference-dir "$cpp2il_dir" \
         --lang-version "$lang_version" \
-        --force-library \
         --target-framework net472 \
-        --hint-base-dir "$here/output/cpp2il" >> "$log" 2>&1
+        --hint-base-dir "$here/output/cs-code" >> "$log" 2>&1
 
     echo "Decompiling BepInEx interop assemblies (C# $lang_version)..."
     "$root/tools/sfm-tools.sh" reconstruct decompile \
@@ -69,7 +68,7 @@ else
         --lang-version "$lang_version" \
         --hint-base-dir "$here/output/bepinex-interop" >> "$log" 2>&1
 
-    test -s "$work/cpp2il/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
+    test -s "$work/cs-code/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
     test -s "$work/bepinex-interop/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
 fi
 

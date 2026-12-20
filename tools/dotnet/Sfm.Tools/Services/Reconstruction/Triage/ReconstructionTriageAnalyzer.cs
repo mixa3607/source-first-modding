@@ -17,7 +17,7 @@ public sealed record TriageTypeEntry(
     int Score,
     bool Reconstructable,
     string? Kind,
-    int? RvaMethodCount,
+    int MethodCount,
     int CompileErrorCount,
     Dictionary<string, int> CompileErrorCodes,
     Dictionary<string, int> Artifacts,
@@ -49,7 +49,6 @@ public sealed record TriageReport(
     string Backend,
     string ProjectPath,
     bool RecoveryReportUsed,
-    bool Il2CppMetadataUsed,
     TriageSummary Summary,
     TriageRecommendedTypes RecommendedTypes,
     List<TriageTypeEntry> Types);
@@ -59,7 +58,6 @@ public sealed record TriageAnalysisOptions(
     string Backend,
     LoadedProject LoadedProject,
     IReadOnlyDictionary<string, Cpp2IlRecoveryTypeInfo>? RecoveryByMetadataType = null,
-    Il2CppIndex? Il2CppIndex = null,
     bool IncludeClean = false,
     bool IncludeNonReconstructable = false,
     int? Top = null);
@@ -107,11 +105,6 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         var recoveryByMetadataType = options.RecoveryByMetadataType;
         var recoveryReportUsed = recoveryByMetadataType is not null;
 
-        var il2CppMetaByMetadataType = options.Il2CppIndex is not null
-            ? BuildIl2CppTypeMetadataMap(options.Il2CppIndex, options.Assembly)
-            : null;
-        var il2CppMetadataUsed = il2CppMetaByMetadataType is not null;
-
         var compileErrorsByPath = CollectCompileErrors(loaded.Compilation);
 
         var totalFiles = 0;
@@ -139,7 +132,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
 
             totalFiles++;
             var relPath = PathSafety.GetRelativeUnixPath(loaded.ProjectDir, fullPath);
-            var (declaredTypes, primarySyntaxKind) = ExtractTopLevelTypeInfo(tree);
+            var (declaredTypes, primarySyntaxKind, hasNonPureEnumOrInterface, methodCount) = ExtractTopLevelTypeInfo(tree);
             var primaryType = declaredTypes.Count > 0
                 ? declaredTypes[0]
                 : DeriveTypeNameFromPath(relPath);
@@ -207,42 +200,10 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
                 }
             }
 
-            // IL2CPP metadata reconstructability (RVA method count + type kind)
-            string? kind = null;
-            int? rvaMethodCount = null;
-            var reconstructable = true;
-            if (il2CppMetaByMetadataType is not null)
-            {
-                var totalRva = 0;
-                var matchedAny = false;
-                var anyNonPureEnumOrInterface = false;
-                foreach (var key in metadataKeys)
-                {
-                    if (!il2CppMetaByMetadataType.TryGetValue(key, out var meta))
-                        continue;
-
-                    matchedAny = true;
-                    kind ??= meta.Kind;
-                    totalRva += meta.RvaMethodCount;
-                    if (!string.Equals(meta.Kind, "enum", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(meta.Kind, "interface", StringComparison.OrdinalIgnoreCase))
-                    {
-                        anyNonPureEnumOrInterface = true;
-                    }
-                }
-
-                if (matchedAny)
-                {
-                    rvaMethodCount = totalRva;
-                    reconstructable = anyNonPureEnumOrInterface && totalRva > 0;
-                }
-            }
-            else if (declaredTypes.Count > 0)
-            {
-                kind = primarySyntaxKind;
-                reconstructable = !string.Equals(kind, "enum", StringComparison.OrdinalIgnoreCase) &&
-                                  !string.Equals(kind, "interface", StringComparison.OrdinalIgnoreCase);
-            }
+            // AST-based reconstructability (uniform across IL2CPP and Mono): skip enums, interfaces,
+            // delegates, and methodless POD types unless they fail to compile.
+            var kind = primarySyntaxKind;
+            var reconstructable = declaredTypes.Count == 0 || (hasNonPureEnumOrInterface && methodCount > 0);
 
             totalCompileErrors += fileErrorCount;
             totalArtifactHits += artifactHits;
@@ -291,7 +252,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
                 score,
                 reconstructable,
                 kind,
-                rvaMethodCount,
+                methodCount,
                 fileErrorCount,
                 SortDictionary(fileErrorCodes),
                 SortDictionary(artifacts),
@@ -342,38 +303,9 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
             Backend: options.Backend,
             ProjectPath: loaded.ProjectPath,
             RecoveryReportUsed: recoveryReportUsed,
-            Il2CppMetadataUsed: il2CppMetadataUsed,
             Summary: summary,
             RecommendedTypes: new TriageRecommendedTypes(tier1List, tier2List),
             Types: filtered.ToList());
-    }
-
-    private static Dictionary<string, Il2CppTypeMeta> BuildIl2CppTypeMetadataMap(Il2CppIndex index, string assembly)
-    {
-        var map = new Dictionary<string, Il2CppTypeMeta>(StringComparer.Ordinal);
-        var rows = index.GetAssemblyTypeSummaries(assembly);
-        var byId = rows.ToDictionary(r => r.Id);
-
-        foreach (var row in rows)
-        {
-            var root = row;
-            var guard = 0;
-            while (root.EnclosingTypeId is { } parentId && byId.TryGetValue(parentId, out var parent) && guard++ < 16)
-                root = parent;
-
-            var full = string.IsNullOrEmpty(root.Namespace) ? root.Name : $"{root.Namespace}.{root.Name}";
-            var key = TypeNameHelper.ToMetadataName(full);
-            if (!map.TryGetValue(key, out var existing))
-            {
-                map[key] = new Il2CppTypeMeta(root.Kind, row.RvaMethodCount);
-            }
-            else
-            {
-                map[key] = existing with { RvaMethodCount = existing.RvaMethodCount + row.RvaMethodCount };
-            }
-        }
-
-        return map;
     }
 
     private static int ComputeScore(
@@ -479,13 +411,18 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         return byPath;
     }
 
-    private static (List<string> Types, string? PrimaryKind) ExtractTopLevelTypeInfo(SyntaxTree tree)
+    private static (List<string> Types, string? PrimaryKind, bool HasNonPureEnumOrInterface, int MethodCount)
+        ExtractTopLevelTypeInfo(SyntaxTree tree)
     {
         var types = new List<string>();
         string? primaryKind = null;
-        foreach (var (decl, ns, name, typeParams) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(tree.GetRoot()))
+        var hasNonPureEnumOrInterface = false;
+        var methodCount = 0;
+        var root = tree.GetRoot();
+
+        foreach (var (decl, ns, name, typeParams) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(root))
         {
-            primaryKind ??= decl switch
+            var declKind = decl switch
             {
                 ClassDeclarationSyntax => "class",
                 StructDeclarationSyntax => "struct",
@@ -495,6 +432,12 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
                 DelegateDeclarationSyntax => "delegate",
                 _ => null,
             };
+            primaryKind ??= declKind;
+            if (declKind is not ("enum" or "interface" or "delegate"))
+            {
+                hasNonPureEnumOrInterface = true;
+                methodCount += CountExecutableMembers(decl);
+            }
 
             var genericName = typeParams is { Parameters.Count: > 0 }
                 ? $"{name}<{string.Join(", ", typeParams.Parameters.Select(p => p.Identifier.ValueText))}>"
@@ -502,7 +445,36 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
             types.Add(string.IsNullOrEmpty(ns) ? genericName : $"{ns}.{genericName}");
         }
 
-        return (types, primaryKind);
+        return (types, primaryKind, hasNonPureEnumOrInterface, methodCount);
+    }
+
+    private static int CountExecutableMembers(SyntaxNode typeDecl)
+    {
+        var count = 0;
+        foreach (var node in typeDecl.DescendantNodes())
+        {
+            switch (node)
+            {
+                case MethodDeclarationSyntax m when m.Body is not null || m.ExpressionBody is not null:
+                case DestructorDeclarationSyntax d when d.Body is not null || d.ExpressionBody is not null:
+                case OperatorDeclarationSyntax op when op.Body is not null || op.ExpressionBody is not null:
+                case ConversionOperatorDeclarationSyntax conv when conv.Body is not null || conv.ExpressionBody is not null:
+                case AccessorDeclarationSyntax acc when acc.Body is not null || acc.ExpressionBody is not null:
+                case PropertyDeclarationSyntax prop when prop.ExpressionBody is not null:
+                case IndexerDeclarationSyntax idx when idx.ExpressionBody is not null:
+                    count++;
+                    break;
+                case ConstructorDeclarationSyntax ctor when
+                    ctor.ExpressionBody is not null ||
+                    ctor.Initializer is not null ||
+                    ctor.ParameterList.Parameters.Count > 0 ||
+                    ctor.Body is { Statements.Count: > 0 }:
+                    count++;
+                    break;
+            }
+        }
+
+        return count;
     }
 
     private static string DeriveTypeNameFromPath(string relativePath)
@@ -524,6 +496,4 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         source
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-
-    private readonly record struct Il2CppTypeMeta(string Kind, int RvaMethodCount);
 }

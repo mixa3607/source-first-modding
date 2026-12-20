@@ -37,16 +37,13 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
         };
     }
 
-    public string ResolveManagedDir(ResolvedConfig config, string repoRoot)
+    public string ResolveManagedDir(ResolvedConfig config)
     {
         if (config.TryBind<string>("datasets.managedDir", out var configured) && !string.IsNullOrWhiteSpace(configured))
             return config.ResolvePath(configured);
 
-        if (config.TryBind<string>("game.dataDir", out var dataDir) && !string.IsNullOrWhiteSpace(dataDir))
-            return Path.Combine(repoRoot, "original", "files", dataDir, "Managed");
-
         throw new ConfigUsageException(
-            "Mono backend requires 'datasets.managedDir' or 'game.dataDir' in game.yaml (or --managed-dir).");
+            "Mono backend requires 'datasets.managedDir' in game.yaml (or --managed-dir).");
     }
 
     public string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)
@@ -57,30 +54,27 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
         return defaultPath;
     }
 
-    public string ResolveDecompiledRoot(ResolvedConfig config, string repoRoot, string backend)
-    {
-        var defaultDecompiledRoot = backend == "mono"
-            ? Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "managed")
-            : Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cpp2il");
-        return ResolveDatasetPath(config, "datasets.decompiledRoot", defaultDecompiledRoot);
-    }
+    public string ResolveDecompiledRoot(ResolvedConfig config, string repoRoot) =>
+        ResolveDatasetPath(
+            config,
+            "datasets.decompiledRoot",
+            Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cs-code"));
 
     public string ResolveReferenceDir(ResolvedConfig config, string repoRoot, string backend) =>
         backend == "mono"
-            ? ResolveManagedDir(config, repoRoot)
+            ? ResolveManagedDir(config)
             : Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "DummyDll");
 
-    public string ResolvePrevDecompiledRoot(string repoRoot, string backend, string? prevVersion, string? prevDir)
+    public string ResolvePrevDecompiledRoot(string repoRoot, string? prevVersion, string? prevDir)
     {
         var hasVer = !string.IsNullOrWhiteSpace(prevVersion);
         var hasDir = !string.IsNullOrWhiteSpace(prevDir);
         if (hasVer == hasDir)
             throw new ConfigUsageException("Specify exactly one of --prev <version> or --prev-dir <dir>.");
 
-        var sub = backend == "mono" ? "managed" : "cpp2il";
         return hasDir
             ? Path.GetFullPath(prevDir!)
-            : Path.Combine(repoRoot, "extracted", $".prev-{prevVersion!.Trim()}", "decompiled-cs", "output", sub);
+            : Path.Combine(repoRoot, "extracted", $".prev-{prevVersion!.Trim()}", "decompiled-cs", "output", "cs-code");
     }
 
     public string ResolveIl2CppDatabasePath(ResolvedConfig config, string repoRoot) =>

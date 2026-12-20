@@ -77,7 +77,6 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
     source,
     metadata,
     unity,
-    missingUnityMessage: "Unity asset index is not configured for this Mono session.",
   });
 
   async function inspectMethod(fullType: string, query: NativeQuery): Promise<string> {
@@ -111,7 +110,7 @@ export async function openMonoBackend(options: MonoBackendOptions): Promise<Reco
     return data.text;
   }
 
-  function prepareCheck(fullType: string, sourcePath: string, _factsPath: string) {
+  function prepareCheck(fullType: string, sourcePath: string, _factsPath: string | null) {
     return function check(signal?: AbortSignal): Promise<CheckReport> {
       return withCandidateSnapshot(
         options.workspaceRoot,

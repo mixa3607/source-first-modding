@@ -37,14 +37,14 @@ export interface StartReconstructionServerOptions {
 export interface ReconstructionTaskConnection extends McpConnection {
   fullType: string;
   directory: string;
-  nativeFactsPath: string;
+  nativeFactsPath: string | null;
   notesPath: string;
 }
 
 export interface ReconstructionTaskHandle {
   fullType: string;
   directory?: string;
-  nativeFactsPath: string;
+  nativeFactsPath: string | null;
   notesPath: string;
   connection?: ReconstructionTaskConnection;
   check: (signal?: AbortSignal) => Promise<CheckReport>;
@@ -128,7 +128,7 @@ export async function startReconstructionServer(options: StartReconstructionServ
   const entries = validatedTasks.map(({ fullType, directory, sourcePath: initialSourcePath }) => {
     const taskId = crypto.randomUUID();
     const authorization = isSlotted ? undefined : `Bearer ${taskId}`;
-    const nativeFactsPath = join(workDir, `${taskId}.native-facts.json`);
+    const nativeFactsPath = backend.kind === "il2cpp" ? join(workDir, `${taskId}.native-facts.json`) : null;
     const notesPath = join(workDir, `${taskId}.notes.jsonl`);
     let currentSourcePath = initialSourcePath ?? "";
     let runCheck = initialSourcePath ? backend.prepareCheck(fullType, initialSourcePath, nativeFactsPath) : null;
@@ -286,7 +286,7 @@ async function createBackend(options: {
   const { layout, assembly, idaUrl, hexraysHelpers, workspaceRoot, workDir, logger } = options;
   if (layout.scriptingBackend === "mono") {
     if (!layout.managedDir) {
-      throw new Error("Mono reconstruction backend requires datasets.managedDir (or game.dataDir)");
+      throw new Error("Mono reconstruction backend requires datasets.managedDir");
     }
     return await openMonoBackend({
       repoRoot: layout.repoRoot,

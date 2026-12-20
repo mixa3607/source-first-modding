@@ -247,10 +247,6 @@ internal static class CommandRegistration
         {
             Description = "Optional <TargetFramework> override written to generated .csproj files (for example 'net472')",
         });
-        var forceLibraryOpt = command.AddOption(new Option<bool>("--force-library")
-        {
-            Description = "Force <OutputType>Library</OutputType> in generated .csproj files (needed for Cpp2IL outputs)",
-        });
         var hintBaseDirOpt = command.AddOption(new Option<DirectoryInfo?>("--hint-base-dir")
         {
             Description = "Final output directory base used to compute relative <HintPath> entries when staging in a temp directory",
@@ -263,7 +259,6 @@ internal static class CommandRegistration
                 opts.GetValue(refDirOpt) ?? [],
                 opts.GetValue(langVersionOpt),
                 opts.GetValue(targetFrameworkOpt),
-                opts.GetValue(forceLibraryOpt),
                 opts.GetValue(hintBaseDirOpt)
             ));
     }
@@ -305,7 +300,7 @@ internal static class CommandRegistration
         });
         var prevOpt = command.AddOption(new Option<string?>("--prev")
         {
-            Description = "Previous version suffix under extracted/.prev-<ver>/decompiled-cs/output/<backend>",
+            Description = "Previous version suffix under extracted/.prev-<ver>/decompiled-cs/output/cs-code",
         });
         var prevDirOpt = command.AddOption(new Option<DirectoryInfo?>("--prev-dir")
         {
@@ -353,7 +348,7 @@ internal static class CommandRegistration
         });
         var includeNonReconstructableOpt = command.AddOption(new Option<bool>("--include-non-reconstructable")
         {
-            Description = "Include enums, interfaces, and zero-RVA POD types in the detailed types array",
+            Description = "Include enums, interfaces, and methodless POD types in the detailed types array",
         });
         var topOpt = command.AddOption(new Option<int?>("--top")
         {

@@ -3,7 +3,7 @@ import { assertEquals, assertExists, assertMatch } from "@std/assert";
 import { join } from "@std/path";
 import { openEvidence } from "../reconstruct/evidence.ts";
 import { splitLookupQuery } from "../reconstruct/backend.ts";
-import { resolveAssemblyType } from "../reconstruct/il2cpp.ts";
+import { createTypeRowsResolver } from "../reconstruct/metadata_index.ts";
 import { parseFullType, stripGenericArguments } from "../reconstruct/types.ts";
 
 async function createSyntheticEvidence() {
@@ -134,20 +134,24 @@ Deno.test("asset lookup reads MonoBehaviour bindings from the Unity index", asyn
   }
 });
 
-Deno.test("resolveAssemblyType resolves both top-level and nested Assembly-CSharp types", async () => {
+Deno.test("createTypeRowsResolver resolves top-level and nested types via enclosing_type_id", async () => {
   const fixture = await createSyntheticEvidence();
   try {
     using database = new DatabaseSync(fixture.layout.il2cppDatabase, { readOnly: true });
+    const resolver = createTypeRowsResolver(database);
 
-    const outer = resolveAssemblyType(database, "Game.World.DoorController");
+    const outer = resolver.resolveExact("Game.World.DoorController", "Assembly-CSharp.dll");
     assertExists(outer);
     assertEquals(outer.namespace, "Game.World");
     assertEquals(outer.name, "DoorController");
 
-    const nested = resolveAssemblyType(database, "Game.World.DoorController.SoundState");
+    const nested = resolver.resolveExact("Game.World.DoorController.SoundState", "Assembly-CSharp.dll");
     assertExists(nested);
     assertEquals(nested.namespace, "Game.World");
     assertEquals(nested.name, "DoorController.SoundState");
+
+    const rows = resolver.getTypeRows("Game.World.DoorController", "Assembly-CSharp.dll");
+    assertEquals(rows.map((r) => r.name), ["DoorController", "DoorController.SoundState"]);
   } finally {
     await fixture.cleanup();
   }
@@ -235,7 +239,7 @@ Deno.test("summarizeBindings deduplicates prefab Buttons, lookup deduplicates ex
 
     // 3. Qualified exact lookup does not pull unrelated substring matches, and duplicate queries are deduplicated
     const qualified = await evidence.lookup("type", ["Game.World.DoorController", "Game.World.DoorController"]);
-    assertEquals(qualified.match(/^Game\.World\.DoorController:/gm)?.length, 1);
+    assertEquals(qualified.match(/^Game\.World\.DoorController \(Assembly-CSharp\.dll\) —/gm)?.length, 1);
     assertEquals(qualified.includes("DoorControllerModule"), false);
   } finally {
     await fixture.cleanup();

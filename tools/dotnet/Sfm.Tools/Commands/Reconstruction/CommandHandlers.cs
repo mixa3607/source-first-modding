@@ -70,7 +70,7 @@ internal sealed class CommandHandlers(
                 {
                     var resolvedManagedDir = managedDir is not null
                         ? Path.GetFullPath(managedDir.FullName)
-                        : _configResolver.ResolveManagedDir(config, repoRoot);
+                        : _configResolver.ResolveManagedDir(config);
 
                     return _verifier.CheckMono(new MonoVerificationOptions(
                         FullType: fullType,
@@ -163,7 +163,6 @@ internal sealed class CommandHandlers(
         DirectoryInfo[] referenceDirs,
         string? langVersion,
         string? targetFramework,
-        bool forceLibrary,
         DirectoryInfo? hintBaseDir) =>
         CommandExecution.RunJson(
             _logger,
@@ -180,7 +179,6 @@ internal sealed class CommandHandlers(
                     refPaths,
                     parsedLang,
                     targetFramework,
-                    forceLibrary,
                     hintBaseDir?.FullName);
             });
 
