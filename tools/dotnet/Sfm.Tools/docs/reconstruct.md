@@ -92,8 +92,7 @@ Contracts:
 Carries over committed `extracted/reconstructed-cs/overrides/` across a game version bump by comparing `--prev <version>` (`extracted/.prev-<ver>/decompiled-cs/output/{managed|cpp2il}`) or `--prev-dir <dir>` against `datasets.decompiledRoot` (normalizing volatile RVA/VA/token annotations) and verifying whole-assembly Roslyn compilation in memory against the new assembly references:
 
 - **`keptUnchanged`** — upstream decompiled body is unchanged and the override still compiles against the new assemblies.
-- **`merged3Way`** (`mono`) — upstream body changed, `git merge-file` merged the override cleanly without conflicts, and the merged source compiles cleanly.
-- **`deletedUpstream` / `stashedStale`** — target file or assembly was removed upstream, had a merge/compile conflict, or (`il2cpp`) changed upstream and needs delta reconstruction; moved out of active `overrides/<assembly>/` into `stale/<assembly>/` (gitignored).
+- **`deletedUpstream` / `stashedStale`** — target file or assembly was removed upstream, changed upstream and needs delta reconstruction, or failed to compile against the new assemblies; moved out of active `overrides/<assembly>/` into `stale/<assembly>/` (gitignored).
 
 ## `reconstruct triage`
 

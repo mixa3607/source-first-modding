@@ -56,7 +56,7 @@ export function resolveTaskSteps(
 }
 
 export function defaultAgentDir(repoRoot: string, backend: ScriptingBackend): string {
-  const name = backend === "mono" ? "reconstruct-mono" : "reconstruct";
+  const name = backend === "mono" ? "reconstruct-mono" : "reconstruct-il2cpp";
   return join(repoRoot, "tools", "deno", "class-reconstruct", "agents", name);
 }
 

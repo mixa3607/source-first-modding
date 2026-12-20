@@ -296,7 +296,7 @@ internal static class CommandRegistration
     private static void RegisterMigrate(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("migrate",
-            "Carry over unchanged reconstructed overrides across a game version update, 3-way merge Mono overrides, and stash stale overrides");
+            "Carry over unchanged reconstructed overrides across a game version update and stash stale overrides");
 
         var assemblyOpt = command.AddAssemblyOption();
         var allOpt = command.AddOption(new Option<bool>("--all")

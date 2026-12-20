@@ -44,7 +44,7 @@ Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../
   `maxStalledChecks` (default `6`, `0` disables) aborts a task after consecutive non-improving `check_candidate` calls
   while preserving `Candidate.cs`, `check.json`, and `notes.jsonl`.
 - Keep provider definitions and API keys in root `game.local.yaml` under `opencode.providers` and `opencode.env`.
-- Leave `classReconstruct.agentDir: null` to auto-select `agents/reconstruct` on `il2cpp` and `agents/reconstruct-mono`
+- Leave `classReconstruct.agentDir: null` to auto-select `agents/reconstruct-il2cpp` on `il2cpp` and `agents/reconstruct-mono`
   on `mono`, or set an explicit directory path to override.
 
 Exit codes: `0` when every task passes, `1` when the batch completed with check/infrastructure failures or was aborted,

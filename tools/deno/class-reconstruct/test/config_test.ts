@@ -5,7 +5,7 @@ import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent
 import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
-const agentDirectory = join(toolDirectory, "agents/reconstruct");
+const agentDirectory = join(toolDirectory, "agents/reconstruct-il2cpp");
 const model = "nous/deepseek/deepseek-v4.1-flash-1017#high";
 
 const testProviders: ProvidersMap = {
@@ -39,7 +39,7 @@ const testGame = {
 
 Deno.test("server config isolates per-slot permissions, MCP tokens, dynamic step budgets, and selected provider only", async () => {
   const agent = await loadAgentFiles(agentDirectory);
-  assertEquals(agent.agent.name, "reconstruct");
+  assertEquals(agent.agent.name, "reconstruct-il2cpp");
   const token0 = "worker-token-slot0-123456";
   const token1 = "worker-token-slot1-654321";
   const serverConfig = buildReconstructServerConfig({
@@ -235,7 +235,7 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
     assertEquals(cfg.game.scriptingBackend, "mono");
     assertEquals(cfg.idaUrl, null);
     assert(cfg.agentDir.endsWith("/agents/reconstruct-mono"));
-    assert(defaultAgentDir("/repo", "il2cpp").endsWith("/agents/reconstruct"));
+    assert(defaultAgentDir("/repo", "il2cpp").endsWith("/agents/reconstruct-il2cpp"));
     assert(defaultAgentDir("/repo", "mono").endsWith("/agents/reconstruct-mono"));
 
     const monoAgent = await loadAgentFiles(cfg.agentDir);

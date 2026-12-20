@@ -21,7 +21,6 @@ internal sealed record AssemblyMigrationReport(
     string Assembly,
     int TotalOverrides,
     int KeptUnchanged,
-    int Merged3Way,
     int DeletedUpstream,
     int StashedStale,
     List<OverrideMigrationEntry> Entries);
@@ -134,7 +133,7 @@ internal sealed class ReconstructionMigrator(
     {
         var overridesDir = Path.Combine(datasetDir, "overrides", assembly);
         if (!Directory.Exists(overridesDir))
-            return new AssemblyMigrationReport(assembly, 0, 0, 0, 0, 0, []);
+            return new AssemblyMigrationReport(assembly, 0, 0, 0, 0, []);
 
         var overrideFiles = FileOps.EnumerateFilesDeterministic(overridesDir, CsExtensions)
             .Select(full => (RelPath: PathSafety.GetRelativeUnixPath(overridesDir, full), FullPath: full))
@@ -142,14 +141,14 @@ internal sealed class ReconstructionMigrator(
             .ToList();
 
         if (overrideFiles.Count == 0)
-            return new AssemblyMigrationReport(assembly, 0, 0, 0, 0, 0, []);
+            return new AssemblyMigrationReport(assembly, 0, 0, 0, 0, []);
 
         var prevAsmDir = Path.Combine(prevDecompiledRoot, assembly);
         var nextAsmDir = Path.Combine(nextDecompiledRoot, assembly);
         var assemblyRemovedUpstream = !Directory.Exists(nextAsmDir);
 
         var entries = new Dictionary<string, OverrideMigrationEntry>(StringComparer.Ordinal);
-        var candidateSources = new Dictionary<string, (string Source, bool IsMerged)>(StringComparer.Ordinal);
+        var candidateSources = new Dictionary<string, string>(StringComparer.Ordinal);
 
         if (assemblyRemovedUpstream)
         {
@@ -186,21 +185,7 @@ internal sealed class ReconstructionMigrator(
 
                 if (unchangedUpstream || string.Equals(NormalizeDecompiled(overrideText), normalizedNext, StringComparison.Ordinal))
                 {
-                    candidateSources[relPath] = (overrideText, IsMerged: false);
-                    continue;
-                }
-
-                if (backend == "mono")
-                {
-                    var (clean, mergedText) = await GitMergeFile.MergeTextAsync(
-                        fullOverridePath, prevPath, nextPath, "override", "prev", "next", cancellationToken);
-                    if (clean)
-                    {
-                        candidateSources[relPath] = (mergedText, IsMerged: true);
-                        continue;
-                    }
-
-                    entries[relPath] = new OverrideMigrationEntry(relPath, "stashedStale", "3-way merge conflict between override and upstream changes");
+                    candidateSources[relPath] = overrideText;
                     continue;
                 }
 
@@ -211,28 +196,27 @@ internal sealed class ReconstructionMigrator(
         if (candidateSources.Count > 0)
         {
             var compileErrorsByRelPath = VerifyCandidatesCompile(assembly, nextAsmDir, overridesDir, refDir, candidateSources);
-            foreach (var (relPath, (_, isMerged)) in candidateSources)
+            foreach (var relPath in candidateSources.Keys)
             {
                 entries[relPath] = compileErrorsByRelPath.TryGetValue(relPath, out var errMsg)
                     ? new OverrideMigrationEntry(relPath, "stashedStale", $"Compile error against new assemblies: {errMsg}")
-                    : new OverrideMigrationEntry(relPath, isMerged ? "merged3Way" : "keptUnchanged");
+                    : new OverrideMigrationEntry(relPath, "keptUnchanged");
             }
         }
 
         var orderedEntries = entries.Values.OrderBy(static e => e.RelativePath, StringComparer.Ordinal).ToList();
         if (!dryRun)
-            ApplyMigrationChanges(datasetDir, assembly, overridesDir, orderedEntries, candidateSources, assemblyRemovedUpstream);
+            ApplyMigrationChanges(datasetDir, assembly, overridesDir, orderedEntries, assemblyRemovedUpstream);
 
         var kept = orderedEntries.Count(static e => e.Status == "keptUnchanged");
-        var merged = orderedEntries.Count(static e => e.Status == "merged3Way");
         var deleted = orderedEntries.Count(static e => e.Status == "deletedUpstream");
         var stashed = orderedEntries.Count(static e => e.Status == "stashedStale");
 
         _logger.LogInformation(
-            "Migrated overrides for {Assembly}: total={Total}, kept={Kept}, merged3Way={Merged}, deleted={Deleted}, stashed={Stashed}",
-            assembly, orderedEntries.Count, kept, merged, deleted, stashed);
+            "Migrated overrides for {Assembly}: total={Total}, kept={Kept}, deleted={Deleted}, stashed={Stashed}",
+            assembly, orderedEntries.Count, kept, deleted, stashed);
 
-        return new AssemblyMigrationReport(assembly, orderedEntries.Count, kept, merged, deleted, stashed, orderedEntries);
+        return new AssemblyMigrationReport(assembly, orderedEntries.Count, kept, deleted, stashed, orderedEntries);
     }
 
     private Dictionary<string, string> VerifyCandidatesCompile(
@@ -240,7 +224,7 @@ internal sealed class ReconstructionMigrator(
         string nextAsmDir,
         string overridesDir,
         string refDir,
-        IReadOnlyDictionary<string, (string Source, bool IsMerged)> candidateSources)
+        IReadOnlyDictionary<string, string> candidateSources)
     {
         var csprojPath = Path.Combine(nextAsmDir, $"{assembly}.csproj");
         var propsPrefix = PathSafety.NormalizeDirectoryPath(Path.Combine(nextAsmDir, "Properties")) + Path.DirectorySeparatorChar;
@@ -269,7 +253,7 @@ internal sealed class ReconstructionMigrator(
         var candTrees = new Dictionary<string, SyntaxTree>(StringComparer.Ordinal);
         var combined = baseCompilation;
 
-        foreach (var (relPath, (source, _)) in candidateSources)
+        foreach (var (relPath, source) in candidateSources)
         {
             var fullPath = Path.GetFullPath(Path.Combine(nextAsmDir, relPath.Replace('/', Path.DirectorySeparatorChar)));
             if (!baseline.TreesByFullPath.TryGetValue(fullPath, out var origTree))
@@ -349,25 +333,19 @@ internal sealed class ReconstructionMigrator(
         string assembly,
         string overridesDir,
         IReadOnlyList<OverrideMigrationEntry> entries,
-        IReadOnlyDictionary<string, (string Source, bool IsMerged)> candidateSources,
         bool assemblyRemovedUpstream)
     {
         var staleDir = Path.Combine(datasetDir, "stale", assembly);
         foreach (var entry in entries)
         {
+            if (entry.Status is not ("deletedUpstream" or "stashedStale"))
+                continue;
+
             var relOs = entry.RelativePath.Replace('/', Path.DirectorySeparatorChar);
             var srcOverridePath = Path.Combine(overridesDir, relOs);
-
-            if (entry.Status == "merged3Way")
-            {
-                FileOps.WriteAllTextUtf8(srcOverridePath, candidateSources[entry.RelativePath].Source);
-            }
-            else if (entry.Status is "deletedUpstream" or "stashedStale")
-            {
-                var destStalePath = Path.Combine(staleDir, relOs);
-                Directory.CreateDirectory(Path.GetDirectoryName(destStalePath)!);
-                File.Move(srcOverridePath, destStalePath, overwrite: true);
-            }
+            var destStalePath = Path.Combine(staleDir, relOs);
+            Directory.CreateDirectory(Path.GetDirectoryName(destStalePath)!);
+            File.Move(srcOverridePath, destStalePath, overwrite: true);
         }
 
         if (assemblyRemovedUpstream)

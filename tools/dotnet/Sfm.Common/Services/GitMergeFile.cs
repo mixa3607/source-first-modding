@@ -6,28 +6,6 @@ public readonly record struct GitMerge3WayResult(bool Clean, byte[] Content);
 
 public static class GitMergeFile
 {
-    public static async Task<(bool Clean, string Content)> MergeTextAsync(
-        string oursPath,
-        string basePath,
-        string theirsPath,
-        string oursLabel,
-        string baseLabel,
-        string theirsLabel,
-        CancellationToken cancellationToken)
-    {
-        var res = await WslInterop.RunExeAsync(
-            "git",
-            BuildMergeArgs(oursPath, basePath, theirsPath, oursLabel, baseLabel, theirsLabel),
-            isWindowsExe: false,
-            validation: CommandResultValidation.None,
-            cancellationToken: cancellationToken);
-
-        if (res.ExitCode is < 0 or > 127)
-            throw new InvalidOperationException($"git merge-file failed (exit {res.ExitCode}): {res.StandardError.Trim()}");
-
-        return (res.ExitCode == 0, res.StandardOutput);
-    }
-
     public static async Task<GitMerge3WayResult> MergeBytesAsync(
         byte[] oursBytes,
         byte[] baseBytes,
