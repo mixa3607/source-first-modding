@@ -14,8 +14,7 @@ of Git and baseline verification; they must not be merged into `files/`.
 `manifest.json` records each file's relative path, size in bytes, and SHA-256.
 Empty directories, modification times, and permissions are not recorded.
 
-Initial generation for a new game baseline (requires Bash, Python 3.11+, and
-`game.name` / `game.version` in [`game.yaml`](../game.yaml)):
+Initial generation for a new game baseline (requires Bash and Python 3.11+):
 
 ```bash
 ./original/init-manifest.sh

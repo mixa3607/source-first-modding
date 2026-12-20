@@ -37,15 +37,15 @@ Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS pat
 
 ## 3. Classify third-party dependencies & configure bootstrap
 
-Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`vendor/unity-plugins/plugins.yaml`](../../vendor/unity-plugins/plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
+Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`config/unity-plugins.yaml`](../../config/unity-plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
 
 > [!TIP]
 > **Mono plugin advantage (`game.scriptingBackend: mono`):** AssetRipper exports real compiled Mono assemblies into `ExportedProject/Assets/Plugins/*.dll` (not empty IL2CPP stubs). Third-party DLLs that do not collide with UPM packages or Unity's BCL can stay in `Assets/Plugins/` directly without hunting down upstream sources; only rebind UPM packages, first-party `localAssemblies`, and strip BCL-colliding shims (such as `System.Runtime.CompilerServices.Unsafe.dll`).
 
 - **Unity Registry & Git UPM packages (`packages` + `rebindPlugins`)**: pin exact versions or Git tags/commits matching the game's compiled API surface — check breaking changes (serialization formats, UGUI vs TMP migrations, renamed methods) against `extracted/decompiled-cs/output/{cpp2il,managed}/<ThirdPartyAsm>/`.
-- **Precompiled binary DLLs (`externalPlugins`)**: pin sources in `vendor/unity-plugins/plugins.yaml`, run `./vendor/unity-plugins/fetch.sh`, and preserve `.dll.meta` GUIDs.
+- **Precompiled binary DLLs (`externalPlugins`)**: pin sources in `config/unity-plugins.yaml`, run `./vendor/unity-plugins/fetch.sh`, and preserve `.dll.meta` GUIDs.
   - **Gotcha**: never list precompiled `.dll` filenames in `.asmdef` `references:` when `overrideReferences: false` — Unity auto-references them and rejects `.dll` names in `references:`.
-- **Non-UPM open-source script packages (`localAssemblies` with `sourceDir`)**: pin by 40-char commit SHA in `vendor/unity-plugins/plugins.yaml`, exclude `Editor/` unless needed, preserve subdirectory layout and upstream `.asmdef` `versionDefines`, and rebind the matching stub DLL.
+- **Non-UPM open-source script packages (`localAssemblies` with `sourceDir`)**: pin by 40-char commit SHA in `config/unity-plugins.yaml`, exclude `Editor/` unless needed, preserve subdirectory layout and upstream `.asmdef` `versionDefines`, and rebind the matching stub DLL.
 - **First-party game assemblies**: use `primaryAssembly: Assembly-CSharp` for single-assembly games, or `primaryAssembly: null` + `localAssemblies` for modular pure-`.asmdef` games.
 - **Zero-ref & BCL-conflicting stubs (`removePlugins`)**: strip `__Generated.dll` and system shim stubs (e.g. `System.Runtime.CompilerServices.Unsafe.dll`) that collide with Unity's BCL.
 - **Engine & asset flags**: configure package resource unpacking (e.g. TMP Essential Resources) and shader/compute remapping as applicable (`SerializeReference` v1 YAML and `URPProjectSettings.asset` are already emitted during Stage 1 export).
@@ -93,5 +93,5 @@ Triage findings before committing the handoff baseline:
 
 1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the converged handoff baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation), then anchor `sfm/upstream` and annotated tag `sfm/upstream-v<game.version>` on that commit (`git branch sfm/upstream HEAD && git tag -a "sfm/upstream-v<ver>" -m "sfm/upstream-v<ver>"`) for future game version upgrades via [`sfm-tools unity upgrade`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-upgrade).
 2. Update `unityProject.repo` / `unityProject.branch` (or pin `unity-project/sources` submodule commit) and check off **Hard-Lock #2** in [`STATUS.md`](../../STATUS.md).
-3. Commit `config/unity-project-bootstrap.yaml`, `vendor/unity-plugins/plugins.yaml`, and `STATUS.md` in the main repository.
+3. Commit `config/unity-project-bootstrap.yaml`, `config/unity-plugins.yaml`, and `STATUS.md` in the main repository.
 4. Proceed to [Stage 3a: Unity Recovery](stage3-unity-recovery.md) (and independently [Stage 3b: Runtime Mods](stage3-mods.md)).

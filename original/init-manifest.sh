@@ -2,7 +2,6 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 here="$PWD"
-root="$(cd .. && pwd)"
 
 force=0
 for arg in "$@"; do
@@ -12,7 +11,7 @@ for arg in "$@"; do
             ;;
         -h|--help)
             echo "Usage: ./original/init-manifest.sh [--force]"
-            echo "Generate original/manifest.json from original/files/ and game.yaml."
+            echo "Generate original/manifest.json from original/files/."
             exit 0
             ;;
         *)
@@ -27,10 +26,7 @@ if [[ -e "$here/manifest.json" && "$force" -ne 1 ]]; then
     exit 1
 fi
 
-game_name="$("$root/tools/sfm-tools.sh" config get game.name)"
-game_version="$("$root/tools/sfm-tools.sh" config get game.version)"
-
-exec python3 - "$here/files" "$here/manifest.json" "$game_name" "$game_version" <<'PY'
+exec python3 - "$here/files" "$here/manifest.json" <<'PY'
 import hashlib
 import json
 import os
@@ -39,8 +35,6 @@ import sys
 
 files_dir = Path(sys.argv[1])
 manifest_path = Path(sys.argv[2])
-game_name = sys.argv[3]
-game_version = sys.argv[4]
 
 if not files_dir.is_dir():
     sys.exit("FAIL: original/files/ is missing")
@@ -66,9 +60,6 @@ if not entries:
     sys.exit("FAIL: original/files/ contains no files")
 
 manifest = {
-    "game": game_name,
-    "version": game_version,
-    "baseline": f"Original {game_name} v{game_version} distribution.",
     "algorithm": "sha256",
     "files": entries,
 }

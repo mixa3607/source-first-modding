@@ -60,6 +60,5 @@ public sealed record UnityPluginFetchItemResult(
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record UnityPluginFetchResult(
-    string ManifestPath,
     string InstallRoot,
     List<UnityPluginFetchItemResult> Plugins);

@@ -1,0 +1,35 @@
+# External non-UPM Unity plugins to acquire with pinned SHA-256 / commit verification
+# (./tools/sfm-tools.sh unity fetch-plugins / ./vendor/unity-plugins/fetch.sh).
+# Supported source modes per plugin entry (may be combined):
+#   files:    raw single files verified by sha256
+#   archives: .zip / .nupkg archives verified by sha256 with selective extract mappings
+#   git:      Git repositories pinned to an exact 40-char commit SHA with selective paths
+#
+# Example:
+# unityPlugins:
+#   plugins:
+#     - name: my-dll
+#       version: "1.0.0"
+#       source: https://example.com/my-dll
+#       files:
+#         - url: https://example.com/my-dll/MyPlugin.dll
+#           sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+#           dest: MyPlugin.dll
+#     - name: my-nuget
+#       version: "1.4.2"
+#       archives:
+#         - url: https://www.nuget.org/api/v2/package/MyPkg/1.4.2
+#           sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+#           extract:
+#             - from: lib/net45/MyPkg.dll
+#               to: MyPkg.dll
+#     - name: my-scripts
+#       version: "1.0.0"
+#       git:
+#         url: https://github.com/owner/my-scripts.git
+#         commit: "0000000000000000000000000000000000000000"
+#         paths:
+#           - from: Assets/MyScripts
+#             to: MyScripts
+unityPlugins:
+  plugins: []

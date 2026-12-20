@@ -8,19 +8,14 @@ using CliWrap.Buffered;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
-using YamlDotNet.Core;
-using YamlDotNet.Serialization;
-using YamlDotNet.Serialization.NamingConventions;
 
 namespace Sfm.Tools.Services.Unity.Plugins;
 
-public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logger) : IDisposable
+public sealed partial class UnityPluginFetcher(
+    RepoConfigService configService,
+    ILogger<UnityPluginFetcher> logger) : IDisposable
 {
     private const string SpecStampFileName = ".sfm-spec-sha256";
-
-    private static readonly IDeserializer YamlDeserializer = new DeserializerBuilder()
-        .WithNamingConvention(CamelCaseNamingConvention.Instance)
-        .Build();
 
     private static readonly JsonSerializerOptions CanonicalJsonOptions = new()
     {
@@ -28,6 +23,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
     };
 
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromMinutes(5) };
+    private readonly RepoConfigService _configService = configService;
     private readonly ILogger<UnityPluginFetcher> _logger = logger;
 
     [GeneratedRegex(@"^[0-9a-f]{40}$")]
@@ -35,41 +31,28 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
 
     public void Dispose() => _httpClient.Dispose();
 
-    internal UnityPluginsManifest ParseManifest(string yamlText, string sourceLabel)
-    {
-        UnityPluginsManifest manifest;
-        try
-        {
-            manifest = YamlDeserializer.Deserialize<UnityPluginsManifest?>(yamlText) ?? new UnityPluginsManifest();
-        }
-        catch (YamlException ex)
-        {
-            throw new ConfigUsageException($"Invalid plugins manifest in '{sourceLabel}': {ex.Message}", ex);
-        }
-
-        manifest.Plugins ??= [];
-        ValidateManifest(manifest, sourceLabel);
-        return manifest;
-    }
-
     public async Task<UnityPluginFetchResult> FetchAsync(
-        string manifestPath,
-        string installRoot,
+        string? repoRootOrStartPath,
+        string? installRoot,
         CancellationToken cancellationToken = default)
     {
-        var fullManifest = Path.GetFullPath(manifestPath);
-        if (!File.Exists(fullManifest))
-            throw new ConfigUsageException($"Plugins manifest not found: '{fullManifest}'.");
+        var config = _configService.Load(repoRootOrStartPath, new ConfigLoadOptions(Tool: "unity-plugins"));
+        var manifest = config.Bind<UnityPluginsManifest>("unityPlugins");
+        manifest.Plugins ??= [];
+        ValidateManifest(manifest, "unityPlugins");
 
-        var fullInstallRoot = PathSafety.NormalizeDirectoryPath(installRoot);
-        var manifest = ParseManifest(await File.ReadAllTextAsync(fullManifest, cancellationToken), fullManifest);
-        var plugins = manifest.Plugins ?? [];
+        var fullInstallRoot = PathSafety.NormalizeDirectoryPath(
+            !string.IsNullOrWhiteSpace(installRoot)
+                ? installRoot
+                : Path.Combine(config.RepoRoot, "vendor", "unity-plugins", "install"));
+
+        var plugins = manifest.Plugins;
         var results = new List<UnityPluginFetchItemResult>(plugins.Count);
 
         if (plugins.Count == 0)
         {
-            _logger.LogInformation("No external Unity plugins configured in {ManifestPath}.", fullManifest);
-            return new UnityPluginFetchResult(fullManifest, fullInstallRoot, results);
+            _logger.LogInformation("No external Unity plugins configured under 'unityPlugins.plugins'.");
+            return new UnityPluginFetchResult(fullInstallRoot, results);
         }
 
         var tempParent = Path.GetDirectoryName(fullInstallRoot) ?? fullInstallRoot;
@@ -116,7 +99,7 @@ public sealed partial class UnityPluginFetcher(ILogger<UnityPluginFetcher> logge
             }
         }
 
-        return new UnityPluginFetchResult(fullManifest, fullInstallRoot, results);
+        return new UnityPluginFetchResult(fullInstallRoot, results);
     }
 
     private async Task StagePluginAsync(

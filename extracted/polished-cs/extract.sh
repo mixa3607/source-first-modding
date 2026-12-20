@@ -9,7 +9,7 @@ if [[ -e output ]]; then
     exit 1
 fi
 
-rename_private_members="$("$root/tools/sfm-tools.sh" config get classPolish.renameObfuscatedPrivateMembers --tool class-polish --default false)"
+rename_private_members="$("$root/tools/sfm-tools.sh" config get classPolish.renameObfuscatedPrivateMembers --tool class-polish)"
 reconstructed_rel="$("$root/tools/sfm-tools.sh" config get datasets.reconstructedRoot)"
 reconstructed_root="$([[ "$reconstructed_rel" = /* ]] && printf '%s' "$reconstructed_rel" || printf '%s/%s' "$root" "$reconstructed_rel")"
 plans_root="$here/plans"

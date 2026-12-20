@@ -16,11 +16,7 @@ scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend
 case "$scripting_backend" in
     mono)
         "$root/original/check.sh"
-        managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
-        if [[ -z "$managed_rel" ]]; then
-            data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
-            managed_rel="original/files/$data_dir/Managed"
-        fi
+        managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir)"
         ref_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
         ;;
     il2cpp)

@@ -9,7 +9,7 @@ if [[ -e output ]]; then
     exit 1
 fi
 
-scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend)"
 case "$scripting_backend" in
     il2cpp|mono)
         ;;
@@ -19,7 +19,7 @@ case "$scripting_backend" in
         ;;
 esac
 
-lang_version="$("$root/tools/sfm-tools.sh" config get game.langVersion --default 9.0)"
+lang_version="$("$root/tools/sfm-tools.sh" config get game.langVersion)"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
@@ -29,11 +29,7 @@ log="$work/extract.log"
 
 if [[ "$scripting_backend" == "mono" ]]; then
     "$root/original/check.sh"
-    managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir 2>/dev/null || true)"
-    if [[ -z "$managed_rel" ]]; then
-        data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
-        managed_rel="original/files/$data_dir/Managed"
-    fi
+    managed_rel="$("$root/tools/sfm-tools.sh" config get datasets.managedDir)"
     managed_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
     test -s "$managed_dir/UnityEngine.CoreModule.dll"
 
@@ -46,7 +42,8 @@ if [[ "$scripting_backend" == "mono" ]]; then
         --hint-base-dir "$here/output/managed" >> "$log" 2>&1
     test -s "$work/managed/UnityEngine.CoreModule/UnityEngine.CoreModule.csproj"
 else
-    cpp2il_dir="$root/extracted/cpp2il/output"
+    cpp2il_rel="$("$root/tools/sfm-tools.sh" config get datasets.cpp2ilOutput)"
+    cpp2il_dir="$([[ "$cpp2il_rel" = /* ]] && printf '%s' "$cpp2il_rel" || printf '%s/%s' "$root" "$cpp2il_rel")"
     interop_dir="$root/extracted/bepinex-libs/output/interop"
     core_dir="$root/extracted/bepinex-libs/output/core"
 

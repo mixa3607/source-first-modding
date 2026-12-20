@@ -72,7 +72,6 @@ internal sealed class CommandHandlers(
 
     public Task<int> FetchPluginsAsync(
         DirectoryInfo? repoRoot,
-        FileInfo? manifest,
         DirectoryInfo? installRoot,
         CancellationToken cancellationToken) =>
         CommandExecution.RunJsonAsync(
@@ -80,14 +79,7 @@ internal sealed class CommandHandlers(
             _files,
             _serializer,
             "Unity plugin fetch",
-            () =>
-            {
-                var manifestPath = manifest?.FullName
-                    ?? Path.Combine(_configService.FindRepoRoot(repoRoot?.FullName), "vendor", "unity-plugins", "plugins.yaml");
-                var targetInstallRoot = installRoot?.FullName
-                    ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(manifestPath))!, "install");
-                return _pluginFetcher.FetchAsync(manifestPath, targetInstallRoot, cancellationToken);
-            });
+            () => _pluginFetcher.FetchAsync(repoRoot?.FullName, installRoot?.FullName, cancellationToken));
 
     public int BuildAssetIndex(
         DirectoryInfo? dataDir,

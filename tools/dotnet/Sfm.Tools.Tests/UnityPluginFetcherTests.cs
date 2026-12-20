@@ -6,6 +6,8 @@ using System.Text;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sfm.Common.Services;
+using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Unity.Plugins;
 using Xunit;
 
@@ -50,37 +52,40 @@ public sealed class UnityPluginFetcherTests : IDisposable
 
         try
         {
-            var vendorDir = Path.Combine(_tempDir, "vendor");
-            var installRoot = Path.Combine(vendorDir, "install");
-            Directory.CreateDirectory(vendorDir);
+            var repoDir = Path.Combine(_tempDir, "repo");
+            var configDir = Path.Combine(repoDir, "config");
+            var installRoot = Path.Combine(repoDir, "vendor", "unity-plugins", "install");
+            Directory.CreateDirectory(configDir);
 
-            var manifestPath = Path.Combine(vendorDir, "plugins.yaml");
-            await File.WriteAllTextAsync(manifestPath, $"""
-                plugins:
-                  - name: demo-nupkg
-                    version: "1.0.0"
-                    archives:
-                      - url: http://127.0.0.1:{port}/good.nupkg
-                        sha256: "{goodZipHash}"
-                        extract:
-                          - from: lib/net45/DemoLib.dll
-                            to: DemoLib.dll
-                          - from: content/Scripts
-                            to: Scripts
-                  - name: demo-git
-                    version: "1.0.0"
-                    git:
-                      url: "file://{gitOrigin}"
-                      commit: "{commitSha}"
-                      paths:
-                        - from: Assets/ColorPicker
-                          to: ColorPicker
-                        - from: Assets/ColorPicker/Picker.cs
-                          to: ""
+            await File.WriteAllTextAsync(Path.Combine(repoDir, "game.yaml"), "{}\n", ct);
+            await File.WriteAllTextAsync(Path.Combine(configDir, "unity-plugins.yaml"), $"""
+                unityPlugins:
+                  plugins:
+                    - name: demo-nupkg
+                      version: "1.0.0"
+                      archives:
+                        - url: http://127.0.0.1:{port}/good.nupkg
+                          sha256: "{goodZipHash}"
+                          extract:
+                            - from: lib/net45/DemoLib.dll
+                              to: DemoLib.dll
+                            - from: content/Scripts
+                              to: Scripts
+                    - name: demo-git
+                      version: "1.0.0"
+                      git:
+                        url: "file://{gitOrigin}"
+                        commit: "{commitSha}"
+                        paths:
+                          - from: Assets/ColorPicker
+                            to: ColorPicker
+                          - from: Assets/ColorPicker/Picker.cs
+                            to: ""
                 """, ct);
 
-            using var fetcher = new UnityPluginFetcher(NullLogger<UnityPluginFetcher>.Instance);
-            var first = await fetcher.FetchAsync(manifestPath, installRoot, ct);
+            var configService = new RepoConfigService(new RepoManager());
+            using var fetcher = new UnityPluginFetcher(configService, NullLogger<UnityPluginFetcher>.Instance);
+            var first = await fetcher.FetchAsync(repoDir, installRoot, ct);
 
             Assert.Equal(2, first.Plugins.Count);
             Assert.All(first.Plugins, p => Assert.Equal("installed", p.Status));
@@ -92,7 +97,7 @@ public sealed class UnityPluginFetcherTests : IDisposable
             Assert.True(File.Exists(Path.Combine(installRoot, "demo-git", ".sfm-spec-sha256")));
             Assert.Equal(1, Volatile.Read(ref requestCount[0]));
 
-            var second = await fetcher.FetchAsync(manifestPath, installRoot, ct);
+            var second = await fetcher.FetchAsync(repoDir, installRoot, ct);
             Assert.All(second.Plugins, p => Assert.Equal("cached", p.Status));
             Assert.Equal(1, Volatile.Read(ref requestCount[0]));
         }

@@ -63,11 +63,11 @@ Contracts and invariants:
 
 ### `unity fetch-plugins`
 
-Downloads and verifies pinned external non-UPM Unity plugins declared in [`vendor/unity-plugins/plugins.yaml`](../../../../vendor/unity-plugins/plugins.yaml) (raw `files`, `.zip`/`.nupkg` `archives` verified by SHA-256, and `git` repositories pinned to a 40-character commit SHA). Skips plugins whose `.sfm-spec-sha256` stamp already matches.
+Downloads and verifies pinned external non-UPM Unity plugins declared under `unityPlugins` in [`config/unity-plugins.yaml`](../../../../config/unity-plugins.yaml) (loaded through `--tool unity-plugins`; supports raw `files`, `.zip`/`.nupkg` `archives` verified by SHA-256, and `git` repositories pinned to a 40-character commit SHA). Skips plugins whose `.sfm-spec-sha256` stamp already matches.
 
 ```sh
 ./tools/sfm-tools.sh unity fetch-plugins
-./tools/sfm-tools.sh unity fetch-plugins --manifest path/to/plugins.yaml --install-root path/to/install
+./tools/sfm-tools.sh unity fetch-plugins --install-root path/to/install
 ```
 
 ### `unity index`

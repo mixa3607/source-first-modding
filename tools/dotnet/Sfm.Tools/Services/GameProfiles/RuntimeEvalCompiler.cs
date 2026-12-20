@@ -55,12 +55,12 @@ internal sealed class RuntimeEvalCompiler(
             ? rawBackend.Trim().ToLowerInvariant()
             : "il2cpp";
 
-        var dataDir = config.TryBind<string>("game.dataDir", out var rawDataDir) &&
-                      !string.IsNullOrWhiteSpace(rawDataDir)
-            ? rawDataDir.Trim()
+        var managedDir = config.TryBind<string>("datasets.managedDir", out var rawManagedDir) &&
+                         !string.IsNullOrWhiteSpace(rawManagedDir)
+            ? config.ResolvePath(rawManagedDir)
             : string.Empty;
 
-        var references = LoadRuntimeReferences(repoRootPath, backend, dataDir, out var loadedAssemblies);
+        var references = LoadRuntimeReferences(repoRootPath, backend, managedDir, out var loadedAssemblies);
         _logger.LogInformation(
             "Compiling runtime C# script ({Backend}, {RefCount} references): {ScriptPath}",
             backend,
@@ -154,7 +154,7 @@ internal sealed class RuntimeEvalCompiler(
     private static List<MetadataReference> LoadRuntimeReferences(
         string repoRootPath,
         string backend,
-        string dataDir,
+        string managedDir,
         out HashSet<string> loadedAssemblies)
     {
         var references = new List<MetadataReference>();
@@ -162,10 +162,9 @@ internal sealed class RuntimeEvalCompiler(
 
         if (string.Equals(backend, "mono", StringComparison.OrdinalIgnoreCase))
         {
-            if (string.IsNullOrWhiteSpace(dataDir))
-                throw new ConfigQueryException("Configuration key 'game.dataDir' must not be empty for Mono runtime compilation.");
+            if (string.IsNullOrWhiteSpace(managedDir))
+                throw new ConfigQueryException("Configuration key 'datasets.managedDir' must not be empty for Mono runtime compilation.");
 
-            var managedDir = Path.Combine(repoRootPath, "original", "files", dataDir, "Managed");
             if (!Directory.Exists(managedDir))
                 throw new DirectoryNotFoundException($"Mono Managed directory not found: {managedDir}");
 

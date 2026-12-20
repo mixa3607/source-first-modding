@@ -105,20 +105,15 @@ internal static class CommandRegistration
         var command = parentCommand.AddCommand("fetch-plugins",
             "Download and verify pinned external non-UPM Unity plugins (raw files, .zip/.nupkg archives, and pinned Git commits)");
 
-        var manifestOpt = command.AddOption(new Option<FileInfo?>("--manifest")
-        {
-            Description = "Path to plugins.yaml manifest (defaults to <repoRoot>/vendor/unity-plugins/plugins.yaml)",
-        });
         var installRootOpt = command.AddOption(new Option<DirectoryInfo?>("--install-root")
         {
-            Description = "Destination directory for installed plugins (defaults to <manifestDir>/install)",
+            Description = "Destination directory for installed plugins (defaults to <repoRoot>/vendor/unity-plugins/install)",
         });
         var repoRootOpt = command.AddRepoRootOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts, ct) => handler.FetchPluginsAsync(
                 opts.GetValue(repoRootOpt),
-                opts.GetValue(manifestOpt),
                 opts.GetValue(installRootOpt),
                 ct));
     }

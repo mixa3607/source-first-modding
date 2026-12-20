@@ -8,7 +8,7 @@ if [[ -e output ]]; then
     echo "output/ already exists; move it aside before extracting again." >&2
     exit 1
 fi
-scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend)"
 if [[ "$scripting_backend" != "il2cpp" ]]; then
     echo "cpp2il extraction requires game.scriptingBackend=il2cpp (got '$scripting_backend')." >&2
     exit 1

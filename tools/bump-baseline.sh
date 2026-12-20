@@ -30,9 +30,6 @@ done
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-if [[ -z "$prev_name" && -f "$root/original/manifest.json" ]]; then
-    prev_name="$(jq -r '.version // empty' "$root/original/manifest.json")"
-fi
 if [[ -z "$prev_name" ]]; then
     prev_name="$("$root/tools/sfm-tools.sh" config get game.version)"
 fi

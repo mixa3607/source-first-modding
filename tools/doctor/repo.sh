@@ -17,7 +17,7 @@ check_repo() {
         if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" ]]; then
             ida_url="$("$tools_dir/sfm-tools.sh" config get mcp.idaPro.url --repo-root "$repo_root" 2>/dev/null || true)"
             unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion --repo-root "$repo_root" 2>/dev/null || true)"
-            scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" --default il2cpp 2>/dev/null || echo il2cpp)"
+            scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" 2>/dev/null || true)"
             data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir --repo-root "$repo_root" 2>/dev/null || true)"
             case "$scripting_backend" in
                 il2cpp|mono)

@@ -8,7 +8,7 @@ if [[ -e output || -L output ]]; then
     exit 1
 fi
 
-scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend --default il2cpp)"
+scripting_backend="$("$root/tools/sfm-tools.sh" config get game.scriptingBackend)"
 case "$scripting_backend" in
     il2cpp|mono)
         ;;

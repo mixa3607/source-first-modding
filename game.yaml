@@ -13,10 +13,13 @@ mcp:
 
 datasets:
   gameAssembly: original/files/GameAssembly.dll
+  managedDir: null
   idaDatabase: extracted/ida-db/output/GameAssembly.dll.i64
   il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
+  cpp2ilOutput: extracted/cpp2il/output
   unityDatabase: extracted/unity-assets/output/unity-assets.sqlite
   exportedProjectDir: extracted/unity-assets/output/unity-project/ExportedProject
+  guidBaselineDir: null
   decompiledRoot: extracted/decompiled-cs/output/cpp2il
   reconstructedRoot: extracted/reconstructed-cs/output
   polishedRoot: extracted/polished-cs/output
