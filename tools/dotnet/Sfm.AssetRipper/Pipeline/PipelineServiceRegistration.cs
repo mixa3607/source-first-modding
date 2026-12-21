@@ -17,6 +17,7 @@ internal static class PipelineServiceRegistration
             .AddTransient<IRipperPipelineModifier, ReflectionProbeModifier>()
             .AddTransient<IRipperPipelineModifier, TmpDynamicFontModifier>()
             .AddTransient<IRipperPipelineModifier, RgbmLightmapModifier>()
+            .AddTransient<IRipperPipelineModifier, GraphicsAndQualitySettingsModifier>()
             .AddTransient<IRipperPipelineModifier, SpritePackageModifier>()
             .AddTransient<IRipperPipelineModifier, UrpProjectSettingsModifier>()
             .AddTransient<IRipperPipelineModifier, ShaderRipperModifier>();

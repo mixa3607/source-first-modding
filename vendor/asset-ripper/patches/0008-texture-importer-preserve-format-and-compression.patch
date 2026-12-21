@@ -1,0 +1,70 @@
+diff --git a/Source/AssetRipper.Export.UnityProjects/Textures/ImporterFactory.cs b/Source/AssetRipper.Export.UnityProjects/Textures/ImporterFactory.cs
+index 6a2a253..630c075 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Textures/ImporterFactory.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Textures/ImporterFactory.cs
+@@ -60,15 +60,16 @@ public static class ImporterFactory
+ 			? data.TextureType
+ 			: TextureImporterType.Advanced;
+ 		instance.TextureShapeE = data.TextureShape;
++		ApplySingleChannelSettings(instance, data);
+ 
+ 		ITextureImporterPlatformSettings platformSettings = instance.PlatformSettings.AddNew();
+ 		platformSettings.BuildTarget = "DefaultTexturePlatform";
+ 		platformSettings.MaxTextureSize = instance.MaxTextureSize;
+ 		platformSettings.ResizeAlgorithm = (int)TextureResizeAlgorithm.Mitchell;
+ 		platformSettings.Format = (int)TextureImporterFormat.Automatic;
+-		platformSettings.TextureCompression = (int)TextureImporterCompression.CompressedHQ;//Uncompressed results in a significantly larger Library folder
++		platformSettings.TextureCompression = (int)ResolveTextureCompression(data.Format);
+ 		platformSettings.CompressionQuality = 50;
+-		platformSettings.CrunchedCompression = false;
++		platformSettings.CrunchedCompression = data.Format.IsCrunched();
+ 		platformSettings.AllowsAlphaSplitting = false;
+ 		platformSettings.Overridden = false;
+ 		platformSettings.AndroidETC2FallbackOverride = (int)AndroidETC2FallbackOverride.UseBuildSettings;
+@@ -82,6 +83,46 @@ public static class ImporterFactory
+ 		return instance;
+ 	}
+ 
++	private static void ApplySingleChannelSettings(ITextureImporter instance, TextureImporterData data)
++	{
++		if (data.TextureType != TextureImporterType.Default
++			|| data.TextureShape != TextureImporterShape.Texture2D
++			|| !instance.Has_SingleChannelComponent())
++		{
++			return;
++		}
++
++		switch (data.Format)
++		{
++			case TextureFormat.Alpha8:
++				instance.TextureTypeE = TextureImporterType.SingleChannel;
++				instance.SingleChannelComponent = (int)TextureImporterSingleChannelComponent.Alpha;
++				instance.AlphaIsTransparency = 0;
++				break;
++			case TextureFormat.R8:
++			case TextureFormat.R16:
++			case TextureFormat.RHalf:
++			case TextureFormat.RFloat:
++			case TextureFormat.BC4:
++			case TextureFormat.EAC_R:
++			case TextureFormat.EAC_R_SIGNED:
++			case TextureFormat.R8_SIGNED:
++			case TextureFormat.R16_SIGNED:
++				instance.TextureTypeE = TextureImporterType.SingleChannel;
++				instance.SingleChannelComponent = (int)TextureImporterSingleChannelComponent.Red;
++				instance.AlphaIsTransparency = 0;
++				break;
++		}
++	}
++
++	private static TextureImporterCompression ResolveTextureCompression(TextureFormat format) => format switch
++	{
++		TextureFormat.BC6H or TextureFormat.BC7 => TextureImporterCompression.CompressedHQ,
++		TextureFormat.ARGBFloat or TextureFormat.BGR24 => TextureImporterCompression.Uncompressed,
++		_ when format.IsRgb() => TextureImporterCompression.Uncompressed,
++		_ => TextureImporterCompression.Compressed,
++	};
++
+ 	private static int CalculateMaxTextureSize(int width, int height)
+ 	{
+ 		int maxSideLength = int.Max(width, height);
