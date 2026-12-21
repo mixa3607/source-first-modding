@@ -27,7 +27,8 @@ internal sealed record BootstrapRebindPhaseResult(
     List<UnpackUnityPackageResult> UnpackedResources,
     UnityRebindResult? Report,
     UnityRebindResult? RelaxedReport,
-    List<string> PluginsRemoved);
+    List<string> PluginsRemoved,
+    List<ShadowedResourceWarning> ShadowedResources);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapCompileLogReport(

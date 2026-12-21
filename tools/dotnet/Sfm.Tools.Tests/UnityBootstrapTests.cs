@@ -78,6 +78,42 @@ public sealed class UnityBootstrapTests : IDisposable
         Assert.False(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Fonts", "LiberationSans.ttf")));
     }
 
+    [Fact]
+    public void FindShadowedResources_DetectsPackageCacheAndEmbeddedCollisionsAndIgnoresEditorAndSamples()
+    {
+        var fixes = new UnityProjectFixesService();
+        var projectDir = Path.Combine(_temp, "shadow-project");
+
+        void Touch(params string[] parts)
+        {
+            var full = Path.Combine([projectDir, .. parts]);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, "x");
+        }
+
+        Touch("Assets", "Resources", "SimpleFileBrowserCanvas.prefab");
+        Touch("Assets", "Resources", "SimpleFileBrowserCanvas.prefab.meta");
+        Touch("Assets", "Resources", "UI", "Panel.prefab");
+        Touch("Assets", "Editor", "Resources", "EditorOnly.asset");
+
+        Touch("Library", "PackageCache", "com.yasirkula.simplefilebrowser@1.0.0", "Runtime", "Resources", "SimpleFileBrowserCanvas.prefab");
+        Touch("Library", "PackageCache", "com.yasirkula.simplefilebrowser@1.0.0", "Runtime", "Resources", "SimpleFileBrowserCanvas.prefab.meta");
+        Touch("Library", "PackageCache", "com.yasirkula.simplefilebrowser@1.0.0", "Samples~", "Resources", "SimpleFileBrowserCanvas.prefab");
+        Touch("Library", "PackageCache", "com.yasirkula.simplefilebrowser@1.0.0", "Editor", "Resources", "EditorOnly.asset");
+        Touch("Packages", "com.custom.panels", "Resources", "UI", "Panel.prefab");
+
+        var warnings = fixes.FindShadowedResources(projectDir);
+
+        Assert.Equal(2, warnings.Count);
+        Assert.Equal("SimpleFileBrowserCanvas", warnings[0].ResourcePath);
+        Assert.Equal("Assets/Resources/SimpleFileBrowserCanvas.prefab", warnings[0].AssetPath);
+        Assert.Equal("Library/PackageCache/com.yasirkula.simplefilebrowser@1.0.0/Runtime/Resources/SimpleFileBrowserCanvas.prefab", warnings[0].PackagePath);
+
+        Assert.Equal("UI/Panel", warnings[1].ResourcePath);
+        Assert.Equal("Assets/Resources/UI/Panel.prefab", warnings[1].AssetPath);
+        Assert.Equal("Packages/com.custom.panels/Resources/UI/Panel.prefab", warnings[1].PackagePath);
+    }
+
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)
     {
         using var fs = File.Create(path);

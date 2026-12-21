@@ -341,7 +341,7 @@ internal sealed class UnityBootstrapService(
         if (config.DryRun && !Directory.Exists(Path.Combine(config.TargetDir, "Assets")))
         {
             _logger.LogInformation("Skipping rebind scan in dry-run (target Assets/ not yet synced).");
-            return new BootstrapRebindPhaseResult(unpackedResources, null, null, []);
+            return new BootstrapRebindPhaseResult(unpackedResources, null, null, [], []);
         }
 
         var resolvedUnityData = !string.IsNullOrEmpty(unityDataDir) && Directory.Exists(unityDataDir) ? unityDataDir : null;
@@ -391,7 +391,17 @@ internal sealed class UnityBootstrapService(
             .Where(relDll => _fixes.RemovePluginAndMeta(config.TargetDir, relDll, config.DryRun))
             .ToList();
 
-        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved);
+        var shadowedResources = _fixes.FindShadowedResources(config.TargetDir);
+        foreach (var shadow in shadowedResources)
+        {
+            _logger.LogWarning(
+                "UPM package resource shadows Assets resource '{ResourcePath}': package='{PackagePath}', asset='{AssetPath}'",
+                shadow.ResourcePath,
+                shadow.PackagePath,
+                shadow.AssetPath);
+        }
+
+        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved, shadowedResources);
     }
 
     private async Task<BootstrapCompileLogReport> RunVerifyCompilePhaseAsync(

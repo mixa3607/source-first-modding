@@ -11,6 +11,9 @@ namespace Sfm.Tools.Services.Unity.Bootstrap;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ManifestPatchResult(int Configured, int Updated);
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record ShadowedResourceWarning(string ResourcePath, string AssetPath, string PackagePath);
+
 public sealed class UnityProjectFixesService
 {
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
@@ -157,6 +160,127 @@ public sealed class UnityProjectFixesService
 
         return new ManifestPatchResult(packages.Count, updated);
     }
+
+    public List<ShadowedResourceWarning> FindShadowedResources(string projectDir)
+    {
+        var assetsDir = Path.Combine(projectDir, "Assets");
+        if (!Directory.Exists(assetsDir))
+            return [];
+
+        var assetResources = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, relPath) in EnumerateRuntimeResources(projectDir, assetsDir, skipTestsDir: false))
+        {
+            if (!assetResources.TryGetValue(key, out var list))
+            {
+                list = [];
+                assetResources[key] = list;
+            }
+
+            list.Add(relPath);
+        }
+
+        if (assetResources.Count == 0)
+            return [];
+
+        var warnings = new List<ShadowedResourceWarning>();
+        var packageRoots = new List<string>();
+        foreach (var parent in (string[])[Path.Combine(projectDir, "Library", "PackageCache"), Path.Combine(projectDir, "Packages")])
+        {
+            if (Directory.Exists(parent))
+                packageRoots.AddRange(Directory.EnumerateDirectories(parent));
+        }
+
+        foreach (var pkgRoot in packageRoots)
+        {
+            foreach (var (key, pkgRel) in EnumerateRuntimeResources(projectDir, pkgRoot, skipTestsDir: true))
+            {
+                if (!assetResources.TryGetValue(key, out var assetPaths))
+                    continue;
+
+                foreach (var assetRel in assetPaths)
+                    warnings.Add(new ShadowedResourceWarning(key, assetRel, pkgRel));
+            }
+        }
+
+        warnings.Sort(static (a, b) =>
+        {
+            var cmp = StringComparer.OrdinalIgnoreCase.Compare(a.ResourcePath, b.ResourcePath);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.Ordinal.Compare(a.AssetPath, b.AssetPath);
+            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.PackagePath, b.PackagePath);
+        });
+        return warnings;
+    }
+
+    private static IEnumerable<(string ResourceKey, string ProjectRelativePath)> EnumerateRuntimeResources(
+        string projectRoot,
+        string scanRoot,
+        bool skipTestsDir)
+    {
+        var pending = new Stack<string>();
+        pending.Push(scanRoot);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(sub);
+                if (IsIgnoredUnityFolder(name)
+                    || string.Equals(name, "Editor", StringComparison.OrdinalIgnoreCase)
+                    || (skipTestsDir && string.Equals(name, "Tests", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (string.Equals(name, "Resources", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var file in EnumerateResourceFiles(sub))
+                    {
+                        var relUnderRes = PathSafety.GetRelativeUnixPath(sub, file);
+                        var ext = Path.GetExtension(relUnderRes);
+                        var key = string.IsNullOrEmpty(ext) ? relUnderRes : relUnderRes[..^ext.Length];
+                        yield return (key, PathSafety.GetRelativeUnixPath(projectRoot, file));
+                    }
+
+                    continue;
+                }
+
+                pending.Push(sub);
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateResourceFiles(string resourcesRoot)
+    {
+        var pending = new Stack<string>();
+        pending.Push(resourcesRoot);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                var name = Path.GetFileName(file);
+                if (name.StartsWith('.')
+                    || name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                yield return file;
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                if (!IsIgnoredUnityFolder(Path.GetFileName(sub)))
+                    pending.Push(sub);
+            }
+        }
+    }
+
+    private static bool IsIgnoredUnityFolder(string name) =>
+        string.IsNullOrEmpty(name) || name.StartsWith('.') || name.EndsWith('~');
 
     private static void WriteMetaIfMissing(string assetPath, string seedPrefix, string projectRoot, Func<string, string> buildMeta)
     {

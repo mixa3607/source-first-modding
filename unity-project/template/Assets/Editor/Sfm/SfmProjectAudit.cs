@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -42,6 +43,7 @@ public static class SfmProjectAudit
     public static void AuditProject()
     {
         int hardErrors = AuditMaterials() + AuditAnimationClips() + AuditScenes();
+        AuditShadowedResources();
         if (Application.isBatchMode)
             EditorApplication.Exit(hardErrors > 0 ? 1 : 0);
     }
@@ -205,5 +207,101 @@ public static class SfmProjectAudit
 
         Debug.Log($"[SfmAudit] Summary: scenes={scenes.Length}, missingScripts={totalMissing}, badRenderers={totalBadRenderers}, unbakedProbes={totalUnbakedProbes}, hardErrors={hardErrors}");
         return hardErrors;
+    }
+
+    private static void AuditShadowedResources()
+    {
+        var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+        var assetsDir = Path.Combine(projectRoot, "Assets");
+        if (!Directory.Exists(assetsDir)) return;
+
+        var assetResources = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, relPath) in EnumerateRuntimeResources(projectRoot, assetsDir, skipTestsDir: false))
+        {
+            if (!assetResources.TryGetValue(key, out var list))
+            {
+                list = new List<string>();
+                assetResources[key] = list;
+            }
+            list.Add(relPath);
+        }
+
+        if (assetResources.Count == 0)
+        {
+            Debug.Log("[SfmAudit] Shadowed Resources checked: collisions=0");
+            return;
+        }
+
+        int collisions = 0;
+        foreach (var parent in new[] { Path.Combine(projectRoot, "Library", "PackageCache"), Path.Combine(projectRoot, "Packages") })
+        {
+            if (!Directory.Exists(parent)) continue;
+            foreach (var pkgRoot in Directory.EnumerateDirectories(parent))
+            {
+                foreach (var (key, pkgRel) in EnumerateRuntimeResources(projectRoot, pkgRoot, skipTestsDir: true))
+                {
+                    if (!assetResources.TryGetValue(key, out var assetPaths)) continue;
+                    foreach (var assetRel in assetPaths)
+                    {
+                        collisions++;
+                        Debug.LogWarning($"[SfmAudit] WARN UPM package resource shadows Assets resource '{key}': package='{pkgRel}', asset='{assetRel}'");
+                    }
+                }
+            }
+        }
+
+        Debug.Log($"[SfmAudit] Shadowed Resources checked: collisions={collisions}");
+    }
+
+    private static IEnumerable<(string Key, string RelPath)> EnumerateRuntimeResources(string projectRoot, string scanRoot, bool skipTestsDir)
+    {
+        var pending = new Stack<string>();
+        pending.Push(scanRoot);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(sub);
+                if (string.IsNullOrEmpty(name) || name.StartsWith(".") || name.EndsWith("~")
+                    || string.Equals(name, "Editor", StringComparison.OrdinalIgnoreCase)
+                    || (skipTestsDir && string.Equals(name, "Tests", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (string.Equals(name, "Resources", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var file in Directory.EnumerateFiles(sub, "*", SearchOption.AllDirectories))
+                    {
+                        var fileName = Path.GetFileName(file);
+                        if (fileName.StartsWith(".")
+                            || fileName.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var relUnderRes = GetRelativeUnixPath(sub, file);
+                        if (relUnderRes.Split('/').Any(seg => seg.StartsWith(".") || seg.EndsWith("~")))
+                            continue;
+                        var ext = Path.GetExtension(relUnderRes);
+                        var key = string.IsNullOrEmpty(ext) ? relUnderRes : relUnderRes.Substring(0, relUnderRes.Length - ext.Length);
+                        yield return (key, GetRelativeUnixPath(projectRoot, file));
+                    }
+                    continue;
+                }
+
+                pending.Push(sub);
+            }
+        }
+    }
+
+    private static string GetRelativeUnixPath(string root, string fullPath)
+    {
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rel = fullPath.Length > prefix.Length ? fullPath.Substring(prefix.Length + 1) : fullPath;
+        return rel.Replace('\\', '/');
     }
 }
