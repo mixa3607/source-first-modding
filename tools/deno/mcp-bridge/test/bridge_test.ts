@@ -148,13 +148,42 @@ Deno.test("cache survives outages; reconnects work; lost mutation responses are 
       stdout: "piped",
       stderr: "piped",
     }).spawn();
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    child.kill("SIGTERM");
-    const status = await child.status;
-    await child.stdin.close().catch(() => {});
-    await child.stdout.cancel().catch(() => {});
-    await child.stderr.cancel().catch(() => {});
-    assertEquals(status.code, 0);
+    const writer = child.stdin.getWriter();
+    const reader = child.stdout.getReader();
+    try {
+      await writer.write(
+        new TextEncoder().encode(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "sigterm-check", version: "1" },
+            },
+          }) + "\n",
+        ),
+      );
+      const decoder = new TextDecoder();
+      let response = "";
+      while (!response.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("Bridge exited before responding to initialize");
+        response += decoder.decode(value, { stream: true });
+      }
+      assertStringIncludes(response, '"result"');
+
+      child.kill("SIGTERM");
+      const status = await child.status;
+      assertEquals(status.code, 0);
+    } finally {
+      writer.releaseLock();
+      reader.releaseLock();
+      await child.stdin.close().catch(() => {});
+      await child.stdout.cancel().catch(() => {});
+      await child.stderr.cancel().catch(() => {});
+    }
   } finally {
     await client.close();
     await fixture.shutdown();
