@@ -48,13 +48,10 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
    ./tools/sfm-tools.sh profile stop profiles/<profile-name>
    ```
 4. While the game is running with `Sfm.Mods.RuntimeMcp` enabled, use the `unity-runtime` MCP bridge ([`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)) to inspect live scene objects, read buffered logs, capture screenshots, and execute C# snippets directly in-game.
-5. Confirm in `BepInEx/LogOutput.log`:
-   - `Chainloader startup complete`
-   - Your plugin loaded with `0` exceptions
-   - Your Harmony patch or runtime feature actually fired in-game (a clean build or sync alone is not proof of in-game behavior).
+5. Confirm in `BepInEx/LogOutput.log` that `Chainloader startup complete` appears, the plugin loaded with `0` exceptions, and the Harmony patch or runtime feature actually fired in-game.
 
 ## 5. Stage 3b exit check
 
 1. Check off **Stage 3b** in [`STATUS.md`](../../STATUS.md).
 2. Commit mod sources, `layer.yaml`, `Sfm.Mods.slnx`, `profiles/<name>/profile.yaml`, and `STATUS.md` (keep disposable `bin/` and `obj/` out of Git).
-3. In the final handoff message, give the operator both the copy-paste launch command (`./tools/sfm-tools.sh profile run profiles/<profile-name>`) and the exact Windows NTFS path (`<WIN_RUN_DIR>\<exeName>.exe`) so they can play the modded game directly without hunting for the folder.
+3. Report the launch command (`./tools/sfm-tools.sh profile run profiles/<profile-name>`) and Windows NTFS executable path (`<WIN_RUN_DIR>\<exeName>.exe`).

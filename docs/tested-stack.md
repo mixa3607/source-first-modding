@@ -47,17 +47,16 @@ Deterministic Stage 2 gates verify compilation at `game.langVersion`, type/attri
 Field notes observed across recovered Unity projects (useful during Stage 3a bug hunting):
 
 - **UPM `Resources/` shadowing**: `PackageCache/.../Resources/` prefabs can silently shadow identically named prefabs in `Assets/Resources/`. If a package shadows game resources, vendor the plugin into `Assets/` without its conflicting `Resources/` prefabs.
-- **Instancing shader stripping**: `GraphicsSettings.asset` `m_InstancingStripping` set to `0` (Strip Unused) can break shaders used only via dynamic `Graphics.DrawMeshInstanced` in standalone builds; set it to `2` (Keep All) if instanced meshes fail to render.
+- **Instancing shader stripping**: `Sfm.AssetRipper`'s `GraphicsAndQualitySettingsModifier` preserves GPU instancing variants when shaders use `INSTANCING_ON`; if instanced meshes still fail to render in standalone builds, verify `GraphicsSettings.asset` `m_InstancingStripping` is `2` (Keep All).
 - **Tight-trimmed standalone `Sprite` assets**: AssetRipper can export standalone 1:1 `Assets/Sprite/*.asset` files with tight-trimmed `m_Rect < Texture2D size` and `textureRectOffset == (0, 0)`, stretching `UI.Image` icons/logos. When remapping references to native `Texture2D` `{fileID: 21300000, guid: <pngGuid>, type: 3}` (excluding multi-sprite sheets), transform `m_Border` and `m_Pivot` from tight-rect space back to full-texture space using `textureRectOffset` so 9-slice borders do not shrink.
-- **ext4-to-NTFS case-only filename collisions**: Unity bundles can contain case-colliding asset paths (such as `Water.asset`/`water.asset`). `Sfm.AssetRipper` automatically disambiguates colliding files during Stage 1 export as `*__case<N>.<ext>`, keeping `.meta` GUIDs aligned from the start; collisions inside `Assets/Resources/` (logged as warnings in `asset-ripper.log`) still require checking `Resources.Load` lookups by path.
+- **ext4-to-NTFS case-only filename collisions**: `Sfm.AssetRipper` disambiguates case-colliding asset paths as `*__case<N>.<ext>` during Stage 1 export; collisions inside `Assets/Resources/` (logged as warnings in `asset-ripper.log`) still require checking `Resources.Load` lookups by path.
 - **Stale `Library/PlayerDataCache` after restoring missing GUIDs**: Unity's incremental player cache can skip re-serializing `data.unity3d` when newly restored `.asset` files resolve previously dangling GUIDs without touching scene files. Delete `Library/PlayerDataCache/<Target>` before rebuilding when restoring missing assets.
 - **`Assets/Resources/` dummy shaders**: Shaders loaded via `Resources.Load` are exported under `Assets/Resources/` rather than `Assets/Shader/`. Check `grep -rl 'DummyShader' Assets/` (not only `Assets/Shader/`) before declaring shader recovery complete.
-- **Legacy `.png.meta` `textureFormat` on Unity 2022**: AssetRipper can emit legacy `TextureImporter` `textureFormat` fields without matching `platformSettings.format`, causing Unity 2022 to fall back to lossy `DXT5`/`BC7` on `Alpha8` TMP SDF atlases, blue noise, LUTs, and uncompressed UI palettes/cursors.
+- **Texture compression on sensitive UI/LUT/SDF atlases**: `vendor/asset-ripper` patch `0008` preserves uncompressed and single-channel `Alpha8` `TextureImporter` settings; during Stage 3a audit, spot-check `.png.meta` `platformSettings` on cursors, LUTs, blue noise, and static `Alpha8` TMP SDF atlases if visual banding appears.
 
 ## Known boundaries and non-goals
 
-- **No game-version bump workflow**: Stage 0 (`original/files/`) is permanently frozen for a given game version.
 - **No non-IDA disassembler backend (IL2CPP)**: `ida-db`, `cpp2il --ida-hints`, and `mcp-reconstruct` require IDA Pro 9.5 + `ida-mcp` (not used when `game.scriptingBackend: mono`).
 - **No pure-Linux or pure-Windows host mode**: the supported environment is Windows + WSL2.
 - **No Android / ARM64 `libil2cpp.so` support**: Windows x64 standalone builds (`GameAssembly.dll` or `MonoBleedingEdge/`) are assumed throughout.
-- **No reverse sync from Unity project to `extracted/`**: once Unity Handoff occurs, `extracted/` stays frozen.
+- **No reverse sync from Unity project to `extracted/`**: once Unity Handoff occurs, `extracted/` stays frozen (upstream game patch deltas move forward via `./tools/bump-baseline.sh` -> `sfm-tools unity upgrade`).

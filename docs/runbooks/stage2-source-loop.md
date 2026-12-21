@@ -27,13 +27,13 @@ Write the selected target assemblies into [`config/reconstruct.yaml`](../../conf
    ```bash
    ./tools/sfm-tools.sh reconstruct triage --assembly <asm>
    ```
-   - Automatically combines whole-assembly Roslyn compile errors, static decompiler/silent-corruption patterns (`NoteDecompilerIssue`, `ILSpyError`, `DecompilationFailed`, `ILLabel`, `NullInitDeref`, `NullReceiverCall`, `DiscardedOut`, `PtrDerefCast`, `UnsafeArtifact`, `EmptyIf`), and Cpp2IL's `extracted/cpp2il/output/recovery-report.json` (including `NativeExceptionHandler` and `UninitializedLocalRead`), while filtering out non-reconstructable `enum`, `interface`, and zero-RVA POD types via `il2cpp.sqlite`.
-   - Use `recommendedTypes.tier1` (hard compile errors, `NoteDecompilerIssue`, missing native EH, silent corruption) for the first reconstruction wave, followed by `recommendedTypes.tier2` (`CS0122`/`CS1061` cascades, `goto IL_`, mangled names) as needed; `tier3` clean types are skipped in errors-first mode.
-   - Pass `--project extracted/reconstructed-cs/output/<asm>/<asm>.csproj` mid-Stage-2 to re-triage remaining compile or artifact issues after exporting a batch.
+   - Combines whole-assembly Roslyn compile errors, static decompiler/silent-corruption patterns (`ArtifactScanner`), and Cpp2IL's `extracted/cpp2il/output/recovery-report.json` (on `il2cpp`), while excluding non-reconstructable `enum`, `interface`, `delegate`, and methodless POD types via Roslyn AST.
+   - Use `recommendedTypes.tier1` for the first reconstruction wave, followed by `recommendedTypes.tier2` as needed; `tier3` clean types are skipped in errors-first mode.
+   - Pass `--project extracted/reconstructed-cs/output/<asm>/<asm>.csproj` mid-Stage-2 to re-triage remaining issues after exporting a batch.
 2. **Confirm scope and budget before launching workers**:
-   - If LLM provider setup was deferred in Stage 0, configure `opencode.providers` / `opencode.env` in `game.local.yaml` now (using `sk-replace-me` placeholders so the operator pastes keys directly into the file).
-   - Estimate class volume, rough wall time, and token/dollar/quota impact using [`docs/tested-stack.md`](../tested-stack.md) (recommend setting an API spend cap).
-   - Recommend an **errors-first policy**: reconstruct artifact-bearing classes first (plus any compile-broken classes caught in Step 4.3), treating already-clean classes as an optional follow-up pass. Polishing entire assemblies is usually cheap enough to run on all files.
+   - Configure `opencode.providers` / `opencode.env` in `game.local.yaml` if deferred in Stage 0.
+   - Estimate class volume, wall time, and token/cost impact using [`docs/tested-stack.md`](../tested-stack.md).
+   - Default to **errors-first**: reconstruct artifact-bearing and compile-broken classes first; treat already-clean classes as an optional follow-up. Polishing is cheap enough to run on all files.
 
 ## 3. Persist batch configs under `config/runs/`
 
@@ -63,7 +63,7 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
    cd tools/deno/class-reconstruct
    deno task run --config ../../../config/runs/class-reconstruct/01-<asm>-errors.yaml
    ```
-   - **Audit worker notes between every batch**: inspect `notes.jsonl` (`reconstruct_report_note`), slow tasks, and `check-failed` `check.json` files. Add verified MSVC `/OPT:ICF` COMDAT aliases to `config/reconstruct.yaml` (`reconstruct.icfAliases`) before launching the next batch so later workers do not fight the same folded symbol.
+   - **Audit worker notes between every batch**: inspect `notes.jsonl` (`report_note`), slow tasks, and `check-failed` `check.json` files. Add verified MSVC `/OPT:ICF` COMDAT aliases to `config/reconstruct.yaml` (`reconstruct.icfAliases`) before launching the next batch so later workers do not fight the same folded symbol.
    - **Retry & partial batches**: interrupted or quota-aborted batches still record passed tasks in `summary.json` and are picked up by `reconstruct export`, so follow-up batch configs only need to include failed or unstarted types (with a higher step cap if needed). For genuine checker edge cases closed via manual surgical edits verified by 2-pass `reconstruct check` (`audit-verified/surgical-fix`), write the edited `.cs` directly into `extracted/reconstructed-cs/overrides/<asm>/`.
 2. **Export & materialize `reconstructed-cs`**:
    ```bash

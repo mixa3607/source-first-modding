@@ -14,11 +14,7 @@ Use these libraries for the corresponding functionality in repository-owned
 | JSON parsing and serialization | System.Text.Json |
 | Diagnostic logging | Microsoft.Extensions.Logging |
 
-Use the accepted library rather than an alternative package or a handwritten
-implementation of the same functionality. Components do not need dependencies
-for functionality they do not use. These choices do not apply to vendored code.
-This table selects libraries; it does not require a test suite — when tests are
-warranted is defined in [`AGENTS.md`](../AGENTS.md#tests).
+Use the accepted library rather than an alternative package or a handwritten implementation. These choices do not apply to vendored code; when tests are warranted is defined in [`AGENTS.md`](../AGENTS.md#tests).
 
 ## Logging
 
@@ -28,23 +24,22 @@ errors separate from diagnostic logging.
 
 ## Dependencies
 
-These conventions select libraries, not package versions.
-
-Use the framework-provided `System.Text.Json` when available; do not add a
-redundant package reference.
-
-Recording these conventions does not itself migrate existing implementations.
+These conventions select libraries, not package versions. Use the framework-provided `System.Text.Json` when available rather than adding a redundant package reference.
 
 ## Static analysis
 
-After completing changes in a repository-owned .NET solution, build it and run
-ReSharper inspection with solution-wide analysis filtered to warnings and errors:
+For `tools/dotnet/Sfm.slnx`, run build, tests, and ReSharper SWEA inspection via:
 
 ```sh
-jb inspectcode --no-build --severity=WARNING --format=Text --output=- <solution.slnx>
+./tools/check.sh dotnet jb
+# or inspect standalone after a Release build:
+./tools/check.sh jb
 ```
 
-Resolve all reported warnings and errors before committing; avoid comment
-suppressions when a clean fix exists. Annotate reflection-serialized DTOs and
-externally invoked types with `[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]`
-from `JetBrains.Annotations` instead of disabling SWEA or using `// ReSharper disable`.
+For other repository `.NET` solutions (such as `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`), build in Release and run:
+
+```sh
+jb inspectcode --no-build --properties=Configuration=Release --severity=WARNING --format=Text --output=- <solution.slnx>
+```
+
+Resolve all reported warnings and errors before committing; avoid comment suppressions when a clean fix exists. Annotate reflection-serialized DTOs and externally invoked types with `[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]` from `JetBrains.Annotations` instead of disabling SWEA or using `// ReSharper disable`.

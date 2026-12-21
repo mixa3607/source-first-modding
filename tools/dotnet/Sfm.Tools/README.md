@@ -25,24 +25,10 @@ dotnet build tools/dotnet/Sfm.Tools -c Release
 - [`unity`](docs/unity.md) — bootstrap standalone Unity projects, index extracted Unity assets (`unity-assets.sqlite`), rebind Unity YAML GUID references in-place, extract shaders, decode Addressables, and parse Unity compile logs.
 - [`lfs`](docs/lfs.md) — pack, unpack, and diff deterministic `.tar` archives declared in [`config/lfs.yaml`](../../../config/lfs.yaml).
 
-## Tests
-
-Run the safety and invariant checks (from WSL2, includes `Category=WslInterop` tests):
+## Verification
 
 ```sh
-dotnet run --project tools/dotnet/Sfm.Tools.Tests
+./tools/check.sh dotnet jb
 ```
 
-On pure Linux without WSL2 interop (such as CI), exclude WSL interop tests:
-
-```sh
-dotnet run --project tools/dotnet/Sfm.Tools.Tests -- --filter-not-trait Category=WslInterop
-```
-
-## Shared primitives
-
-Cross-tool CLI primitives (`PathSafety`, `FileOps`, `WslInterop`, `IRepoManager`, `IRepoConfigService`, `ISerializationService`, `ICommandFileManager`, `CliApplication`, `CommandExecution`, `CommandExtensions`) live in `tools/dotnet/Sfm.Common/` and are shared with [`Sfm.AssetRipper`](../Sfm.AssetRipper/README.md) inside [`tools/dotnet/Sfm.slnx`](../README.md). Tool-local primitives in `Sfm.Tools`:
-
-- **Roslyn & AsmResolver:** `RoslynSymbolHelper`, `TypeNameHelper`, `SyntaxTriviaHelper`, `AsmResolverExtensions`, and `IReferenceModuleLoader.TryLoadType`/`LoadRequiredType`.
-- **Unity YAML batch rewrites:** `IUnityProjectFiles` (`ResolveProjectDirs`, `ProcessYamlFiles` preserving BOM) and `UnityYamlDocument.RawBodyMayContain`.
-- **Run exports & assembly option:** `RunExportHelper` and `SfmToolsCommandExtensions.AddAssemblyOption`.
+On pure Linux without WSL2 interop, pass `--no-wsl` to skip `Category=WslInterop` tests.

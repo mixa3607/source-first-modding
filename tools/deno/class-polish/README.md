@@ -52,17 +52,8 @@ validation error.
 - All `Sfm.Tools polish inspect` and `polish apply` invocations are throttled by `verifyConcurrency` to cap Roslyn peak
   memory independently of LLM worker concurrency.
 - Empty plans (`{ "renames": [], "comments": [] }`) are valid and pass cleanly when a file needs no changes.
-- Set `classPolish.renameObfuscatedPrivateMembers: true` (default `false`) on obfuscated assemblies to also allow
-  IL-verified renaming of strictly `private` obfuscated fields and methods in single-file types. Put this setting in
-  `config/class-polish.yaml` (not only in a per-run `--config` file) so `./extracted/polished-cs/extract.sh` passes
-  `--rename-obfuscated-private-members` during whole-assembly materialization. Pair this mode with a stronger model on
-  large obfuscated classes because misnaming a private field or method has a wider blast radius than a local variable.
-- Export passed plans into the dataset layer via `./tools/sfm-tools.sh polish export`.
-
-## Verification
-
-```sh
-cd tools/deno/class-polish
-deno task check
-deno task test
-```
+- Set `classPolish.renameObfuscatedPrivateMembers: true` in `config/class-polish.yaml` (not only a per-run `--config`
+  file) on obfuscated assemblies so `./extracted/polished-cs/extract.sh` passes `--rename-obfuscated-private-members`
+  during materialization.
+- Export passed plans into the dataset layer via `./tools/sfm-tools.sh polish export`. Verify tool changes with
+  `./tools/check.sh deno`.

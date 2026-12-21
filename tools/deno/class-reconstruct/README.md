@@ -44,8 +44,8 @@ Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../
   `maxStalledChecks` (default `6`, `0` disables) aborts a task after consecutive non-improving `check_candidate` calls
   while preserving `Candidate.cs`, `check.json`, and `notes.jsonl`.
 - Keep provider definitions and API keys in root `game.local.yaml` under `opencode.providers` and `opencode.env`.
-- Leave `classReconstruct.agentDir: null` to auto-select `agents/reconstruct-il2cpp` on `il2cpp` and `agents/reconstruct-mono`
-  on `mono`, or set an explicit directory path to override.
+- Leave `classReconstruct.agentDir: null` to auto-select `agents/reconstruct-il2cpp` on `il2cpp` and
+  `agents/reconstruct-mono` on `mono`, or set an explicit directory path to override.
 
 Exit codes: `0` when every task passes, `1` when the batch completed with check/infrastructure failures or was aborted,
 and `2` on invalid arguments or startup validation failure (before creating output).
@@ -53,7 +53,8 @@ and `2` on invalid arguments or startup validation failure (before creating outp
 ## What a run does
 
 1. Validates model, reasoning variant, provider credentials, checker binary, OpenCode binary, and resolves all target
-   types against the shared IL2CPP index and decompiled C# reference tree.
+   types against the active backend metadata index (`il2cpp.sqlite` or `Managed/*.dll`) and decompiled C# reference
+   tree.
 2. Stages private slot workspaces (`work/slot-<N>/Candidate.cs` separate from OpenCode's runtime directories) and starts
    the shared reconstruction MCP server and one shared `opencode serve` process.
 3. Creates a new exclusive batch directory under `output` and runs `opencode run --server` workers across the slots with
@@ -71,10 +72,4 @@ and `2` on invalid arguments or startup validation failure (before creating outp
 - Agent permissions deny everything, then allow only that slot's `Candidate.cs` read/edit, the read-only decompiled
   reference tree, and that slot's `reconstruct_<N>_*` tools.
 
-## Verification
-
-```sh
-cd tools/deno/class-reconstruct
-deno task check
-deno task test
-```
+Verify tool changes with `./tools/check.sh deno`.

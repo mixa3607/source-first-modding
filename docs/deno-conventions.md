@@ -48,8 +48,7 @@ Every Deno CLI uses [the shared config loader](../tools/deno/lib/config.ts) (`lo
 - Objects merge by key and whole arrays replace earlier arrays. `--set` accepts
   YAML values (including `null`, numbers, booleans, and whole lists such as
   `classReconstruct.types=[A, B]`) as well as indexed element edits (`classReconstruct.types[0]=A`).
-- Relative paths in repository layers resolve from the repository root (the directory containing `game.yaml`). Relative
-  paths in a `--config` file resolve from that file's directory. Relative paths in `--set` resolve from `Deno.cwd()`.
+- Relative paths in repository layers and `--config` files resolve from the tool's path anchors (the repository root containing `game.yaml`). Relative paths in `--set` resolve from `Deno.cwd()`.
 - Secrets and provider definitions belong in gitignored root `game.local.yaml`
   (see [`game.local.example.yaml`](../game.local.example.yaml)), with optional fallback to process environment
   variables. Domain modules receive validated configuration and never read
@@ -62,19 +61,12 @@ point (never at module top level) and route diagnostics to `stderr`. Keep
 machine-readable `stdout`, CLI usage, and argument errors separate from
 diagnostic logs. Handle `SIGINT`/`SIGTERM` with `withSignalAbort`.
 
-## Static analysis
+## Static analysis & verification
 
-After completing changes in [`tools/deno/`](../tools/deno/README.md), run the
-workspace audit from `tools/deno/` alongside the standard Deno checks:
+Run all Deno checks (type-check, lint, format, tests, docs-check, type-aware Oxlint, and Knip production dead-code audit) via:
 
 ```sh
-deno task audit
+./tools/check.sh deno
 ```
 
-This runs type-aware Oxlint rules (including unnecessary conditions, casts, and
-exhaustive switches) and Knip in production mode (catching unused production
-files, exports, and types even when still referenced by tests). Resolve all
-reported warnings and errors before committing; avoid comment suppressions when
-a clean fix exists. When adding a new CLI package to the workspace, register its
-entry point in [`tools/deno/knip.json`](../tools/deno/knip.json) and include its
-directory in [`tools/deno/tsconfig.json`](../tools/deno/tsconfig.json).
+Resolve all reported warnings and errors before committing; avoid comment suppressions when a clean fix exists. When adding a new CLI package to the workspace, register its entry point in [`tools/deno/knip.json`](../tools/deno/knip.json) and include its directory in [`tools/deno/tsconfig.json`](../tools/deno/tsconfig.json).

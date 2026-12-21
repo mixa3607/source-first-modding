@@ -18,8 +18,8 @@ Prepare [decompiled C#](../../../extracted/decompiled-cs/README.md),
 [Unity asset index](../../../extracted/unity-assets/README.md) (optional when set to `null`), and a Release build of
 [Sfm.Tools](../../dotnet/Sfm.Tools/README.md). On `il2cpp`, also prepare
 [recovered assemblies](../../../extracted/cpp2il/README.md) and
-[IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md); on `mono`, ensure `datasets.managedDir` (or
-`game.dataDir`) points at `Managed/`. Run from this directory with Deno and `rg` available:
+[IL2CPP metadata](../../../extracted/il2cpp-metadata/README.md); on `mono`, ensure `datasets.managedDir` points at
+`Managed/`. Run from this directory with Deno and `rg` available:
 
 ```sh
 deno task serve --config /path/to/batch.yaml
@@ -79,9 +79,4 @@ const config = await loadConfig(["/path/to/batch.yaml"]);
 await using batch = await startReconstructionServer(config);
 ```
 
-## Verification
-
-```sh
-deno task check
-deno task test
-```
+Verify tool changes with `./tools/check.sh deno`.

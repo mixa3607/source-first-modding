@@ -21,7 +21,7 @@ Bootstraps a standalone Unity Editor project on Windows NTFS from [`extracted/un
   --config path/to/override.yaml
 ```
 
-Configuration is loaded through the standard `--tool unity-project-bootstrap` layers ([`config.md`](config.md)), with annotated per-game item schemas in [`config/unity-project-bootstrap.yaml`](../../../../config/unity-project-bootstrap.yaml), optional repeatable `--config <path>` YAML/JSON overlays (later files win; relative paths resolve against the overlay file's directory), and CLI overrides (`--phase`, `--dry-run`, `--target-dir`, `--repo-root`).
+Configuration is loaded through the standard `--tool unity-project-bootstrap` layers ([`config.md`](config.md)), with annotated per-game item schemas in [`config/unity-project-bootstrap.yaml`](../../../../config/unity-project-bootstrap.yaml), optional repeatable `--config <path>` YAML/JSON overlays (later files win; relative paths resolve against the repository root), and CLI overrides (`--phase`, `--clean`, `--dry-run`, `--target-dir`, `--repo-root`).
 
 Phases and invariants:
 
@@ -40,18 +40,19 @@ Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2`
 Stages a GUID-mapped 3-way merge (`git merge --no-commit` equivalent) between two upstream Git refs (`--from` -> `--to`, where `--to` defaults to `sfm/upstream` and `--from` defaults to `git merge-base HEAD <to>`) onto the active Unity working branch.
 
 ```sh
-# 1. Materialize and converge the new version on sfm/upstream in a separate git worktree (keeping Library/ warm across config tweaks), then commit and tag:
-#    git worktree add ../unity-upstream sfm/upstream
-#    ./tools/sfm-tools.sh unity bootstrap --clean --target-dir ../unity-upstream
-#    git -C ../unity-upstream add -A && git -C ../unity-upstream commit -m "sfm/upstream: v1.1.0"
-#    git -C ../unity-upstream tag -a sfm/upstream-v1.1.0 -m "sfm/upstream-v1.1.0"
-#    git worktree remove ../unity-upstream
+# 1. Materialize and converge the new version on sfm/upstream in a separate worktree on NTFS (using Windows git.exe):
+#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>" worktree add "<WIN_UPSTREAM_DIR>" sfm/upstream
+#    ./tools/sfm-tools.sh unity bootstrap --clean --target-dir "<WSL_UPSTREAM_DIR>"
+#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UPSTREAM_DIR>" add -A
+#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UPSTREAM_DIR>" commit -m "sfm/upstream: v1.1.0"
+#    ./tools/win-exe.sh git.exe -C "<WIN_UPSTREAM_DIR>" tag -a sfm/upstream-v1.1.0 -m "sfm/upstream-v1.1.0"
+#    ./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>" worktree remove "<WIN_UPSTREAM_DIR>"
 
 # 2. Stage the GUID-mapped 3-way merge onto the active working branch (main):
-./tools/sfm-tools.sh unity upgrade [--from sfm/upstream-v1.0.0] [--to sfm/upstream-v1.1.0] [--target-dir /path/to/unity] [--dry-run]
+./tools/sfm-tools.sh unity upgrade [--from sfm/upstream-v1.0.0] [--to sfm/upstream-v1.1.0] [--target-dir /path/to/unity] [--dry-run] [--repo-root .]
 
 # 3. Verify compile/shaders on main, resolve any conflicts if reported, and commit the merge:
-#    ./Tools/unity.sh compile && git commit --no-edit
+#    ./Tools/unity.sh compile && ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>" commit --no-edit
 ```
 
 Contracts and invariants:
@@ -72,25 +73,28 @@ Downloads and verifies pinned external non-UPM Unity plugins declared under `uni
 
 ### `unity index`
 
-Builds `unity-assets.sqlite` from [`Sfm.AssetRipper`](../../Sfm.AssetRipper/README.md) outputs (`unity-project/ExportedProject/` and `primary-content/Assets/`), resolving `.meta` GUIDs, `.cs` and `Plugins/*.dll` `MonoScript` IDs (`il2cpp.sqlite` when configured via `datasets.il2cppDatabase`, falling back to PE `TypeDef` metadata + MD4 `fileID`), `GameObject` hierarchies, `asset_refs`, `resources`, `shaders`, `settings`, views (`v_gameobjects`, `v_components`, `v_monobehaviours`, `v_refs`), and FTS5 tables (`fts_assets`, `fts_gameobjects`, `fts_components`, `fts_shaders`).
+Builds `unity-assets.sqlite` from [`Sfm.AssetRipper`](../../Sfm.AssetRipper/README.md) outputs (`unity-project/ExportedProject/` and `primary-content/Assets/`), resolving `.meta` GUIDs, `.cs` and `Plugins/*.dll` `MonoScript` IDs (`il2cpp.sqlite` when configured via `datasets.il2cppDatabase`, falling back to PE `TypeDef` metadata + MD4 `fileID`), `GameObject` hierarchies, asset references, resources, shaders, settings, views, and FTS5 indexes.
 
 ```sh
-./tools/sfm-tools.sh unity index
-./tools/sfm-tools.sh unity index --data-dir extracted/unity-assets/output [--output /path/to/unity-assets.sqlite] [--il2cpp-db /path/to/il2cpp.sqlite | --no-il2cpp-db]
+./tools/sfm-tools.sh unity index [--data-dir extracted/unity-assets/output] [--output /path/to/unity-assets.sqlite] [--il2cpp-db /path/to/il2cpp.sqlite | --no-il2cpp-db] [--repo-root .]
 ```
 
 ### `unity rebind`
 
-Rewrites Unity YAML asset references in-place inside `<project>/Assets`:
+Rewrites Unity YAML asset references in-place inside `<project>/Assets` and `<project>/ProjectSettings`:
 
-- Precompiled DLL `MonoScript` references (`{fileID: MD4(115, ns, type), guid: <dllGuid>, type: 3}`) to `.cs` script GUIDs (`{fileID: 11500000, guid: <csGuid>, type: 3}`), indexing top-level C# classes via Roslyn from `--source-dir` (defaults to `<project>/Assets` and `<project>/Library/PackageCache`, plus `--unity-data` `BuiltInPackages` when specified).
-- Dummy `.shader` and ComputeShader `.asset` GUIDs to real `.shader` / `.compute` assets when `--dummy-shader-dir` or `--dummy-compute-dir` is passed, removing the remapped dummy/shadowed copies (+ `.meta`) when not `--dry-run`.
+- Precompiled DLL `MonoScript` references (`{fileID: MD4(115, ns, type), guid: <dllGuid>, type: 3}`) to `.cs` script GUIDs (`{fileID: 11500000, guid: <csGuid>, type: 3}`), targeting `--dll-meta` files and/or `--dll-meta-dir` directories (minus `--exclude-dll`) and indexing `.cs` files via Roslyn from `--source-dir` (defaults to `<project>/Library/PackageCache` + `<project>/Assets`, plus `--unity-data` `BuiltInPackages` when specified).
+- Dummy `.shader` and ComputeShader `.asset` GUIDs to real `.shader` / `.compute` assets when `--remap-shaders` / `--dummy-shader-dir` or `--remap-computes` / `--dummy-compute-dir` is passed, removing remapped dummy copies (+ `.meta`) unless `--dry-run` is set.
 
 ```sh
 ./tools/sfm-tools.sh unity rebind \
   --project /path/to/unity-project \
-  --dll-meta /path/to/unity-project/Assets/Plugins/SomePlugin.dll.meta \
-  --dry-run --fail-on-unresolved
+  [--dll-meta /path/to/Plugin.dll.meta] \
+  [--dll-meta-dir /path/to/Assets/Plugins] [--exclude-dll Some.dll] \
+  [--source-dir /path/to/sources] [--unity-data /path/to/Editor/Data] \
+  [--remap-shaders] [--dummy-shader-dir /path/to/Assets/Shader] \
+  [--remap-computes] [--dummy-compute-dir /path/to/Assets/ComputeShader] \
+  [--dry-run] [--fail-on-unresolved]
 ```
 
 ### `unity extract-shaders`
@@ -102,7 +106,8 @@ Decompresses Unity LZ4 shader blobs from `unity-assets.sqlite` + `primary-conten
   --unity-db extracted/unity-assets/output/unity-assets.sqlite \
   --primary-root extracted/unity-assets/output \
   --out-dir /tmp/extracted-shaders \
-  --name-prefix "Custom/" --name-prefix "Shader Graphs/"
+  [--name-prefix "Custom/"] \
+  [--decompiler vendor/3dmigoto/install/cmd_Decompiler.exe]
 ```
 
 ### `unity decode-addressables`

@@ -66,6 +66,7 @@ No shell, grep, glob, or web tools are available.
          "type": "ClassName",
          "method": "MethodName",
          "parameterTypes": ["ArgType"],
+         "kind": "local",
          "old": "num4",
          "new": "totalScore",
          "line": 52

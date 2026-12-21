@@ -25,9 +25,8 @@ Start by checking host prerequisites with `./tools/doctor.sh`, then hand [`docs/
 flowchart LR
     original["original/files"] --> extract["1. Extract & Decompile"]
     extract --> source["2. Reconstruct & Polish (LLM + IL verify)"]
-    source --> lower["3. Lower to Unity C#"]
-    lower --> unity["4a. Standalone Unity Project"]
-    lower --> mods["4b. Mods & Profiles"]
+    source --> unity["3a. Standalone Unity Project"]
+    source --> mods["3b. Mods & Profiles"]
     original --> mods
 ```
 
@@ -46,6 +45,7 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 
 - [`extracted/`](extracted/README.md) — extraction and source-materialization recipes.
 - [`tools/doctor.sh`](tools/doctor.sh) — preflight check for WSL2/Windows prerequisites, IDA MCP, Unity Editor, and pinned vendor tools.
+- [`tools/check.sh`](tools/check.sh) — unified code, test, static analysis (`jb`, Deno `audit`), script, and docs verification.
 - [`tools/dotnet/`](tools/dotnet/README.md) — `.NET` CLIs ([`Sfm.Tools`](tools/dotnet/Sfm.Tools/README.md) and [`Sfm.AssetRipper`](tools/dotnet/Sfm.AssetRipper/README.md)).
 - [`tools/deno/`](tools/deno/README.md) — `Deno` tools (`mcp-bridge`, `mcp-reconstruct`, `class-reconstruct`, `class-polish`, `docs-check`, `ida-db`).
 - [`unity-project/`](unity-project/README.md) — standalone Unity project submodule pointer (`sources/`).

@@ -9,9 +9,4 @@ description: >-
 
 # WSL ↔ Windows Interop
 
-Read and follow `docs/runbooks/wsl-windows-interop.md`:
-
-- Use `./tools/win-ps.sh` for PowerShell queries and Windows process management (append `; exit 0` after `Get-Process ... -ErrorAction SilentlyContinue` when empty is valid).
-- Use `./tools/win-exe.sh` for direct Windows executables (`git.exe` on NTFS Unity repos, `Unity.exe`, game `.exe`).
-- Never call `cmd.exe` or `tasklist.exe`.
-- Convert paths with `wslpath`, keep Windows logs on NTFS, and use Windows `git.exe` via `./tools/win-exe.sh` for tree-wide git operations on `/mnt/<drive>/...`.
+Read and follow `docs/runbooks/wsl-windows-interop.md` (use `./tools/win-ps.sh` for PowerShell/process queries, `./tools/win-exe.sh` for direct Windows binaries, never `cmd.exe` or `tasklist.exe`).

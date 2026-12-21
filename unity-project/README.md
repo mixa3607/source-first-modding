@@ -70,47 +70,15 @@ git update-index --cacheinfo 160000,<full-40-char-sha>,unity-project/sources
 
 ## Organizing the Unity project (post-bootstrap guide)
 
-AssetRipper exports non-Addressables assets into flat type folders (`Mesh/`,
-`Texture2D/`, `Material/`, `AnimationClip/`, `MonoBehaviour/`, `GameObject/`)
-and `Assembly-CSharp` scripts into one flat folder. Reorganizing them by domain
-makes the project practical as a modding SDK while remaining game-specific (do
-not hardcode domain heuristics into generic bootstrap tools).
+AssetRipper exports non-Addressables assets into flat type folders (`Mesh/`, `Texture2D/`, `Material/`, etc.) and `Assembly-CSharp` into one flat folder. Optional domain reorganization happens directly in the standalone Unity repo without hardcoding domain heuristics into bootstrap tools.
 
 ### Hard invariants
 
 - **Never move** runtime path-addressed or tooling-owned folders:
   `Assets/Resources/`, `Assets/StreamingAssets/`, `Assets/AddressableAssetsData/`,
   `Assets/Plugins/`, `Assets/Editor/`, and `Assets/TextMesh Pro/Shaders/`.
-- **Always move `file` and `file.meta` together.** Unity tracks asset references
-  by `.meta` GUID (including Addressables entries and `EditorBuildSettings`), and
-  Git LFS moves only small pointer files without re-uploading binaries.
-- Delete now-empty legacy folder `.meta` files; let `./Tools/unity.sh compile`
-  generate `.meta` files for newly created folders.
+- **Always move `file` and `file.meta` together.** Unity tracks asset references by `.meta` GUID (including Addressables entries and `EditorBuildSettings`).
+- Delete now-empty legacy folder `.meta` files; let `./Tools/unity.sh compile` generate `.meta` files for new folders.
 - Do not change C# namespaces when moving `.cs` files into feature subfolders.
 
-### Recommended target layout
-
-1. **Scripts by feature**: split flat `Assets/Scripts/Assembly-CSharp/*.cs` into
-   subsystem folders (e.g. `Audio/`, `Characters/`, `Events/`, `Input/`,
-   `Inventory/`, `Quests/`, `SaveSystem/`, `SceneManagement/`, `StateMachine/`,
-   `UI/`).
-2. **Root cleanup**: move `.playable` cutscenes (and track sub-assets) out of
-   `MonoBehaviour/` into `Assets/Timelines/`, move `LocalizationSettings.asset`
-   into `Assets/LocalizationFiles/`, move loose prefabs out of `GameObject/` into
-   `Assets/Prefabs/`, and move `NavMeshData/` under `Assets/Scenes/NavMesh/`.
-3. **Art by domain (optional)**: move raw AssetRipper art folders (`Mesh/`,
-   `Texture2D/`, `Material/`, `AnimationClip/`, `Sprite/`, `AnimatorController/`,
-   `Avatar/`, `Cubemap/`, `Font/`) under `Assets/Art/<Domain>/<Kind>/`
-   (`Characters/`, `Environment/`, `Props/`, `UI/`, `VFX/`, `Shared/`) using
-   prefab/material GUID references and naming patterns.
-
-### Verification after moving assets
-
-Run all four gates before committing:
-
-```bash
-./Tools/unity.sh compile
-./Tools/unity.sh verify-shaders
-./Tools/unity.sh audit
-./Tools/unity.sh smoke-test
-```
+Verify moves with `./Tools/unity.sh compile`, `verify-shaders`, `audit`, and `smoke-test` before committing.

@@ -18,18 +18,14 @@ For interactive scene/material inspection or screenshots, launch Unity Editor wi
    - Delete zero-reference package/built-in dummy duplicates and their `.meta` files.
    - For open-source third-party shaders, replace only the `.shader` body from upstream while preserving its `.shader.meta` GUID.
 
-## 2. Repair dynamic `TMP_FontAsset` atlases & presets
+## 2. Repair dynamic `TMP_FontAsset` atlases & presets (if needed)
 
-AssetRipper cannot export cleared 0x0 runtime dynamic TMP font atlases (`m_AtlasPopulationMode: 1`, `m_ClearDynamicDataOnBuild: 1`), leaving dangling `m_AtlasTextures` and secondary material preset `_MainTex` GUIDs.
-
-Run the built-in Editor repair tool from `unityProject.localDir`:
+`Sfm.AssetRipper`'s `TmpDynamicFontModifier` populates cleared 0x0 dynamic TMP font atlases during Stage 1 export. If `Logs/audit-project.log` still reports font atlas `MissingReferenceException`s (for example on older exports or edge-case presets), run from `unityProject.localDir`:
 
 ```bash
 ./Tools/unity.sh fix-dynamic-fonts
 ./Tools/unity.sh audit
 ```
-
-Confirm `MissingReferenceException` count for font atlases drops to `0`.
 
 ## 3. Decode Addressables & Localization (if present)
 
@@ -73,7 +69,7 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
    ```bash
    ./Tools/unity.sh build
    ```
-   Confirm `[SfmBuild] Result=Succeeded, Errors=0`.
+   Confirm `[SfmBuild]` reports `Result=Succeeded` and `Errors=0`.
 3. Launch the built executable briefly (~10–15s) via `./tools/win-ps.sh` with `-logFile <winBuildDir>\player-smoke.log`, confirm the process stays alive with a window title, stop cleanly, and inspect `player-smoke.log`:
    - Confirm shader warmup completes with `0` shader/material errors.
    - Fix any startup exceptions directly in the Unity repo, commit, rebuild, and confirm `0` startup exceptions.
@@ -88,7 +84,7 @@ Delegate three disjoint read-only audit domains to subagents so the coordinator'
 
 1. **C#, OSS plugins & scene wiring**:
    - Inspect Stage 2 surgical fixes (`audit-verified/surgical-fix` in `extracted/reconstructed-cs/overrides/`), `notes.jsonl` workarounds, and the recurring Stage 2 blind spots + Unity/AssetRipper pitfalls in [`docs/tested-stack.md`](../tested-stack.md#recurring-stage-2-reconstruction-blind-spots).
-   - Compare UPM and vendored third-party plugins against `extracted/decompiled-cs/output/{cpp2il,managed}/` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
+   - Compare UPM and vendored third-party plugins against `extracted/decompiled-cs/output/cs-code/` for game-specific forks, schema drift, and `PackageCache` resource shadowing.
    - Audit `Awake`/`Start`/`OnEnable`/`OnDisable`/`OnDestroy` lifecycles for fresh-install `PlayerPrefs` nulls, destroyed Unity object checks through interfaces, and event subscription leaks (`+=` in `OnDestroy`).
 2. **Shaders, materials, fonts & rendering**:
    - Check every `.mat` shader/texture GUID (including secondary TMP presets).

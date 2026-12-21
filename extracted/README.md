@@ -1,8 +1,6 @@
 # Extracted data
 
-Each dataset owns its recipe and documentation. Generated files live only in
-its `output/` directory. Run the recipes independently; no root-level
-dispatcher is required. Outputs are not edited by hand.
+Each dataset owns its recipe (`extract.sh`) and writes generated files only under its `output/` directory. Outputs are not edited by hand.
 
 | Dataset | Recipe | Inputs | Producer |
 | --- | --- | --- | --- |
@@ -11,8 +9,8 @@ dispatcher is required. Outputs are not edited by hand.
 | [Unity assets](unity-assets/README.md) | `unity-assets/extract.sh` | `original/files/` | [`sfm-asset-ripper`](../tools/dotnet/Sfm.AssetRipper/README.md) ([AssetRipper](../vendor/asset-ripper/README.md), [ShaderRipper](../vendor/shader-ripper/README.md)) + [`sfm-tools unity index`](../tools/dotnet/Sfm.Tools/docs/unity.md) |
 | [BepInEx libraries](bepinex-libs/README.md) | `bepinex-libs/extract.sh` | `original/layer.yaml`, `mods/BepInEx--BepInEx/` | [BepInEx](../mods/BepInEx--BepInEx/README.md) |
 | [Decompiled C#](decompiled-cs/README.md) | `decompiled-cs/extract.sh` | `cpp2il/output/` + `bepinex-libs/output/` (`il2cpp`), or `datasets.managedDir` (`mono`) | [`sfm-tools reconstruct decompile`](../tools/dotnet/Sfm.Tools/docs/reconstruct.md) |
-| [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (`il2cpp`) or passthrough (`mono`) |
-| [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable; optional passthrough on `mono`) |
+| [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (unstable; optional passthrough when `overrides/` is empty) |
+| [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable; optional passthrough when `plans/` is empty) |
 | [IDA Pro 9.5 database](ida-db/README.md) | `ida-db/extract.sh` | `original/files/`, `il2cpp-metadata/output/` (`il2cpp` only) | IDA Pro 9.5 (`ida-mcp`) via [`tools/deno/ida-db`](../tools/deno/ida-db/README.md) |
 
 ```mermaid

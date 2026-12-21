@@ -15,14 +15,11 @@ Validates repository Markdown documentation using `remark` (`remark-parse` + `re
 
 ## Run
 
-From [`tools/deno/`](../README.md) or this directory:
-
 ```sh
-cd tools/deno
-deno task docs-check
+./tools/check.sh docs
 ```
 
-Or check specific files:
+Or check specific files from this directory:
 
 ```sh
 cd tools/deno/docs-check
@@ -32,13 +29,5 @@ deno task run --set 'docsCheck.files=[docs/workflow.md, README.md]'
 Uses the standard `--tool docs-check` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).
 
-Outputs a JSON report to `stdout` and diagnostics to `stderr`. Exit codes: `0` when all checks pass, `1` when one or
-more documentation issues are reported, `2` on invalid arguments or configuration errors.
-
-## Verification
-
-```sh
-cd tools/deno/docs-check
-deno task check
-deno task test
-```
+Outputs a JSON report to `stdout` and diagnostics to `stderr`. Exit codes: `0` passed, `1` issues found, `2` invalid
+arguments or config error. Verify tool changes with `./tools/check.sh deno`.

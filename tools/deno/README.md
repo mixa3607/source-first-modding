@@ -16,13 +16,6 @@ Components:
 
 ## Verification
 
-From this directory:
-
 ```sh
-deno task check
-deno task test
-deno task docs-check
-deno task lint
-deno task audit
-deno task fmt:check
+./tools/check.sh deno
 ```

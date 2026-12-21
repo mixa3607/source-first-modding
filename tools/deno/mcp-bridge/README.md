@@ -45,12 +45,4 @@ For example, to override timeouts on a single run:
 deno task run --set mcpBridge.instance=unity-runtime --set mcpBridge.timeouts.callMs=60000
 ```
 
-## Verification
-
-```sh
-deno task check
-deno task test
-```
-
-The test suite verifies instance loading through `Sfm.Tools` and runs an isolated upstream fixture on an ephemeral port
-to verify offline fallback, reconnects, non-replay of failed mutations, `index`, and graceful `SIGTERM` shutdown.
+Verify tool changes with `./tools/check.sh deno`.

@@ -72,14 +72,12 @@ Confirm `./original/check.sh` exits `0`.
 
 Do **not** leave `game.local.yaml` as a passive TODO — complete it immediately after `game.yaml` so NTFS `profiles.localDir` is ready before Stage 1b (`bepinex-libs`):
 
-1. Inspect mounted Windows NTFS drives (`df -h /mnt/[a-z]`) and derive a clean slug (e.g. `<owner>--<repo>` from `git remote get-url origin`, or `game.exeName` if no remote exists) to propose concrete defaults such as `/mnt/<drive>/SFM/<slug>/profiles` and `/mnt/<drive>/SFM/<slug>/unity-project`.
-2. Ask the operator to confirm or adjust:
-   - **`profiles.localDir`**: Windows NTFS path (`/mnt/<drive>/...`, outside the repo). Mandatory before Stage 1b (`bepinex-libs`) because BepInEx/Doorstop silently fails when launched from WSL UNC paths (`\\wsl.localhost\...`).
-   - **`unityProject.localDir`**: Windows NTFS path (`/mnt/<drive>/...`, required at Hard-Lock #2).
-   - **`unityProject.unityExe`**: explicit path to `Unity.exe` matching `game.unityVersion` (WSL `/mnt/<drive>/...` or Windows path; required at Stage 3; also copied into `Tools/.env` inside `unityProject.localDir` at Hard-Lock #2 for standalone `./Tools/unity.sh` runs).
-   - **LLM provider(s) for `opencode`** (Stage 2): copy templates from [`game.local.example.yaml`](../../game.local.example.yaml) or defer until Stage 2.
-   - **Secret handling**: write gitignored `game.local.yaml` with `sk-replace-me` placeholders so the operator pastes API keys directly into the file rather than into chat.
-3. Confirm Unity Editor matching `game.unityVersion` is verified by `./tools/doctor.sh`. If not yet installed, provide the exact Unity Hub install link `unityhub://<unityVersion>/<changeset>` (using the 12-hex changeset from `UnityPlayer.dll`, plus Windows Build Support if needed) and configure `unityProject.unityExe` in `game.local.yaml`.
+1. Propose concrete Windows NTFS defaults under `/mnt/<drive>/...` and confirm with the operator:
+   - **`profiles.localDir`**: Windows NTFS path outside the repo (required before Stage 1b; BepInEx/Doorstop breaks on WSL UNC paths).
+   - **`unityProject.localDir`**: Windows NTFS path (required at Hard-Lock #2).
+   - **`unityProject.unityExe`**: explicit path to `Unity.exe` matching `game.unityVersion` (required at Stage 3).
+   - **LLM provider(s) for `opencode`** (Stage 2): copy templates from [`game.local.example.yaml`](../../game.local.example.yaml) with placeholder API keys so secrets stay out of chat, or defer until Stage 2.
+2. Confirm Unity Editor matching `game.unityVersion` is verified by `./tools/doctor.sh`. If missing, provide `unityhub://<unityVersion>/<changeset>` (using the 12-hex changeset from `UnityPlayer.dll`).
 
 ## 6. Install pinned vendor tools (sequentially)
 
@@ -103,5 +101,5 @@ Optional Stage 3 helpers (`vendor/3dmigoto`, `vendor/unity-plugins`) can be fetc
 
 1. Run `./tools/doctor.sh` and confirm `0 failed`, baseline OK, NTFS `profiles.localDir` OK, and all required `vendor/*` tools for `game.scriptingBackend` installed.
 2. Check off Stage 0 in [`STATUS.md`](../../STATUS.md).
-3. Commit `game.yaml`, `original/` metadata (`manifest.json`, and `fetch.sh`/`.gitignore` if Mode A), and `STATUS.md`.
+3. Commit `game.yaml`, `STATUS.md`, and `original/` (`manifest.json`, plus `fetch.sh`/`.gitignore` for Mode A, `files/` for Mode B, or `.gitignore` for Mode C).
 4. Proceed to [Stage 1: Static Extraction](stage1-extraction.md).

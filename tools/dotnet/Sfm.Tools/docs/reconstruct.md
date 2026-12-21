@@ -13,6 +13,7 @@ Validate LLM-reconstructed C# classes against IL2CPP native facts or Mono CIL me
   [--extra-facts /path/to/extra-facts.json] \
   [--backend il2cpp|mono] \
   [--managed-dir /path/to/Managed] \
+  [--lang-version 9.0] \
   [--repo-root .]
 ```
 
@@ -25,14 +26,13 @@ Options:
 - `--extra-facts` — optional 1-level callee and generic method native facts for second-pass verification (`il2cpp`).
 - `--backend` — override `game.scriptingBackend` (`il2cpp` or `mono`).
 - `--managed-dir` — override `datasets.managedDir` on `mono`.
+- `--lang-version` — override C# language version (defaults to `game.langVersion`, or `9.0`).
 - `--repo-root` — repository root (defaults to the repository enclosing `--file`).
 
 Backend behavior:
 
 - **`il2cpp`**: requires recovered Cpp2IL assemblies, IL2CPP metadata, and `GameAssembly.dll`. Checks decompiler artifacts, compiles against adapted references, verifies the type/attribute contract, and compares native calls, strings, own-field writes (including packed stores), float constants, and catch handlers (plus non-blocking own-field read warnings).
 - **`mono`**: requires `datasets.managedDir` (`original/files/<dataDir>/Managed`). Extracts CIL facts directly from `<assembly>.dll` via `AsmResolver.DotNet` (unwrapping `privatescope`/invisible-Unicode obfuscator proxy thunks, permitting `unsafe` only when original IL uses unmanaged pointers/fixed buffers, and skipping non-C#-identifier private obfuscator members), compiles against `Managed/*.dll`, verifies the metadata/attribute contract, and checks CIL calls, strings, own-field writes/reads, float constants, and catch handlers.
-
-Semantic comparison does not establish full behavioral equivalence.
 
 Game-specific reconstruction settings live in [`config/reconstruct.yaml`](../../../../config/reconstruct.yaml): `reconstruct.userAssemblies` lists game/plugin assemblies searched when resolving types (defaults to `Assembly-CSharp` plus the target assembly), and `reconstruct.icfAliases` declares binary-specific MSVC `/OPT:ICF` / COMDAT callee aliases (`il2cpp`, entries `{ native, aliases, reason? }`).
 
@@ -42,11 +42,11 @@ Outputs a JSON report with method coverage to `stdout`. Exit codes:
 - `1` — candidate failed one or more checks.
 - `2` — check could not complete (for example, missing assembly or invalid native facts).
 
-## `reconstruct il2cpp-index`, `reconstruct mono-index`, `reconstruct mono-il`, `reconstruct pe-inspect` & `reconstruct retarget-csproj`
+## Support commands
 
-Support commands used by Stage 1/2 extraction recipes and [mcp-reconstruct](../../../deno/mcp-reconstruct/README.md):
+Used by Stage 1/2 extraction recipes and [mcp-reconstruct](../../../deno/mcp-reconstruct/README.md):
 
-- `reconstruct il2cpp-index --input-dir <dir> [--output <path.sqlite>]` — builds `il2cpp.sqlite` from `Il2CppDumper` outputs (`DummyDll/`, `script.json`, and optional `stringliteral.json`), including `function_ranges` and FTS5 tables (`fts_types`, `fts_script_methods`, `fts_methods`, `fts_strings`).
+- `reconstruct il2cpp-index --input-dir <dir> [--output <path.sqlite>]` — builds `il2cpp.sqlite` from `Il2CppDumper` outputs (`DummyDll/`, `script.json`, optional `stringliteral.json`), including `function_ranges` and FTS5 indexes.
 - `reconstruct mono-index --managed-dir <dir> --output <path.sqlite> [--assembly Assembly-CSharp]` — builds a temporary SQLite index of types, fields, methods, and target-assembly `ldstr` literals from `Managed/*.dll`.
 - `reconstruct mono-il --managed-dir <dir> --type <FullType> --target <query>... [--assembly Assembly-CSharp] [--raw] [--instruction-offset 0] [--instruction-limit 180]` — disassembles matching CIL methods (or cross-class `Type.Method` / `0x06...` tokens) with inline `// proxy -> ...` annotations for obfuscator forwarding thunks unless `--raw` is set.
 - `reconstruct pe-inspect --game-assembly <path> [--funclet-va <hex>]...` — reads PE image bounds (`imageBase`, `imageEnd`) and MSVC x64 FH3/FH4 catch funclets from `GameAssembly.dll` via streaming `PEReader`.
@@ -109,9 +109,9 @@ Carries over committed `extracted/reconstructed-cs/overrides/` across a game ver
 
 Prioritizes classes for Stage 2 reconstruction across both `il2cpp` and `mono` backends by combining:
 
-1. Whole-assembly Roslyn compile diagnostics (loaded with `DummyDllMetadataPatcher` via `ProjectLoader`), separating hard compile errors from `CS0122`/`CS1061` accessibility/backing-field cascades.
-2. Static decompiler artifact and silent-corruption patterns (`ArtifactScanner`: `NoteDecompilerIssue`, `ILSpyError`, `DecompilationFailed`, `ILLabel`, `NullInitDeref`, `NullReceiverCall`, `DiscardedOut`, `PtrDerefCast`, `UnsafeArtifact`, `ConstCondBranch`, `EmptyIf`, `MangledCompilerName`, `BackingFieldArtifact`).
-3. Cpp2IL's `recovery-report.json` (auto-detected under `datasets.cpp2ilOutput` when present, rolling nested/compiler-generated types such as `Outer+<Run>d__1` up to their enclosing top-level type).
+1. Whole-assembly Roslyn compile diagnostics (separating hard compile errors from `CS0122`/`CS1061` cascades).
+2. Static decompiler artifact and silent-corruption patterns (`ArtifactScanner`).
+3. Cpp2IL's `recovery-report.json` (auto-detected under `datasets.cpp2ilOutput` when present, rolling nested/compiler-generated types up to their enclosing top-level type).
 4. Roslyn AST executable-member counts to exclude non-reconstructable `enum`, `interface`, `delegate`, and methodless POD types (unless they fail to compile or `--include-non-reconstructable` is set).
 
 Assigns every type to a tier (`1` critical broken bodies / missing native EH / hard compile errors, `2` cleanup / `CS0122`/`CS1061` cascades / `goto IL_`, `3` clean) and emits JSON with `summary`, `recommendedTypes` (`tier1`, `tier2`), and sorted per-type `types` entries. Exits `0` on success, `2` on invalid input or missing project.

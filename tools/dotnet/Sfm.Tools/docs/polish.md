@@ -55,7 +55,7 @@ Exit codes: `0` passed, `1` validation/compile/IL verification failed, `2` start
 ```sh
 ./tools/sfm-tools.sh polish apply-batch \
   --project extracted/reconstructed-cs/output/Assembly-CSharp/Assembly-CSharp.csproj \
-  --plans extracted/polished-cs/plans \
+  --plans extracted/polished-cs/plans/Assembly-CSharp \
   [--output path/to/output-dir] \
   [--rename-obfuscated-private-members]
 ```

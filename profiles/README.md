@@ -1,7 +1,7 @@
 # Profiles
 
-Each profile declares its ordered layers in `profile.yaml`. See the
-[profile runner](../tools/dotnet/Sfm.Tools/README.md) for path conventions, operations
+Each profile declares its ordered layers in `profile.yaml`. See
+[`profile.md`](../tools/dotnet/Sfm.Tools/docs/profile.md) for path conventions, operations,
 and launch instructions.
 
 Enable a built mod by adding a layer selecting its payload after the game
