@@ -50,7 +50,7 @@ Deno.test("mergeConfigLayers resolves paths per layer, supports repeatable profi
     const config = validateSettings(schema, merged);
 
     assertEquals(config.dataPath, join(root, "data.db"));
-    assertEquals(config.outputPath, join(profileDir, "custom-out"));
+    assertEquals(config.outputPath, join(baseDir, "custom-out"));
     assertEquals(config.optional, null);
     assertEquals(config.types, ["B.Zero", "A.Two", "B.Two"]);
 
@@ -177,7 +177,7 @@ Deno.test("mergeConfigLayers resolves path anchors inside arrays of objects per 
         [profilePath],
       ),
     );
-    assertEquals(resolved.plugins[0].source, join(profileDir, "local/custom.dll"));
+    assertEquals(resolved.plugins[0].source, join(baseDir, "local/custom.dll"));
   } finally {
     await Deno.remove(root, { recursive: true });
   }

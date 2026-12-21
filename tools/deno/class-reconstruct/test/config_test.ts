@@ -236,6 +236,7 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
     const cfg = await loadConfig([profile]);
     assertEquals(cfg.game.scriptingBackend, "mono");
     assertEquals(cfg.idaUrl, null);
+    assertEquals(cfg.layout.managedDir, join(cfg.layout.repoRoot, "original", "files", "Demo_Data", "Managed"));
     assert(cfg.agentDir.endsWith("/agents/reconstruct-mono"));
     assert(defaultAgentDir("/repo", "il2cpp").endsWith("/agents/reconstruct-il2cpp"));
     assert(defaultAgentDir("/repo", "mono").endsWith("/agents/reconstruct-mono"));

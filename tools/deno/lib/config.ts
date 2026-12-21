@@ -1,5 +1,5 @@
 import { deepMerge } from "@std/collections/deep-merge";
-import { dirname, extname, resolve } from "@std/path";
+import { extname, resolve } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
 import { z } from "zod";
 import { findRepoRoot } from "./paths.ts";
@@ -91,7 +91,7 @@ export async function mergeConfigLayers(
   for (const profilePath of profiles ?? []) {
     const profile = resolve(profilePath);
     const layer = await readSettingsFile(profile);
-    resolvePathAnchors(layer, anchors, dirname(profile));
+    resolvePathAnchors(layer, anchors);
     settings = deepMerge(settings, layer, mergeOptions);
   }
 

@@ -161,7 +161,7 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
                 throw new ConfigUsageException($"Configuration file not found: '{fullConfigPath}'.");
 
             var layer = ParseConfigLayer(fullConfigPath);
-            ResolvePathAnchors(layer, Path.GetDirectoryName(fullConfigPath) ?? repoRoot);
+            ResolvePathAnchors(layer, repoRoot);
             YamlJsonConverter.MergeInto(merged, layer);
         }
 
