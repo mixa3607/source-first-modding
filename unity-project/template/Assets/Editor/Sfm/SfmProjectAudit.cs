@@ -44,6 +44,8 @@ public static class SfmProjectAudit
     {
         int hardErrors = AuditMaterials() + AuditAnimationClips() + AuditScenes();
         AuditShadowedResources();
+        AuditRenderPipelineAssets();
+        AuditInputSystemSettings();
         if (Application.isBatchMode)
             EditorApplication.Exit(hardErrors > 0 ? 1 : 0);
     }
@@ -251,6 +253,65 @@ public static class SfmProjectAudit
         }
 
         Debug.Log($"[SfmAudit] Shadowed Resources checked: collisions={collisions}");
+    }
+
+    private static void AuditRenderPipelineAssets()
+    {
+        var byName = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var guid in AssetDatabase.FindAssets("t:RenderPipelineAsset", new[] { "Assets" }))
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(path)) continue;
+            var name = Path.GetFileNameWithoutExtension(path);
+            if (!byName.TryGetValue(name, out var list))
+            {
+                list = new List<string>();
+                byName[name] = list;
+            }
+            list.Add(path);
+        }
+
+#if UNITY_2019_3_OR_NEWER
+        var activeRp = GraphicsSettings.defaultRenderPipeline;
+#else
+        var activeRp = GraphicsSettings.renderPipelineAsset;
+#endif
+        var activePath = activeRp != null ? AssetDatabase.GetAssetPath(activeRp) : "(none)";
+
+        int duplicateGroups = 0;
+        foreach (var kv in byName.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (kv.Value.Count <= 1) continue;
+            duplicateGroups++;
+            kv.Value.Sort(StringComparer.Ordinal);
+            Debug.LogWarning($"[SfmAudit] WARN Duplicate RenderPipelineAsset '{kv.Key}' ({kv.Value.Count} copies): {string.Join(", ", kv.Value)} (active in GraphicsSettings: '{activePath}')");
+        }
+
+        Debug.Log($"[SfmAudit] RenderPipelineAssets checked: uniqueNames={byName.Count}, duplicateGroups={duplicateGroups}, active='{activePath}'");
+    }
+
+    private static void AuditInputSystemSettings()
+    {
+        var inputAssets = AssetDatabase.FindAssets("t:InputSettings", new[] { "Assets" })
+            .Select(AssetDatabase.GUIDToAssetPath)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+        if (inputAssets.Count == 0) return;
+
+        bool hasConfig = EditorBuildSettings.TryGetConfigObject("com.unity.input.settings", out UnityEngine.Object registered) && registered != null;
+        var registeredPath = hasConfig ? AssetDatabase.GetAssetPath(registered) : "(none)";
+        if (!hasConfig)
+        {
+            Debug.LogWarning($"[SfmAudit] WARN Found {inputAssets.Count} InputSettings asset(s) ({string.Join(", ", inputAssets)}) but EditorBuildSettings has no 'com.unity.input.settings' entry.");
+        }
+        else if (inputAssets.Count > 1)
+        {
+            Debug.LogWarning($"[SfmAudit] WARN Duplicate InputSettings assets ({inputAssets.Count} copies): {string.Join(", ", inputAssets)} (active in EditorBuildSettings: '{registeredPath}')");
+        }
+
+        Debug.Log($"[SfmAudit] InputSettings checked: assets={inputAssets.Count}, registered='{registeredPath}'");
     }
 
     private static IEnumerable<(string Key, string RelPath)> EnumerateRuntimeResources(string projectRoot, string scanRoot, bool skipTestsDir)
