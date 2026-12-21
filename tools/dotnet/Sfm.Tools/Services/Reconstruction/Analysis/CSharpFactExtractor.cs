@@ -88,7 +88,7 @@ public static class CSharpFactExtractor
         foreach (var opRoot in opRoots)
         {
             foreach (var op in opRoot.DescendantsAndSelf())
-                ProcessOperation(op, compilation, target, classExternalMethods, includeUnityKnownConstants);
+                ProcessOperation(op, model, compilation, target, classExternalMethods, includeUnityKnownConstants);
         }
 
         foreach (var fieldDecl in rootNode.DescendantNodesAndSelf().OfType<FieldDeclarationSyntax>())
@@ -169,6 +169,7 @@ public static class CSharpFactExtractor
 
     private static void ProcessOperation(
         IOperation op,
+        SemanticModel model,
         CSharpCompilation compilation,
         CSharpFactsBag target,
         HashSet<(string FullType, string MethodName, int ParamCount)>? classExternalMethods,
@@ -294,8 +295,46 @@ public static class CSharpFactExtractor
             case IMethodReferenceOperation mref:
                 RecordMethodCall(mref.Method, compilation, target, classExternalMethods);
                 break;
+
+            case IAwaitOperation awaitOp when awaitOp.Syntax is AwaitExpressionSyntax awaitSyntax:
+                foreach (var awaitMethod in EnumerateAwaitMethods(model, awaitSyntax))
+                    RecordMethodCall(awaitMethod, compilation, target, classExternalMethods);
+                break;
         }
     }
+
+    internal static IEnumerable<IMethodSymbol> EnumerateAwaitMethods(
+        SemanticModel model,
+        AwaitExpressionSyntax awaitExpr)
+    {
+        var info = model.GetAwaitExpressionInfo(awaitExpr);
+        if (info.GetAwaiterMethod is not null)
+            yield return info.GetAwaiterMethod.ReducedFrom ?? info.GetAwaiterMethod;
+        if (info.IsCompletedProperty is { GetMethod: { } isCompletedGetter, })
+            yield return isCompletedGetter;
+        if (info.GetResultMethod is not null)
+            yield return info.GetResultMethod;
+
+        var awaiterType = info.GetAwaiterMethod?.ReturnType;
+        if (awaiterType is null)
+            yield break;
+
+        for (var current = awaiterType; current is not null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation, Parameters.Length: 1, } method &&
+                    IsAwaiterCompletionMethod(method))
+                {
+                    yield return method;
+                }
+            }
+        }
+    }
+
+    private static bool IsAwaiterCompletionMethod(IMethodSymbol method) =>
+        method.Name is "OnCompleted" or "UnsafeOnCompleted" ||
+        method.ExplicitInterfaceImplementations.Any(static i => i.Name is "OnCompleted" or "UnsafeOnCompleted");
 
     private static void RecordMethodCall(
         IMethodSymbol m,

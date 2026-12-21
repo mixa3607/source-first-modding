@@ -123,6 +123,10 @@ internal static class CandidateCalleeCollector
                     if (feInfo.CurrentProperty is { GetMethod: { } currentGetter, }) AddMethodKey(currentGetter);
                     if (feInfo.DisposeMethod is not null) AddMethodKey(feInfo.DisposeMethod);
                     break;
+                case AwaitExpressionSyntax awaitExpr:
+                    foreach (var awaitMethod in CSharpFactExtractor.EnumerateAwaitMethods(model, awaitExpr))
+                        AddMethodKey(awaitMethod);
+                    break;
                 case MemberAccessExpressionSyntax member:
                     AddSymbolInfo(model.GetSymbolInfo(member));
                     break;

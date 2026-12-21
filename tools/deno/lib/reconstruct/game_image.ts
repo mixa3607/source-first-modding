@@ -6,6 +6,7 @@ const hexAddressPattern = /^(?:0x[\da-f]{1,16}|(?=.*\d)[\da-f]{8,16})$/i;
 const catchFuncletSchema = z.object({
   address: z.number().int().nonnegative(),
   continuations: z.array(z.number().int().nonnegative()),
+  isCatchAll: z.boolean().default(false),
 });
 
 const peInspectReportSchema = z.object({

@@ -6,7 +6,7 @@ using JetBrains.Annotations;
 namespace Sfm.Tools.Services.Il2Cpp;
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
-public sealed record CatchFuncletInfo(ulong Address, List<ulong> Continuations);
+public sealed record CatchFuncletInfo(ulong Address, List<ulong> Continuations, bool IsCatchAll = false);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record PeInspectReport(
@@ -188,8 +188,8 @@ public sealed class GameAssemblyPeInspector
         var fiBytes = ReadRvaBytes(stream, headers, funcInfoRva, 64);
         if (fiBytes is null || fiBytes.Length < 4) return [];
 
-        var funclets = new Dictionary<ulong, SortedSet<ulong>>();
-        void AddFuncletRva(uint funcletRva, IReadOnlyList<ulong>? contVas = null)
+        var funclets = new Dictionary<ulong, (SortedSet<ulong> Continuations, bool IsCatchAll)>();
+        void AddFuncletRva(uint funcletRva, bool isCatchAll, IReadOnlyList<ulong>? contVas = null)
         {
             if (funcletRva == 0 || funcletRva == rf.Begin) return;
             var va = imageBase + funcletRva;
@@ -197,10 +197,14 @@ public sealed class GameAssemblyPeInspector
             var targetRf = FindRuntimeFunction(pdata, funcletRva);
             if (targetRf is null || targetRf.Value.Begin != funcletRva) return;
 
-            if (!funclets.TryGetValue(va, out var conts))
+            if (!funclets.TryGetValue(va, out var entry))
             {
-                conts = [];
-                funclets[va] = conts;
+                entry = ([], isCatchAll);
+                funclets[va] = entry;
+            }
+            else if (isCatchAll && !entry.IsCatchAll)
+            {
+                funclets[va] = (entry.Continuations, true);
             }
 
             if (contVas is not null)
@@ -210,7 +214,7 @@ public sealed class GameAssemblyPeInspector
                 foreach (var c in contVas)
                 {
                     if (c >= fnStart && c < fnEnd)
-                        conts.Add(c);
+                        entry.Continuations.Add(c);
                 }
             }
         }
@@ -237,8 +241,9 @@ public sealed class GameAssemblyPeInspector
                     if (hBytes is null || hBytes.Length < nCatches * 20) continue;
                     for (var j = 0; j < nCatches; j++)
                     {
+                        var dispType = BinaryPrimitives.ReadUInt32LittleEndian(hBytes.AsSpan(j * 20 + 4));
                         var dispOfHandler = BinaryPrimitives.ReadUInt32LittleEndian(hBytes.AsSpan(j * 20 + 12));
-                        AddFuncletRva(dispOfHandler);
+                        AddFuncletRva(dispOfHandler, isCatchAll: dispType == 0);
                     }
                 }
             }
@@ -279,7 +284,14 @@ public sealed class GameAssemblyPeInspector
                         if (hPos >= hBytes.Length) break;
                         var hFlags = hBytes[hPos++];
                         if ((hFlags & 0x01) != 0) _ = ReadFh4Compressed(hBytes, ref hPos);
-                        if ((hFlags & 0x02) != 0) hPos += 4;
+                        uint dispType = 0;
+                        if ((hFlags & 0x02) != 0)
+                        {
+                            if (hPos + 4 > hBytes.Length) break;
+                            dispType = BinaryPrimitives.ReadUInt32LittleEndian(hBytes.AsSpan(hPos));
+                            hPos += 4;
+                        }
+
                         if ((hFlags & 0x04) != 0) _ = ReadFh4Compressed(hBytes, ref hPos);
                         if (hPos + 4 > hBytes.Length) break;
                         var funcletRva = BinaryPrimitives.ReadUInt32LittleEndian(hBytes.AsSpan(hPos));
@@ -301,7 +313,7 @@ public sealed class GameAssemblyPeInspector
                             }
                         }
 
-                        AddFuncletRva(funcletRva, contVas);
+                        AddFuncletRva(funcletRva, isCatchAll: dispType == 0, contVas);
                     }
                 }
             }
@@ -317,7 +329,7 @@ public sealed class GameAssemblyPeInspector
 
         return funclets
             .OrderBy(kv => kv.Key)
-            .Select(kv => new CatchFuncletInfo(kv.Key, [.. kv.Value]))
+            .Select(kv => new CatchFuncletInfo(kv.Key, [.. kv.Value.Continuations], kv.Value.IsCatchAll))
             .ToList();
     }
 

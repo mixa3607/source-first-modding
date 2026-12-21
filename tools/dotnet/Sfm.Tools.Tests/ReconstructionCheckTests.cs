@@ -9,6 +9,8 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction;
+using Sfm.Tools.Services.Reconstruction.Analysis;
+using Sfm.Tools.Services.Reconstruction.Verification;
 using Sfm.Tools.Services.Roslyn;
 using Xunit;
 
@@ -2443,5 +2445,87 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void AwaitExpressionRecordsGetAwaiterIsCompletedGetResultAndCompletionMethods()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        MetadataReference[] coreRefs =
+        [
+            MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+            MetadataReference.CreateFromFile(Path.Combine(runtimeDir, "System.Runtime.dll")),
+            MetadataReference.CreateFromFile(Path.Combine(runtimeDir, "System.Threading.Tasks.dll")),
+        ];
+
+        var extTree = CSharpSyntaxTree.ParseText("""
+            using System;
+            using System.Runtime.CompilerServices;
+            namespace Fake.Async
+            {
+                public sealed class FakeRequest { }
+                public struct FakeAwaiter : ICriticalNotifyCompletion
+                {
+                    public bool IsCompleted => true;
+                    public int GetResult() => 42;
+                    public void OnCompleted(Action continuation) { }
+                    public void UnsafeOnCompleted(Action continuation) { }
+                }
+                public static class FakeRequestExtensions
+                {
+                    public static FakeAwaiter GetAwaiter(this FakeRequest req) => default;
+                }
+            }
+            """, cancellationToken: ct);
+        using var extStream = new MemoryStream();
+        var extEmit = CSharpCompilation.Create(
+                "FakeAsync", [extTree], coreRefs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .Emit(extStream, cancellationToken: ct);
+        Assert.True(extEmit.Success, string.Join("\n", extEmit.Diagnostics));
+
+        var candidateTree = CSharpSyntaxTree.ParseText("""
+            using System.Threading.Tasks;
+            using Fake.Async;
+            namespace Sample
+            {
+                public class Loader
+                {
+                    public async Task<int> FetchAsync(FakeRequest req) => await req;
+                }
+            }
+            """, cancellationToken: ct);
+        var compilation = CSharpCompilation.Create(
+            "Candidate",
+            [candidateTree],
+            [.. coreRefs, MetadataReference.CreateFromImage(extStream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(ct), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(candidateTree);
+        var root = candidateTree.GetRoot(ct);
+
+        var callees = new HashSet<string>(StringComparer.Ordinal);
+        var strings = new HashSet<string>(StringComparer.Ordinal);
+        var externalMethods = new HashSet<(string FullType, string MethodName, int ParamCount)>();
+        CandidateCalleeCollector.Collect(root, model, "Sample.Loader", callees, strings, walkAllOverridesAndInterfaces: false, externalMethods);
+
+        Assert.Contains("Fake.Async.FakeRequestExtensions.GetAwaiter", callees);
+        Assert.Contains("Fake.Async.FakeAwaiter.get_IsCompleted", callees);
+        Assert.Contains("Fake.Async.FakeAwaiter.GetResult", callees);
+        Assert.Contains("Fake.Async.FakeAwaiter.UnsafeOnCompleted", callees);
+        Assert.Contains("Fake.Async.FakeAwaiter.OnCompleted", callees);
+        Assert.Contains(("Fake.Async.FakeRequestExtensions", "GetAwaiter", 1), externalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "get_IsCompleted", 0), externalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "GetResult", 0), externalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "UnsafeOnCompleted", 1), externalMethods);
+
+        var factsBag = new CSharpFactsBag();
+        var bagExternals = new HashSet<(string FullType, string MethodName, int ParamCount)>();
+        CSharpFactExtractor.CollectFromNode(root, model, compilation, factsBag, bagExternals);
+        Assert.Contains(("Fake.Async.FakeRequestExtensions", "GetAwaiter", 1), factsBag.CalledExternalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "get_IsCompleted", 0), factsBag.CalledExternalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "GetResult", 0), factsBag.CalledExternalMethods);
+        Assert.Contains(("Fake.Async.FakeAwaiter", "UnsafeOnCompleted", 1), factsBag.CalledExternalMethods);
     }
 }

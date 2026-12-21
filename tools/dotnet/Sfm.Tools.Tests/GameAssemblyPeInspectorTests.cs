@@ -24,17 +24,27 @@ public sealed class GameAssemblyPeInspectorTests
             Assert.Equal(0x180000000UL, report.ImageBase);
             Assert.Equal(0x180004000UL, report.ImageEnd);
 
-            var fh4 = Assert.Single(report.Funclets["0x180001000"]);
-            Assert.Equal(0x180001400UL, fh4.Address);
-            Assert.Equal([0x180001040UL], fh4.Continuations);
+            var fh4Funclets = report.Funclets["0x180001000"];
+            Assert.Equal(2, fh4Funclets.Count);
+            Assert.Equal(0x180001400UL, fh4Funclets[0].Address);
+            Assert.Equal([0x180001040UL], fh4Funclets[0].Continuations);
+            Assert.True(fh4Funclets[0].IsCatchAll);
+            Assert.Equal(0x180001500UL, fh4Funclets[1].Address);
+            Assert.Empty(fh4Funclets[1].Continuations);
+            Assert.False(fh4Funclets[1].IsCatchAll);
 
-            var chained = Assert.Single(report.Funclets["0x180001100"]);
-            Assert.Equal(0x180001400UL, chained.Address);
-            Assert.Equal([0x180001140UL], chained.Continuations);
+            var chainedFunclets = report.Funclets["0x180001100"];
+            Assert.Equal(2, chainedFunclets.Count);
+            Assert.Equal(0x180001400UL, chainedFunclets[0].Address);
+            Assert.Equal([0x180001140UL], chainedFunclets[0].Continuations);
+            Assert.True(chainedFunclets[0].IsCatchAll);
+            Assert.Equal(0x180001500UL, chainedFunclets[1].Address);
+            Assert.False(chainedFunclets[1].IsCatchAll);
 
             var fh3 = Assert.Single(report.Funclets["0x180001200"]);
             Assert.Equal(0x180001500UL, fh3.Address);
             Assert.Empty(fh3.Continuations);
+            Assert.False(fh3.IsCatchAll);
 
             Assert.Empty(report.Funclets["0x180001300"]);
         }
@@ -130,10 +140,15 @@ public sealed class GameAssemblyPeInspectorTests
         bytes[x + 0x43] = Fh4Small(1);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x44)..], 0x3060u);
 
-        bytes[x + 0x60] = Fh4Small(1);
+        bytes[x + 0x60] = Fh4Small(2);
+        // Handler 0: catch-all (no dispType bit 0x02), 1 continuation
         bytes[x + 0x61] = 0x10;
         BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x62)..], 0x1400u);
         bytes[x + 0x66] = Fh4Small(0x40);
+        // Handler 1: typed catch (dispType bit 0x02 set, non-zero RVA), 0 continuations
+        bytes[x + 0x67] = 0x02;
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x68)..], 0x3190u);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x6C)..], 0x1500u);
 
         bytes[x + 0x100] = (1 << 3) | 1;
         BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x104)..], 0x1000u);
@@ -146,6 +161,7 @@ public sealed class GameAssemblyPeInspectorTests
         BinaryPrimitives.WriteInt32LittleEndian(span[(x + 0x140 + 12)..], 1);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x140 + 16)..], 0x3160u);
 
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x160 + 4)..], 0x3190u);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(x + 0x160 + 12)..], 0x1500u);
 
         bytes[x + 0x180] = 1;

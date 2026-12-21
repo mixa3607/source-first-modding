@@ -144,7 +144,10 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
             const contNote = funclet.continuations.length > 0
               ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
               : "";
-            sections.push(`#### Catch funclet @ ${fHex}${contNote}`);
+            const header = funclet.isCatchAll
+              ? `#### Catch-all / finally funclet @ ${fHex}${contNote} (NOTE: if it rethrows without \`il2cpp_class_is_assignable_from\`, this is a \`finally\` block, not \`catch {}\`)`
+              : `#### Catch funclet @ ${fHex}${contNote}`;
+            sections.push(header);
             if (fCode) {
               const fBody = raw ? fCode.text : annotateStringLiterals(fCode.text, evidence.resolveStringLiteral);
               sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
