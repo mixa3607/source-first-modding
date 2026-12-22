@@ -238,33 +238,54 @@ internal static class ShaderVerificationRunner
 
             if (report.Errors.Count == 0)
             {
-                var origVsInfo = DxbcReflectionInspector.InspectStage(origVsDxbc);
-                var origPsInfo = DxbcReflectionInspector.InspectStage(origPsDxbc);
-                var newVsInfo = DxbcReflectionInspector.InspectStage(vsRes.Dxbc);
-                var newPsInfo = DxbcReflectionInspector.InspectStage(psRes.Dxbc);
-
-                var linkIssues = DxbcReflectionInspector.CheckVsPsLinkage(newVsInfo.Outputs, newPsInfo.Inputs);
-                report.LinkageIssues = linkIssues;
-                foreach (var li in linkIssues)
-                    report.Errors.Add("LINKAGE: " + li);
-
                 var origVsB = BindingValidator.ToStageBindings(variant.VsParams);
                 var origPsB = BindingValidator.ToStageBindings(variant.PsParams);
 
-                var missingBindings = BindingValidator.CheckMaterialBindingLiveness(
-                    origVsB, origPsB, vsRes.Bindings, psRes.Bindings, propHints);
-                report.MissingBindings = missingBindings;
-                foreach (var mb in missingBindings)
-                    report.Errors.Add("BINDING: " + mb);
+                DxbcStageInfo? newVsInfo = null;
+                DxbcStageInfo? newPsInfo = null;
+                try
+                {
+                    newVsInfo = DxbcReflectionInspector.InspectStage(vsRes.Dxbc);
+                    newPsInfo = DxbcReflectionInspector.InspectStage(psRes.Dxbc);
+                }
+                catch (Exception ex)
+                {
+                    report.Errors.Add($"REFLECT: {ex.Message}");
+                }
 
-                var eval = warp.Evaluate(
-                    origVsDxbc, origVsB, origVsInfo,
-                    origPsDxbc, origPsB, origPsInfo,
-                    vsRes.Dxbc, vsRes.Bindings, newVsInfo,
-                    psRes.Dxbc, psRes.Bindings, newPsInfo,
-                    propHints);
+                if (newVsInfo is not null && newPsInfo is not null)
+                {
+                    var linkIssues = DxbcReflectionInspector.CheckVsPsLinkage(newVsInfo.Outputs, newPsInfo.Inputs);
+                    report.LinkageIssues = linkIssues;
+                    foreach (var li in linkIssues)
+                        report.Errors.Add("LINKAGE: " + li);
 
-                PopulateWarpMetrics(report, eval);
+                    var missingBindings = BindingValidator.CheckMaterialBindingLiveness(
+                        origVsB, origPsB, vsRes.Bindings, psRes.Bindings, propHints);
+                    report.MissingBindings = missingBindings;
+                    foreach (var mb in missingBindings)
+                        report.Errors.Add("BINDING: " + mb);
+
+                    WarpEvalResult eval;
+                    try
+                    {
+                        var origVsInfo = DxbcReflectionInspector.InspectStage(origVsDxbc);
+                        var origPsInfo = DxbcReflectionInspector.InspectStage(origPsDxbc);
+                        eval = warp.Evaluate(
+                            origVsDxbc, origVsB, origVsInfo,
+                            origPsDxbc, origPsB, origPsInfo,
+                            vsRes.Dxbc, vsRes.Bindings, newVsInfo,
+                            psRes.Dxbc, psRes.Bindings, newPsInfo,
+                            propHints);
+                    }
+                    catch (Exception ex)
+                    {
+                        eval = new WarpEvalResult { Ok = false, Error = ex.Message };
+                    }
+
+                    PopulateWarpMetrics(report, eval);
+                }
+
                 if (report.Errors.Count > 0)
                 {
                     var hints = BindingValidator.CollectBindingHints(origVsB, vsRes.Bindings, origPsB, psRes.Bindings);
