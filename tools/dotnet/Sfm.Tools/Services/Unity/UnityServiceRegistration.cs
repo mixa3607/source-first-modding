@@ -22,6 +22,7 @@ public static class UnityServiceRegistration
             .AddSingleton<UnityShaderDumpParser>()
             .AddSingleton<UnityShaderDecompilerRunner>()
             .AddSingleton<UnityShaderHlslAnnotator>()
+            .AddSingleton<UnityShaderOverrideStore>()
             .AddSingleton<UnityBootstrapConfigLoader>()
             .AddSingleton<UnityProjectFixesService>()
             .AddSingleton<UnityPackageUnpacker>()

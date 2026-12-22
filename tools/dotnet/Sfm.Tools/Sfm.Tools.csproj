@@ -13,7 +13,19 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sfm.Common\Sfm.Common.csproj" />
+    <ProjectReference Include="..\Sfm.ShaderVerifier\Sfm.ShaderVerifier.csproj"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyShaderVerifier" AfterTargets="Build">
+    <ItemGroup>
+      <_ShaderVerifierFiles Include="..\Sfm.ShaderVerifier\bin\$(_BuildHost)\$(Configuration)\$(TargetFramework)\**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(OutDir)shader-verifier" />
+    <Copy SourceFiles="@(_ShaderVerifierFiles)"
+          DestinationFiles="@(_ShaderVerifierFiles->'$(OutDir)shader-verifier\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="AsmResolver.DotNet" Version="6.1.0" />

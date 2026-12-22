@@ -5,12 +5,15 @@
   </Folder>
   <Folder Name="/Libraries/">
     <Project Path="Sfm.Common/Sfm.Common.csproj" />
+    <Project Path="Sfm.UnityShaderCompiler/Sfm.UnityShaderCompiler.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Sfm.ShaderVerifier.Tests/Sfm.ShaderVerifier.Tests.csproj" />
     <Project Path="Sfm.Tools.Tests/Sfm.Tools.Tests.csproj" />
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Sfm.AssetRipper/Sfm.AssetRipper.csproj" />
+    <Project Path="Sfm.ShaderVerifier/Sfm.ShaderVerifier.csproj" />
     <Project Path="Sfm.Tools/Sfm.Tools.csproj" />
   </Folder>
   <Folder Name="/Vendor/">

@@ -101,7 +101,7 @@ internal sealed class UnityShaderDumpParser
 
                 passesMeta.Add(new ShaderPassMeta(
                     Index: passIndex,
-                    Name: TryGetString(state, "m_Name") ?? "",
+                    Name: TryGetString(state, "m_Name") ?? TryGetString(passEl, "m_Name") ?? "",
                     Type: TryGetInt(passEl, "m_Type"),
                     Tags: TryCloneNested(state, "m_Tags", "m_Tags"),
                     Cull: TryCloneProperty(state, "m_Culling"),
@@ -113,10 +113,26 @@ internal sealed class UnityShaderDumpParser
                     CoOccurringKeywords: coOccurring,
                     VpCount: vpCount,
                     FpCount: fpCount,
-                    Variants: variants));
+                    Variants: variants,
+                    UseName: TryGetString(passEl, "m_UseName"),
+                    TextureName: TryGetString(passEl, "m_TextureName"),
+                    OffsetFactor: TryCloneProperty(state, "m_OffsetFactor"),
+                    OffsetUnits: TryCloneProperty(state, "m_OffsetUnits"),
+                    StencilRef: TryCloneProperty(state, "m_StencilRef"),
+                    StencilReadMask: TryCloneProperty(state, "m_StencilReadMask"),
+                    StencilWriteMask: TryCloneProperty(state, "m_StencilWriteMask"),
+                    StencilOp: TryCloneProperty(state, "m_StencilOp")));
 
                 passIndex++;
             }
+        }
+
+        int? subShaderLod = null;
+        JsonElement? subShaderTags = null;
+        if (subShaders.ValueKind == JsonValueKind.Array && subShaders.GetArrayLength() > 0)
+        {
+            subShaderLod = TryGetInt(subShaders[0], "m_LOD");
+            subShaderTags = TryCloneNested(subShaders[0], "m_Tags", "m_Tags");
         }
 
         var meta = new ShaderExtractMeta(
@@ -125,7 +141,10 @@ internal sealed class UnityShaderDumpParser
             DefaultTextures: TryCloneProperty(shaderRoot, "m_DefaultTextures"),
             NonModifiableTextures: TryCloneProperty(shaderRoot, "m_NonModifiableTextures"),
             Props: props,
-            Passes: passesMeta);
+            Passes: passesMeta,
+            CustomEditor: TryGetString(parsedForm, "m_CustomEditorName"),
+            SubShaderLod: subShaderLod,
+            SubShaderTags: subShaderTags);
 
         return new ShaderDumpParseResult(meta, dxbcVariants, variantsCount, parseErrors, vsWithCbs);
     }
@@ -144,6 +163,17 @@ internal sealed class UnityShaderDumpParser
 
         foreach (var pr in propsEl.EnumerateArray())
         {
+            List<string>? attributes = null;
+            if (pr.TryGetProperty("m_Attributes", out var attrsEl) && attrsEl.ValueKind == JsonValueKind.Array)
+            {
+                attributes = [];
+                foreach (var a in attrsEl.EnumerateArray())
+                {
+                    if (a.ValueKind == JsonValueKind.String && a.GetString() is { Length: > 0 } attrStr)
+                        attributes.Add(attrStr);
+                }
+            }
+
             list.Add(new ShaderPropertyMeta(
                 Name: TryGetString(pr, "m_Name") ?? "",
                 Desc: TryGetString(pr, "m_Description") ?? "",
@@ -156,7 +186,8 @@ internal sealed class UnityShaderDumpParser
                     pr.GetProperty("m_DefValue_2_").GetDouble(),
                     pr.GetProperty("m_DefValue_3_").GetDouble(),
                 ],
-                DefTex: TryCloneProperty(pr, "m_DefTexture")));
+                DefTex: TryCloneProperty(pr, "m_DefTexture"),
+                Attributes: attributes));
         }
 
         return list;

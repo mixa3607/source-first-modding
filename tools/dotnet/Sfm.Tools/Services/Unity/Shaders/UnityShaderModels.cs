@@ -45,6 +45,7 @@ public sealed record ShaderCbBinding(string Name, int CbSlot);
 public sealed record ShaderSlotBinding(string Name, int Slot);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 public sealed class ShaderSubProgramParams
 {
     public List<int[]> Channels { get; } = [];
@@ -74,7 +75,8 @@ public sealed record ShaderPropertyMeta(
     int Type,
     uint Flags,
     List<double> Def,
-    JsonElement? DefTex);
+    JsonElement? DefTex,
+    List<string>? Attributes = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderVariantMeta(
@@ -103,7 +105,15 @@ public sealed record ShaderPassMeta(
     List<string[]> CoOccurringKeywords,
     int VpCount,
     int FpCount,
-    List<ShaderVariantMeta> Variants);
+    List<ShaderVariantMeta> Variants,
+    string? UseName = null,
+    string? TextureName = null,
+    JsonElement? OffsetFactor = null,
+    JsonElement? OffsetUnits = null,
+    JsonElement? StencilRef = null,
+    JsonElement? StencilReadMask = null,
+    JsonElement? StencilWriteMask = null,
+    JsonElement? StencilOp = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderExtractMeta(
@@ -112,7 +122,13 @@ public sealed record ShaderExtractMeta(
     JsonElement? DefaultTextures,
     JsonElement? NonModifiableTextures,
     List<ShaderPropertyMeta> Props,
-    List<ShaderPassMeta> Passes);
+    List<ShaderPassMeta> Passes,
+    string? CustomEditor = null,
+    int? SubShaderLod = null,
+    JsonElement? SubShaderTags = null,
+    string? SourceSha256 = null,
+    string? Guid = null,
+    string? AssetPath = null);
 
 public sealed record ExtractedDxbcVariant(
     string FileName,

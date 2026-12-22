@@ -12,13 +12,15 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<UnityRebindService>()
             .AddSingleton<UnityShaderExtractService>()
+            .AddSingleton<UnityShaderCheckService>()
+            .AddSingleton<UnityShaderMigrateService>()
             .AddSingleton<UnityAddressablesDecodeService>()
             .AddSingleton<UnityBootstrapService>()
             .AddSingleton<UnityUpgradeService>()
             ;
 
         var command = parentCommand.AddCommand("unity",
-            "Unity project bootstrap, upgrade, asset indexing, plugin acquisition, GUID rebinding, shader extraction, Addressables decoding, and compiler log parsing");
+            "Unity project bootstrap, upgrade, asset indexing, plugin acquisition, GUID rebinding, shader extraction/verification, Addressables decoding, and compiler log parsing");
         RegisterBootstrap(command, services);
         RegisterUpgrade(command, services);
         RegisterFetchPlugins(command, services);
@@ -26,6 +28,9 @@ internal static class CommandRegistration
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
+        RegisterCheckShader(command, services);
+        RegisterDecompileDxbc(command, services);
+        RegisterMigrateShaders(command, services);
         RegisterDecodeAddressables(command, services);
     }
 
@@ -261,6 +266,11 @@ internal static class CommandRegistration
             Description = "Filter shaders by name prefix (repeatable; e.g. Custom/, Shader Graphs/; omit for all non-Hidden shaders)",
             AllowMultipleArgumentsPerToken = false,
         });
+        var shaderOpt = command.AddOption(new Option<string[]>("--shader")
+        {
+            Description = "Filter shaders by exact Shader \"Name\" (repeatable; combined with --name-prefix via OR)",
+            AllowMultipleArgumentsPerToken = false,
+        });
         var decompilerOpt = command.AddOption(new Option<FileInfo?>("--decompiler")
         {
             Description = "Optional path to 3Dmigoto cmd_Decompiler.exe (defaults to vendor/3dmigoto/install/cmd_Decompiler.exe if present)",
@@ -272,7 +282,118 @@ internal static class CommandRegistration
                 PrimaryRoot: opts.GetRequiredValue(primaryRootOpt).FullName,
                 OutDir: opts.GetRequiredValue(outDirOpt).FullName,
                 NamePrefixes: opts.GetValue(namePrefixOpt) ?? [],
+                DecompilerPath: opts.GetValue(decompilerOpt)?.FullName,
+                ExactNames: opts.GetValue(shaderOpt) ?? []), ct));
+    }
+
+    private static void RegisterCheckShader(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("check-shader",
+            "Compile a candidate .shader with UnityShaderCompiler.exe, verify DXBC VS->PS linkage & bindings, and run D3D11 WARP pixel/MRT/depth equivalence against original DXBC");
+
+        var contractOpt = command.AddOption(new Option<FileInfo>("--contract")
+        {
+            Required = true,
+            Description = "Path to shader verification contract JSON",
+        });
+        var shaderOpt = command.AddOption(new Option<FileInfo>("--shader")
+        {
+            Required = true,
+            Description = "Path to candidate .shader file",
+        });
+        var unityDirOpt = command.AddOption(new Option<string?>("--unity-dir")
+        {
+            Description = "Unity Editor root directory (defaults to unityProject.unityExe in game.local.yaml)",
+        });
+        var projectDirOpt = command.AddOption(new Option<string?>("--project-dir")
+        {
+            Description = "Optional Unity project root for Packages/ include redirects and color space detection (auto-detected from --shader or game.local.yaml)",
+        });
+        var colorSpaceOpt = command.AddOption(new Option<string?>("--color-space")
+        {
+            Description = "Optional project color space override ('gamma' or 'linear'; auto-detected from ProjectSettings.asset if available)",
+        });
+        var lightmapEncodingOpt = command.AddOption(new Option<string?>("--lightmap-encoding")
+        {
+            Description = "Optional lightmap encoding override ('hdr', 'rgbm', or 'dldr'; auto-detected from ProjectSettings.asset / Unity version)",
+        });
+        var dumpDxbcDirOpt = command.AddOption(new Option<DirectoryInfo?>("--dump-dxbc-dir")
+        {
+            Description = "Optional directory to write compiled candidate DXBC blobs and binding JSONs for inspection",
+        });
+        var timeoutOpt = command.AddOption(new Option<int>("--timeout")
+        {
+            DefaultValueFactory = _ => 60,
+            Description = "Timeout in seconds for Sfm.ShaderVerifier (default: 60)",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.CheckShaderAsync(new UnityShaderCheckOptions(
+                ContractPath: opts.GetRequiredValue(contractOpt).FullName,
+                ShaderPath: opts.GetRequiredValue(shaderOpt).FullName,
+                UnityDir: opts.GetValue(unityDirOpt),
+                RepoRoot: opts.GetValue(repoRootOpt)?.FullName,
+                TimeoutSeconds: opts.GetValue(timeoutOpt),
+                ProjectDir: opts.GetValue(projectDirOpt),
+                ColorSpace: opts.GetValue(colorSpaceOpt),
+                LightmapEncoding: opts.GetValue(lightmapEncodingOpt),
+                DumpDxbcDir: opts.GetValue(dumpDxbcDirOpt)?.FullName), ct));
+    }
+
+    private static void RegisterDecompileDxbc(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("decompile-dxbc",
+            "Decompile a single DXBC blob with 3Dmigoto cmd_Decompiler.exe and optionally annotate registers from a bindings JSON");
+
+        var dxbcOpt = command.AddOption(new Option<FileInfo>("--dxbc")
+        {
+            Required = true,
+            Description = "Path to the .dxbc file to decompile",
+        });
+        var bindingsOpt = command.AddOption(new Option<FileInfo?>("--bindings")
+        {
+            Description = "Optional ShaderSubProgramParams bindings JSON for register symbol annotation",
+        });
+        var decompilerOpt = command.AddOption(new Option<FileInfo?>("--decompiler")
+        {
+            Description = "Optional path to 3Dmigoto cmd_Decompiler.exe (defaults to vendor/3dmigoto/install/cmd_Decompiler.exe)",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.DecompileDxbcAsync(new UnityDecompileDxbcOptions(
+                DxbcPath: opts.GetRequiredValue(dxbcOpt).FullName,
+                BindingsPath: opts.GetValue(bindingsOpt)?.FullName,
                 DecompilerPath: opts.GetValue(decompilerOpt)?.FullName), ct));
+    }
+
+    private static void RegisterMigrateShaders(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("migrate-shaders",
+            "Verify committed shader overrides against current unity-assets.sqlite (keep unchanged, update bindings, stash changed/removed to stale/)");
+
+        var overridesDirOpt = command.AddOption(new Option<DirectoryInfo?>("--overrides-dir")
+        {
+            Description = "Directory containing <slug>.shader + <slug>.json overrides (defaults to datasets.reconstructedShadersRoot or extracted/reconstructed-shaders/overrides)",
+        });
+        var unityDbOpt = command.AddOption(new Option<FileInfo?>("--unity-db")
+        {
+            Description = "Path to unity-assets.sqlite (defaults to datasets.unityDatabase)",
+        });
+        var primaryRootOpt = command.AddOption(new Option<DirectoryInfo?>("--primary-root")
+        {
+            Description = "Root directory resolving shaders.json_path (defaults to directory containing --unity-db)",
+        });
+        var dryRunOpt = AddDryRunOption(command, "Preview shader migration actions without moving or modifying files");
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.MigrateShaders(new UnityShaderMigrateOptions(
+                OverridesDir: opts.GetValue(overridesDirOpt)?.FullName,
+                UnityDbPath: opts.GetValue(unityDbOpt)?.FullName,
+                PrimaryRoot: opts.GetValue(primaryRootOpt)?.FullName,
+                DryRun: opts.GetValue(dryRunOpt),
+                RepoRootOrStartPath: opts.GetValue(repoRootOpt)?.FullName)));
     }
 
     private static void RegisterDecodeAddressables(Command parentCommand, IServiceCollection services)

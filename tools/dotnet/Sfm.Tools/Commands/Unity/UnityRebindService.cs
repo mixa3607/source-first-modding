@@ -77,7 +77,7 @@ internal sealed class UnityRebindService(
 
         // 2. Index .cs, .shader, and .compute sources across resolved source roots
         var scriptByFileId = new Dictionary<long, IndexedScript>();
-        var shaderByName = new Dictionary<string, string>(StringComparer.Ordinal);
+        var shaderByName = new Dictionary<string, IndexedShaderTarget>(StringComparer.Ordinal);
         var computeByStem = new Dictionary<string, string>(StringComparer.Ordinal);
 
         var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);

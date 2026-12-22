@@ -74,29 +74,33 @@ public sealed class UnityBootstrapSectionConfig
     public bool DryRun { get; set; }
 }
 
-public sealed record ResolvedUnityBootstrapConfig(
-    string UnityVersion,
-    string TargetDir,
-    string ExportedProjectDir,
-    string PolishedRoot,
-    string TemplateDir,
-    string? PrimaryAssembly,
-    string PrimaryAssemblyDest,
-    IReadOnlyList<string> ExcludeFiles,
-    IReadOnlyList<string> ExcludeAssets,
-    IReadOnlyDictionary<string, string> Packages,
-    IReadOnlyList<LocalAssemblySpec> LocalAssemblies,
-    IReadOnlyList<ExternalPluginSpec> ExternalPlugins,
-    IReadOnlyList<RebindPluginSpec> RebindPlugins,
-    IReadOnlyList<string> RemovePlugins,
-    IReadOnlyList<UnpackPackageResourceSpec> UnpackPackageResources,
-    bool RemapShaders,
-    IReadOnlyList<string> DummyShaderDirs,
-    bool RemapComputes,
-    IReadOnlyList<string> DummyComputeDirs,
-    string? UnityExe,
-    UnityBootstrapPhase Phase,
-    bool DryRun);
+public sealed record ResolvedUnityBootstrapConfig
+{
+    public required string UnityVersion { get; init; }
+    public required string TargetDir { get; init; }
+    public required string ExportedProjectDir { get; init; }
+    public required string PolishedRoot { get; init; }
+    public required string TemplateDir { get; init; }
+    public string? PrimaryAssembly { get; init; }
+    public required string PrimaryAssemblyDest { get; init; }
+    public required IReadOnlyList<string> ExcludeFiles { get; init; }
+    public required IReadOnlyList<string> ExcludeAssets { get; init; }
+    public required IReadOnlyDictionary<string, string> Packages { get; init; }
+    public required IReadOnlyList<LocalAssemblySpec> LocalAssemblies { get; init; }
+    public required IReadOnlyList<ExternalPluginSpec> ExternalPlugins { get; init; }
+    public required IReadOnlyList<RebindPluginSpec> RebindPlugins { get; init; }
+    public required IReadOnlyList<string> RemovePlugins { get; init; }
+    public required IReadOnlyList<UnpackPackageResourceSpec> UnpackPackageResources { get; init; }
+    public required bool RemapShaders { get; init; }
+    public required IReadOnlyList<string> DummyShaderDirs { get; init; }
+    public required bool RemapComputes { get; init; }
+    public required IReadOnlyList<string> DummyComputeDirs { get; init; }
+    public string? UnityExe { get; init; }
+    public required UnityBootstrapPhase Phase { get; init; }
+    public required bool DryRun { get; init; }
+    public string? UnityDatabasePath { get; init; }
+    public string? ReconstructedShadersDir { get; init; }
+}
 
 public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
 {
@@ -109,6 +113,8 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
     [
         ["datasets", "exportedProjectDir"],
         ["datasets", "polishedRoot"],
+        ["datasets", "unityDatabase"],
+        ["datasets", "reconstructedShadersRoot"],
         ["unityProject", "localDir"],
         ["unityProject", "unityExe"],
         ["unityProjectBootstrap", "targetDir"],
@@ -171,6 +177,9 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
                                  ?? throw new ConfigUsageException("Missing required configuration value 'datasets.exportedProjectDir'.");
         var polishedRoot = GetString(merged, "datasets", "polishedRoot")
                            ?? throw new ConfigUsageException("Missing required configuration value 'datasets.polishedRoot'.");
+        var unityDatabasePath = GetString(merged, "datasets", "unityDatabase");
+        var reconstructedShadersDir = GetString(merged, "datasets", "reconstructedShadersRoot")
+                                      ?? Path.Combine(repoRoot, "extracted", "reconstructed-shaders", "overrides");
 
         var section = BindSection<UnityBootstrapSectionConfig>(merged, "unityProjectBootstrap")
                       ?? new UnityBootstrapSectionConfig();
@@ -186,33 +195,37 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
                 "Missing target Unity project directory. Set unityProject.localDir in game.local.yaml, unityProjectBootstrap.targetDir, or pass --target-dir.");
         }
 
-        return new ResolvedUnityBootstrapConfig(
-            UnityVersion: unityVersion,
-            TargetDir: resolvedTargetDir,
-            ExportedProjectDir: exportedProjectDir,
-            PolishedRoot: polishedRoot,
-            TemplateDir: string.IsNullOrWhiteSpace(section.TemplateDir)
+        return new ResolvedUnityBootstrapConfig
+        {
+            UnityVersion = unityVersion,
+            TargetDir = resolvedTargetDir,
+            ExportedProjectDir = exportedProjectDir,
+            PolishedRoot = polishedRoot,
+            TemplateDir = string.IsNullOrWhiteSpace(section.TemplateDir)
                 ? Path.Combine(repoRoot, "unity-project", "template")
                 : section.TemplateDir,
-            PrimaryAssembly: string.IsNullOrWhiteSpace(section.PrimaryAssembly) ? null : section.PrimaryAssembly.Trim(),
-            PrimaryAssemblyDest: string.IsNullOrWhiteSpace(section.PrimaryAssemblyDest)
+            PrimaryAssembly = string.IsNullOrWhiteSpace(section.PrimaryAssembly) ? null : section.PrimaryAssembly.Trim(),
+            PrimaryAssemblyDest = string.IsNullOrWhiteSpace(section.PrimaryAssemblyDest)
                 ? "Assets/Scripts/Assembly-CSharp"
                 : section.PrimaryAssemblyDest.Trim().Replace('\\', '/'),
-            ExcludeFiles: section.ExcludeFiles ?? [],
-            ExcludeAssets: section.ExcludeAssets ?? [],
-            Packages: section.Packages ?? new Dictionary<string, string>(StringComparer.Ordinal),
-            LocalAssemblies: section.LocalAssemblies ?? [],
-            ExternalPlugins: section.ExternalPlugins ?? [],
-            RebindPlugins: section.RebindPlugins ?? [],
-            RemovePlugins: section.RemovePlugins ?? [],
-            UnpackPackageResources: section.UnpackPackageResources ?? [],
-            RemapShaders: section.RemapShaders,
-            DummyShaderDirs: section.DummyShaderDirs ?? [],
-            RemapComputes: section.RemapComputes,
-            DummyComputeDirs: section.DummyComputeDirs ?? [],
-            UnityExe: GetString(merged, "unityProject", "unityExe"),
-            Phase: ParsePhase(phaseOverride ?? section.Phase ?? "all"),
-            DryRun: dryRunOverride ?? section.DryRun);
+            ExcludeFiles = section.ExcludeFiles ?? [],
+            ExcludeAssets = section.ExcludeAssets ?? [],
+            Packages = section.Packages ?? new Dictionary<string, string>(StringComparer.Ordinal),
+            LocalAssemblies = section.LocalAssemblies ?? [],
+            ExternalPlugins = section.ExternalPlugins ?? [],
+            RebindPlugins = section.RebindPlugins ?? [],
+            RemovePlugins = section.RemovePlugins ?? [],
+            UnpackPackageResources = section.UnpackPackageResources ?? [],
+            RemapShaders = section.RemapShaders,
+            DummyShaderDirs = section.DummyShaderDirs ?? [],
+            RemapComputes = section.RemapComputes,
+            DummyComputeDirs = section.DummyComputeDirs ?? [],
+            UnityExe = GetString(merged, "unityProject", "unityExe"),
+            Phase = ParsePhase(phaseOverride ?? section.Phase ?? "all"),
+            DryRun = dryRunOverride ?? section.DryRun,
+            UnityDatabasePath = unityDatabasePath,
+            ReconstructedShadersDir = reconstructedShadersDir,
+        };
     }
 
     private static string? GetString(JsonObject root, string section, string key) =>

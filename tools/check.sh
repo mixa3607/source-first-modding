@@ -101,12 +101,14 @@ if (( run_dotnet )); then
     dotnet build "$root/tools/dotnet/Sfm.slnx" -c Release
     dotnet_built=1
 
-    step "dotnet test (Sfm.Tools.Tests)"
-    test_args=(test Sfm.Tools.Tests/Sfm.Tools.Tests.csproj -c Release --no-build)
-    if (( no_wsl )); then
-        test_args+=(-- --filter-not-trait Category=WslInterop)
-    fi
-    (cd "$root/tools/dotnet" && dotnet "${test_args[@]}")
+    step "dotnet test (Sfm.Tools.Tests + Sfm.ShaderVerifier.Tests)"
+    for test_proj in Sfm.Tools.Tests/Sfm.Tools.Tests.csproj Sfm.ShaderVerifier.Tests/Sfm.ShaderVerifier.Tests.csproj; do
+        test_args=(test "$test_proj" -c Release --no-build)
+        if (( no_wsl )); then
+            test_args+=(-- --filter-not-trait Category=WslInterop)
+        fi
+        (cd "$root/tools/dotnet" && dotnet "${test_args[@]}")
+    done
 fi
 
 if (( run_jb )); then

@@ -32,12 +32,14 @@ jobs:
       - name: Build .NET solution
         run: dotnet build tools/dotnet/Sfm.slnx -c Release
 
-      - name: Run Sfm.Tools tests (excluding WSL interop)
+      - name: Run .NET tests (excluding WSL interop)
         working-directory: tools/dotnet
-        # GameProcessTests exercises live WSL2 <-> Windows process interop
-        # (wslpath + powershell.exe + Win32_Process), which is unavailable on
-        # Linux runners; run it locally from WSL2.
-        run: dotnet test Sfm.Tools.Tests/Sfm.Tools.Tests.csproj -c Release --no-build -- --filter-not-trait Category=WslInterop
+        # WslInterop tests exercise live WSL2 <-> Windows interop
+        # (wslpath + powershell.exe / UnityShaderCompiler / D3D11 WARP),
+        # which is unavailable on Linux runners; run locally from WSL2.
+        run: |
+          dotnet test Sfm.Tools.Tests/Sfm.Tools.Tests.csproj -c Release --no-build -- --filter-not-trait Category=WslInterop
+          dotnet test Sfm.ShaderVerifier.Tests/Sfm.ShaderVerifier.Tests.csproj -c Release --no-build -- --filter-not-trait Category=WslInterop
 
       - name: Install ReSharper CLI
         run: |

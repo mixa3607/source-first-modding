@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Bootstrap;
+using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -17,6 +18,7 @@ internal sealed class UnityBootstrapService(
     UnityProjectFixesService fixes,
     UnityPackageUnpacker packageUnpacker,
     UnityRebindService rebindService,
+    UnityShaderOverrideStore shaderOverrideStore,
     UnityCompileLogParser compileLogParser,
     ILogger<UnityBootstrapService> logger)
 {
@@ -31,6 +33,7 @@ internal sealed class UnityBootstrapService(
     private readonly UnityProjectFixesService _fixes = fixes;
     private readonly UnityPackageUnpacker _packageUnpacker = packageUnpacker;
     private readonly UnityRebindService _rebindService = rebindService;
+    private readonly UnityShaderOverrideStore _shaderOverrideStore = shaderOverrideStore;
     private readonly UnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly ILogger<UnityBootstrapService> _logger = logger;
 
@@ -357,6 +360,24 @@ internal sealed class UnityBootstrapService(
             (plugin.AllowUnresolved ? relaxedMetas : strictMetas).Add(metaPath);
         }
 
+        ShaderOverlayResult? shaderOverlay = null;
+        if (!string.IsNullOrWhiteSpace(config.ReconstructedShadersDir) && Directory.Exists(config.ReconstructedShadersDir))
+        {
+            var primaryRoot = !string.IsNullOrWhiteSpace(config.UnityDatabasePath)
+                ? Path.GetDirectoryName(Path.GetFullPath(config.UnityDatabasePath))
+                : null;
+            shaderOverlay = _shaderOverrideStore.OverlayIntoProject(
+                config.TargetDir,
+                config.ReconstructedShadersDir,
+                config.UnityDatabasePath,
+                primaryRoot,
+                config.DryRun);
+            if (shaderOverlay.OverlaidCount > 0)
+                _logger.LogInformation("Overlaid {Count} reconstructed shader(s) from '{Dir}'.", shaderOverlay.OverlaidCount, config.ReconstructedShadersDir);
+            foreach (var unmatched in shaderOverlay.UnmatchedOverrides)
+                _logger.LogWarning("Reconstructed shader override '{Shader}' did not match any .shader file under Assets/.", unmatched);
+        }
+
         var dummyShaderDirs = config.RemapShaders ? ResolveExistingDirs(config.TargetDir, config.DummyShaderDirs) : [];
         var dummyComputeDirs = config.RemapComputes ? ResolveExistingDirs(config.TargetDir, config.DummyComputeDirs) : [];
         var hasAssetRemaps = dummyShaderDirs.Count > 0 || dummyComputeDirs.Count > 0;
@@ -401,7 +422,28 @@ internal sealed class UnityBootstrapService(
                 shadow.AssetPath);
         }
 
-        return new BootstrapRebindPhaseResult(unpackedResources, primaryReport, relaxedReport, pluginsRemoved, shadowedResources);
+        var overlaidSet = shaderOverlay is not null
+            ? new HashSet<string>(shaderOverlay.OverlaidAssetPaths, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var remainingDummyShaders = _shaderOverrideStore.FindRemainingDummyShaders(config.TargetDir)
+            .Where(d => overlaidSet is null || !overlaidSet.Contains(d.AssetPath))
+            .ToList();
+        if (remainingDummyShaders.Count > 0)
+        {
+            _logger.LogInformation(
+                "Remaining DummyShader stub(s) in Assets/: {Count} ({Names})",
+                remainingDummyShaders.Count,
+                string.Join(", ", remainingDummyShaders.Select(d => d.ShaderName)));
+        }
+
+        return new BootstrapRebindPhaseResult(
+            unpackedResources,
+            primaryReport,
+            relaxedReport,
+            pluginsRemoved,
+            shadowedResources,
+            shaderOverlay,
+            remainingDummyShaders);
     }
 
     private async Task<BootstrapCompileLogReport> RunVerifyCompilePhaseAsync(

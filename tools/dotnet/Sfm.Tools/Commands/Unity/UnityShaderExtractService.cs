@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using JetBrains.Annotations;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Serialization;
@@ -14,7 +13,8 @@ internal sealed record UnityShaderExtractOptions(
     string PrimaryRoot,
     string OutDir,
     IReadOnlyList<string> NamePrefixes,
-    string? DecompilerPath);
+    string? DecompilerPath,
+    IReadOnlyList<string>? ExactNames = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityShaderExtractSummary(
@@ -23,7 +23,10 @@ internal sealed record UnityShaderExtractSummary(
     int PropsCount,
     int PassesCount,
     int VariantsCount,
-    List<string> Pass0PsVariants);
+    List<string> Pass0PsVariants,
+    string SourceSha256,
+    string? Guid,
+    string? AssetPath);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityShaderExtractResult(
@@ -69,27 +72,28 @@ internal sealed class UnityShaderExtractService(
         Directory.CreateDirectory(outDir);
 
         var decompilerPath = ResolveDecompilerPath(options.DecompilerPath);
-        var shaderRows = QueryShaders(dbPath, options.NamePrefixes);
+        var shaderRows = QueryShaders(dbPath, options.NamePrefixes, options.ExactNames ?? []);
 
         var dxbcTasks = new List<(string DxbcPath, ShaderSubProgramParams Params)>();
         var summaries = new List<UnityShaderExtractSummary>();
         var parseErrors = 0;
         var vsWithCbs = 0;
 
-        foreach (var (name, jsonPath, fallback) in shaderRows)
+        foreach (var row in shaderRows)
         {
-            var fullJsonPath = Path.Combine(primaryRoot, jsonPath);
+            var fullJsonPath = Path.Combine(primaryRoot, row.JsonPath);
             if (!File.Exists(fullJsonPath))
                 throw new FileNotFoundException($"Shader JSON dump not found: '{fullJsonPath}'.", fullJsonPath);
 
             using var doc = JsonDocument.Parse(
                 await File.ReadAllTextAsync(fullJsonPath, Encoding.UTF8, cancellationToken));
 
-            var parsed = _dumpParser.Parse(doc.RootElement, name, fallback);
+            var sourceSha256 = UnityShaderHash.ComputeSourceSha256(doc.RootElement);
+            var parsed = _dumpParser.Parse(doc.RootElement, row.Name, row.Fallback);
             parseErrors += parsed.ParseErrors;
             vsWithCbs += parsed.VsWithConstantBuffers;
 
-            var slug = _dumpParser.MakeSlug(name);
+            var slug = _dumpParser.MakeSlug(row.Name);
             var shaderDir = Path.Combine(outDir, slug);
             Directory.CreateDirectory(shaderDir);
 
@@ -100,7 +104,13 @@ internal sealed class UnityShaderExtractService(
                 dxbcTasks.Add((dxbcPath, variant.Params));
             }
 
-            var metaJson = _serializer.Serialize(parsed.Meta);
+            var enrichedMeta = parsed.Meta with
+            {
+                SourceSha256 = sourceSha256,
+                Guid = row.Guid,
+                AssetPath = row.AssetPath,
+            };
+            var metaJson = _serializer.Serialize(enrichedMeta);
             await File.WriteAllTextAsync(Path.Combine(shaderDir, "meta.json"), metaJson, FileOps.Utf8NoBom,
                 cancellationToken);
 
@@ -108,7 +118,8 @@ internal sealed class UnityShaderExtractService(
                 ? parsed.Meta.Passes[0].Variants.Where(v => v.Stage == "ps").Select(v => v.Tag).ToList()
                 : [];
             summaries.Add(new UnityShaderExtractSummary(
-                name, slug, parsed.Meta.Props.Count, parsed.Meta.Passes.Count, parsed.VariantsCount, p0Ps));
+                row.Name, slug, parsed.Meta.Props.Count, parsed.Meta.Passes.Count, parsed.VariantsCount, p0Ps,
+                sourceSha256, row.Guid, row.AssetPath));
         }
 
         var decompiledOk = 0;
@@ -177,35 +188,32 @@ internal sealed class UnityShaderExtractService(
         }
     }
 
-    private static List<(string Name, string JsonPath, string Fallback)> QueryShaders(
+    private static List<UnityShaderDbRecord> QueryShaders(
         string dbPath,
-        IReadOnlyList<string> namePrefixes)
+        IReadOnlyList<string> namePrefixes,
+        IReadOnlyList<string> exactNames)
     {
-        using var con = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-        con.Open();
+        var exactSet = exactNames.Count > 0
+            ? new HashSet<string>(exactNames, StringComparer.Ordinal)
+            : null;
+        var hasFilters = namePrefixes.Count > 0 || exactSet is not null;
 
-        using var cmd = con.CreateCommand();
-        cmd.CommandText = "SELECT name, json_path, fallback_name FROM shaders GROUP BY name ORDER BY name";
-
-        var rows = new List<(string Name, string JsonPath, string Fallback)>();
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        var rows = new List<UnityShaderDbRecord>();
+        foreach (var rec in UnityShaderHash.QueryShaderRecords(dbPath))
         {
-            var name = reader.GetString(0);
-            var jsonPath = reader.GetString(1);
-            var fallback = reader.IsDBNull(2) ? "" : reader.GetString(2);
-
-            if (namePrefixes.Count > 0)
+            if (hasFilters)
             {
-                if (!namePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)))
+                var matchedExact = exactSet is not null && exactSet.Contains(rec.Name);
+                var matchedPrefix = namePrefixes.Any(prefix => rec.Name.StartsWith(prefix, StringComparison.Ordinal));
+                if (!matchedExact && !matchedPrefix)
                     continue;
             }
-            else if (name.StartsWith("Hidden/", StringComparison.Ordinal))
+            else if (rec.Name.StartsWith("Hidden/", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            rows.Add((name, jsonPath, fallback));
+            rows.Add(rec);
         }
 
         return rows;

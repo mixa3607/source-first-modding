@@ -8,28 +8,34 @@ public sealed record DummyAssetRemapPlan(
     Dictionary<string, string> GuidMap,
     List<string> RemappedFiles);
 
+internal readonly record struct IndexedShaderTarget(string Guid, bool FromDummyDir);
+
 internal sealed partial class UnityAssetIndexer
 {
     [GeneratedRegex(@"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex ShaderNameRegex();
 
-    private static string? TryReadShaderName(string shaderFilePath) =>
-        TryInspectShader(shaderFilePath, out var shaderName, out _) ? shaderName : null;
-
     public void IndexShaderFile(
         string filePath,
-        IReadOnlyList<string> excludedShaderDirs,
-        Dictionary<string, string> shaderByName)
+        IReadOnlyList<string> dummyShaderDirs,
+        Dictionary<string, IndexedShaderTarget> shaderByName)
     {
-        if (IsInsideAnyDir(filePath, excludedShaderDirs))
-            return;
-
         var guid = UnityMetaFileHelper.TryReadGuid(filePath + ".meta");
         if (guid is null)
             return;
 
-        if (TryInspectShader(filePath, out var shaderName, out var isDummy) && !isDummy)
-            shaderByName.TryAdd(shaderName, guid);
+        if (!TryInspectShader(filePath, out var shaderName, out var isDummy) || isDummy)
+            return;
+
+        var fromDummyDir = IsInsideAnyDir(filePath, dummyShaderDirs);
+        if (!shaderByName.TryGetValue(shaderName, out var existing))
+        {
+            shaderByName[shaderName] = new IndexedShaderTarget(guid, fromDummyDir);
+        }
+        else if (existing.FromDummyDir && !fromDummyDir)
+        {
+            shaderByName[shaderName] = new IndexedShaderTarget(guid, false);
+        }
     }
 
     public void IndexComputeFile(string filePath, Dictionary<string, string> computeByStem)
@@ -44,8 +50,38 @@ internal sealed partial class UnityAssetIndexer
 
     public DummyAssetRemapPlan BuildDummyShaderGuidMap(
         IReadOnlyList<string> dummyShaderDirs,
-        Dictionary<string, string> shaderByName) =>
-        BuildDummyGuidMap(dummyShaderDirs, "shader", "*.shader", TryReadShaderName, shaderByName);
+        IReadOnlyDictionary<string, IndexedShaderTarget> shaderByName)
+    {
+        var guidMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var remappedFiles = new List<string>();
+
+        foreach (var rawDir in dummyShaderDirs)
+        {
+            var dir = Path.GetFullPath(rawDir);
+            if (!Directory.Exists(dir))
+                throw new DirectoryNotFoundException($"Dummy shader directory not found: '{dir}'.");
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*.shader", SearchOption.AllDirectories)
+                         .OrderBy(p => p, StringComparer.Ordinal))
+            {
+                if (!TryInspectShader(file, out var shaderName, out var isDummy))
+                    continue;
+                if (!shaderByName.TryGetValue(shaderName, out var target))
+                    continue;
+                if (target.FromDummyDir && !isDummy)
+                    continue;
+
+                if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } oldGuid &&
+                    !string.Equals(oldGuid, target.Guid, StringComparison.Ordinal))
+                {
+                    guidMap[oldGuid] = target.Guid;
+                    remappedFiles.Add(file);
+                }
+            }
+        }
+
+        return new DummyAssetRemapPlan(guidMap, remappedFiles);
+    }
 
     public DummyAssetRemapPlan BuildDummyComputeGuidMap(
         IReadOnlyList<string> dummyComputeDirs,
@@ -91,7 +127,7 @@ internal sealed partial class UnityAssetIndexer
         text.Contains("DummyShader", StringComparison.Ordinal) ||
         text.Contains("Hidden/InternalErrorShader", StringComparison.Ordinal);
 
-    private static bool TryInspectShader(string filePath, out string shaderName, out bool isDummy)
+    public static bool TryInspectShader(string filePath, out string shaderName, out bool isDummy)
     {
         var text = File.ReadAllText(filePath);
         isDummy = IsDummyShaderSource(text);

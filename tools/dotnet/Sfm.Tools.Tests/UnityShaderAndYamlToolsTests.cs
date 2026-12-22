@@ -5,6 +5,7 @@ using CliWrap;
 using CliWrap.Buffered;
 using K4os.Compression.LZ4;
 using Microsoft.Data.Sqlite;
+using Sfm.Tools.Services.Unity.Shaders;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -450,6 +451,37 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         using var ms = new MemoryStream();
         write(ms);
         return ms.ToArray();
+    }
+
+    [Fact]
+    public void ShaderSubProgramParamsDeserializesBindingsAndAnnotatesHlsl()
+    {
+        const string bindingsJson = """
+            {
+              "cbBindings": [{ "name": "$Globals", "cbSlot": 0 }],
+              "constantBuffers": [
+                {
+                  "name": "$Globals",
+                  "size": 32,
+                  "fields": [{ "name": "_Tint", "offset": 16, "rows": 1, "cols": 4, "arraySize": 0 }],
+                  "matrices": []
+                }
+              ],
+              "textures": [{ "name": "_MainTex", "tSlot": 0, "sSlot": 0, "dim": 2 }]
+            }
+            """;
+        var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var parsed = JsonSerializer.Deserialize<ShaderSubProgramParams>(bindingsJson, opts);
+        Assert.NotNull(parsed);
+        Assert.Single(parsed.CbBindings);
+        Assert.Single(parsed.ConstantBuffers);
+        Assert.Single(parsed.Textures);
+
+        var annotator = new UnityShaderHlslAnnotator();
+        const string rawHlsl = "cbuffer cb0 : register(b0) { float4 cb0[2]; }\nvoid main() { float4 x = cb0[1].xyzw; }";
+        var annotated = annotator.AnnotateHlsl(rawHlsl, parsed);
+        Assert.Contains("_Tint", annotated, StringComparison.Ordinal);
+        Assert.Contains("_MainTex", annotated, StringComparison.Ordinal);
     }
 
     private static void WriteAlignedString(Stream s, string value)

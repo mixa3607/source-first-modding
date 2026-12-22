@@ -1,6 +1,7 @@
 using JetBrains.Annotations;
 using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Bootstrap;
+using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -28,7 +29,9 @@ internal sealed record BootstrapRebindPhaseResult(
     UnityRebindResult? Report,
     UnityRebindResult? RelaxedReport,
     List<string> PluginsRemoved,
-    List<ShadowedResourceWarning> ShadowedResources);
+    List<ShadowedResourceWarning> ShadowedResources,
+    ShaderOverlayResult? ShaderOverlay = null,
+    List<RemainingDummyShader>? RemainingDummyShaders = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapCompileLogReport(

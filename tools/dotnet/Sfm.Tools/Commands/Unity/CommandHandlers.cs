@@ -16,6 +16,8 @@ internal sealed class CommandHandlers(
     UnityCompileLogParser compileLogParser,
     UnityRebindService rebindService,
     UnityShaderExtractService shaderExtractService,
+    UnityShaderCheckService shaderCheckService,
+    UnityShaderMigrateService shaderMigrateService,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
     UnityUpgradeService upgradeService,
@@ -29,6 +31,8 @@ internal sealed class CommandHandlers(
     private readonly UnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
+    private readonly UnityShaderCheckService _shaderCheckService = shaderCheckService;
+    private readonly UnityShaderMigrateService _shaderMigrateService = shaderMigrateService;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
     private readonly UnityUpgradeService _upgradeService = upgradeService;
@@ -156,6 +160,36 @@ internal sealed class CommandHandlers(
             "Unity shader extraction",
             () => _shaderExtractService.ExtractAsync(options, cancellationToken),
             result => result.ParseErrors == 0 && result.DecompiledFailed == 0 ? 0 : 1);
+
+    public Task<int> CheckShaderAsync(
+        UnityShaderCheckOptions options,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity shader verification",
+            () => _shaderCheckService.CheckAsync(options, cancellationToken),
+            result => result["passed"]?.GetValue<bool>() == true ? 0 : 1);
+
+    public Task<int> DecompileDxbcAsync(
+        UnityDecompileDxbcOptions options,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity DXBC decompile",
+            () => _shaderCheckService.DecompileDxbcAsync(options, cancellationToken),
+            result => result.DecompiledOk ? 0 : 1);
+
+    public int MigrateShaders(UnityShaderMigrateOptions options) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Unity shader override migration",
+            () => _shaderMigrateService.Migrate(options));
 
     public int DecodeAddressables(UnityAddressablesDecodeOptions options) =>
         CommandExecution.RunJson(
