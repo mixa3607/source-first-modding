@@ -116,9 +116,11 @@ jobs:
       - name: Check Bash syntax and ShellCheck
         run: |
           mapfile -t all_sh < <(git ls-files '*.sh')
-          bash -n "${all_sh[@]}"
+          for sh in "${all_sh[@]}"; do
+            bash -n "$sh"
+          done
           mapfile -t entry_sh < <(git ls-files '*.sh' ':!tools/doctor/*.sh')
-          shellcheck -x -P tools "${entry_sh[@]}"
+          shellcheck -a -x -P tools "${entry_sh[@]}"
 
       - name: Check Python syntax
         run: |

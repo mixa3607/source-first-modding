@@ -3,6 +3,41 @@
 
 scripting_backend="il2cpp"
 
+read_unity_exe_version() {
+    local exe_path="$1"
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "$exe_path" 2>/dev/null <<'PY' || true
+import re, struct, sys
+
+with open(sys.argv[1], "rb") as f:
+    dos = f.read(64)
+    if len(dos) < 64 or dos[:2] != b"MZ":
+        sys.exit(0)
+    pe_off = struct.unpack_from("<I", dos, 0x3C)[0]
+    f.seek(pe_off)
+    pe_hdr = f.read(24)
+    if len(pe_hdr) < 24 or pe_hdr[:4] != b"PE\x00\x00":
+        sys.exit(0)
+    num_sec = struct.unpack_from("<H", pe_hdr, 6)[0]
+    opt_size = struct.unpack_from("<H", pe_hdr, 20)[0]
+    f.seek(pe_off + 24 + opt_size)
+    secs = f.read(num_sec * 40)
+    for i in range(num_sec):
+        s = i * 40
+        if s + 40 > len(secs):
+            break
+        name = secs[s:s + 8].rstrip(b"\x00")
+        raw_size, raw_ptr = struct.unpack_from("<II", secs, s + 16)
+        if name == b".rsrc" and raw_size > 0:
+            f.seek(raw_ptr)
+            text = f.read(raw_size).decode("utf-16-le", errors="ignore")
+            m = re.search(r"Unity Version\x00+([^\x00]+)", text)
+            if m:
+                print(m.group(1).split("_", 1)[0])
+            break
+PY
+}
+
 check_repo() {
     section "Repository & native tools"
 
@@ -114,11 +149,19 @@ check_repo() {
         local unity_candidate="${unity_exe_cfg:-}"
         [[ "$unity_candidate" == "null" ]] && unity_candidate=""
         [[ -z "$unity_candidate" ]] && unity_candidate="${UNITY_EXE:-}"
-        if [[ "$unity_candidate" == [A-Za-z]:* ]]; then
-            unity_candidate="$(wslpath -u "$unity_candidate")"
+        if [[ "$unity_candidate" == [A-Za-z]:* ]] && command -v wslpath >/dev/null 2>&1; then
+            unity_candidate="$(wslpath -u "$unity_candidate" 2>/dev/null || printf '%s' "$unity_candidate")"
         fi
         if [[ -n "$unity_candidate" && -f "$unity_candidate" ]]; then
-            ok "Unity Editor $unity_version ($unity_candidate)"
+            local detected_unity_version
+            detected_unity_version="$(read_unity_exe_version "$unity_candidate")"
+            if [[ -z "$detected_unity_version" ]]; then
+                warn "Unity Editor executable exists ($unity_candidate), could not verify version against $unity_version"
+            elif [[ "$detected_unity_version" == "$unity_version" ]]; then
+                ok "Unity Editor $detected_unity_version ($unity_candidate)"
+            else
+                fail "Configured Unity Editor version mismatch: $unity_candidate is $detected_unity_version, game.yaml expects $unity_version"
+            fi
         elif [[ -n "$unity_candidate" ]]; then
             fail "Configured Unity Editor executable not found: $unity_candidate"
         else

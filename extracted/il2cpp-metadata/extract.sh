@@ -22,17 +22,9 @@ data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
 
-# Il2CppDumper reads config.json beside its resolved executable path (/proc/self/exe);
-# copy only the apphost binary + config.json and symlink the self-contained runtime files.
+# Il2CppDumper reads config.json beside its managed entry assembly; use a private tool copy.
 mkdir "$work/tool"
-for entry in "$root/vendor/il2cpp-dumper/install"/*; do
-    name="$(basename "$entry")"
-    if [[ "$name" == "Il2CppDumper" || "$name" == "Il2CppDumper.exe" ]]; then
-        cp -p "$entry" "$work/tool/$name"
-    elif [[ "$name" != "config.json" ]]; then
-        ln -s "$entry" "$work/tool/$name"
-    fi
-done
+cp -a "$root/vendor/il2cpp-dumper/install/." "$work/tool/"
 cp config.json "$work/tool/config.json"
 mkdir "$work/data"
 (
@@ -40,7 +32,7 @@ mkdir "$work/data"
     ./tool/Il2CppDumper \
         "$game_assembly" \
         "$root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" \
-        "$work/data" > extract.log 2>&1
+        "$work/data" < /dev/null > extract.log 2>&1
 )
 for file in script.json stringliteral.json il2cpp.h DummyDll/UnityEngine.CoreModule.dll; do
     test -s "$work/data/$file"

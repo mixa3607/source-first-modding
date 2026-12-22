@@ -67,4 +67,10 @@ if ((${#to_move[@]} > 0)); then
     echo "Rotated previous outputs to extracted/.prev-$safe_ver/"
 fi
 
-rm -rf "$root/extracted/reconstructed-cs/output" "$root/extracted/polished-cs/output"
+rm -rf \
+    "$root/extracted/il2cpp-metadata/output" \
+    "$root/extracted/ida-db/output" \
+    "$root/extracted/cpp2il/output" \
+    "$root/extracted/bepinex-libs/output" \
+    "$root/extracted/reconstructed-cs/output" \
+    "$root/extracted/polished-cs/output"

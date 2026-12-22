@@ -49,9 +49,17 @@ if [[ -n "$guid_baseline" && ! -d "$guid_baseline" ]]; then
     exit 1
 fi
 
+input_dir="$root/original/files"
+if [[ -x "$here/hooks/prepare-input.sh" ]]; then
+    echo "Running input preparation hook: hooks/prepare-input.sh"
+    mkdir -p "$work/input"
+    "$here/hooks/prepare-input.sh" "$root/original/files" "$work/input"
+    input_dir="$work/input"
+fi
+
 ripper_args=(
     export
-    --input "$root/original/files"
+    --input "$input_dir"
     --primary-content "$work/data/primary-content"
     --unity-project "$work/data/unity-project"
     --log-file "$work/data/asset-ripper.log"

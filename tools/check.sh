@@ -188,11 +188,13 @@ if (( run_scripts )); then
     step "bash -n / shellcheck / python3 syntax"
     mapfile -t all_sh < <(git ls-files --cached --others --exclude-standard '*.sh')
     if ((${#all_sh[@]} > 0)); then
-        bash -n "${all_sh[@]}"
+        for sh in "${all_sh[@]}"; do
+            bash -n "$sh"
+        done
     fi
     mapfile -t entry_sh < <(git ls-files --cached --others --exclude-standard '*.sh' ':!tools/doctor/*.sh')
     if ((${#entry_sh[@]} > 0)); then
-        shellcheck -x -P tools "${entry_sh[@]}"
+        shellcheck -a -x -P tools "${entry_sh[@]}"
     fi
     mapfile -t all_py < <(git ls-files --cached --others --exclude-standard '*.py')
     if ((${#all_py[@]} > 0)); then

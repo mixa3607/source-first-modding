@@ -5,8 +5,6 @@
 - The primary goal is recovering C# sources and making mods for the single target
   game baseline declared in [`game.yaml`](game.yaml). The secondary goal is
   exploring what LLMs can do in reverse-engineering and modding research.
-- The pinned game version in `game.yaml` is the only target. Do not add support,
-  portability, or compatibility infrastructure for other game versions or games.
 - The environment is fixed: WSL and Windows. Prefer Linux tools.
 
 ## Structure
