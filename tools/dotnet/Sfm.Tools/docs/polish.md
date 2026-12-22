@@ -72,4 +72,21 @@ Loads the project once, applies all `<relative>.cs.json` plans under `--plans`, 
   [--repo-root .]
 ```
 
-Selects the latest `passed` run per relative file for `--assembly` (defaults to `Assembly-CSharp`) across `runs/*/summary.json`, writes canonical non-empty plans to `plans/<assembly>/<relative>.cs.json` (preserving pre-existing plans for files absent from `runs/`), and removes any previously exported plan whose latest run produced an empty plan.
+Selects the latest `passed` run per relative file for `--assembly` (defaults to `Assembly-CSharp`) across `runs/*/summary.json`, writes canonical non-empty plans to `plans/<assembly>/<relative>.cs.json` (preserving pre-existing plans for files absent from `runs/`), clears matching `stale/<assembly>/<relative>.cs.json` entries, and removes any previously exported plan whose latest run produced an empty plan.
+
+## `polish migrate`
+
+```sh
+./tools/sfm-tools.sh polish migrate \
+  [--assembly Assembly-CSharp | --all] \
+  [--dataset extracted/polished-cs] \
+  [--reconstructed-root extracted/reconstructed-cs/output] \
+  [--rename-obfuscated-private-members] \
+  [--dry-run] \
+  [--repo-root .]
+```
+
+Validates committed `extracted/polished-cs/plans/` against materialized `reconstructed-cs/output/<assembly>/` assemblies (checking plan targets, Roslyn application, and AsmResolver IL equivalence):
+
+- **`keptValid`** — plan still applies cleanly and preserves IL equivalence against the new baseline.
+- **`deletedUpstream` / `stashedStale`** — target assembly or C# file was removed upstream, or the plan no longer validates/verifies against the updated source; moved out of `plans/<assembly>/` into sibling gitignored `stale/<assembly>/`.

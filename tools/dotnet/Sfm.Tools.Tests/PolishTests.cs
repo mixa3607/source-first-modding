@@ -549,4 +549,112 @@ public sealed class PolishTests
                 e => e.Contains("partial", StringComparison.OrdinalIgnoreCase));
         }
     }
+
+    [Fact]
+    public async Task MigrateKeepsValidPlansAndStashesStaleAndRemovedAssemblies()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), "sfm-polish-migrate-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var reconstructedRoot = Path.Combine(tempRepo, "reconstructed");
+            var asmDir = Path.Combine(reconstructedRoot, "Sample");
+            Directory.CreateDirectory(asmDir);
+            File.WriteAllText(Path.Combine(tempRepo, "game.yaml"), "game:\n  name: Demo\n");
+            File.WriteAllText(Path.Combine(asmDir, "Sample.csproj"), """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                  </PropertyGroup>
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(asmDir, "Valid.cs"), """
+                namespace Demo;
+                public sealed class Valid
+                {
+                    public int Run(int x)
+                    {
+                        int num = x + 1;
+                        return num;
+                    }
+                }
+                """);
+            File.WriteAllText(Path.Combine(asmDir, "Changed.cs"), """
+                namespace Demo;
+                public sealed class Changed
+                {
+                    public int Run(int x) => x * 2;
+                }
+                """);
+
+            var datasetDir = Path.Combine(tempRepo, "polished");
+            var samplePlans = Path.Combine(datasetDir, "plans", "Sample");
+            var removedPlans = Path.Combine(datasetDir, "plans", "RemovedAsm");
+            Directory.CreateDirectory(samplePlans);
+            Directory.CreateDirectory(removedPlans);
+
+            File.WriteAllText(Path.Combine(samplePlans, "Valid.cs.json"), """
+                {
+                  "renames": [
+                    { "type": "Valid", "method": "Run", "kind": "local", "old": "num", "new": "incremented" }
+                  ],
+                  "comments": []
+                }
+                """);
+            File.WriteAllText(Path.Combine(samplePlans, "Changed.cs.json"), """
+                {
+                  "renames": [
+                    { "type": "Changed", "method": "Run", "kind": "local", "old": "missingLocal", "new": "value" }
+                  ],
+                  "comments": []
+                }
+                """);
+            File.WriteAllText(Path.Combine(samplePlans, "DeletedFile.cs.json"), """
+                { "renames": [], "comments": [] }
+                """);
+            File.WriteAllText(Path.Combine(removedPlans, "Gone.cs.json"), """
+                { "renames": [], "comments": [] }
+                """);
+
+            var dry = await RunPolish(
+                "migrate", "--all", "--dry-run",
+                "--repo-root", tempRepo,
+                "--dataset", datasetDir,
+                "--reconstructed-root", reconstructedRoot);
+            Assert.Equal(0, dry.ExitCode);
+            Assert.True(File.Exists(Path.Combine(samplePlans, "Changed.cs.json")));
+            Assert.True(File.Exists(Path.Combine(removedPlans, "Gone.cs.json")));
+
+            var run = await RunPolish(
+                "migrate", "--all",
+                "--repo-root", tempRepo,
+                "--dataset", datasetDir,
+                "--reconstructed-root", reconstructedRoot);
+            Assert.Equal(0, run.ExitCode);
+
+            using var doc = JsonDocument.Parse(run.StandardOutput);
+            var assemblies = doc.RootElement.GetProperty("assemblies").EnumerateArray().ToList();
+            Assert.Equal(2, assemblies.Count);
+
+            var sampleReport = assemblies.Single(a => a.GetProperty("assembly").GetString() == "Sample");
+            Assert.Equal(1, sampleReport.GetProperty("keptValid").GetInt32());
+            Assert.Equal(1, sampleReport.GetProperty("stashedStale").GetInt32());
+            Assert.Equal(1, sampleReport.GetProperty("deletedUpstream").GetInt32());
+
+            var removedReport = assemblies.Single(a => a.GetProperty("assembly").GetString() == "RemovedAsm");
+            Assert.Equal(1, removedReport.GetProperty("deletedUpstream").GetInt32());
+
+            Assert.True(File.Exists(Path.Combine(samplePlans, "Valid.cs.json")));
+            Assert.False(File.Exists(Path.Combine(samplePlans, "Changed.cs.json")));
+            Assert.False(File.Exists(Path.Combine(samplePlans, "DeletedFile.cs.json")));
+            Assert.False(Directory.Exists(removedPlans));
+            Assert.True(File.Exists(Path.Combine(datasetDir, "stale", "Sample", "Changed.cs.json")));
+            Assert.True(File.Exists(Path.Combine(datasetDir, "stale", "Sample", "DeletedFile.cs.json")));
+            Assert.True(File.Exists(Path.Combine(datasetDir, "stale", "RemovedAsm", "Gone.cs.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+                Directory.Delete(tempRepo, recursive: true);
+        }
+    }
 }

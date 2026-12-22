@@ -1,9 +1,11 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
 import {
+  buildSlotPermissions,
   credentialEnvNames,
   parseModelRef,
   type ProvidersMap,
+  renderTemplate,
   resolveProviderCredentials,
   validateModelSelection,
 } from "../opencode/config.ts";
@@ -161,4 +163,28 @@ Deno.test("classifyFatalProviderEvent detects quota, auth, and excessive retry w
     error: { type: "provider.invalid-request", status: 400, message: "transient bad request" },
   });
   assertEquals(classifyFatalProviderEvent(genericErrorLine), null);
+});
+
+Deno.test("renderTemplate supports Liquid conditionals without HTML escaping and rejects unknown variables", () => {
+  const tpl = "Type `{{fullType}}` in `{{file}}`.{%- if prev %}\nRef: `{{prev}}`{%- endif %}";
+  assertEquals(
+    renderTemplate(tpl, { fullType: "List<int>", file: "slot-1/Candidate.cs", prev: null }),
+    "Type `List<int>` in `slot-1/Candidate.cs`.",
+  );
+  assertEquals(
+    renderTemplate(tpl, { fullType: "List<int>", file: "slot-1/Candidate.cs", prev: "slot-1/PreviousOverride.cs" }),
+    "Type `List<int>` in `slot-1/Candidate.cs`.\nRef: `slot-1/PreviousOverride.cs`",
+  );
+  assertThrows(() => renderTemplate("Hello {{missingVar}}", {}), Error);
+
+  const perms = buildSlotPermissions({
+    slotDir: "/tmp/slot-1",
+    editableRelPath: "slot-1/Candidate.cs",
+    editablePath: "/tmp/slot-1/Candidate.cs",
+    readOnlyRoot: "/tmp/ref",
+    extraReadPaths: ["slot-1/PreviousOverride.cs", "/tmp/slot-1/PreviousOverride.cs"],
+    mcpServerName: "reconstruct_1",
+  });
+  assert(perms.some((p) => p.action === "read" && p.resource === "slot-1/PreviousOverride.cs" && p.effect === "allow"));
+  assert(!perms.some((p) => p.action === "edit" && p.resource === "slot-1/PreviousOverride.cs"));
 });

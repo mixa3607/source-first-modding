@@ -22,6 +22,7 @@
     "github-slugger": "npm:github-slugger@2.0.0",
     "knip": "npm:knip@6.56.2",
     "linkedom": "npm:linkedom@0.18.12",
+    "liquidjs": "npm:liquidjs@10.31.1",
     "mermaid": "npm:mermaid@11.12.2",
     "oxlint": "npm:oxlint@1.98.0",
     "oxlint-tsgolint": "npm:oxlint-tsgolint@7.0.2009",

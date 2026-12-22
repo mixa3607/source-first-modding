@@ -1,9 +1,15 @@
 import { extractYaml } from "@std/front-matter";
 import { basename, join, resolve } from "@std/path";
+import { Liquid } from "liquidjs";
 import { z } from "zod";
 import { httpUrl } from "../config.ts";
 import type { McpConnection } from "../mcp.ts";
 import { assertFileExists } from "../paths.ts";
+
+const templateEngine = new Liquid({
+  strictVariables: true,
+  strictFilters: true,
+});
 
 const modelSchema = z.looseObject({
   capabilities: z.looseObject({
@@ -81,6 +87,7 @@ export interface SlotPermissionOptions {
   editableRelPath: string;
   editablePath: string;
   readOnlyRoot: string;
+  extraReadPaths?: readonly string[];
   mcpServerName: string;
 }
 
@@ -105,12 +112,18 @@ export function parseModelRef(model: string): ModelSelection {
 }
 
 export function buildSlotPermissions(options: SlotPermissionOptions): Array<Record<string, string>> {
+  const extraReads = (options.extraReadPaths ?? []).map((resource) => ({
+    action: "read",
+    resource,
+    effect: "allow",
+  }));
   return [
     { action: "*", resource: "*", effect: "deny" },
     { action: "external_directory", resource: `${options.slotDir}/*`, effect: "allow" },
     { action: "external_directory", resource: `${options.readOnlyRoot}/*`, effect: "allow" },
     { action: "read", resource: options.editableRelPath, effect: "allow" },
     { action: "read", resource: options.editablePath, effect: "allow" },
+    ...extraReads,
     { action: "read", resource: `${options.readOnlyRoot}/*`, effect: "allow" },
     { action: "edit", resource: options.editableRelPath, effect: "allow" },
     { action: "edit", resource: options.editablePath, effect: "allow" },
@@ -278,11 +291,8 @@ export function collectEnvRefs(value: unknown, names = new Set<string>()): Set<s
   return names;
 }
 
-export function renderTemplate(template: string, values: Record<string, string>): string {
-  return template.replaceAll(
-    /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g,
-    (placeholder, name: string) => values[name] ?? placeholder,
-  );
+export function renderTemplate(template: string, values: Record<string, unknown>): string {
+  return templateEngine.parseAndRenderSync(template, values);
 }
 
 export function redactSecrets(text: string, secrets: Iterable<string>): string {

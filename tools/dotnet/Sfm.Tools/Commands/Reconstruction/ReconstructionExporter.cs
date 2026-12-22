@@ -1,5 +1,6 @@
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services;
 using Sfm.Tools.Services.Reconstruction;
@@ -43,6 +44,8 @@ internal sealed class ReconstructionExporter(
             resolveTaskDir: ResolveTaskDirectory);
 
         var overridesDir = Path.Combine(Path.GetFullPath(outputDir), "overrides", assembly);
+        var staleRoot = Path.Combine(Path.GetFullPath(outputDir), "stale");
+        var staleDir = Path.Combine(staleRoot, assembly);
         Directory.CreateDirectory(overridesDir);
 
         RunExportHelper.WriteArtifact(
@@ -63,7 +66,14 @@ internal sealed class ReconstructionExporter(
                 source, candidate.Key, candidate.Model, candidate.RunId, noteCount, langVersion);
 
             RunExportHelper.WriteArtifact(overridesDir, relativePath, stamped);
+
+            var staleFile = Path.Combine(staleDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(staleFile))
+                File.Delete(staleFile);
         }
+
+        if (Directory.Exists(staleRoot))
+            FileOps.PruneEmptyDirectories(staleRoot);
 
         _logger.LogInformation(
             "Exported {Count} reconstructed classes to {OverridesDir}",

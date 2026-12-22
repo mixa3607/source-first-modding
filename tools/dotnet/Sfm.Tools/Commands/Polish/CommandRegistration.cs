@@ -13,6 +13,7 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<PolishService>()
             .AddSingleton<PolishRunExporter>()
+            .AddSingleton<PolishMigrator>()
             ;
 
         var command = parentCommand.AddCommand("polish", "IL-verified cross-class polish commands");
@@ -21,6 +22,7 @@ internal static class CommandRegistration
         RegisterApply(command, services);
         RegisterApplyBatch(command, services);
         RegisterExport(command, services);
+        RegisterMigrate(command, services);
     }
 
     private static void RegisterScan(Command parentCommand, IServiceCollection services)
@@ -147,6 +149,43 @@ internal static class CommandRegistration
                 opts.GetValue(outputOpt),
                 opts.GetValue(repoRootOpt),
                 opts.GetRequiredValue(assemblyOpt)));
+    }
+
+    private static void RegisterMigrate(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("migrate",
+            "Validate committed polish plans against materialized reconstructed assemblies and stash stale plans");
+
+        var assemblyOpt = command.AddAssemblyOption();
+        var allOpt = command.AddOption(new Option<bool>("--all")
+        {
+            Description = "Migrate polish plans for all assembly directories under plans/",
+        });
+        var datasetOpt = command.AddOption(new Option<DirectoryInfo?>("--dataset")
+        {
+            Description = "Polished dataset directory (defaults to extracted/polished-cs)",
+        });
+        var reconstructedRootOpt = command.AddOption(new Option<DirectoryInfo?>("--reconstructed-root")
+        {
+            Description = "Materialized reconstructed assemblies root (defaults to datasets.reconstructedRoot)",
+        });
+        var renamePrivateOpt = AddRenamePrivateMembersOption(
+            command, "Allow renaming obfuscated private fields and methods in single-file types");
+        var dryRunOpt = command.AddOption(new Option<bool>("--dry-run")
+        {
+            Description = "Report planned migration actions without moving files",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.Migrate(
+                opts.GetValue(repoRootOpt),
+                opts.GetValue(datasetOpt),
+                opts.GetValue(reconstructedRootOpt),
+                opts.GetRequiredValue(assemblyOpt),
+                opts.GetValue(allOpt),
+                opts.GetValue(renamePrivateOpt),
+                opts.GetValue(dryRunOpt)));
     }
 
     private static Option<FileInfo> AddProjectOption(Command command) =>

@@ -16,6 +16,8 @@ export interface ReconstructSlotConfigSpec {
   mcpServerName: string;
   candidateRelPath: string;
   candidatePath: string;
+  previousOverrideRelPath?: string;
+  previousOverridePath?: string;
   connection: McpConnection;
 }
 
@@ -63,11 +65,16 @@ export function buildReconstructServerConfig(options: ReconstructServerConfigOpt
       timeout: { startup: 60_000, catalog: 60_000, execution: 900_000 },
     };
 
+    const extraReadPaths = slot.previousOverrideRelPath && slot.previousOverridePath
+      ? [slot.previousOverrideRelPath, resolve(slot.previousOverridePath)]
+      : [];
+
     const permissions = buildSlotPermissions({
       slotDir,
       editableRelPath: slot.candidateRelPath,
       editablePath: candidatePath,
       readOnlyRoot: referenceRoot,
+      extraReadPaths,
       mcpServerName: slot.mcpServerName,
     });
 

@@ -1,3 +1,4 @@
+import { exists } from "@std/fs";
 import { join, relative } from "@std/path";
 import { runWithSlots } from "../lib/concurrency.ts";
 import type { GameIdentity, ScriptingBackend } from "../lib/config.ts";
@@ -228,6 +229,8 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
       mcpServerName: `reconstruct_${mcpSlot.index}`,
       candidateRelPath: `${slotDirs.slotName}/Candidate.cs`,
       candidatePath: mcpSlot.sourcePath,
+      previousOverrideRelPath: `${slotDirs.slotName}/PreviousOverride.cs`,
+      previousOverridePath: join(slotDirs.slotDir, "PreviousOverride.cs"),
       clientRuntimeDir: slotDirs.clientRuntimeDir,
       connection: mcpSlot.connection,
       mcpSlot,
@@ -404,6 +407,16 @@ function notRunResult(task: PreparedTask, reason?: string): TaskResult {
   };
 }
 
+export function resolveStaleOverridePath(
+  repoRoot: string,
+  sourceRoot: string,
+  assembly: string,
+  sourcePath: string,
+): string {
+  const sourceWithinAssembly = relative(sourceRoot, sourcePath);
+  return join(repoRoot, "extracted", "reconstructed-cs", "stale", assembly, sourceWithinAssembly);
+}
+
 async function runTask(
   context: {
     options: BatchOptions;
@@ -433,6 +446,27 @@ async function runTask(
   const secrets = [...allSecrets, openCodeServer.password];
 
   await Deno.copyFile(task.source.sourcePath, slot.candidatePath);
+  const assembly = options.assembly ?? "Assembly-CSharp";
+  const staleOverridePath = resolveStaleOverridePath(
+    options.layout.repoRoot,
+    options.layout.sourceRoot,
+    assembly,
+    task.source.sourcePath,
+  );
+  let previousOverrideFile: string | null = null;
+  if (slot.previousOverridePath && slot.previousOverrideRelPath && await exists(staleOverridePath)) {
+    await Deno.copyFile(staleOverridePath, slot.previousOverridePath);
+    previousOverrideFile = slot.previousOverrideRelPath;
+    options.logger?.info(
+      `[#${task.index + 1}] ${task.source.fullType}: staged delta reference from ${
+        relative(options.layout.repoRoot, staleOverridePath)
+      }`,
+    );
+  } else if (slot.previousOverridePath) {
+    await Deno.remove(slot.previousOverridePath).catch((error) => {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    });
+  }
   slot.mcpSlot.bindTask(task.index);
 
   const agentName = reconstructSlotAgentName(agent.agent.name, slot.index, task.stepBudget, singleBudget);
@@ -440,6 +474,7 @@ async function runTask(
     fullType: task.source.fullType,
     candidateFile: slot.candidateRelPath,
     mcpPrefix: slot.mcpServerName,
+    previousOverrideFile,
   });
   const title = `reconstruct-${task.name}-${crypto.randomUUID().slice(0, 8)}`;
 

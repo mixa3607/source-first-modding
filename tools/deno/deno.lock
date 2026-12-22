@@ -25,6 +25,7 @@
     "npm:github-slugger@2.0.0": "2.0.0",
     "npm:knip@6.56.2": "6.56.2",
     "npm:linkedom@0.18.12": "0.18.12",
+    "npm:liquidjs@10.31.1": "10.31.1",
     "npm:mermaid@11.12.2": "11.12.2",
     "npm:oxlint-tsgolint@7.0.2009": "7.0.2009",
     "npm:oxlint@1.98.0": "1.98.0_oxlint-tsgolint@7.0.2009",
@@ -814,6 +815,9 @@
         "lodash-es"
       ]
     },
+    "commander@10.0.1": {
+      "integrity": "sha512-y4Mg2tXshplEbSGzx7amzPwKKOCGuoSRP/CjEdwwk0FOGlUbq6lKuoyDZTNZkmxHdJtp54hdfY/JUrdL7Xfdug=="
+    },
     "commander@7.2.0": {
       "integrity": "sha512-QrWXB+ZQSVPmIWIhtEO9H+gwHaMGYiF5ChvoJ+K9ZGHG/sVsa6yiesAD1GC/x46sET00Xlwo1u49RVVVzvcSkw=="
     },
@@ -1507,6 +1511,13 @@
         "htmlparser2",
         "uhyphen"
       ]
+    },
+    "liquidjs@10.31.1": {
+      "integrity": "sha512-JALKucOUATIZIkG17NVL/bVwuzpuWP99JJpjUAwJuzJJJ32oOOV6+VXCDbamdkzWX432ajXnPo3aXl9fAS6Zwg==",
+      "dependencies": [
+        "commander@10.0.1"
+      ],
+      "bin": true
     },
     "lodash-es@4.17.21": {
       "integrity": "sha512-mKnC+QJ9pWVzv+C4/U3rRsHapFfHvQFoFB92e52xeyGMcX6/OlIl78je1u8vePzYZSkkogMPJ2yjxxsb89cxyw=="
@@ -2429,6 +2440,7 @@
       "npm:github-slugger@2.0.0",
       "npm:knip@6.56.2",
       "npm:linkedom@0.18.12",
+      "npm:liquidjs@10.31.1",
       "npm:mermaid@11.12.2",
       "npm:oxlint-tsgolint@7.0.2009",
       "npm:oxlint@1.98.0",

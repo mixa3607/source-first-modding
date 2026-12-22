@@ -2,6 +2,7 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import { join } from "@std/path";
 import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
+import { resolveStaleOverridePath } from "../batch.ts";
 import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
@@ -252,4 +253,14 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
   } finally {
     await Deno.remove(directory, { recursive: true });
   }
+});
+
+Deno.test("resolveStaleOverridePath maps sourcePath relative to sourceRoot under extracted/reconstructed-cs/stale", () => {
+  const stalePath = resolveStaleOverridePath(
+    "/repo",
+    "/repo/extracted/decompiled-cs/output/cs-code/Assembly-CSharp",
+    "Assembly-CSharp",
+    "/repo/extracted/decompiled-cs/output/cs-code/Assembly-CSharp/Game/Foo/Bar.cs",
+  );
+  assertEquals(stalePath, "/repo/extracted/reconstructed-cs/stale/Assembly-CSharp/Game/Foo/Bar.cs");
 });

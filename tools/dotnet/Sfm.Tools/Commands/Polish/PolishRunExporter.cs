@@ -26,6 +26,8 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
             getTaskFinishedAt: t => t.FinishedAt);
 
         var plansDir = Path.Combine(Path.GetFullPath(outputDir), "plans", assembly);
+        var staleRoot = Path.Combine(Path.GetFullPath(outputDir), "stale");
+        var staleDir = Path.Combine(staleRoot, assembly);
         Directory.CreateDirectory(plansDir);
 
         var plansWritten = 0;
@@ -49,9 +51,15 @@ internal sealed class PolishRunExporter(SerializationService serializer, ILogger
                     File.Delete(clearedPath);
                 emptyPlansCount++;
             }
+
+            var staleFile = Path.Combine(staleDir, relPlan.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(staleFile))
+                File.Delete(staleFile);
         }
 
         FileOps.PruneEmptyDirectories(plansDir);
+        if (Directory.Exists(staleRoot))
+            FileOps.PruneEmptyDirectories(staleRoot);
 
         _logger.LogInformation(
             "Exported {Count} polish results ({Plans} plans written, {Empty} empty plans) to {PlansDir}",

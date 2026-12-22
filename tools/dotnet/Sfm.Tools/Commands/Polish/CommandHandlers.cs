@@ -11,6 +11,7 @@ internal sealed class CommandHandlers(
     SerializationService serializer,
     PolishService service,
     PolishRunExporter exporter,
+    PolishMigrator migrator,
     ILogger<CommandHandlers> logger)
 {
     private readonly RepoManager _repos = repos;
@@ -18,6 +19,7 @@ internal sealed class CommandHandlers(
     private readonly SerializationService _serializer = serializer;
     private readonly PolishService _service = service;
     private readonly PolishRunExporter _exporter = exporter;
+    private readonly PolishMigrator _migrator = migrator;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int Scan(FileInfo project, DirectoryInfo? overridesDir, int top, bool renameObfuscatedPrivateMembers) =>
@@ -92,4 +94,26 @@ internal sealed class CommandHandlers(
 
                 return _exporter.Export(resolvedRuns, resolvedOutput, assembly);
             });
+
+    public int Migrate(
+        DirectoryInfo? root,
+        DirectoryInfo? datasetDir,
+        DirectoryInfo? reconstructedRoot,
+        string assembly,
+        bool allAssemblies,
+        bool renameObfuscatedPrivateMembers,
+        bool dryRun) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Polish migrate",
+            () => _migrator.Migrate(
+                _repos.GetRepoRoot(root?.FullName),
+                datasetDir?.FullName,
+                reconstructedRoot?.FullName,
+                assembly,
+                allAssemblies,
+                renameObfuscatedPrivateMembers,
+                dryRun));
 }
