@@ -1,0 +1,93 @@
+import { assertEquals } from "@std/assert";
+import { formatCustomKeywordPragmas, formatRenderState, formatTags } from "../scaffold.ts";
+import type { ShaderPassMeta, ShaderVariantMeta } from "../types.ts";
+
+Deno.test("formatTags canonicalizes Unity ShaderLab tag keys and LightMode values", () => {
+  assertEquals(
+    formatTags({ LIGHTMODE: "FORWARDBASE", IGNOREPROJECTOR: "true", QUEUE: "Transparent" }),
+    'Tags { "LightMode" = "ForwardBase" "IgnoreProjector" = "True" "Queue" = "Transparent" }',
+  );
+});
+
+Deno.test("formatRenderState emits dynamic properties, separate alpha blend, color mask, and stencil", () => {
+  const pass: ShaderPassMeta = {
+    index: 0,
+    name: "UI",
+    cull: { m_Name: "<noninit>", m_Value: 0 },
+    zWrite: { m_Name: "_ZWrite", m_Value: 0 },
+    zTest: { m_Name: "<noninit>", m_Value: 8 },
+    rtBlend0: {
+      m_SourceBlend: { m_Value: 5 }, // SrcAlpha
+      m_DestinationBlend: { m_Value: 10 }, // OneMinusSrcAlpha
+      m_SourceBlendAlpha: { m_Value: 1 }, // One
+      m_DestinationBlendAlpha: { m_Value: 10 }, // OneMinusSrcAlpha
+      m_ColMask: { m_Name: "_ColorMask", m_Value: 15 },
+    },
+    stencilRef: { m_Name: "_Stencil", m_Value: 1 },
+    stencilOp: {
+      m_Comp: { m_Name: "_StencilComp", m_Value: 8 },
+      m_Pass: { m_Value: 2 }, // Replace
+    },
+    keywords: [],
+    coOccurringKeywords: [],
+    vpCount: 0,
+    fpCount: 0,
+    variants: [],
+  };
+
+  assertEquals(formatRenderState(pass, "  "), [
+    "  Cull Off",
+    "  ZWrite [_ZWrite]",
+    "  ZTest Always",
+    "  Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha",
+    "  ColorMask [_ColorMask]",
+    "  Stencil",
+    "  {",
+    "      Ref [_Stencil]",
+    "      Comp [_StencilComp]",
+    "      Pass Replace",
+    "  }",
+  ]);
+});
+
+Deno.test("formatCustomKeywordPragmas separates always-on pass constants and avoids multi_compile explosions", () => {
+  const mkVar = (kws: string[]): ShaderVariantMeta => ({
+    stage: "ps",
+    tag: "base",
+    blobIndex: 0,
+    globalKeywords: kws,
+    localKeywords: [],
+    dxbcFile: "",
+    hlslFile: "",
+    dxbcBytes: 0,
+    params: {},
+  });
+
+  // Pass with 1 always-on keyword, 1 unused keyword (from another pass), and 3 optional keywords -> shader_feature_local
+  assertEquals(
+    formatCustomKeywordPragmas(
+      ["_ALWAYS", "_OTHER_PASS", "_OPT_A", "_OPT_B", "_OPT_C"],
+      [mkVar(["_ALWAYS", "_OPT_A"]), mkVar(["_ALWAYS", "_OPT_B", "_OPT_C"])],
+      "  ",
+    ),
+    [
+      "  #pragma multi_compile _ALWAYS",
+      "  #pragma shader_feature_local _ _OPT_A",
+      "  #pragma shader_feature_local _ _OPT_B",
+      "  #pragma shader_feature_local _ _OPT_C",
+    ],
+  );
+
+  // Pass with <= 2 optional keywords keeps multi_compile_local (safe for runtime EnableKeyword)
+  assertEquals(
+    formatCustomKeywordPragmas(
+      ["BACKGROUND_FILL_NONE", "BACKGROUND_FILL_COLOR"],
+      [mkVar(["BACKGROUND_FILL_NONE"]), mkVar(["BACKGROUND_FILL_COLOR"])],
+      "  ",
+    ),
+    [
+      "  #pragma multi_compile_local __ BACKGROUND_FILL_NONE",
+      "  #pragma multi_compile_local __ BACKGROUND_FILL_COLOR",
+    ],
+  );
+});

@@ -39,24 +39,20 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
    ```
 2. Apply the manifest via **SFM → Apply Addressables Manifest** in Unity Editor (or headless batchmode `-executeMethod SfmAddressablesSetup.ApplyManifest`) so Addressables groups and Localization tables build cleanly.
 
-## 4. Extract & reconstruct custom shaders (operator delegation gate)
+## 4. Handle any residual shader edge cases
 
-1. Install 3Dmigoto if not yet present:
-   ```bash
-   ./vendor/3dmigoto/fetch.sh
-   ```
-2. Extract and decompile custom shader DXBC subprograms (handles both Unity 2020.3 `m_SubPrograms` and Unity 2022.3 `m_PlayerSubPrograms` + DXBC trimming):
+Bulk custom shader reconstruction runs during **Hard-Lock #2c** ([`unity-handoff.md`](unity-handoff.md#2c-reconstruct-remaining-custom-shaders--verify)) so reconstructed shaders live on `sfm/upstream` and participate in 3-way merges during game updates. If any shaders were deferred or need targeted manual fixes in Stage 3a:
+
+1. Re-run `tools/deno/shader-reconstruct/` on specific shaders (`--set 'shaderReconstruct.shaders=["..."]' --set 'shaderReconstruct.writeToProject=true'`) or extract DXBC manually for hand/subagent inspection:
    ```bash
    ./tools/sfm-tools.sh unity extract-shaders \
      --unity-db extracted/unity-assets/output/unity-assets.sqlite \
      --primary-root extracted/unity-assets/output \
      --out-dir "<scratch-dir>/extracted-shaders" \
-     --name-prefix "<Prefix1/>"
+     --shader "<Shader/Name>"
    ```
-3. **Subagent delegation & quota gate**: For more than a handful of shaders, outsource disjoint shader families to parallel subagents instead of pulling all DXBC dumps into the coordinator's context — report the shader count and confirm with the operator first so a large fan-out does not unexpectedly burn quota:
-   - Overwrite **only** the existing `.shader` file in-place (`Assets/Shader/` or `Assets/Resources/`) — **never** modify or delete `.shader.meta` files.
-   - Match exact `Shader "..."` name, `Properties`, `Tags`, `GrabPass`, render state (`Cull`, `ZWrite`, `ZTest`, `Blend`, `BlendOp`, `ColorMask`, `Stencil`), `#pragma multi_compile*` keywords, GPU instancing buffers, and constant-buffer uniform bindings.
-4. Verify in `unityProject.localDir`:
+   Overwrite **only** the existing `.shader` file in-place (`Assets/Shader/` or `Assets/Resources/`) — **never** modify or delete `.shader.meta` files.
+2. Verify in `unityProject.localDir`:
    ```bash
    grep -rl 'DummyShader' Assets/ | wc -l   # expect 0
    ./Tools/unity.sh verify-shaders          # expect errorShaders=0, totalErrors=0

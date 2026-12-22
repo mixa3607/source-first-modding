@@ -28,8 +28,10 @@ Stage lock rules live in [`docs/workflow.md`](docs/workflow.md); execution gates
 
 ## Hard-Lock #2 — Unity Handoff
 
-- [ ] Static pipeline frozen at baseline Git tag
-- [ ] Standalone Unity Editor repository bootstrapped and pinned at `unity-project/sources`
+- [ ] **2a — Freeze & init**: Static C# pipeline frozen at baseline Git tag; NTFS Unity repo initialized
+- [ ] **2b — Bootstrap**: Standalone Unity Editor repo bootstrapped (`0` compile errors, UPM/compute/shader rebind complete)
+- [ ] **2c — Custom shaders**: Remaining `DummyShader` stubs reconstructed & verified (`0` DummyShaders, `verify-shaders` clean; overrides tracked in `extracted/reconstructed-shaders/overrides/` for future baselines)
+- [ ] **2d — Anchor `sfm/upstream`**: Converged handoff baseline committed, `sfm/upstream` + `sfm/upstream-v<version>` tagged, and `unity-project/sources` pinned
 
 > [!IMPORTANT]
 > Once Unity Handoff is completed, Stages 0–2 are hard-locked for the Unity project. Do not regenerate `extracted/` expecting changes to flow into `unity-project/sources`; ongoing Unity fixes belong directly in the standalone Unity repository.

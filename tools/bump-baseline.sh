@@ -44,6 +44,7 @@ pairs=(
     "extracted/unity-assets/output:unity-assets/output"
     "tools/deno/class-reconstruct/runs:runs/class-reconstruct"
     "tools/deno/class-polish/runs:runs/class-polish"
+    "tools/deno/shader-reconstruct/runs:runs/shader-reconstruct"
 )
 
 to_move=()

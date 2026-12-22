@@ -5,11 +5,12 @@
     "mcp-reconstruct/cli.ts!",
     "class-reconstruct/cli.ts!",
     "class-polish/cli.ts!",
+    "shader-reconstruct/cli.ts!",
     "docs-check/cli.ts!",
     "ida-db/cli.ts!"
   ],
   "project": [
-    "{lib,mcp-bridge,mcp-reconstruct,class-reconstruct,class-polish,docs-check,ida-db}/**/*.ts!",
+    "{lib,mcp-bridge,mcp-reconstruct,class-reconstruct,class-polish,shader-reconstruct,docs-check,ida-db}/**/*.ts!",
     "!**/test/**"
   ],
   "ignoreExportsUsedInFile": true,

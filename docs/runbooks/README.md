@@ -22,8 +22,8 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 | **Stage 0 — Baseline** | `original/files/` verified, `game.yaml` + `game.local.yaml` configured, core `vendor/*` installed | [Stage 0: Onboarding](stage0-onboarding.md) |
 | **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `ida-db`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
 | **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
-| **Hard-Lock #2 — Unity Handoff** | Freeze Git tag + bootstrapped NTFS Unity repo (`0` compile errors) | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
-| **Stage 3a — Unity Recovery** | Custom shaders, dynamic TMP fonts, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
+| **Hard-Lock #2 — Unity Handoff** | `2a` Freeze Git tag & init repo → `2b` `unity bootstrap` (`0` compile errors) → `2c` `reconstructed-shaders` (`0` DummyShaders) → `2d` Anchor `sfm/upstream` | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
+| **Stage 3a — Unity Recovery** | Dynamic TMP fonts, Addressables, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
 | **Stage 3b — Runtime Mods** | BepInEx mod (`IL2CPP` or `Mono`) in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |
 
 > [!TIP]
@@ -38,8 +38,8 @@ In addition to repository-wide rules in [`AGENTS.md`](../../AGENTS.md) (baseline
 - **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh`, Git LFS, or local-only untracked for large commercial/Steam builds).
 - **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `ida-db`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
 - **Stage 2 scope & strategy**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and errors-first vs full reconstruction with estimated wall time and quota/cost.
-- **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), and Git LFS toggle.
-- **Stage 3a heavy fan-out & live launches**: Confirm before fanning out large subagent swarms (bulk shader recovery or heavy Phase A audits) so quota burn is expected, and **always separately** before Phase B live visual parity (which launches game executables on the desktop).
+- **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), Git LFS toggle, and custom shader reconstruction quota/model before running `2c`.
+- **Stage 3a heavy fan-out & live launches**: Confirm before fanning out heavy Phase A audits so quota burn is expected, and **always separately** before Phase B live visual parity (which launches game executables on the desktop).
 
 ## 4. Stage completion hygiene
 

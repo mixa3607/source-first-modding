@@ -23,6 +23,7 @@ datasets:
   decompiledRoot: extracted/decompiled-cs/output/cs-code
   reconstructedRoot: extracted/reconstructed-cs/output
   polishedRoot: extracted/polished-cs/output
+  reconstructedShadersRoot: extracted/reconstructed-shaders/overrides
 
 opencode:
   binary: vendor/opencode/install/opencode

@@ -1,13 +1,21 @@
 # Hard-Lock #2 Runbook — Unity Handoff
 
-Freeze the static pipeline (Stages 0–2) and bootstrap a standalone Unity Editor repository on Windows NTFS (`unityProject.localDir`) with zero C# compile errors.
+Freeze the static pipeline (Stages 0–2), bootstrap a standalone Unity Editor repository on Windows NTFS (`unityProject.localDir`) with zero C# compile errors, reconstruct remaining custom shaders into [`extracted/reconstructed-shaders/`](../../extracted/reconstructed-shaders/README.md), and anchor `sfm/upstream` for future game updates.
 
-Component contracts live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
+Hard-Lock #2 is split into four ordered sub-steps:
+- **2a — Freeze & init**: confirm handoff decisions, tag Stage 2, initialize the NTFS Unity repo, configure bootstrap.
+- **2b — Bootstrap**: run `sfm-tools unity bootstrap` to `0` C# compile errors and populate `Library/PackageCache`.
+- **2c — Custom shaders**: clean up unreferenced/OSS dummy shaders and run `tools/deno/shader-reconstruct/` on remaining custom `DummyShader` stubs (writing verified `.shader` + `.json` sidecars into `extracted/reconstructed-shaders/overrides/` and into `unityProject.localDir`).
+- **2d — Anchor `sfm/upstream`**: commit the converged shader-complete baseline in the NTFS Unity repo, anchor `sfm/upstream` + `sfm/upstream-v<version>`, and commit handoff configs/overrides in the main repo.
+
+Component contracts live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), [`extracted/reconstructed-shaders/README.md`](../../extracted/reconstructed-shaders/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
 
 > [!IMPORTANT]
-> After Unity Handoff, Stages 0–2 are hard-locked for the Unity project. Do not regenerate `extracted/` expecting edits to flow back into Unity; ongoing Unity fixes live directly in the standalone Unity repository.
+> After Hard-Lock #2d, Stages 0–2 are hard-locked for the active game version. Do not regenerate `extracted/` expecting edits to flow back into `main`; ongoing Unity fixes live directly in the standalone Unity repository, and future game patch deltas flow forward via `./tools/bump-baseline.sh` → `sfm-tools unity migrate-shaders` → `sfm-tools unity bootstrap --clean` (on `sfm/upstream`) → `sfm-tools unity upgrade`.
 
-## 1. Confirm handoff decisions with the operator
+## 2a. Freeze Stage 2 & initialize the NTFS Unity repo
+
+### 1. Confirm handoff decisions with the operator
 
 Before tagging or bootstrapping, propose a concrete default based on repo layout and project size, and confirm three decisions:
 
@@ -19,7 +27,7 @@ Before tagging or bootstrapping, propose a concrete default based on repo layout
 
 Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS path (`/mnt/<drive>/...`, never WSL ext4) and `./tools/doctor.sh` detects the matching Unity Editor version plus Windows `git.exe` (and Windows `git-lfs` if LFS is enabled).
 
-## 2. Create the freeze tag & initialize the NTFS Unity repo
+### 2. Create the freeze tag & initialize the NTFS Unity repo
 
 1. Tag the clean Stage 2 commit in the main repository:
    ```bash
@@ -35,7 +43,7 @@ Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS pat
    ./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>" lfs install --local
    ```
 
-## 3. Classify third-party dependencies & configure bootstrap
+### 3. Classify third-party dependencies & configure bootstrap
 
 Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions (on `il2cpp`) or `<DataDir>/Managed/*.dll` + `ScriptingAssemblies.json` (on `mono`), classify every non-engine assembly in `ExportedProject/Assets/Plugins/*.dll` into [`config/unity-plugins.yaml`](../../config/unity-plugins.yaml) and [`config/unity-project-bootstrap.yaml`](../../config/unity-project-bootstrap.yaml) (see [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap) and `config/unity-project-bootstrap.yaml` for exact schema keys):
 
@@ -50,7 +58,7 @@ Using `extracted/il2cpp-metadata/output/il2cpp.sqlite` and `DummyDll/` versions 
 - **Zero-ref & BCL-conflicting stubs (`removePlugins`)**: strip `__Generated.dll` and system shim stubs (e.g. `System.Runtime.CompilerServices.Unsafe.dll`) that collide with Unity's BCL.
 - **Engine & asset flags**: configure package resource unpacking (e.g. TMP Essential Resources) and shader/compute remapping as applicable (`SerializeReference` v1 YAML and `URPProjectSettings.asset` are already emitted during Stage 1 export).
 
-## 4. Run `unity bootstrap` & reach `0` compile errors
+## 2b. Run `unity bootstrap` & reach `0` compile errors
 
 Run all four phases (`prepare` → `resolve-packages` → `rebind` → `verify-compile`):
 
@@ -61,6 +69,8 @@ Run all four phases (`prepare` → `resolve-packages` → `rebind` → `verify-c
 Verify in the JSON summary:
 - `prepare.localRebinds`: `0` unresolved script references across local assemblies (set `allowUnresolved: true` on a `localAssemblies` entry only when stripped/deleted script refs in experimental scenes are confirmed).
 - `rebind.report` / `rebind.relaxedReport`: `0` unresolved script references across UPM packages (use `allowUnresolved: true` only when stripped unused types are confirmed).
+- `rebind.shaderOverlay`: any already-committed overrides in `extracted/reconstructed-shaders/overrides/` are verified against `unity-assets.sqlite` and overlaid in-place (preserving `.shader.meta`).
+- `rebind.remainingDummyShaders`: exact list of remaining `DummyShader` stubs under `Assets/` to handle in **2c**.
 - `verifyCompile.errors`: **`0`**.
 - **NTFS case-collision check**: Stage 1 `Sfm.AssetRipper` automatically disambiguates case-only filename collisions as `*__case<N>.<ext>`; check `extracted/unity-assets/output/asset-ripper.log` for any collision warnings under `Assets/Resources/` (since `Resources.Load` resolves by asset path).
 
@@ -69,9 +79,7 @@ Resolve any remaining first-compile issues before re-running `./tools/sfm-tools.
 - Cross-assembly namespace collisions (`CS0104`) exposed by unstripped third-party DLLs — qualify ambiguous type names cleanly.
 - Empty AssetRipper stubs left in `Assets/Plugins/Assembly-CSharp-firstpass/` — restore missing logic if referenced.
 
-## 5. Configure `Tools/.env`, run baseline audit & shader verification
-
-`unity bootstrap` passes `unityProject.unityExe` to `Tools/unity.sh` only for its own phases; for standalone `./Tools/unity.sh` invocations, create gitignored `Tools/.env` inside `unityProject.localDir` from `Tools/.env.example`:
+Configure `Tools/.env` inside `unityProject.localDir` for standalone `./Tools/unity.sh` commands and run a baseline audit:
 
 ```bash
 printf 'UNITY_EXE="%s"\n' "$(./tools/sfm-tools.sh config get unityProject.unityExe)" > "<unityProject.localDir>/Tools/.env"
@@ -81,17 +89,38 @@ Then from `unityProject.localDir`:
 
 ```bash
 ./Tools/unity.sh audit
-./Tools/unity.sh verify-shaders
 ```
 
-Triage findings before committing the handoff baseline:
-- **Missing scripts**: distinguish broken wiring in active scenes from platform-excluded scenes (e.g. mobile-only assemblies absent from Windows `original/files/` and logged as `Assembly '...' hasn't been found` in `extracted/unity-assets/output/asset-ripper.log`).
-- **Dummy shaders**: count remaining stubs across all of `Assets/` (both `Assets/Shader/` and `Assets/Resources/`) via `grep -rl 'DummyShader' Assets/ | wc -l`. `verify-shaders` passes on empty AssetRipper dummy shaders — actual shader recovery happens in Stage 3a.
-- **Asset warnings**: note dynamic `TMP_FontAsset` `MissingReferenceException` or material warnings in `Logs/audit-project.log` for Stage 3a.
+Triage findings from `Logs/audit-project.log` (missing scripts from platform-excluded scenes, dynamic `TMP_FontAsset` warnings for Stage 3a).
 
-## 6. Commit the handoff baseline
+## 2c. Reconstruct remaining custom shaders & verify
 
-1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the converged handoff baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation), then anchor `sfm/upstream` and annotated tag `sfm/upstream-v<game.version>` on that commit (`git branch sfm/upstream HEAD && git tag -a "sfm/upstream-v<ver>" -m "sfm/upstream-v<ver>"`) for future game version upgrades via [`sfm-tools unity upgrade`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-upgrade).
-2. Update `unityProject.repo` / `unityProject.branch` (or pin `unity-project/sources` submodule commit) and check off **Hard-Lock #2** in [`STATUS.md`](../../STATUS.md).
-3. Commit `config/unity-project-bootstrap.yaml`, `config/unity-plugins.yaml`, and `STATUS.md` in the main repository.
+Before anchoring `sfm/upstream`, replace all remaining custom `DummyShader` stubs so future game version upgrades (`sfm-tools unity upgrade`) can 3-way merge shader changes cleanly against `main`:
+
+1. Audit `rebind.remainingDummyShaders` across `Assets/` (`Assets/Shader/` and `Assets/Resources/`):
+   - Delete zero-reference package/built-in dummy duplicates and their `.meta` files (or remap leftover ComputeShader `.asset` stubs via `sfm-tools unity rebind --dummy-compute-dir`).
+   - For open-source third-party shaders, replace only the `.shader` body from upstream while preserving `.shader.meta`.
+2. Ensure 3Dmigoto is installed:
+   ```bash
+   ./vendor/3dmigoto/fetch.sh
+   ```
+3. **Operator model/quota gate**: report the remaining custom `DummyShader` count and confirm model/concurrency before launching [`tools/deno/shader-reconstruct/`](../../tools/deno/shader-reconstruct/README.md). Leaving `shaders` and `namePrefixes` empty auto-discovers every remaining `DummyShader` under `unityProject.localDir/Assets`:
+   ```bash
+   cd tools/deno/shader-reconstruct
+   deno task run \
+     --set 'shaderReconstruct.writeToOverrides=true' \
+     --set 'shaderReconstruct.writeToProject=true'
+   ```
+   Each passing shader is verified via `UnityShaderCompiler.exe` + Direct3D 11 WARP, written into `unityProject.localDir` in-place (preserving `.shader.meta`), and saved to `extracted/reconstructed-shaders/overrides/<slug>.shader` + `<slug>.json` (with `guid`, `assetPath`, and `sourceSha256`).
+4. Verify in `unityProject.localDir`:
+   ```bash
+   grep -rl 'DummyShader' Assets/ | wc -l   # expect 0
+   ./Tools/unity.sh verify-shaders          # expect errorShaders=0, totalErrors=0
+   ```
+
+## 2d. Anchor `sfm/upstream` & commit the handoff baseline
+
+1. Measure tracked Unity project size (`Assets/`, `Packages/`, `ProjectSettings/`, `Tools/`) and commit the converged, shader-complete handoff baseline in the NTFS Unity repository via `./tools/win-exe.sh -t 300 git.exe` (override the 30s default timeout so large `add`/`commit`/LFS passes are not killed mid-operation), then anchor `sfm/upstream` and annotated tag `sfm/upstream-v<game.version>` on that commit (`git branch sfm/upstream HEAD && git tag -a "sfm/upstream-v<ver>" -m "sfm/upstream-v<ver>"`) for future game version upgrades via [`sfm-tools unity upgrade`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-upgrade).
+2. Update `unityProject.repo` / `unityProject.branch` (or pin `unity-project/sources` submodule commit) and check off **Hard-Lock #2 (2a–2d)** in [`STATUS.md`](../../STATUS.md).
+3. Commit `config/unity-project-bootstrap.yaml`, `config/unity-plugins.yaml`, `extracted/reconstructed-shaders/overrides/`, and `STATUS.md` in the main repository.
 4. Proceed to [Stage 3a: Unity Recovery](stage3-unity-recovery.md) (and independently [Stage 3b: Runtime Mods](stage3-mods.md)).

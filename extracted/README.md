@@ -11,6 +11,7 @@ Each dataset owns its recipe (`extract.sh`) and writes generated files only unde
 | [Decompiled C#](decompiled-cs/README.md) | `decompiled-cs/extract.sh` | `cpp2il/output/` + `bepinex-libs/output/` (`il2cpp`), or `datasets.managedDir` (`mono`) | [`sfm-tools reconstruct decompile`](../tools/dotnet/Sfm.Tools/docs/reconstruct.md) |
 | [Reconstructed C#](reconstructed-cs/README.md) | `reconstructed-cs/extract.sh` | `decompiled-cs/output/`, committed `overrides/` | [class-reconstruct](../tools/deno/class-reconstruct/README.md) (unstable; optional passthrough when `overrides/` is empty) |
 | [Polished C#](polished-cs/README.md) | `polished-cs/extract.sh` | `reconstructed-cs/output/`, committed `plans/` | [class-polish](../tools/deno/class-polish/README.md) (unstable; optional passthrough when `plans/` is empty) |
+| [Reconstructed shaders](reconstructed-shaders/README.md) | — (direct `overrides/`) | `unity-assets/output/`, committed `overrides/*.{shader,json}` | [shader-reconstruct](../tools/deno/shader-reconstruct/README.md) (unstable; overlaid in `sfm-tools unity bootstrap`) |
 | [IDA Pro 9.5 database](ida-db/README.md) | `ida-db/extract.sh` | `original/files/`, `il2cpp-metadata/output/` (`il2cpp` only) | IDA Pro 9.5 (`ida-mcp`) via [`tools/deno/ida-db`](../tools/deno/ida-db/README.md) |
 
 ```mermaid
@@ -29,12 +30,14 @@ flowchart LR
     sfmTools["tools/dotnet/Sfm.Tools"] -.-> decompiled["decompiled-cs"]
     reconstructTool["tools/deno/class-reconstruct"] -.-> reconstructed["reconstructed-cs"]
     polishTool["tools/deno/class-polish"] -.-> polished["polished-cs"]
+    shaderTool["tools/deno/shader-reconstruct"] -.-> shaders["reconstructed-shaders"]
     idaMcp["IDA Pro 9.5 (ida-mcp)"] -.-> idadb
 
     cpp2il --> decompiled
     bepinex --> decompiled
     decompiled --> reconstructed
     reconstructed --> polished
+    assets --> shaders
     il2cpp --> idadb
     idadb --> cpp2il
 ```
