@@ -50,3 +50,7 @@ Roslyn):
 ```
 
 Requires a Release build of [`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md#reconstruct-export).
+
+## Migrating across a game version bump
+
+After updating `extracted/decompiled-cs/` for a new game version, run [`sfm-tools reconstruct migrate`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md#reconstruct-migrate) to carry over unchanged overrides and move changed/broken files into gitignored `stale/<assembly>/`. Subsequent `class-reconstruct` runs automatically stage matching `stale/` files as read-only delta references (`PreviousOverride.cs`), and `reconstruct export` clears resolved `stale/` entries.

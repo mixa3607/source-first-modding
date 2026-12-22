@@ -75,7 +75,7 @@ Requires `datasets.decompiledRoot/<assembly>/` (`extracted/decompiled-cs/output/
 Contracts:
 
 - Picks the latest passed candidate per type across all run directories (by `verifiedAt`).
-- Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp), writes `SfmReconstructionAttribute.cs`, and preserves existing overrides for types absent from `runs/`.
+- Stamps `[Sfm.Reconstruction(Model = ..., Run = ..., Notes = ...)]` onto the target type via Roslyn (idempotently replacing any prior stamp), writes `SfmReconstructionAttribute.cs`, clears any matching `stale/<assembly>/<relative>.cs` entry (pruning empty `stale/` directories), and preserves existing overrides for types absent from `runs/`.
 - Exits `0` on success, `2` on invalid input, missing baseline/candidate files, or syntax errors.
 
 ## `reconstruct migrate`

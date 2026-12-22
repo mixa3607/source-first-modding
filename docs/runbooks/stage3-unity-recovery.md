@@ -1,24 +1,12 @@
 # Stage 3a Runbook — Unity Project Recovery & Bug Hunting
 
-Turn the bootstrapped Unity project (`0` C# compile errors from Hard-Lock #2) into a visually faithful, shader-complete, launchable `StandaloneWindows64` rebuild.
+Turn the shader-complete handoff baseline from Hard-Lock #2 into a visually faithful, launchable `StandaloneWindows64` rebuild.
 
 All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (requiring `Tools/.env` with `UNITY_EXE`, see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md).
 
 For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`). **Never invoke `Unity.exe` inside parallel subagents** — Unity locks the project folder; run verification once in the coordinator.
 
-## 1. Clean up ComputeShaders & third-party dummy shaders
-
-1. If `Assets/ComputeShader/` still holds AssetRipper dummy compute `.asset` files (not already remapped during bootstrap), remap them to real package `.compute` files and remove the dummy folder:
-   ```bash
-   ./tools/sfm-tools.sh unity rebind \
-     --project "<unityProject.localDir>" \
-     --dummy-compute-dir "<unityProject.localDir>/Assets/ComputeShader"
-   ```
-2. Audit `Assets/` (both `Assets/Shader/` and `Assets/Resources/`) for `DummyShader` stubs and cross-check which `.shader.meta` GUIDs are still referenced across `.mat`, `.prefab`, `.unity`, `.asset`, and `.controller` files:
-   - Delete zero-reference package/built-in dummy duplicates and their `.meta` files.
-   - For open-source third-party shaders, replace only the `.shader` body from upstream while preserving its `.shader.meta` GUID.
-
-## 2. Repair dynamic `TMP_FontAsset` atlases & presets (if needed)
+## 1. Repair dynamic `TMP_FontAsset` atlases & presets (if needed)
 
 `Sfm.AssetRipper`'s `TmpDynamicFontModifier` populates cleared 0x0 dynamic TMP font atlases during Stage 1 export. If `Logs/audit-project.log` still reports font atlas `MissingReferenceException`s (for example on older exports or edge-case presets), run from `unityProject.localDir`:
 
@@ -27,7 +15,7 @@ For interactive scene/material inspection or screenshots, launch Unity Editor wi
 ./Tools/unity.sh audit
 ```
 
-## 3. Decode Addressables & Localization (if present)
+## 2. Decode Addressables & Localization (if present)
 
 When the game uses `com.unity.addressables` (`original/files/<DataDir>/StreamingAssets/aa/catalog.json`):
 1. Decode the catalog into the manifest path expected by `SfmAddressablesSetup.ApplyManifest` (matched against `<unityProject.localDir>/Assets` by `.meta` GUIDs preserved during Stage 1 export):
@@ -39,9 +27,9 @@ When the game uses `com.unity.addressables` (`original/files/<DataDir>/Streaming
    ```
 2. Apply the manifest via **SFM → Apply Addressables Manifest** in Unity Editor (or headless batchmode `-executeMethod SfmAddressablesSetup.ApplyManifest`) so Addressables groups and Localization tables build cleanly.
 
-## 4. Handle any residual shader edge cases
+## 3. Handle any residual shader or ComputeShader edge cases
 
-Bulk custom shader reconstruction runs during **Hard-Lock #2c** ([`unity-handoff.md`](unity-handoff.md#2c-reconstruct-remaining-custom-shaders--verify)) so reconstructed shaders live on `sfm/upstream` and participate in 3-way merges during game updates. If any shaders were deferred or need targeted manual fixes in Stage 3a:
+Dummy shader and compute cleanup plus custom shader reconstruction run during **Hard-Lock #2c** ([`unity-handoff.md`](unity-handoff.md#2c-reconstruct-remaining-custom-shaders--verify)) so recovered shaders live on `sfm/upstream` and participate in 3-way merges during game updates. If any shaders were deferred or need targeted manual fixes in Stage 3a (or leftover `Assets/ComputeShader/` stubs need remapping via `sfm-tools unity rebind --dummy-compute-dir`):
 
 1. Re-run `tools/deno/shader-reconstruct/` on specific shaders (`--set 'shaderReconstruct.shaders=["..."]' --set 'shaderReconstruct.writeToProject=true'`) or extract DXBC manually for hand/subagent inspection:
    ```bash
@@ -58,7 +46,7 @@ Bulk custom shader reconstruction runs during **Hard-Lock #2c** ([`unity-handoff
    ./Tools/unity.sh verify-shaders          # expect errorShaders=0, totalErrors=0
    ```
 
-## 5. Build & smoke-test `StandaloneWindows64`
+## 4. Build & smoke-test `StandaloneWindows64`
 
 1. Commit shader and asset recovery cleanly in the NTFS Unity repo.
 2. Build the player (and run `./Tools/unity.sh smoke-test` if a PlayMode test is configured):
@@ -70,7 +58,7 @@ Bulk custom shader reconstruction runs during **Hard-Lock #2c** ([`unity-handoff
    - Confirm shader warmup completes with `0` shader/material errors.
    - Fix any startup exceptions directly in the Unity repo, commit, rebuild, and confirm `0` startup exceptions.
 
-## 6. Two-phase bug hunting pass
+## 5. Two-phase bug hunting pass
 
 Before declaring Stage 3a complete, run a two-phase bug hunting pass. Confirm with the operator before fanning out Phase A if the project is large enough to burn substantial subagent quota, and **always obtain separate confirmation before Phase B** because it launches live game executables on the desktop.
 
@@ -105,7 +93,7 @@ Run Original and Rebuilt **sequentially** (never simultaneously) at identical wi
 3. Compare player logs for shader warmup parity and `0` runtime/shutdown exceptions.
 4. Fix confirmed discrepancies, rebuild, re-verify visual and log parity, and commit.
 
-## 7. Optional project organization & Stage 3a exit check
+## 6. Optional project organization & Stage 3a exit check
 
 - Optionally organize flat AssetRipper folders by feature/domain following the hard invariants in [`unity-project/README.md`](../../unity-project/README.md#organizing-the-unity-project-post-bootstrap-guide).
 - Advance the pinned submodule commit in `unity-project/sources` (if using Option A topology) and check off **Stage 3a** in [`STATUS.md`](../../STATUS.md).

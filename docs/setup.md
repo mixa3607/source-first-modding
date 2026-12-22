@@ -13,7 +13,7 @@ Run `./tools/doctor.sh` from the repository root to verify all host prerequisite
 
 - **WSL2 Linux**: `.NET 10 SDK` + `.NET 11 SDK`, `Deno 2.9+`, `Python 3.11+`, Docker with Buildx, Git + Git LFS, and the CLI utilities checked by `./tools/doctor.sh`.
 - **Native RE (`il2cpp` only)**: **IDA Pro 9.5** with its built-in MCP server (`ida-mcp`, exposing `open_database`, `execute_python`, `save_database`, `close_database`) mounted with access to the repository at the same POSIX path. Not required when `game.scriptingBackend: mono`.
-- **Windows Stage 3 tools**: Unity Editor matching `game.unityVersion` (`unityProject.unityExe` in `game.local.yaml`) and Windows `git.exe` (+ `git-lfs` when LFS is enabled for the Unity repo).
+- **Windows Stage 3 tools**: Unity Editor matching `game.unityVersion` (`unityProject.unityExe` in `game.local.yaml`), Windows `.NET 10` runtime (`dotnet.exe` on Windows `PATH`, required by `Sfm.ShaderVerifier` during Hard-Lock #2c), and Windows `git.exe` (+ `git-lfs` when LFS is enabled for the Unity repo).
 
 ## Onboarding a game baseline
 

@@ -7,7 +7,7 @@ read_unity_exe_version() {
     local exe_path="$1"
     command -v python3 >/dev/null 2>&1 || return 0
     python3 - "$exe_path" 2>/dev/null <<'PY' || true
-import re, struct, sys
+import struct, sys
 
 with open(sys.argv[1], "rb") as f:
     dos = f.read(64)
@@ -30,10 +30,22 @@ with open(sys.argv[1], "rb") as f:
         raw_size, raw_ptr = struct.unpack_from("<II", secs, s + 16)
         if name == b".rsrc" and raw_size > 0:
             f.seek(raw_ptr)
-            text = f.read(raw_size).decode("utf-16-le", errors="ignore")
-            m = re.search(r"Unity Version\x00+([^\x00]+)", text)
-            if m:
-                print(m.group(1).split("_", 1)[0])
+            data = f.read(raw_size)
+            needle = "Unity Version".encode("utf-16-le")
+            pos = data.find(needle)
+            if pos >= 0:
+                tail = data[pos + len(needle):pos + len(needle) + 128]
+                # Skip UTF-16-LE NUL padding after key, then read value up to next NUL
+                i = 0
+                while i + 1 < len(tail) and tail[i:i + 2] == b"\x00\x00":
+                    i += 2
+                end = i
+                while end + 1 < len(tail) and tail[end:end + 2] != b"\x00\x00":
+                    end += 2
+                if end > i:
+                    val = tail[i:end].decode("utf-16-le", errors="ignore").strip()
+                    if val:
+                        print(val.split("_", 1)[0])
             break
 PY
 }

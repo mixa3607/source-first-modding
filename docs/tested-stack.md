@@ -32,7 +32,11 @@ Batch reconstruction and polishing run through the vendored `OpenCode` CLI (`ven
   - Typical settings: `steps: 14`, `timeoutMinutes: 15`, `concurrency: 8–24` with `verifyConcurrency: 4` to cap Roslyn peak memory independently of LLM parallelism.
   - Observed token volume on `deepseek-v4.1-flash#low`: `~25k–45k` tokens per file (~10x cheaper than reconstruction).
 
-Any OpenCode-compatible model with reliable tool calling and reasoning support can be declared in `game.local.yaml`; `reconstruct check` and `polish apply` act as deterministic gates regardless of the model used.
+- **`shader-reconstruct` (DXBC → verified ShaderLab/HLSL)**:
+  - Verified workhorse: `deepseek-v4.1-flash` with **`low`** reasoning effort (`opencode-go/deepseek-v4.1-flash#low`).
+  - Typical settings: `steps: 40`, `timeoutMinutes: 15`, `concurrency: 4`.
+
+Any OpenCode-compatible model with reliable tool calling and reasoning support can be declared in `game.local.yaml`; `reconstruct check`, `polish apply`, and `unity check-shader` act as deterministic gates regardless of the model used.
 
 ## Recurring Stage 2 reconstruction blind spots
 

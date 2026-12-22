@@ -39,3 +39,7 @@ into `plans/<assembly>/`:
 ```bash
 ./tools/sfm-tools.sh polish export --assembly <assembly>
 ```
+
+## Migrating across a game version bump
+
+After rematerializing `extracted/reconstructed-cs/` for a new game version, run [`sfm-tools polish migrate`](../../tools/dotnet/Sfm.Tools/docs/polish.md#polish-migrate) (`--all`) to keep IL-valid plans and move incompatible plans into gitignored `stale/<assembly>/`. Re-exporting passed runs via `polish export` clears resolved `stale/` entries.

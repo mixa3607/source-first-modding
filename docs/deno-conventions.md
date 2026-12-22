@@ -25,6 +25,8 @@ alternatives or handwritten reimplementations:
 | Schema validation | `npm:zod` |
 | SQLite access | `node:sqlite` (`DatabaseSync`) |
 | Model Context Protocol | `npm:@modelcontextprotocol/sdk` |
+| Prompt / template rendering | `npm:liquidjs` |
+| Unified text diffs | `npm:diff` |
 
 Do not use `@std/cache`'s `memoize` for async operations that can fail
 transiently (it caches rejected promises permanently); use

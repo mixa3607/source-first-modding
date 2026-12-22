@@ -46,8 +46,8 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 - [`extracted/`](extracted/README.md) — extraction and source-materialization recipes.
 - [`tools/doctor.sh`](tools/doctor.sh) — preflight check for WSL2/Windows prerequisites, IDA MCP, Unity Editor, and pinned vendor tools.
 - [`tools/check.sh`](tools/check.sh) — unified code, test, static analysis (`jb`, Deno `audit`), script, and docs verification.
-- [`tools/dotnet/`](tools/dotnet/README.md) — `.NET` CLIs ([`Sfm.Tools`](tools/dotnet/Sfm.Tools/README.md) and [`Sfm.AssetRipper`](tools/dotnet/Sfm.AssetRipper/README.md)).
-- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (`mcp-bridge`, `mcp-reconstruct`, `class-reconstruct`, `class-polish`, `docs-check`, `ida-db`).
+- [`tools/dotnet/`](tools/dotnet/README.md) — `.NET` CLIs and libraries (pipeline CLI, AssetRipper wrapper, Unity shader compiler & D3D11 WARP verifier).
+- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (MCP servers, LLM batch runners for C#/polish/shaders, IDA automation, and docs checks).
 - [`unity-project/`](unity-project/README.md) — standalone Unity project submodule pointer (`sources/`).
 - [`mods/`](mods/README.md) & [`profiles/`](profiles/README.md) — mod recipes and layered Windows game profiles.
 - [`AGENTS.md`](AGENTS.md) — repository structure, write boundaries, and contributor rules.

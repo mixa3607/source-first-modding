@@ -11,7 +11,7 @@ Hard-Lock #2 is split into four ordered sub-steps:
 Component contracts live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md#unity-bootstrap), [`vendor/unity-plugins/README.md`](../../vendor/unity-plugins/README.md), [`extracted/reconstructed-shaders/README.md`](../../extracted/reconstructed-shaders/README.md), and [`unity-project/README.md`](../../unity-project/README.md).
 
 > [!IMPORTANT]
-> After Hard-Lock #2d, Stages 0–2 are hard-locked for the active game version. Do not regenerate `extracted/` expecting edits to flow back into `main`; ongoing Unity fixes live directly in the standalone Unity repository, and future game patch deltas flow forward via `./tools/bump-baseline.sh` → `sfm-tools unity migrate-shaders` → `sfm-tools unity bootstrap --clean` (on `sfm/upstream`) → `sfm-tools unity upgrade`.
+> After Hard-Lock #2d, Stages 0–2 are hard-locked for the active game version. Do not regenerate `extracted/` expecting edits to flow back into `main`; ongoing Unity fixes live directly in the standalone Unity repository, and future game patch deltas flow forward via the baseline-bump sequence in [`docs/workflow.md`](../workflow.md#mutability-and-change-propagation).
 
 ## 2a. Freeze Stage 2 & initialize the NTFS Unity repo
 
@@ -25,7 +25,7 @@ Before tagging or bootstrapping, propose a concrete default based on repo layout
    - **Option B — Orphan branch in the current repository** (e.g. branch `unity-project` initialized in `unityProject.localDir` with the same `origin`, pushed only on explicit operator request).
 3. **Git LFS toggle**: Enable Git LFS (`.gitattributes` from `unity-project/template/`) or plain Git if LFS quota is constrained.
 
-Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS path (`/mnt/<drive>/...`, never WSL ext4) and `./tools/doctor.sh` detects the matching Unity Editor version plus Windows `git.exe` (and Windows `git-lfs` if LFS is enabled).
+Verify `unityProject.localDir` in `game.local.yaml` points to a Windows NTFS path (`/mnt/<drive>/...`, never WSL ext4) and `./tools/doctor.sh` detects the matching Unity Editor version, Windows `.NET 10` runtime (`dotnet.exe`), and Windows `git.exe` (plus `git-lfs` if LFS is enabled).
 
 ### 2. Create the freeze tag & initialize the NTFS Unity repo
 

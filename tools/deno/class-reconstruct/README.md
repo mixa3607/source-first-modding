@@ -55,8 +55,9 @@ and `2` on invalid arguments or startup validation failure (before creating outp
 1. Validates model, reasoning variant, provider credentials, checker binary, OpenCode binary, and resolves all target
    types against the active backend metadata index (`il2cpp.sqlite` or `Managed/*.dll`) and decompiled C# reference
    tree.
-2. Stages private slot workspaces (`work/slot-<N>/Candidate.cs` separate from OpenCode's runtime directories) and starts
-   the shared reconstruction MCP server and one shared `opencode serve` process.
+2. Stages private slot workspaces (`work/slot-<N>/Candidate.cs`, plus read-only `PreviousOverride.cs` when a matching
+   stale override exists under `extracted/reconstructed-cs/stale/<assembly>/`) separate from OpenCode's runtime
+   directories, and starts the shared reconstruction MCP server and one shared `opencode serve` process.
 3. Creates a new exclusive batch directory under `output` and runs `opencode run --server` workers across the slots with
    only the selected provider configured and per-slot MCP bearer credentials.
 4. Copies `Candidate.cs`, writes redacted `stdout.jsonl` and `stderr.log`, and runs `check()` (skipped when the batch
@@ -69,7 +70,8 @@ and `2` on invalid arguments or startup validation failure (before creating outp
   directories under `tempRoot` and are deleted after the batch.
 - `Deno.Command` uses `clearEnv: true` with an explicit allowlist (private runtime dirs, `PATH`, locale, proxy/CA vars,
   selected provider credentials on the shared server only, and the per-run server password on clients).
-- Agent permissions deny everything, then allow only that slot's `Candidate.cs` read/edit, the read-only decompiled
-  reference tree, and that slot's `reconstruct_<N>_*` tools.
+- Agent permissions deny everything, then allow only that slot's `Candidate.cs` read/edit, optional read-only
+  `PreviousOverride.cs` (delta reference from `stale/`), the read-only decompiled reference tree, and that slot's
+  `reconstruct_<N>_*` tools.
 
 Verify tool changes with `./tools/check.sh deno`.

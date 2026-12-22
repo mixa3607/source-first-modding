@@ -76,6 +76,7 @@ flowchart LR
 ./mods/BepInEx--BepInEx/build.sh
 ./extracted/unity-assets/extract.sh
 ```
+- If the game encrypts asset bundles, add an executable `extracted/unity-assets/hooks/prepare-input.sh` pre-extract hook (see [`extracted/unity-assets/README.md`](../../extracted/unity-assets/README.md)) without touching `original/files/`.
 
 ### Wave 2 (run in parallel after `il2cpp-metadata` and `BepInEx` finish)
 ```bash

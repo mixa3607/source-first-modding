@@ -9,7 +9,7 @@ Run repository code and documentation verification checks.
 
 Targets (default: all):
   all       Run dotnet, jb, deno, and scripts
-  dotnet    Build tools/dotnet/Sfm.slnx (Release) and run Sfm.Tools.Tests
+  dotnet    Build tools/dotnet/Sfm.slnx (Release) and run Sfm.Tools.Tests + Sfm.ShaderVerifier.Tests
   jb        Run ReSharper InspectCode (WARNING+) on Sfm.* projects in Sfm.slnx
   deno      Run Deno check, lint, fmt:check, test, docs-check, and audit
   docs      Run docs-check only

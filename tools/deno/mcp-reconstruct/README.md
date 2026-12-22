@@ -4,7 +4,8 @@ Serves evidence and candidate checks for recovered IL2CPP or Mono assemblies thr
 selected by `game.scriptingBackend` (`il2cpp` or `mono`):
 
 - **`il2cpp` backend**: uses one private copy of the [IDA database](../../../extracted/ida-db/README.md) and one session
-  on a running IDA MCP server, serializing IDA calls and caching resolved results.
+  on a running IDA MCP server, running a fail-fast startup IDB integrity check (with one retry on a fresh copy),
+  serializing IDA calls, and caching resolved results.
 - **`mono` backend**: requires no IDA server; builds an ephemeral SQLite metadata/string index from
   `datasets.managedDir` (`original/files/<dataDir>/Managed/*.dll`) via `Sfm.Tools reconstruct mono-index`, disassembles
   CIL with obfuscator proxy resolution via `Sfm.Tools reconstruct mono-il`, and verifies candidates directly against the

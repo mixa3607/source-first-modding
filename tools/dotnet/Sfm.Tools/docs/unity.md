@@ -40,25 +40,14 @@ Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2`
 Stages a GUID-mapped 3-way merge (`git merge --no-commit` equivalent) between two upstream Git refs (`--from` -> `--to`, where `--to` defaults to `sfm/upstream` and `--from` defaults to `git merge-base HEAD <to>`) onto the active Unity working branch.
 
 ```sh
-# 1. Migrate shader overrides against the new unity-assets.sqlite (keeps unchanged, stashes changed/deleted to stale/):
-#    ./tools/sfm-tools.sh unity migrate-shaders
-#
-# 2. Materialize and converge the new version on sfm/upstream in a separate worktree on NTFS (using Windows git.exe):
-#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>" worktree add "<WIN_UPSTREAM_DIR>" sfm/upstream
-#    ./tools/sfm-tools.sh unity bootstrap --clean --target-dir "<WSL_UPSTREAM_DIR>"
-#    # If rebind.remainingDummyShaders is non-empty, reconstruct only stale/new custom shaders:
-#    # (cd tools/deno/shader-reconstruct && deno task run --set "unityProject.localDir=<WSL_UPSTREAM_DIR>" --set 'shaderReconstruct.writeToOverrides=true' --set 'shaderReconstruct.writeToProject=true')
-#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UPSTREAM_DIR>" add -A
-#    ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UPSTREAM_DIR>" commit -m "sfm/upstream: v1.1.0"
-#    ./tools/win-exe.sh git.exe -C "<WIN_UPSTREAM_DIR>" tag -a sfm/upstream-v1.1.0 -m "sfm/upstream-v1.1.0"
-#    ./tools/win-exe.sh git.exe -C "<WIN_UNITY_DIR>" worktree remove "<WIN_UPSTREAM_DIR>"
-#
-# 3. Stage the GUID-mapped 3-way merge onto the active working branch (main):
-./tools/sfm-tools.sh unity upgrade [--from sfm/upstream-v1.0.0] [--to sfm/upstream-v1.1.0] [--target-dir /path/to/unity] [--dry-run] [--repo-root .]
-
-# 4. Verify compile/shaders on main, resolve any conflicts if reported, and commit the merge:
-#    ./Tools/unity.sh compile && ./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>" commit --no-edit
+./tools/sfm-tools.sh unity upgrade \
+  [--from sfm/upstream-v1.0.0] \
+  [--to sfm/upstream-v1.1.0] \
+  [--target-dir /path/to/unity] \
+  [--dry-run] [--repo-root .]
 ```
+
+Run after converging the new game version on `sfm/upstream` (see [`docs/workflow.md`](../../../../docs/workflow.md#mutability-and-change-propagation) for the baseline-bump sequence).
 
 Contracts and invariants:
 
@@ -104,7 +93,7 @@ Rewrites Unity YAML asset references in-place inside `<project>/Assets` and `<pr
 
 ### `unity extract-shaders`
 
-Decompresses Unity LZ4 shader blobs from `unity-assets.sqlite` + `primary-content` JSON dumps, parses VS/PS `ShaderSubProgram` parameter layouts, full `m_ParsedForm` ShaderLab metadata, and co-occurring pass keywords for `#pragma multi_compile` splitting, and optionally invokes 3Dmigoto (`cmd_Decompiler.exe`) to emit `*.3dmigoto.hlsl` and symbol-annotated `*.annotated.hlsl`.
+Decompresses Unity LZ4 shader blobs from `unity-assets.sqlite` + `primary-content` JSON dumps, extracts representative VS/PS variants, ShaderLab metadata, and pass keywords, and optionally invokes 3Dmigoto (`cmd_Decompiler.exe`) to emit `*.3dmigoto.hlsl` and symbol-annotated `*.annotated.hlsl`. Exits `0` when all matched shaders parse and decompile cleanly, `1` otherwise.
 
 ```sh
 ./tools/sfm-tools.sh unity extract-shaders \
@@ -133,7 +122,7 @@ Validates committed shader overrides (`<slug>.shader` + `<slug>.json` under `dat
 
 ### `unity check-shader`
 
-Compiles a candidate `.shader` with Unity's `UnityShaderCompiler.exe` (`d3d11`, auto-detecting Unity 2017.4–6000.x wire protocols directly from the compiler PE binary, with local/parent `#include`s, `Packages/` redirects via `c:initializeCompiler`, and auto-detected color space and lightmap encoding from `ProjectSettings.asset`), validates `UsePass` entries, DXBC `VS -> PS` semantic linkage, and material bindings, and evaluates headless Direct3D 11 WARP pixel, MRT (`RT0..RT3`), and depth (`D32_FLOAT`) equivalence (with real `Texture2D`, `TextureCube`, `Texture3D`, and `Texture2DArray` SRVs) against the original game DXBC blobs in a shader contract JSON.
+Compiles a candidate `.shader` with Unity's `UnityShaderCompiler.exe` (`d3d11`, resolving local/package includes and project color-space/lightmap settings), validates `UsePass` declarations, DXBC `VS -> PS` linkage, and material bindings, and verifies headless Direct3D 11 WARP render equivalence against the contract's original game DXBC blobs. Requires Windows `.NET 10` runtime (`dotnet.exe` on Windows `PATH`, checked by `./tools/doctor.sh`). Exits `0` when passed, `1` when verification fails, `2` on invalid input or tool error.
 
 ```sh
 ./tools/sfm-tools.sh unity check-shader \
@@ -144,12 +133,13 @@ Compiles a candidate `.shader` with Unity's `UnityShaderCompiler.exe` (`d3d11`, 
   [--color-space gamma|linear] \
   [--lightmap-encoding hdr|rgbm|dldr] \
   [--dump-dxbc-dir /path/to/compiled-dxbc] \
-  [--timeout 60]
+  [--timeout 60] \
+  [--repo-root .]
 ```
 
 ### `unity decompile-dxbc`
 
-Decompiles a single `.dxbc` blob with 3Dmigoto (`cmd_Decompiler.exe`) and optionally annotates registers from a `ShaderSubProgramParams` bindings JSON (used by `shader-reconstruct`'s `inspect_compiled_variant` MCP tool).
+Decompiles a single `.dxbc` blob with 3Dmigoto (`cmd_Decompiler.exe`) and optionally annotates registers from a stage bindings JSON. Exits `0` on success, `1` when decompilation fails, `2` on invalid input.
 
 ```sh
 ./tools/sfm-tools.sh unity decompile-dxbc \
@@ -167,7 +157,7 @@ Decodes an Addressables `catalog.json` into a JSON manifest (`localizationSettin
   --catalog original/files/MyGame_Data/StreamingAssets/aa/catalog.json \
   --project /path/to/unity-project \
   --out-manifest /tmp/addressables-manifest.json \
-  --dry-run
+  [--dry-run]
 ```
 
 ### `unity parse-log`

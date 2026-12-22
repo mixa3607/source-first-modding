@@ -1,32 +1,36 @@
 # `shader-reconstruct`
 
-Batch runner that reconstructs clean Unity ShaderLab/HLSL (including Built-in RP Surface Shaders) from extracted game
-DXBC blobs via OpenCode and verifies every candidate against Unity's own `UnityShaderCompiler.exe` + headless Direct3D
-11 WARP pixel/MRT/depth equivalence (`sfm-tools unity check-shader`).
+OpenCode batch runner that reconstructs Unity ShaderLab/HLSL from extracted game DXBC blobs and gates every candidate
+via [`sfm-tools unity check-shader`](../../dotnet/Sfm.Tools/docs/unity.md#unity-check-shader).
+
+## Prerequisites
+
+- Pinned [OpenCode](../../../vendor/opencode/README.md) (`./vendor/opencode/fetch.sh`) and provider credentials in
+  `game.local.yaml`.
+- Release build of [Sfm.Tools](../../dotnet/Sfm.Tools/README.md) (`./tools/sfm-tools.sh`), Windows `.NET 10` runtime
+  (`dotnet.exe`), matching Unity Editor (`unityProject.unityExe` or `shaderReconstruct.unityDir`), and
+  [3Dmigoto](../../../vendor/3dmigoto/README.md) (`./vendor/3dmigoto/fetch.sh`).
+- Extracted [Unity assets](../../../extracted/unity-assets/README.md) (`datasets.unityDatabase`).
 
 ## Contract
 
-- Inputs: `unity-assets.sqlite` + `primary-content` shader dumps (`datasets.unityDatabase`),
-  `vendor/3dmigoto/install/cmd_Decompiler.exe`, Unity Editor installation (`unityProject.unityExe` or
-  `shaderReconstruct.unityDir`), and an OpenCode provider/model in `game.local.yaml`.
-- Per-shader sandbox: each worker reads only its generated `context.md` and `candidate.shader` (pre-seeded with the
-  deterministic ShaderLab scaffold), edits `candidate.shader`, and uses its dedicated MCP tools (`check_shader`,
-  `inspect_compiled_variant` for on-demand 3Dmigoto diffing of its own compiled DXBC, `read_shader_include` for
-  read-only access to Unity's built-in `CGIncludes` and RP package shader libraries, and `report_note` for logging notes
-  to `notes.jsonl`).
-- Verification gate: every contracted pass and keyword variant must compile cleanly via `UnityShaderCompiler.exe`, pass
-  DXBC `VS -> PS` semantic linkage and VS+PS material binding liveness, and pass D3D11 WARP equivalence (`MAE < 1e-3`,
-  `depthMae < 1e-3`, `0` NaN mismatches, `< 0.5%` discard mismatch) across all active render targets (`RT0..RT3`).
-- Target selection: pass `shaderReconstruct.shaders` / `shaderReconstruct.namePrefixes`, or leave both empty to
-  auto-discover every remaining `DummyShader` stub under `unityProject.localDir/Assets`. When a matching stale shader
-  exists in `extracted/reconstructed-shaders/stale/` (after `sfm-tools unity migrate-shaders`), it is included in
-  `context.md` as a reference.
-- Optional apply & provenance export:
-  - `shaderReconstruct.writeToOverrides=true` writes each passing `<slug>.shader` + `<slug>.json` sidecar (`shaderName`,
-    `slug`, `guid`, `assetPath`, `sourceSha256`, `model`, `run`, `verifiedAt`) to `datasets.reconstructedShadersRoot`
-    (`extracted/reconstructed-shaders/overrides/`) and clears matching `stale/` files.
-  - `shaderReconstruct.writeToProject=true` overwrites passing `.shader` files in-place in `unityProject.localDir`
-    (matched by `guid` → `assetPath` → `Shader "name"`) while preserving `.shader.meta` GUIDs.
+- Uses standard `--tool shader-reconstruct` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
+  [`deno-conventions.md`](../../../docs/deno-conventions.md)) with defaults in [`appsettings.yaml`](appsettings.yaml).
+- Per-shader sandbox: each worker reads/edits only its slot `candidate.shader` (seeded from deterministic ShaderLab
+  metadata) + `context.md`, and calls its slot-scoped MCP server (check, compiled-DXBC inspection, read-only
+  Unity/package `#include` lookup, and worker notes).
+- Target selection: set `shaderReconstruct.shaders` / `shaderReconstruct.namePrefixes`, or leave both empty to
+  auto-discover remaining `DummyShader` stubs under `unityProject.localDir/Assets`. Matching files under
+  `extracted/reconstructed-shaders/stale/` are attached to `context.md` as delta references.
+- Apply & export (only for verified passing shaders):
+  - `shaderReconstruct.writeToOverrides=true`: writes `<slug>.shader` + `<slug>.json` to
+    `datasets.reconstructedShadersRoot` (see
+    [`extracted/reconstructed-shaders/README.md`](../../../extracted/reconstructed-shaders/README.md)) and clears
+    matching `stale/` files.
+  - `shaderReconstruct.writeToProject=true`: overwrites the target `.shader` in `unityProject.localDir` in-place while
+    preserving `.shader.meta`.
+- Exit codes: `0` when all targets pass, `1` on verification/infrastructure failure or abort, `2` on invalid arguments
+  or config.
 
 ## Usage
 
@@ -43,3 +47,5 @@ deno task run \
   --set 'shaderReconstruct.shaders=["FX/Censor","Shader Graphs/MyFog"]' \
   --set 'shaderReconstruct.model=opencode-go/deepseek-v4.1-flash#low'
 ```
+
+Verify tool changes with `./tools/check.sh deno`.

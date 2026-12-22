@@ -17,7 +17,7 @@ while (($# > 0)); do
             ;;
         -h|--help)
             echo "Usage: ./tools/bump-baseline.sh [--prev-name <ver>] [--force]"
-            echo "Rotate decompiled-cs, unity-assets, and class-*/runs into extracted/.prev-<ver>/."
+            echo "Rotate decompiled-cs, unity-assets, and class-*/shader-reconstruct runs into extracted/.prev-<ver>/ and clear Stage 1/2 output/ dirs."
             exit 0
             ;;
         *)

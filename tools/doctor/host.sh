@@ -44,4 +44,16 @@ check_host() {
     else
         warn "Windows git.exe not found on PATH (needed at Hard-Lock #2 / Stage 3a for fast NTFS Unity repo operations)"
     fi
+
+    if command -v dotnet.exe >/dev/null 2>&1; then
+        local win_net10_rt
+        win_net10_rt="$("$tools_dir/win-exe.sh" dotnet.exe --list-runtimes 2>/dev/null | tr -d '\r' | awk '/^Microsoft\.NETCore\.App 10\./ {print $2}' | tail -n 1 || true)"
+        if [[ -n "$win_net10_rt" ]]; then
+            ok "Windows .NET 10 runtime ($win_net10_rt)"
+        else
+            warn "Windows dotnet.exe found on PATH, but Microsoft.NETCore.App 10.x runtime is missing (required by Sfm.ShaderVerifier / Hard-Lock #2c)"
+        fi
+    else
+        warn "Windows dotnet.exe not found on PATH (required by Sfm.ShaderVerifier / Hard-Lock #2c)"
+    fi
 }
