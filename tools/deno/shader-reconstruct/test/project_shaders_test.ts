@@ -1,14 +1,16 @@
 import { assertEquals, assertExists } from "@std/assert";
 import { join } from "@std/path";
+import { findRepoRoot } from "../../lib/paths.ts";
 import {
   findProjectShaderTarget,
   readStaleShaderIfPresent,
   resolveStaleDir,
-  scanProjectShaders,
   writeShaderOverride,
-} from "../project_shaders.ts";
+} from "../overrides.ts";
+import { scanProjectShaders } from "../sfm_shader.ts";
 
-Deno.test("scanProjectShaders discovers dummy shaders with meta GUIDs and resolves guid -> path -> name", async () => {
+Deno.test("scanProjectShaders via Sfm.Tools discovers dummy shaders with meta GUIDs and resolves guid -> path -> name", async () => {
+  const repoRoot = await findRepoRoot(import.meta.dirname!);
   const tmp = await Deno.makeTempDir({ prefix: "sfm-proj-shaders-" });
   try {
     const shaderDir = join(tmp, "Assets", "Shader");
@@ -33,16 +35,17 @@ Deno.test("scanProjectShaders discovers dummy shaders with meta GUIDs and resolv
       "fileFormatVersion: 2\nguid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
     );
 
-    const indexed = await scanProjectShaders(tmp);
-    assertEquals(indexed.length, 2);
+    const scan = await scanProjectShaders({ repoRoot, projectDir: tmp });
+    assertEquals(scan.shaders.length, 2);
+    assertEquals(scan.dummyShaderNames, ["FX/Censor"]);
 
-    const dummies = indexed.filter((s) => s.isDummy);
+    const dummies = scan.shaders.filter((s) => s.isDummy);
     assertEquals(dummies.length, 1);
     assertEquals(dummies[0].shaderName, "FX/Censor");
     assertEquals(dummies[0].guid, "24c254f78969bcdb7cb7cf7c2863c705");
     assertEquals(dummies[0].assetPath, "Assets/Shader/FX_Censor.shader");
 
-    const byGuid = findProjectShaderTarget(indexed, {
+    const byGuid = findProjectShaderTarget(scan.shaders, {
       guid: "24c254f78969bcdb7cb7cf7c2863c705",
       assetPath: "Assets/Shader/WrongPath.shader",
       shaderName: "Wrong/Name",
@@ -50,7 +53,7 @@ Deno.test("scanProjectShaders discovers dummy shaders with meta GUIDs and resolv
     assertExists(byGuid);
     assertEquals(byGuid.assetPath, "Assets/Shader/FX_Censor.shader");
 
-    const byName = findProjectShaderTarget(indexed, {
+    const byName = findProjectShaderTarget(scan.shaders, {
       guid: null,
       assetPath: null,
       shaderName: "Custom/Real",

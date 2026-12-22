@@ -86,8 +86,9 @@ export interface SlotPermissionOptions {
   slotDir: string;
   editableRelPath: string;
   editablePath: string;
-  readOnlyRoot: string;
+  readOnlyRoot?: string;
   extraReadPaths?: readonly string[];
+  allowWrite?: boolean;
   mcpServerName: string;
 }
 
@@ -117,16 +118,29 @@ export function buildSlotPermissions(options: SlotPermissionOptions): Array<Reco
     resource,
     effect: "allow",
   }));
+  const readOnlyDirRules = options.readOnlyRoot
+    ? [{ action: "external_directory", resource: `${options.readOnlyRoot}/*`, effect: "allow" }]
+    : [];
+  const readOnlyReadRules = options.readOnlyRoot
+    ? [{ action: "read", resource: `${options.readOnlyRoot}/*`, effect: "allow" }]
+    : [];
+  const writeRules = options.allowWrite
+    ? [
+      { action: "write", resource: options.editableRelPath, effect: "allow" },
+      { action: "write", resource: options.editablePath, effect: "allow" },
+    ]
+    : [];
   return [
     { action: "*", resource: "*", effect: "deny" },
     { action: "external_directory", resource: `${options.slotDir}/*`, effect: "allow" },
-    { action: "external_directory", resource: `${options.readOnlyRoot}/*`, effect: "allow" },
+    ...readOnlyDirRules,
     { action: "read", resource: options.editableRelPath, effect: "allow" },
     { action: "read", resource: options.editablePath, effect: "allow" },
     ...extraReads,
-    { action: "read", resource: `${options.readOnlyRoot}/*`, effect: "allow" },
+    ...readOnlyReadRules,
     { action: "edit", resource: options.editableRelPath, effect: "allow" },
     { action: "edit", resource: options.editablePath, effect: "allow" },
+    ...writeRules,
     { action: `${options.mcpServerName}_*`, resource: "*", effect: "allow" },
   ];
 }

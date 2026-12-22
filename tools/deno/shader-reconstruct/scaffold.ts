@@ -71,7 +71,8 @@ function formatPropFlags(flags: number, attrs: string[]): string {
   if (flags & 16) parts.push("[HDR]");
   if (flags & 32) parts.push("[Gamma]");
   for (const a of attrs) {
-    if (a && !parts.some((p) => p.includes(a))) parts.push(`[${a}]`);
+    const tag = `[${a}]`;
+    if (a && !parts.includes(tag)) parts.push(tag);
   }
   return parts.length > 0 ? `${parts.join(" ")} ` : "";
 }
@@ -157,9 +158,10 @@ function formatStencil(pass: ShaderPassMeta, indent: string): string[] {
   const rMask = pass.stencilReadMask;
   const wMask = pass.stencilWriteMask;
   const op = pass.stencilOp ?? {};
+  const hasRMask = isDynamic(rMask) !== null || (numVal(rMask, 255) !== 255 && numVal(rMask, 255) !== 0);
+  const hasWMask = isDynamic(wMask) !== null || (numVal(wMask, 255) !== 255 && numVal(wMask, 255) !== 0);
   const hasAny = isDynamic(ref) || numVal(ref, 0) !== 0 ||
-    isDynamic(rMask) || (numVal(rMask, 255) !== 255 && numVal(rMask, 255) !== 0) ||
-    isDynamic(wMask) || (numVal(wMask, 255) !== 255 && numVal(wMask, 255) !== 0) ||
+    hasRMask || hasWMask ||
     isDynamic(op.m_Comp) || numVal(op.m_Comp, 0) !== 0 ||
     isDynamic(op.m_Pass) || numVal(op.m_Pass, 0) !== 0 ||
     isDynamic(op.m_Fail) || numVal(op.m_Fail, 0) !== 0 ||
@@ -168,10 +170,10 @@ function formatStencil(pass: ShaderPassMeta, indent: string): string[] {
 
   const lines = [`${indent}Stencil`, `${indent}{`];
   lines.push(`${indent}    Ref ${isDynamic(ref) ?? String(Math.round(numVal(ref, 0)))}`);
-  if (isDynamic(rMask) || numVal(rMask, 255) !== 255) {
+  if (hasRMask) {
     lines.push(`${indent}    ReadMask ${isDynamic(rMask) ?? String(Math.round(numVal(rMask, 255)))}`);
   }
-  if (isDynamic(wMask) || numVal(wMask, 255) !== 255) {
+  if (hasWMask) {
     lines.push(`${indent}    WriteMask ${isDynamic(wMask) ?? String(Math.round(numVal(wMask, 255)))}`);
   }
   if (isDynamic(op.m_Comp) || numVal(op.m_Comp, 0) !== 0) {
@@ -240,9 +242,13 @@ export function formatRenderState(pass: ShaderPassMeta, indent: string): string[
   if (a2mDyn) lines.push(`${indent}AlphaToMask ${a2mDyn}`);
   else if (Math.round(numVal(pass.alphaToMask, 0)) !== 0) lines.push(`${indent}AlphaToMask On`);
 
+  const offFDyn = isDynamic(pass.offsetFactor);
+  const offUDyn = isDynamic(pass.offsetUnits);
   const offF = numVal(pass.offsetFactor, 0);
   const offU = numVal(pass.offsetUnits, 0);
-  if (offF !== 0 || offU !== 0) lines.push(`${indent}Offset ${formatNum(offF)}, ${formatNum(offU)}`);
+  if (offFDyn || offUDyn || offF !== 0 || offU !== 0) {
+    lines.push(`${indent}Offset ${offFDyn ?? formatNum(offF)}, ${offUDyn ?? formatNum(offU)}`);
+  }
 
   lines.push(...formatStencil(pass, indent));
   return lines;

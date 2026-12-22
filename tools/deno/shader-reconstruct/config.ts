@@ -1,7 +1,8 @@
-import { dirname, isAbsolute, join, resolve } from "@std/path";
+import { dirname, join } from "@std/path";
 import { z } from "zod";
 import { type GameIdentity, gameIdentitySchema, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
+import { toHostPath } from "../lib/paths.ts";
 
 const directory = import.meta.dirname!;
 
@@ -9,6 +10,7 @@ const sectionSchema = z
   .strictObject({
     model: z.string().trim().min(1),
     concurrency: z.number().int().min(1).max(32),
+    verifyConcurrency: z.number().int().min(1).max(16).optional(),
     steps: z.number().int().min(1).max(100),
     timeoutMinutes: z.number().int().min(1).max(240),
     agentDir: z.string().trim().min(1),
@@ -43,6 +45,7 @@ export interface ShaderReconstructConfig {
   game: GameIdentity;
   model: string;
   concurrency: number;
+  verifyConcurrency: number;
   steps: number;
   timeoutMinutes: number;
   agentDir: string;
@@ -65,18 +68,13 @@ export interface ShaderReconstructConfig {
   providers: ProvidersMap;
 }
 
-function resolveHostPath(path: string, repoRoot: string): string {
-  const winDrive = path.match(/^([A-Za-z]):[\\/](.*)$/);
-  if (winDrive && Deno.build.os === "linux") {
-    return `/mnt/${winDrive[1].toLowerCase()}/${winDrive[2].replaceAll("\\", "/")}`;
-  }
-  return isAbsolute(path) ? path : resolve(repoRoot, path);
-}
-
-function inferUnityRootFromExe(unityExe: string | null | undefined, repoRoot: string): string | null {
+async function inferUnityRootFromExe(
+  unityExe: string | null | undefined,
+  repoRoot: string,
+): Promise<string | null> {
   if (!unityExe) return null;
   // .../2022.3.62f2/Editor/Unity.exe -> .../2022.3.62f2
-  const hostExe = resolveHostPath(unityExe, repoRoot).replaceAll("\\", "/");
+  const hostExe = (await toHostPath(unityExe, repoRoot)).replaceAll("\\", "/");
   const editorDir = dirname(hostExe);
   const rootDir = dirname(editorDir);
   return rootDir && rootDir !== "." ? rootDir : null;
@@ -96,27 +94,34 @@ export async function loadConfig(
       "datasets.unityDatabase": root,
       "datasets.polishedRoot": root,
       "datasets.reconstructedShadersRoot": root,
+      "unityProject.localDir": root,
       "opencode.binary": root,
       "opencode.tempRoot": root,
       "shaderReconstruct.agentDir": root,
       "shaderReconstruct.output": root,
       "shaderReconstruct.overridesDir": root,
+      "shaderReconstruct.unityDir": root,
       "shaderReconstruct.decompiler": root,
     }),
   });
 
   const { game, datasets, unityProject, opencode, shaderReconstruct } = loaded;
   const unityDir = shaderReconstruct.unityDir
-    ? resolveHostPath(shaderReconstruct.unityDir, repoRoot)
-    : inferUnityRootFromExe(unityProject?.unityExe, repoRoot);
-  const unityProjectDir = unityProject?.localDir ? resolveHostPath(unityProject.localDir, repoRoot) : null;
+    ? await toHostPath(shaderReconstruct.unityDir, repoRoot)
+    : await inferUnityRootFromExe(unityProject?.unityExe, repoRoot);
+  const unityProjectDir = unityProject?.localDir ? await toHostPath(unityProject.localDir, repoRoot) : null;
   const overridesDir = shaderReconstruct.overridesDir
-    ? resolveHostPath(shaderReconstruct.overridesDir, repoRoot)
+    ? await toHostPath(shaderReconstruct.overridesDir, repoRoot)
     : datasets.reconstructedShadersRoot ?? join(repoRoot, "extracted", "reconstructed-shaders", "overrides");
 
   if (shaderReconstruct.namePrefixes.length === 0 && shaderReconstruct.shaders.length === 0 && !unityProjectDir) {
     throw new Error(
       "Provide shaderReconstruct.shaders / shaderReconstruct.namePrefixes, or configure unityProject.localDir to auto-discover remaining DummyShader files.",
+    );
+  }
+  if (shaderReconstruct.writeToProject && !unityProjectDir) {
+    throw new Error(
+      "shaderReconstruct.writeToProject is true, but unityProject.localDir is not configured.",
     );
   }
 
@@ -125,6 +130,7 @@ export async function loadConfig(
     game,
     model: shaderReconstruct.model,
     concurrency: shaderReconstruct.concurrency,
+    verifyConcurrency: Math.min(shaderReconstruct.verifyConcurrency ?? 2, shaderReconstruct.concurrency),
     steps: shaderReconstruct.steps,
     timeoutMinutes: shaderReconstruct.timeoutMinutes,
     agentDir: shaderReconstruct.agentDir,

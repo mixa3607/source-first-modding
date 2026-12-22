@@ -1,3 +1,4 @@
+import { exists } from "@std/fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { join } from "@std/path";
 import { z } from "zod";
@@ -29,7 +30,7 @@ export interface ShaderSlotHandle {
   readonly mutex: Semaphore;
 }
 
-export interface ShaderCheckMcpServerHandle {
+export interface ShaderCheckMcpServerHandle extends AsyncDisposable {
   url: string;
   close: () => Promise<void>;
 }
@@ -43,24 +44,29 @@ function capLines(text: string, maxLines: number): string {
   return `${lines.slice(0, maxLines).join("\n")}\n... (${lines.length - maxLines} more lines truncated)`;
 }
 
-function requireActiveTask(handle: ShaderSlotHandle): ActiveShaderTask {
-  if (!handle.current) {
-    throw new Error("No active shader is bound to this worker slot.");
-  }
-  return handle.current;
-}
-
 export async function startShaderCheckMcpServer(options: {
   repoRoot: string;
   unityDir: string | null;
   unityProjectDir: string | null;
   decompiler: string | null;
   checkTimeoutSeconds: number;
+  verifySemaphore: Semaphore;
   entries: ReadonlyMap<string, ShaderSlotHandle>;
   signal?: AbortSignal;
 }): Promise<ShaderCheckMcpServerHandle> {
   const tracker = new ActiveTaskTracker();
   const includeRoots = await resolveUnityIncludeDirs(options.unityDir, options.unityProjectDir);
+  let closing = false;
+
+  function requireActiveTask(handle: ShaderSlotHandle): ActiveShaderTask {
+    if (closing) {
+      throw new Error("Shader MCP server is shutting down.");
+    }
+    if (!handle.current) {
+      throw new Error("No active shader is bound to this worker slot.");
+    }
+    return handle.current;
+  }
 
   const http = startAuthenticatedMcpHttpServer<ShaderSlotHandle>({
     entries: options.entries,
@@ -82,16 +88,20 @@ export async function startShaderCheckMcpServer(options: {
                 await removeIfExists(ctx.compiledDir, { recursive: true });
                 await Deno.mkdir(ctx.compiledDir, { recursive: true });
 
-                const result = await checkShader({
-                  repoRoot: options.repoRoot,
-                  contractPath: ctx.contractPath,
-                  shaderPath: ctx.candidatePath,
-                  unityDir: options.unityDir,
-                  projectDir: options.unityProjectDir,
-                  timeoutSeconds: options.checkTimeoutSeconds,
-                  dumpDxbcDir: ctx.compiledDir,
-                  signal: options.signal,
-                });
+                const result = await options.verifySemaphore.run(
+                  () =>
+                    checkShader({
+                      repoRoot: options.repoRoot,
+                      contractPath: ctx.contractPath,
+                      shaderPath: ctx.candidatePath,
+                      unityDir: options.unityDir,
+                      projectDir: options.unityProjectDir,
+                      timeoutSeconds: options.checkTimeoutSeconds,
+                      dumpDxbcDir: ctx.compiledDir,
+                      signal: options.signal,
+                    }),
+                  options.signal,
+                );
                 ctx.lastResult = result;
                 return { content: [{ type: "text" as const, text: formatCheckReport(result) }] };
               }, options.signal)),
@@ -132,9 +142,7 @@ export async function startShaderCheckMcpServer(options: {
 
                 const candDxbcPath = join(ctx.compiledDir, `${stem}.dxbc`);
                 const candBindingsPath = join(ctx.compiledDir, `${stem}.bindings.json`);
-                try {
-                  await Deno.stat(candDxbcPath);
-                } catch {
+                if (!(await exists(candDxbcPath, { isFile: true }))) {
                   return {
                     content: [{
                       type: "text" as const,
@@ -144,14 +152,7 @@ export async function startShaderCheckMcpServer(options: {
                   };
                 }
 
-                let bindingsArg: string | undefined;
-                try {
-                  await Deno.stat(candBindingsPath);
-                  bindingsArg = candBindingsPath;
-                } catch {
-                  bindingsArg = undefined;
-                }
-
+                const bindingsArg = (await exists(candBindingsPath, { isFile: true })) ? candBindingsPath : undefined;
                 const decomp = await decompileDxbc({
                   repoRoot: options.repoRoot,
                   dxbcPath: candDxbcPath,
@@ -178,9 +179,8 @@ export async function startShaderCheckMcpServer(options: {
                   }
                 }
 
-                const origHlslPath = ctx.origHlslByKey.get(`${pass}:${stage}:${tag}`) ??
-                  join(ctx.extractedShaderDir, `${stem}.annotated.hlsl`);
-                try {
+                const origHlslPath = ctx.origHlslByKey.get(`${pass}:${stage}:${tag}`);
+                if (origHlslPath && await exists(origHlslPath, { isFile: true })) {
                   const origHlsl = await Deno.readTextFile(origHlslPath);
                   const diff = compactLineDiff(origHlsl, decomp.annotatedHlsl);
                   out.push(
@@ -189,7 +189,7 @@ export async function startShaderCheckMcpServer(options: {
                     capLines(diff, MAX_INSPECT_LINES),
                     "```",
                   );
-                } catch {
+                } else {
                   out.push(
                     "\n## Your Compiled Annotated HLSL",
                     "```hlsl",
@@ -262,11 +262,15 @@ export async function startShaderCheckMcpServer(options: {
     },
   });
 
+  const close = async () => {
+    closing = true;
+    await http.close();
+    await tracker.drain();
+  };
+
   return {
     url: http.url,
-    close: async () => {
-      await http.close();
-      await tracker.drain();
-    },
+    close,
+    [Symbol.asyncDispose]: close,
   };
 }

@@ -1,13 +1,6 @@
-import { dirname, join, relative } from "@std/path";
+import { dirname, join } from "@std/path";
 import { removeIfExists, writeTextAtomic } from "../lib/paths.ts";
-
-export interface ProjectShaderInfo {
-  shaderName: string;
-  assetPath: string;
-  fullPath: string;
-  guid: string | null;
-  isDummy: boolean;
-}
+import type { ProjectShaderInfo } from "./sfm_shader.ts";
 
 export interface ReconstructedShaderSidecar {
   shaderName: string;
@@ -18,57 +11,6 @@ export interface ReconstructedShaderSidecar {
   model: string;
   run: string;
   verifiedAt: string;
-}
-
-const SHADER_NAME_RE = /^\s*Shader\s+"([^"]+)"/m;
-const META_GUID_RE = /^guid:\s*([0-9a-fA-F]{32})\s*$/m;
-
-export function isDummyShaderSource(text: string): boolean {
-  return text.includes("DummyShader") || text.includes("Hidden/InternalErrorShader");
-}
-
-async function tryReadMetaGuid(shaderPath: string): Promise<string | null> {
-  try {
-    const meta = await Deno.readTextFile(`${shaderPath}.meta`);
-    const match = meta.match(META_GUID_RE);
-    return match ? match[1].toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function scanProjectShaders(unityProjectDir: string): Promise<ProjectShaderInfo[]> {
-  const assetsDir = join(unityProjectDir, "Assets");
-  const results: ProjectShaderInfo[] = [];
-
-  async function walk(dir: string): Promise<void> {
-    try {
-      for await (const entry of Deno.readDir(dir)) {
-        const full = join(dir, entry.name);
-        if (entry.isDirectory) {
-          await walk(full);
-        } else if (entry.isFile && entry.name.endsWith(".shader")) {
-          const text = await Deno.readTextFile(full);
-          const match = text.slice(0, 4000).match(SHADER_NAME_RE);
-          if (!match) continue;
-          const assetPath = relative(unityProjectDir, full).replaceAll("\\", "/");
-          results.push({
-            shaderName: match[1],
-            assetPath,
-            fullPath: full,
-            guid: await tryReadMetaGuid(full),
-            isDummy: isDummyShaderSource(text),
-          });
-        }
-      }
-    } catch {
-      // Ignore unreadable directories
-    }
-  }
-
-  await walk(assetsDir);
-  results.sort((a, b) => a.assetPath.localeCompare(b.assetPath));
-  return results;
 }
 
 export function findProjectShaderTarget(
@@ -96,8 +38,9 @@ export function resolveStaleDir(overridesDir: string): string {
 export async function readStaleShaderIfPresent(overridesDir: string, slug: string): Promise<string | null> {
   try {
     return await Deno.readTextFile(join(resolveStaleDir(overridesDir), `${slug}.shader`));
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
   }
 }
 

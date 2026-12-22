@@ -1,10 +1,11 @@
 import type { Logger } from "@std/log";
 import { join } from "@std/path";
-import { runWithSlots } from "../lib/concurrency.ts";
+import { runWithSlots, Semaphore } from "../lib/concurrency.ts";
 import {
   createOpenCodeBatchWorkspace,
   createProviderAbortController,
   emptyWorkerSummary,
+  extractBearerSecret,
   makeBatchId,
   prepareOpenCodeBatch,
   toWorkerSummary,
@@ -15,17 +16,24 @@ import { loadAgentFiles, renderTemplate } from "../lib/opencode/config.ts";
 import { runWorkerSafe, startOpenCodeServer } from "../lib/opencode/process.ts";
 import { writeTextAtomic } from "../lib/paths.ts";
 import type { ShaderReconstructConfig } from "./config.ts";
-import { prepareShaderBundle } from "./context.ts";
-import { type ShaderCheckMcpServerHandle, startShaderCheckMcpServer } from "./mcp_server.ts";
+import { buildCSharpShaderRefIndex, prepareShaderBundle } from "./context.ts";
+import { startShaderCheckMcpServer } from "./mcp_server.ts";
+import { findProjectShaderTarget, readStaleShaderIfPresent, writeShaderOverride } from "./overrides.ts";
 import {
-  findProjectShaderTarget,
+  checkShader,
+  extractShaders,
+  formatCheckReport,
   type ProjectShaderInfo,
-  readStaleShaderIfPresent,
   scanProjectShaders,
-  writeShaderOverride,
-} from "./project_shaders.ts";
-import { checkShader, extractShaders, formatCheckReport, type ShaderCheckResult } from "./sfm_shader.ts";
-import { bindSlotToBundle, buildBatchOpenCodeConfig, createReusableSlots, type ReusableSlot } from "./slots.ts";
+  type ShaderCheckResult,
+} from "./sfm_shader.ts";
+import {
+  bindSlotToBundle,
+  buildBatchOpenCodeConfig,
+  createReusableSlots,
+  type ReusableSlot,
+  unbindSlot,
+} from "./slots.ts";
 import type { PreparedShaderBundle } from "./types.ts";
 
 export interface ShaderItemSummary {
@@ -131,6 +139,7 @@ async function processBundleOnSlot(options: {
   extractedDir: string;
   outShadersDir: string;
   projectShaders: readonly ProjectShaderInfo[];
+  verifySemaphore: Semaphore;
   server: Awaited<ReturnType<typeof startOpenCodeServer>>;
   hostEnv: Record<string, string>;
   secrets: string[];
@@ -203,36 +212,49 @@ async function processBundleOnSlot(options: {
       await writeTextAtomic(outShaderPath, candText);
     }
 
-    if (isAborted() || outcome.aborted) {
+    const lines = candText ? candText.split("\n").length : 0;
+    const workerSummary = toWorkerSummary(outcome);
+    const workerOk = outcome.started && !isAborted() && !outcome.aborted && !outcome.timedOut &&
+      !outcome.fatalProviderError && outcome.exitCode === 0 && candText.length > 0;
+
+    if (!workerOk) {
       const durationMs = Math.round(performance.now() - t0);
-      const reason = options.providerAbort.reason ?? outcome.error ?? "Aborted";
-      logger.warn(`[ABORT] ${bundle.shaderName}: ${reason}`);
+      const reason = options.providerAbort.reason ??
+        outcome.fatalProviderError ??
+        (outcome.timedOut ? `Worker timed out after ${config.timeoutMinutes}m` : undefined) ??
+        outcome.error ??
+        (!candText ? "Candidate shader is empty" : `Worker exited with code ${outcome.exitCode ?? "unknown"}`);
+      logger.warn(`[FAIL] ${bundle.shaderName}: ${reason}`);
       return {
         shader: bundle.shaderName,
         slug: bundle.slug,
         architecture: bundle.architecture,
         status: "failed",
         reason,
-        lines: candText ? candText.split("\n").length : 0,
+        lines,
         checkCalls: task.checkCalls,
         inspectCalls: task.inspectCalls,
         includeReads: task.includeReads,
         notesCount: task.notesCount,
         durationMs,
         outputShaderPath: candText ? outShaderPath : undefined,
-        worker: toWorkerSummary(outcome),
+        worker: workerSummary,
       };
     }
 
-    const finalCheck = await checkShader({
-      repoRoot: config.repoRoot,
-      contractPath: task.contractPath,
-      shaderPath: task.candidatePath,
-      unityDir: config.unityDir,
-      projectDir: config.unityProjectDir,
-      timeoutSeconds: config.checkTimeoutSeconds,
-      signal: options.signal,
-    });
+    const finalCheck = await options.verifySemaphore.run(
+      () =>
+        checkShader({
+          repoRoot: config.repoRoot,
+          contractPath: task.contractPath,
+          shaderPath: outShaderPath,
+          unityDir: config.unityDir,
+          projectDir: config.unityProjectDir,
+          timeoutSeconds: config.checkTimeoutSeconds,
+          signal: options.signal,
+        }),
+      options.signal,
+    );
 
     await writeTextAtomic(
       join(options.outShadersDir, `${bundle.slug}.check.txt`),
@@ -257,7 +279,6 @@ async function processBundleOnSlot(options: {
     }
 
     const durationMs = Math.round(performance.now() - t0);
-    const lines = candText ? candText.split("\n").length : 0;
     logger.info(
       `[${
         finalCheck.passed ? "PASS" : "FAIL"
@@ -277,11 +298,11 @@ async function processBundleOnSlot(options: {
       includeReads: task.includeReads,
       notesCount: task.notesCount,
       durationMs,
-      outputShaderPath: candText ? outShaderPath : undefined,
+      outputShaderPath: outShaderPath,
       overrideShaderPath,
       overrideSidecarPath,
       projectShaderPath,
-      worker: toWorkerSummary(outcome),
+      worker: workerSummary,
       finalCheck,
     };
   } catch (error) {
@@ -302,7 +323,7 @@ async function processBundleOnSlot(options: {
       durationMs,
     };
   } finally {
-    slot.handle.current = null;
+    await unbindSlot(slot);
   }
 }
 
@@ -319,13 +340,20 @@ export async function runShaderReconstructBatch(
   const outShadersDir = join(batchDir, "shaders");
   await Deno.mkdir(outShadersDir, { recursive: true });
 
-  const projectShaders = config.unityProjectDir ? await scanProjectShaders(config.unityProjectDir) : [];
+  const projectScan = config.unityProjectDir
+    ? await scanProjectShaders({
+      repoRoot: config.repoRoot,
+      projectDir: config.unityProjectDir,
+      overridesDir: config.overridesDir,
+      signal,
+    })
+    : null;
+  const projectShaders = projectScan?.shaders ?? [];
 
   let targetExactNames = [...config.shaders];
   const targetPrefixes = [...config.namePrefixes];
   if (targetExactNames.length === 0 && targetPrefixes.length === 0) {
-    const dummies = projectShaders.filter((s) => s.isDummy);
-    targetExactNames = [...new Set(dummies.map((d) => d.shaderName))];
+    targetExactNames = [...(projectScan?.dummyShaderNames ?? [])];
     logger.info(
       `Auto-discovered ${targetExactNames.length} remaining DummyShader(s) under ${config.unityProjectDir}/Assets`,
     );
@@ -355,22 +383,21 @@ export async function runShaderReconstructBatch(
 
   const selectionDesc = [...targetPrefixes, ...targetExactNames].join(", ");
   logger.info(`Extracting shaders via Sfm.Tools (${selectionDesc})...`);
-  const extractResult = await extractShaders({
-    repoRoot: config.repoRoot,
-    unityDatabase: config.unityDatabase,
-    primaryRoot: config.primaryRoot,
-    outDir: extractedDir,
-    namePrefixes: targetPrefixes,
-    exactNames: targetExactNames,
-    decompiler: config.decompiler,
-    signal,
-  });
+  const [extractResult, csRefIndex] = await Promise.all([
+    extractShaders({
+      repoRoot: config.repoRoot,
+      unityDatabase: config.unityDatabase,
+      primaryRoot: config.primaryRoot,
+      outDir: extractedDir,
+      namePrefixes: targetPrefixes,
+      exactNames: targetExactNames,
+      decompiler: config.decompiler,
+      signal,
+    }),
+    buildCSharpShaderRefIndex(config.polishedCsDir),
+  ]);
 
-  const exactSet = targetExactNames.length > 0 ? new Set(targetExactNames) : null;
-  const matchedShaders = extractResult.shaders.filter((s) =>
-    (exactSet !== null && exactSet.has(s.name)) || targetPrefixes.some((p) => s.name.startsWith(p))
-  );
-  if (matchedShaders.length === 0) {
+  if (extractResult.shaders.length === 0) {
     throw new Error(
       `No shaders matched selection (shaders=${JSON.stringify(targetExactNames)}, namePrefixes=${
         JSON.stringify(targetPrefixes)
@@ -381,12 +408,12 @@ export async function runShaderReconstructBatch(
   const bundles: PreparedShaderBundle[] = [];
   const items: ShaderItemSummary[] = [];
 
-  for (const s of matchedShaders) {
+  for (const s of extractResult.shaders) {
     const previousShaderText = await readStaleShaderIfPresent(config.overridesDir, s.slug);
     const bundle = await prepareShaderBundle({
       extractedShaderDir: join(extractedDir, s.slug),
       slug: s.slug,
-      polishedCsDir: config.polishedCsDir,
+      csRefIndex,
       previousShaderText,
     });
     const workSubDir = join(batchDir, "work", s.slug);
@@ -396,33 +423,52 @@ export async function runShaderReconstructBatch(
     await Deno.writeTextFile(join(workSubDir, "contract.json"), `${JSON.stringify(bundle.contract, null, 2)}\n`);
 
     if (bundle.contractVariantCount === 0) {
-      const outPath = join(outShadersDir, `${s.slug}.shader`);
-      await writeTextAtomic(outPath, bundle.scaffoldText);
-      const applied = await applyVerifiedShaderOutputs({
-        config,
-        batchId,
-        bundle,
-        shaderText: bundle.scaffoldText,
-        projectShaders,
-        logger,
-      });
-      items.push({
-        shader: bundle.shaderName,
-        slug: bundle.slug,
-        architecture: bundle.architecture,
-        status: "skipped",
-        reason: "No HLSL variants to reconstruct (scaffold emitted verbatim)",
-        lines: bundle.scaffoldText.split("\n").length,
-        checkCalls: 0,
-        inspectCalls: 0,
-        includeReads: 0,
-        notesCount: 0,
-        durationMs: 0,
-        outputShaderPath: outPath,
-        overrideShaderPath: applied.overrideShaderPath,
-        overrideSidecarPath: applied.overrideSidecarPath,
-        projectShaderPath: applied.projectShaderPath,
-      });
+      if (bundle.architecture === "usepass-wrapper") {
+        const outPath = join(outShadersDir, `${s.slug}.shader`);
+        await writeTextAtomic(outPath, bundle.scaffoldText);
+        const applied = await applyVerifiedShaderOutputs({
+          config,
+          batchId,
+          bundle,
+          shaderText: bundle.scaffoldText,
+          projectShaders,
+          logger,
+        });
+        items.push({
+          shader: bundle.shaderName,
+          slug: bundle.slug,
+          architecture: bundle.architecture,
+          status: "skipped",
+          reason: "UsePass-only wrapper (scaffold emitted verbatim)",
+          lines: bundle.scaffoldText.split("\n").length,
+          checkCalls: 0,
+          inspectCalls: 0,
+          includeReads: 0,
+          notesCount: 0,
+          durationMs: 0,
+          outputShaderPath: outPath,
+          overrideShaderPath: applied.overrideShaderPath,
+          overrideSidecarPath: applied.overrideSidecarPath,
+          projectShaderPath: applied.projectShaderPath,
+        });
+      } else {
+        logger.error(
+          `[FAIL] ${bundle.shaderName}: 0 extractable DXBC variants produced for '${bundle.architecture}' shader`,
+        );
+        items.push({
+          shader: bundle.shaderName,
+          slug: bundle.slug,
+          architecture: bundle.architecture,
+          status: "failed",
+          reason: "No extractable DXBC variants produced for normal pass(es)",
+          lines: 0,
+          checkCalls: 0,
+          inspectCalls: 0,
+          includeReads: 0,
+          notesCount: 0,
+          durationMs: 0,
+        });
+      }
       continue;
     }
 
@@ -432,87 +478,82 @@ export async function runShaderReconstructBatch(
   let batchAborted = false;
   if (bundles.length > 0) {
     const slotCount = Math.min(config.concurrency, bundles.length);
+    const verifySemaphore = new Semaphore(config.verifyConcurrency);
     const providerAbort = createProviderAbortController(signal, (reason) => {
       logger.error(`Aborting remaining shaders due to fatal error: ${reason}`);
     });
 
-    const workspace = await createOpenCodeBatchWorkspace({
+    await using workspace = await createOpenCodeBatchWorkspace({
       tempRoot: config.tempRoot,
       prefix: `sfm-shader-reconstruct-${batchId}-`,
       slotCount,
       onCleanupError: (err, root) => logger.warn(`Failed to remove temp workspace ${root}: ${String(err)}`),
     });
-    let mcpServer: ShaderCheckMcpServerHandle | undefined;
-    let server: Awaited<ReturnType<typeof startOpenCodeServer>> | undefined;
+    const { slots, mcpEntries, mcpTokens } = await createReusableSlots(workspace);
+    await using mcpServer = await startShaderCheckMcpServer({
+      repoRoot: config.repoRoot,
+      unityDir: config.unityDir,
+      unityProjectDir: config.unityProjectDir,
+      decompiler: config.decompiler,
+      checkTimeoutSeconds: config.checkTimeoutSeconds,
+      verifySemaphore,
+      entries: mcpEntries,
+      signal: providerAbort.signal,
+    });
 
-    try {
-      const { slots, mcpEntries, mcpTokens } = await createReusableSlots(workspace);
-      mcpServer = await startShaderCheckMcpServer({
-        repoRoot: config.repoRoot,
-        unityDir: config.unityDir,
-        unityProjectDir: config.unityProjectDir,
-        decompiler: config.decompiler,
-        checkTimeoutSeconds: config.checkTimeoutSeconds,
-        entries: mcpEntries,
-        signal: providerAbort.signal,
-      });
+    const allSecrets = [
+      ...secrets,
+      ...Array.from(
+        mcpTokens.values(),
+        (auth) => extractBearerSecret({ url: mcpServer.url, headers: { Authorization: auth } }),
+      ),
+    ];
 
-      const ocConfig = buildBatchOpenCodeConfig({
+    const ocConfig = buildBatchOpenCodeConfig({
+      config,
+      agentFiles,
+      slots,
+      mcpUrl: mcpServer.url,
+      mcpTokens,
+    });
+
+    await using server = await startOpenCodeServer({
+      opencode: config.opencode,
+      workDir: workspace.serverWorkDir,
+      runtimeDir: workspace.serverRuntimeDir,
+      config: ocConfig,
+      credentials,
+      hostEnv,
+      secrets: allSecrets,
+      signal: providerAbort.signal,
+      onUnexpectedExit: (code, detail) => {
+        const reason = `opencode serve exited unexpectedly (code=${code}): ${detail}`;
+        providerAbort.onFatalProviderError(reason);
+      },
+    });
+
+    await runWithSlots(slotCount, bundles, async (bundle, slotIndex) => {
+      const item = await processBundleOnSlot({
+        slot: slots[slotIndex],
+        bundle,
         config,
-        agentFiles,
-        slots,
-        mcpUrl: mcpServer.url,
-        mcpTokens,
-      });
-
-      server = await startOpenCodeServer({
-        opencode: config.opencode,
-        workDir: workspace.serverWorkDir,
-        runtimeDir: workspace.serverRuntimeDir,
-        config: ocConfig,
-        credentials,
+        batchId,
+        promptTemplate: agentFiles.prompt,
+        batchDir,
+        extractedDir,
+        outShadersDir,
+        projectShaders,
+        verifySemaphore,
+        server,
         hostEnv,
-        secrets,
-        signal: providerAbort.signal,
-        onUnexpectedExit: (code, detail) => {
-          const reason = `opencode serve exited unexpectedly (code=${code}): ${detail}`;
-          providerAbort.onFatalProviderError(reason);
-        },
+        secrets: allSecrets,
+        providerAbort,
+        logger,
+        signal,
       });
-
-      await runWithSlots(slotCount, bundles, async (bundle, slotIndex) => {
-        const item = await processBundleOnSlot({
-          slot: slots[slotIndex],
-          bundle,
-          config,
-          batchId,
-          promptTemplate: agentFiles.prompt,
-          batchDir,
-          extractedDir,
-          outShadersDir,
-          projectShaders,
-          server: server!,
-          hostEnv,
-          secrets,
-          providerAbort,
-          logger,
-          signal,
-        });
-        items.push(item);
-      });
-    } finally {
-      batchAborted = providerAbort.signal.aborted;
-      const cleanupErrors = await Promise.allSettled([
-        server ? server.close() : Promise.resolve(),
-        mcpServer ? mcpServer.close() : Promise.resolve(),
-      ]);
-      for (const res of cleanupErrors) {
-        if (res.status === "rejected") {
-          logger.warn(`Cleanup error: ${String(res.reason)}`);
-        }
-      }
-      await workspace.close();
-    }
+      items.push(item);
+    });
+    batchAborted = providerAbort.signal.aborted;
   }
 
   const passed = items.filter((i) => i.status === "passed").length;

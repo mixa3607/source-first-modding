@@ -1,5 +1,5 @@
 import { exists } from "@std/fs";
-import { join, relative } from "@std/path";
+import { dirname, join, relative } from "@std/path";
 import { runWithSlots } from "../lib/concurrency.ts";
 import type { GameIdentity, ScriptingBackend } from "../lib/config.ts";
 import {
@@ -412,9 +412,13 @@ export function resolveStaleOverridePath(
   sourceRoot: string,
   assembly: string,
   sourcePath: string,
+  reconstructedRoot?: string | null,
 ): string {
   const sourceWithinAssembly = relative(sourceRoot, sourcePath);
-  return join(repoRoot, "extracted", "reconstructed-cs", "stale", assembly, sourceWithinAssembly);
+  const staleBase = reconstructedRoot
+    ? join(dirname(reconstructedRoot.replace(/[\\/]+$/, "")), "stale")
+    : join(repoRoot, "extracted", "reconstructed-cs", "stale");
+  return join(staleBase, assembly, sourceWithinAssembly);
 }
 
 async function runTask(
@@ -452,6 +456,7 @@ async function runTask(
     options.layout.sourceRoot,
     assembly,
     task.source.sourcePath,
+    options.layout.reconstructedRoot,
   );
   let previousOverrideFile: string | null = null;
   if (slot.previousOverridePath && slot.previousOverrideRelPath && await exists(staleOverridePath)) {

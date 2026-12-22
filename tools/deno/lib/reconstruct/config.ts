@@ -36,6 +36,7 @@ export const reconstructDatasetsSchema = z.object({
   managedDir: optionalNonEmptyString,
   unityDatabase: optionalNonEmptyString,
   decompiledRoot: z.string().trim().min(1),
+  reconstructedRoot: optionalNonEmptyString,
 });
 
 export const reconstructMcpConfigSchema = z.object({
@@ -53,6 +54,7 @@ export function reconstructDatasetPathAnchors(root: string): Record<string, stri
     "datasets.managedDir": root,
     "datasets.unityDatabase": root,
     "datasets.decompiledRoot": root,
+    "datasets.reconstructedRoot": root,
   };
 }
 
@@ -112,6 +114,7 @@ export interface GameLayout {
   managedDir: string | null;
   unityDatabase: string | null;
   decompiledRoot: string;
+  reconstructedRoot?: string | null;
   sourceRoot: string;
 }
 
@@ -134,6 +137,7 @@ export function buildGameLayout(options: {
     managedDir: datasets.managedDir ?? null,
     unityDatabase: datasets.unityDatabase ?? null,
     decompiledRoot: datasets.decompiledRoot,
+    reconstructedRoot: datasets.reconstructedRoot ?? null,
     sourceRoot,
   };
 }

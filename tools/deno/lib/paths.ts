@@ -18,6 +18,39 @@ export function toPosix(path: string): string {
   return path.replaceAll("\\", "/");
 }
 
+export function isWindowsDrivePath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
+}
+
+/**
+ * Resolves a host path on Linux/WSL (converting Windows drive/UNC paths via `wslpath -u`,
+ * falling back to `/mnt/<drive>/...` if `wslpath` is unavailable) and resolves relative paths
+ * against `baseDir` when provided.
+ */
+export async function toHostPath(path: string, baseDir?: string): Promise<string> {
+  if (Deno.build.os === "linux" && isWindowsDrivePath(path)) {
+    try {
+      const result = await new Deno.Command("wslpath", {
+        args: ["-u", path],
+        stdin: "null",
+        stdout: "piped",
+        stderr: "null",
+      }).output();
+      if (result.code === 0) {
+        const converted = new TextDecoder().decode(result.stdout).trim();
+        if (converted) return converted;
+      }
+    } catch {
+      // Fall back to /mnt/<drive>/ when wslpath is unavailable (e.g. pure Linux unit tests)
+    }
+    const drive = path.match(/^([A-Za-z]):[\\/](.*)$/);
+    if (drive) {
+      return `/mnt/${drive[1].toLowerCase()}/${drive[2].replaceAll("\\", "/")}`;
+    }
+  }
+  return baseDir && !isAbsolute(path) ? resolve(baseDir, path) : path;
+}
+
 export function isWithin(root: string, path: string): boolean {
   const child = relative(resolve(root), resolve(path));
   return child !== "" && child !== ".." && !child.startsWith(`..${SEPARATOR}`) && !isAbsolute(child);

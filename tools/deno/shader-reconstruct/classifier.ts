@@ -43,10 +43,13 @@ export function classifyArchitecture(meta: ShaderExtractMeta): { kind: string; n
   const hasStandardCoreSignals = passNamesUpper.includes("FORWARD_DELTA") ||
     [...STANDARD_CORE_KEYWORDS].some((k) => allPassKeywords.has(k));
 
-  if (
-    lightModes.includes("FORWARDBASE") &&
-    (lightModes.includes("DEFERRED") || lightModes.includes("META") || lightModes.includes("FORWARDADD"))
-  ) {
+  const hasSurfaceSignals = lightModes.includes("DEFERRED") ||
+    lightModes.includes("META") ||
+    (lightModes.includes("FORWARDADD") && lightModes.includes("SHADOWCASTER") &&
+      (allPassKeywords.has("LIGHTMAP_ON") || allPassKeywords.has("DIRLIGHTMAP_COMBINED") ||
+        allPassKeywords.has("LIGHTPROBE_SH")));
+
+  if (lightModes.includes("FORWARDBASE") && (hasStandardCoreSignals || hasSurfaceSignals)) {
     if (hasStandardCoreSignals) {
       return {
         kind: "standard-core-fork",

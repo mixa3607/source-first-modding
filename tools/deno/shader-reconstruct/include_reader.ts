@@ -1,26 +1,12 @@
+import { exists } from "@std/fs";
 import { extname, join, resolve } from "@std/path";
+import { isWithin, toHostPath } from "../lib/paths.ts";
 
 const ALLOWED_INCLUDE_EXTS = new Set([".cginc", ".hlsl", ".glslinc"]);
 
 export interface UnityIncludeRoots {
   cgIncludes: string | null;
   packageRoots: Map<string, string>;
-}
-
-function toHostPath(p: string): string {
-  const m = p.match(/^([A-Za-z]):[\\/](.*)$/);
-  if (m && Deno.build.os === "linux") {
-    return `/mnt/${m[1].toLowerCase()}/${m[2].replaceAll("\\", "/")}`;
-  }
-  return p;
-}
-
-async function dirExists(p: string): Promise<boolean> {
-  try {
-    return (await Deno.stat(p)).isDirectory;
-  } catch {
-    return false;
-  }
 }
 
 export async function resolveUnityIncludeDirs(
@@ -32,17 +18,17 @@ export async function resolveUnityIncludeDirs(
   let unityDataDir: string | null = null;
 
   if (unityDir) {
-    const hostUnity = toHostPath(unityDir);
+    const hostUnity = await toHostPath(unityDir);
     const dataCandidate = join(hostUnity, "Editor", "Data");
-    unityDataDir = (await dirExists(dataCandidate)) ? dataCandidate : hostUnity;
+    unityDataDir = (await exists(dataCandidate, { isDirectory: true })) ? dataCandidate : hostUnity;
     const cg1 = join(unityDataDir, "CGIncludes");
     const cg2 = join(unityDataDir, "Resources", "CGIncludes");
-    if (await dirExists(cg1)) cgIncludes = cg1;
-    else if (await dirExists(cg2)) cgIncludes = cg2;
+    if (await exists(cg1, { isDirectory: true })) cgIncludes = cg1;
+    else if (await exists(cg2, { isDirectory: true })) cgIncludes = cg2;
   }
 
   async function scanPackages(dir: string, stripAtVersion: boolean) {
-    if (!(await dirExists(dir))) return;
+    if (!(await exists(dir, { isDirectory: true }))) return;
     try {
       for await (const entry of Deno.readDir(dir)) {
         if (!entry.isDirectory) continue;
@@ -66,7 +52,7 @@ export async function resolveUnityIncludeDirs(
   }
 
   if (unityProjectDir) {
-    const hostProj = toHostPath(unityProjectDir);
+    const hostProj = await toHostPath(unityProjectDir);
     await scanPackages(join(hostProj, "Packages"), false);
     await scanPackages(join(hostProj, "Library", "PackageCache"), true);
   }
@@ -119,13 +105,13 @@ export async function resolveSafeIncludeFile(
 
   const candidate = resolve(baseDir, relPath);
   const resolvedBase = resolve(baseDir);
-  if (!candidate.startsWith(`${resolvedBase}/`)) {
+  if (!isWithin(resolvedBase, candidate)) {
     return { ok: false, error: `Path '${rawPath}' escapes allowed include root.` };
   }
   try {
     const realBase = await Deno.realPath(resolvedBase);
     const realTarget = await Deno.realPath(candidate);
-    if (!realTarget.startsWith(`${realBase}/`)) {
+    if (!isWithin(realBase, realTarget)) {
       return { ok: false, error: `Path '${rawPath}' escapes allowed include root via symlink.` };
     }
     return { ok: true, fullPath: realTarget };

@@ -1,79 +1,106 @@
-import { join } from "@std/path";
+import { exists, walk } from "@std/fs";
+import { join, relative } from "@std/path";
+import { toPosix } from "../lib/paths.ts";
 import { classifyArchitecture } from "./classifier.ts";
 import { compactLineDiff } from "./diff.ts";
 import { formatCustomKeywordPragmas, formatProperty, formatRenderState, formatTags } from "./scaffold.ts";
 import {
-  ENGINE_STANDARD_KEYWORDS,
   type PreparedShaderBundle,
   type ShaderContract,
-  type ShaderExtractMeta,
+  type ShaderContractPass,
+  type ShaderContractVariant,
+  shaderExtractMetaSchema,
   type ShaderVariantMeta,
 } from "./types.ts";
 
-function selectCleanVariants(list: ShaderVariantMeta[]): Map<string, ShaderVariantMeta> {
-  const picked = new Map<string, ShaderVariantMeta>();
-  for (const v of list) {
-    const all = [...v.globalKeywords, ...v.localKeywords];
-    const custom = all.filter((k) => !ENGINE_STANDARD_KEYWORDS.has(k)).sort();
-    const key = custom.length === 0 ? "base" : `feat_${custom.join("__")}`;
-    const prev = picked.get(key);
-    if (!prev || all.length < prev.globalKeywords.length + prev.localKeywords.length) {
-      picked.set(key, v);
+const GENERIC_SHADER_PROPS = new Set([
+  "_MainTex",
+  "_Color",
+  "_Stencil",
+  "_StencilComp",
+  "_StencilOp",
+  "_StencilReadMask",
+  "_StencilWriteMask",
+  "_ColorMask",
+]);
+
+const QUOTED_LITERAL_RE = /"([^"\\\r\n]{2,160})"/g;
+
+export type CSharpShaderRefIndex = ReadonlyMap<string, string[]>;
+
+/**
+ * Indexes quoted string literals across `polishedCsDir/*.cs` once per batch so per-shader context
+ * assembly does not spawn N sequential full-tree `grep` processes and avoids substring noise.
+ */
+export async function buildCSharpShaderRefIndex(polishedCsDir: string): Promise<CSharpShaderRefIndex> {
+  const index = new Map<string, string[]>();
+  if (!(await exists(polishedCsDir, { isDirectory: true }))) return index;
+
+  for await (const entry of walk(polishedCsDir, { includeDirs: false, exts: [".cs"] })) {
+    let text: string;
+    try {
+      text = await Deno.readTextFile(entry.path);
+    } catch {
+      continue;
+    }
+    const relPath = toPosix(relative(polishedCsDir, entry.path));
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.includes('"')) continue;
+      QUOTED_LITERAL_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = QUOTED_LITERAL_RE.exec(line)) !== null) {
+        const lit = match[1];
+        if (!lit) continue;
+        let bucket = index.get(lit);
+        if (!bucket) {
+          bucket = [];
+          index.set(lit, bucket);
+        }
+        if (bucket.length < 8) {
+          bucket.push(`${relPath}:${i + 1}:${line.trim()}`);
+        }
+      }
     }
   }
-  for (
-    const extraKw of [
-      "_MAIN_LIGHT_SHADOWS",
-      "LIGHTMAP_ON",
-      "FOG_EXP2",
-      "FOG_LINEAR",
-      "_ADDITIONAL_LIGHTS",
-      "_FORWARD_PLUS",
-    ]
-  ) {
-    const match = list.find((v) => {
-      const all = [...v.globalKeywords, ...v.localKeywords];
-      return all.includes(extraKw) && all.filter((k) => !ENGINE_STANDARD_KEYWORDS.has(k)).length === 0;
-    });
-    if (match && ![...picked.values()].some((p) => p.dxbcFile === match.dxbcFile)) {
-      picked.set(`kw_${extraKw}`, match);
-    }
-  }
-  return picked;
+  return index;
 }
 
-async function findCSharpUsages(polishedCsDir: string, shaderName: string, propNames: string[]): Promise<string[]> {
-  try {
-    const stat = await Deno.stat(polishedCsDir);
-    if (!stat.isDirectory) return [];
-  } catch {
-    return [];
+function lookupCSharpUsages(
+  refIndex: CSharpShaderRefIndex | undefined,
+  shaderName: string,
+  propNames: string[],
+): string[] {
+  if (!refIndex || refIndex.size === 0) return [];
+  const interesting = [shaderName, ...propNames.filter((p) => !GENERIC_SHADER_PROPS.has(p))].filter((s) =>
+    s.length > 0
+  );
+  const hits: string[] = [];
+  const seen = new Set<string>();
+  for (const key of interesting) {
+    const entries = refIndex.get(key);
+    if (!entries) continue;
+    for (const line of entries) {
+      if (!seen.has(line)) {
+        seen.add(line);
+        hits.push(line);
+        if (hits.length >= 25) return hits;
+      }
+    }
   }
+  return hits;
+}
 
-  const generic = new Set([
-    "_MainTex",
-    "_Color",
-    "_Stencil",
-    "_StencilComp",
-    "_StencilOp",
-    "_StencilReadMask",
-    "_StencilWriteMask",
-    "_ColorMask",
-  ]);
-  const interesting = [shaderName, ...propNames.filter((p) => !generic.has(p))].filter((s) => s.length > 0);
-  if (interesting.length === 0) return [];
-  const pattern = interesting.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-
-  const cmd = new Deno.Command("grep", {
-    args: ["-rnEI", "--include=*.cs", "-m", "5", "--", pattern, polishedCsDir],
-    stdin: "null",
-    stdout: "piped",
-    stderr: "piped",
-  });
-  const res = await cmd.output();
-  const out = new TextDecoder().decode(res.stdout).trim();
-  if (!out) return [];
-  return out.split("\n").slice(0, 25).map((l) => l.replace(`${polishedCsDir}/`, ""));
+function indexExtractedVariantsByTag(list: ShaderVariantMeta[]): Map<string, ShaderVariantMeta> {
+  const byTag = new Map<string, ShaderVariantMeta>();
+  for (const v of list) {
+    if (!v.dxbcFile) continue;
+    if (!byTag.has(v.tag)) {
+      byTag.set(v.tag, v);
+    }
+  }
+  return byTag;
 }
 
 async function readAnnotatedHlslOrNull(path: string): Promise<string | null> {
@@ -88,11 +115,11 @@ async function readAnnotatedHlslOrNull(path: string): Promise<string | null> {
 export async function prepareShaderBundle(options: {
   extractedShaderDir: string;
   slug: string;
-  polishedCsDir?: string;
+  csRefIndex?: CSharpShaderRefIndex;
   previousShaderText?: string | null;
 }): Promise<PreparedShaderBundle> {
   const metaPath = join(options.extractedShaderDir, "meta.json");
-  const meta = JSON.parse(await Deno.readTextFile(metaPath)) as ShaderExtractMeta;
+  const meta = shaderExtractMetaSchema.parse(JSON.parse(await Deno.readTextFile(metaPath)));
   const arch = classifyArchitecture(meta);
   const customEditor = meta.customEditor ?? "";
   const fallback = meta.fallback;
@@ -111,8 +138,9 @@ export async function prepareShaderBundle(options: {
   if (ssTagLine) scaffold.push(`        ${ssTagLine}`);
   if ((meta.subShaderLod ?? 0) > 0) scaffold.push(`        LOD ${meta.subShaderLod}`);
 
-  const contractPasses: Array<Record<string, unknown>> = [];
+  const contractPasses: ShaderContractPass[] = [];
   const contextPassSections: string[] = [];
+  const origHlslByKey = new Map<string, string>();
   const firstPassBase = new Map<string, { passIndex: number; hlsl: string }>();
   let totalVariantPairs = 0;
 
@@ -130,12 +158,17 @@ export async function prepareShaderBundle(options: {
       continue;
     }
 
-    const customKws = pass.keywords.filter((k) => !ENGINE_STANDARD_KEYWORDS.has(k));
-    const engineKws = pass.keywords.filter((k) => ENGINE_STANDARD_KEYWORDS.has(k));
-    const vsPicked = selectCleanVariants(pass.variants.filter((v) => v.stage === "vs" && v.dxbcFile));
-    const psPicked = selectCleanVariants(pass.variants.filter((v) => v.stage === "ps" && v.dxbcFile));
+    const customKwSet = new Set<string>();
+    for (const v of pass.variants) {
+      for (const kw of v.customKeywords) customKwSet.add(kw);
+    }
+    const customKws = [...customKwSet].sort();
+    const engineKws = pass.keywords.filter((k) => !customKwSet.has(k));
 
-    const variantPairs: Array<Record<string, unknown>> = [];
+    const vsPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "vs"));
+    const psPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "ps"));
+
+    const variantPairs: ShaderContractVariant[] = [];
     const allTags = new Set([...vsPicked.keys(), ...psPicked.keys()]);
     for (const tag of allTags) {
       const vs: ShaderVariantMeta | undefined = vsPicked.get(tag) ?? vsPicked.get("base") ??
@@ -145,6 +178,8 @@ export async function prepareShaderBundle(options: {
       if (!vs || !ps) continue;
       const kws = [...new Set([...vs.globalKeywords, ...vs.localKeywords, ...ps.globalKeywords, ...ps.localKeywords])]
         .sort();
+      if (vs.hlslFile) origHlslByKey.set(`${pass.index}:vs:${tag}`, join(options.extractedShaderDir, vs.hlslFile));
+      if (ps.hlslFile) origHlslByKey.set(`${pass.index}:ps:${tag}`, join(options.extractedShaderDir, ps.hlslFile));
       variantPairs.push({
         tag,
         keywords: kws,
@@ -256,9 +291,7 @@ export async function prepareShaderBundle(options: {
   scaffold.push("}");
 
   const scaffoldText = `${scaffold.join("\n")}\n`;
-  const csUsages = options.polishedCsDir
-    ? await findCSharpUsages(options.polishedCsDir, meta.name, meta.props.map((p) => p.name))
-    : [];
+  const csUsages = lookupCSharpUsages(options.csRefIndex, meta.name, meta.props.map((p) => p.name));
 
   const contextMarkdown = [
     `# Shader Recovery Context: \`${meta.name}\``,
@@ -314,5 +347,6 @@ export async function prepareShaderBundle(options: {
     contextMarkdown,
     contract,
     contractVariantCount: totalVariantPairs,
+    origHlslByKey,
   };
 }

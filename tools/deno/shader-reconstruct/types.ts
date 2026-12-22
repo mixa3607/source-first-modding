@@ -1,148 +1,118 @@
-export const ENGINE_STANDARD_KEYWORDS = new Set([
-  "FOG_LINEAR",
-  "FOG_EXP",
-  "FOG_EXP2",
-  "INSTANCING_ON",
-  "DOTS_INSTANCING_ON",
-  "PROCEDURAL_INSTANCING_ON",
-  "STEREO_INSTANCING_ON",
-  "UNITY_SINGLE_PASS_STEREO",
-  "STEREO_MULTIVIEW_ON",
-  "STEREO_CUBEMAP_RENDER_ON",
-  "LIGHTMAP_ON",
-  "DIRLIGHTMAP_COMBINED",
-  "LIGHTMAP_SHADOW_MIXING",
-  "DYNAMICLIGHTMAP_ON",
-  "LIGHTPROBE_SH",
-  "SHADOWS_SHADOWMASK",
-  "UNITY_HDR_ON",
-  "UNITY_SPECCUBE_BOX_PROJECTION",
-  "UNITY_SPECCUBE_BLENDING",
-  "UNITY_ENABLE_REFLECTION_BUFFERS",
-  "UNITY_USE_DITHER_MASK_FOR_ALPHABLENDED_SHADOWS",
-  "UNITY_PBS_USE_BRDF1",
-  "UNITY_PBS_USE_BRDF2",
-  "UNITY_PBS_USE_BRDF3",
-  "UNITY_NO_FULL_STANDARD_SHADER",
-  "UNITY_LIGHT_PROBE_PROXY_VOLUME",
-  "EDITOR_VISUALIZATION",
-  "META_PASS",
-  "DIRECTIONAL",
-  "DIRECTIONAL_COOKIE",
-  "POINT",
-  "POINT_COOKIE",
-  "SPOT",
-  "SHADOWS_SCREEN",
-  "SHADOWS_DEPTH",
-  "SHADOWS_CUBE",
-  "SHADOWS_SOFT",
-  "SHADOWS_NATIVE",
-  "SHADOWS_SPLIT_SPHERES",
-  "SHADOWS_SINGLE_CASCADE",
-  "VERTEXLIGHT_ON",
-  "POINT_LIGHT_COOKIES",
-  "_MAIN_LIGHT_SHADOWS",
-  "_MAIN_LIGHT_SHADOWS_CASCADE",
-  "_MAIN_LIGHT_SHADOWS_SCREEN",
-  "_ADDITIONAL_LIGHTS",
-  "_ADDITIONAL_LIGHTS_VERTEX",
-  "_ADDITIONAL_LIGHT_SHADOWS",
-  "_SHADOWS_SOFT",
-  "_SAMPLE_GI",
-  "_SCREEN_SPACE_OCCLUSION",
-  "_MIXED_LIGHTING_SUBTRACTIVE",
-  "_CASTING_PUNCTUAL_LIGHT_SHADOW",
-  "_FORWARD_PLUS",
-  "_CLUSTER_LIGHT_LOOP",
-  "_LIGHT_LAYERS",
-  "_LIGHT_COOKIES",
-  "DEBUG_DISPLAY",
-  "_DBUFFER_MRT1",
-  "_DBUFFER_MRT2",
-  "_DBUFFER_MRT3",
-]);
+import { z } from "zod";
 
-export interface SerializedFloatValue {
-  m_Name?: string;
-  m_Value?: number;
-}
+const serializedFloatValueSchema = z.object({
+  m_Name: z.string().optional(),
+  m_Value: z.number().optional(),
+});
 
-export interface RtBlendState {
-  m_BlendOp?: SerializedFloatValue;
-  m_BlendOpAlpha?: SerializedFloatValue;
-  m_ColMask?: SerializedFloatValue;
-  m_DestinationBlend?: SerializedFloatValue;
-  m_DestinationBlendAlpha?: SerializedFloatValue;
-  m_SourceBlend?: SerializedFloatValue;
-  m_SourceBlendAlpha?: SerializedFloatValue;
-}
+const rtBlendStateSchema = z.object({
+  m_BlendOp: serializedFloatValueSchema.optional(),
+  m_BlendOpAlpha: serializedFloatValueSchema.optional(),
+  m_ColMask: serializedFloatValueSchema.optional(),
+  m_DestinationBlend: serializedFloatValueSchema.optional(),
+  m_DestinationBlendAlpha: serializedFloatValueSchema.optional(),
+  m_SourceBlend: serializedFloatValueSchema.optional(),
+  m_SourceBlendAlpha: serializedFloatValueSchema.optional(),
+});
 
-export interface StencilOpState {
-  m_Comp?: SerializedFloatValue;
-  m_Fail?: SerializedFloatValue;
-  m_Pass?: SerializedFloatValue;
-  m_ZFail?: SerializedFloatValue;
-}
+const stencilOpStateSchema = z.object({
+  m_Comp: serializedFloatValueSchema.optional(),
+  m_Fail: serializedFloatValueSchema.optional(),
+  m_Pass: serializedFloatValueSchema.optional(),
+  m_ZFail: serializedFloatValueSchema.optional(),
+});
 
-export interface ShaderPropertyMeta {
-  name: string;
-  desc: string;
-  type: number;
-  flags: number;
-  def: number[];
-  defTex?: { m_DefaultName?: string; m_TexDim?: number } | null;
-  attributes?: string[] | null;
-}
+const shaderPropertyMetaSchema = z.object({
+  name: z.string(),
+  desc: z.string(),
+  type: z.number(),
+  flags: z.number(),
+  def: z.array(z.number()),
+  defTex: z.object({
+    m_DefaultName: z.string().optional(),
+    m_TexDim: z.number().optional(),
+  }).nullable().optional(),
+  attributes: z.array(z.string()).nullable().optional(),
+});
 
-export interface ShaderVariantMeta {
-  stage: string;
+const shaderVariantMetaSchema = z.object({
+  stage: z.string(),
+  tag: z.string(),
+  blobIndex: z.number(),
+  globalKeywords: z.array(z.string()),
+  localKeywords: z.array(z.string()),
+  customKeywords: z.array(z.string()).default([]),
+  dxbcFile: z.string(),
+  hlslFile: z.string(),
+  dxbcBytes: z.number(),
+  params: z.record(z.string(), z.unknown()),
+});
+
+const shaderPassMetaSchema = z.object({
+  index: z.number(),
+  name: z.string(),
+  type: z.number().nullable().optional(),
+  tags: z.record(z.string(), z.string()).nullable().optional(),
+  cull: serializedFloatValueSchema.nullable().optional(),
+  zWrite: serializedFloatValueSchema.nullable().optional(),
+  zTest: serializedFloatValueSchema.nullable().optional(),
+  rtBlend0: rtBlendStateSchema.nullable().optional(),
+  alphaToMask: serializedFloatValueSchema.nullable().optional(),
+  keywords: z.array(z.string()),
+  coOccurringKeywords: z.array(z.array(z.string())),
+  vpCount: z.number(),
+  fpCount: z.number(),
+  variants: z.array(shaderVariantMetaSchema),
+  useName: z.string().nullable().optional(),
+  textureName: z.string().nullable().optional(),
+  offsetFactor: serializedFloatValueSchema.nullable().optional(),
+  offsetUnits: serializedFloatValueSchema.nullable().optional(),
+  stencilRef: serializedFloatValueSchema.nullable().optional(),
+  stencilReadMask: serializedFloatValueSchema.nullable().optional(),
+  stencilWriteMask: serializedFloatValueSchema.nullable().optional(),
+  stencilOp: stencilOpStateSchema.nullable().optional(),
+});
+
+export const shaderExtractMetaSchema = z.object({
+  name: z.string(),
+  fallback: z.string(),
+  props: z.array(shaderPropertyMetaSchema),
+  passes: z.array(shaderPassMetaSchema),
+  customEditor: z.string().nullable().optional(),
+  subShaderLod: z.number().nullable().optional(),
+  subShaderTags: z.record(z.string(), z.string()).nullable().optional(),
+  sourceSha256: z.string().nullable().optional(),
+  guid: z.string().nullable().optional(),
+  assetPath: z.string().nullable().optional(),
+});
+
+export type SerializedFloatValue = z.infer<typeof serializedFloatValueSchema>;
+export type ShaderPropertyMeta = z.infer<typeof shaderPropertyMetaSchema>;
+export type ShaderVariantMeta = z.infer<typeof shaderVariantMetaSchema>;
+export type ShaderPassMeta = z.infer<typeof shaderPassMetaSchema>;
+export type ShaderExtractMeta = z.infer<typeof shaderExtractMetaSchema>;
+
+export interface ShaderContractVariant {
   tag: string;
-  blobIndex: number;
-  globalKeywords: string[];
-  localKeywords: string[];
-  dxbcFile: string;
-  hlslFile: string;
-  dxbcBytes: number;
-  params: Record<string, unknown>;
-}
-
-export interface ShaderPassMeta {
-  index: number;
-  name: string;
-  type?: number | null;
-  tags?: Record<string, string> | null;
-  cull?: SerializedFloatValue | null;
-  zWrite?: SerializedFloatValue | null;
-  zTest?: SerializedFloatValue | null;
-  rtBlend0?: RtBlendState | null;
-  alphaToMask?: SerializedFloatValue | null;
   keywords: string[];
-  coOccurringKeywords: string[][];
-  vpCount: number;
-  fpCount: number;
-  variants: ShaderVariantMeta[];
-  useName?: string | null;
-  textureName?: string | null;
-  offsetFactor?: SerializedFloatValue | null;
-  offsetUnits?: SerializedFloatValue | null;
-  stencilRef?: SerializedFloatValue | null;
-  stencilReadMask?: SerializedFloatValue | null;
-  stencilWriteMask?: SerializedFloatValue | null;
-  stencilOp?: StencilOpState | null;
+  vsDxbc: string;
+  psDxbc: string;
+  vsParams: Record<string, unknown>;
+  psParams: Record<string, unknown>;
 }
 
-export interface ShaderExtractMeta {
-  name: string;
-  fallback: string;
-  props: ShaderPropertyMeta[];
-  passes: ShaderPassMeta[];
-  customEditor?: string | null;
-  subShaderLod?: number | null;
-  subShaderTags?: Record<string, string> | null;
-  sourceSha256?: string | null;
-  guid?: string | null;
-  assetPath?: string | null;
-}
+export type ShaderContractPass =
+  | { index: number; type: "GrabPass"; textureName: string; variants: [] }
+  | { index: number; type: "UsePass"; useName: string; variants: [] }
+  | {
+    index: number;
+    type: "Normal";
+    name: string;
+    tags: Record<string, string>;
+    customKeywords: string[];
+    engineKeywords: string[];
+    variants: ShaderContractVariant[];
+  };
 
 export interface ShaderContract {
   name: string;
@@ -151,7 +121,7 @@ export interface ShaderContract {
   customEditor: string;
   fallback: string;
   properties: Array<{ name: string; type: number; def: number[] }>;
-  passes: Array<Record<string, unknown>>;
+  passes: ShaderContractPass[];
 }
 
 export interface PreparedShaderBundle {
@@ -165,4 +135,5 @@ export interface PreparedShaderBundle {
   contextMarkdown: string;
   contract: ShaderContract;
   contractVariantCount: number;
+  origHlslByKey: ReadonlyMap<string, string>;
 }

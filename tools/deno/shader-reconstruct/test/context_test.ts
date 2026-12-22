@@ -34,8 +34,9 @@ Deno.test("formatProperty preserves flags, attributes, and ranges", () => {
       flags: 2 | 4,
       def: [0, 0, 0, 0],
       defTex: { m_DefaultName: "white", m_TexDim: 2 },
+      attributes: ["Scale"],
     }),
-    '        [PerRendererData] [NoScaleOffset] _MainTex ("Base", 2D) = "white" {}',
+    '        [PerRendererData] [NoScaleOffset] [Scale] _MainTex ("Base", 2D) = "white" {}',
   );
 });
 
@@ -126,6 +127,36 @@ Deno.test("classifyArchitecture detects Surface Shader, Standard fork, GrabPass,
       ],
     })).kind,
     "grabpass-fx",
+  );
+  // Custom 2-pass lit HLSL (ForwardBase + ForwardAdd without Deferred/Meta/ShadowCaster+GI) must stay custom-hlsl.
+  assertEquals(
+    classifyArchitecture(baseMeta({
+      passes: [
+        {
+          index: 0,
+          name: "BASE",
+          type: 0,
+          tags: { LIGHTMODE: "FORWARDBASE" },
+          keywords: [],
+          coOccurringKeywords: [],
+          vpCount: 1,
+          fpCount: 1,
+          variants: [],
+        },
+        {
+          index: 1,
+          name: "ADD",
+          type: 0,
+          tags: { LIGHTMODE: "FORWARDADD" },
+          keywords: [],
+          coOccurringKeywords: [],
+          vpCount: 1,
+          fpCount: 1,
+          variants: [],
+        },
+      ],
+    })).kind,
+    "custom-hlsl",
   );
 });
 

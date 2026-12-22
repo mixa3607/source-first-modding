@@ -67,9 +67,26 @@ const decompileDxbcSchema = z.object({
   annotatedHlsl: z.string(),
 });
 
+const projectShaderInfoSchema = z.object({
+  shaderName: z.string(),
+  assetPath: z.string(),
+  fullPath: z.string(),
+  guid: z.string().nullable(),
+  isDummy: z.boolean(),
+});
+
+const scanShadersSchema = z.object({
+  projectDir: z.string(),
+  staleDir: z.string().nullable(),
+  shaders: z.array(projectShaderInfoSchema),
+  dummyShaderNames: z.array(z.string()),
+});
+
 export type ShaderExtractResult = z.infer<typeof extractResultSchema>;
 export type ShaderCheckResult = z.infer<typeof checkResultSchema>;
 export type DecompileDxbcResult = z.infer<typeof decompileDxbcSchema>;
+export type ProjectShaderInfo = z.infer<typeof projectShaderInfoSchema>;
+export type ProjectShaderScanResult = z.infer<typeof scanShadersSchema>;
 
 export async function extractShaders(options: {
   repoRoot: string;
@@ -177,6 +194,34 @@ export async function decompileDxbc(options: {
     schema: decompileDxbcSchema,
     label: "Sfm.Tools unity decompile-dxbc",
     allowedExitCodes: [0, 1],
+    signal: options.signal,
+  });
+  return data;
+}
+
+export async function scanProjectShaders(options: {
+  repoRoot: string;
+  projectDir: string;
+  overridesDir?: string;
+  signal?: AbortSignal;
+}): Promise<ProjectShaderScanResult> {
+  const args = [
+    "unity",
+    "scan-shaders",
+    "--project",
+    options.projectDir,
+    "--repo-root",
+    options.repoRoot,
+  ];
+  if (options.overridesDir) {
+    args.push("--overrides-dir", options.overridesDir);
+  }
+
+  const { data } = await runSfmToolsJson({
+    repoRoot: options.repoRoot,
+    args,
+    schema: scanShadersSchema,
+    label: "Sfm.Tools unity scan-shaders",
     signal: options.signal,
   });
   return data;

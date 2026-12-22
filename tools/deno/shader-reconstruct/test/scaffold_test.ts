@@ -24,10 +24,14 @@ Deno.test("formatRenderState emits dynamic properties, separate alpha blend, col
       m_ColMask: { m_Name: "_ColorMask", m_Value: 15 },
     },
     stencilRef: { m_Name: "_Stencil", m_Value: 1 },
+    stencilReadMask: { m_Value: 0 }, // serialized unset mask -> must NOT emit ReadMask 0
+    stencilWriteMask: { m_Value: 0 }, // serialized unset mask -> must NOT emit WriteMask 0
     stencilOp: {
       m_Comp: { m_Name: "_StencilComp", m_Value: 8 },
       m_Pass: { m_Value: 2 }, // Replace
     },
+    offsetFactor: { m_Name: "_OffsetFactor", m_Value: 0 },
+    offsetUnits: { m_Value: -1 },
     keywords: [],
     coOccurringKeywords: [],
     vpCount: 0,
@@ -41,6 +45,7 @@ Deno.test("formatRenderState emits dynamic properties, separate alpha blend, col
     "  ZTest Always",
     "  Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha",
     "  ColorMask [_ColorMask]",
+    "  Offset [_OffsetFactor], -1",
     "  Stencil",
     "  {",
     "      Ref [_Stencil]",
@@ -57,6 +62,7 @@ Deno.test("formatCustomKeywordPragmas separates always-on pass constants and avo
     blobIndex: 0,
     globalKeywords: kws,
     localKeywords: [],
+    customKeywords: kws,
     dxbcFile: "",
     hlslFile: "",
     dxbcBytes: 0,
