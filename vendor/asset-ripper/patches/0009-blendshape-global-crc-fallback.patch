@@ -1,0 +1,181 @@
+diff --git a/Source/AssetRipper.Processing/AnimationClips/AnimationClipConverter.cs b/Source/AssetRipper.Processing/AnimationClips/AnimationClipConverter.cs
+index 89c78f6..a0a0787 100644
+--- a/Source/AssetRipper.Processing/AnimationClips/AnimationClipConverter.cs
++++ b/Source/AssetRipper.Processing/AnimationClips/AnimationClipConverter.cs
+@@ -40,7 +40,7 @@ public readonly partial struct AnimationClipConverter
+ 	private AnimationClipConverter(IAnimationClip clip, PathChecksumCache checksumCache)
+ 	{
+ 		m_clip = clip;
+-		m_customCurveResolver = new CustomCurveResolver(clip);
++		m_customCurveResolver = new CustomCurveResolver(clip, checksumCache);
+ 		m_checksumCache = checksumCache;
+ 	}
+ 
+diff --git a/Source/AssetRipper.Processing/AnimationClips/CustomCurveResolver.cs b/Source/AssetRipper.Processing/AnimationClips/CustomCurveResolver.cs
+index 8785b73..c6bc282 100644
+--- a/Source/AssetRipper.Processing/AnimationClips/CustomCurveResolver.cs
++++ b/Source/AssetRipper.Processing/AnimationClips/CustomCurveResolver.cs
+@@ -29,9 +29,10 @@ namespace AssetRipper.Processing.AnimationClips;
+ /// </remarks>
+ public partial class CustomCurveResolver
+ {
+-	public CustomCurveResolver(IAnimationClip clip)
++	public CustomCurveResolver(IAnimationClip clip, PathChecksumCache? checksumCache = null)
+ 	{
+ 		m_clip = clip ?? throw new ArgumentNullException(nameof(clip));
++		m_checksumCache = checksumCache;
+ 	}
+ 
+ 	public string ToAttributeName(BindingCustomType type, uint attribute, string path)
+@@ -41,36 +42,38 @@ public partial class CustomCurveResolver
+ 			case BindingCustomType.BlendShape:
+ 				{
+ 					const string Prefix = "blendShape.";
+-					if (UnknownPathRegex.IsMatch(path))
+-					{
+-						return Prefix + path;
+-					}
+-
+-					foreach (IGameObject root in Roots)
++					if (!UnknownPathRegex.IsMatch(path))
+ 					{
+-						ITransform rootTransform = root.GetTransform();
+-						ITransform? child = rootTransform.FindChild(path);
+-						if (child == null)
+-						{
+-							continue;
+-						}
+-						ISkinnedMeshRenderer? skin = child.GameObject_C4P?.TryGetComponent<ISkinnedMeshRenderer>();
+-						if (skin == null)
+-						{
+-							continue;
+-						}
+-						IMesh? mesh = skin.MeshP;
+-						if (mesh == null)
++						foreach (IGameObject root in Roots)
+ 						{
+-							continue;
++							ITransform rootTransform = root.GetTransform();
++							ITransform? child = rootTransform.FindChild(path);
++							if (child == null)
++							{
++								continue;
++							}
++							ISkinnedMeshRenderer? skin = child.GameObject_C4P?.TryGetComponent<ISkinnedMeshRenderer>();
++							if (skin == null)
++							{
++								continue;
++							}
++							IMesh? mesh = skin.MeshP;
++							if (mesh == null)
++							{
++								continue;
++							}
++							string? shapeName = mesh.FindBlendShapeNameByCRC(attribute);
++							if (shapeName == null)
++							{
++								continue;
++							}
++
++							return Prefix + shapeName;
+ 						}
+-						string? shapeName = mesh.FindBlendShapeNameByCRC(attribute);
+-						if (shapeName == null)
+-						{
+-							continue;
+-						}
+-
+-						return Prefix + shapeName;
++					}
++					if (m_checksumCache is { } cache && cache.TryGetBlendShapeName(attribute, out string? globalShapeName))
++					{
++						return Prefix + globalShapeName;
+ 					}
+ 					return Prefix + Crc32Algorithm.ReverseAscii(attribute, $"path_0x{attribute:X}_");
+ 				}
+@@ -423,6 +426,7 @@ public partial class CustomCurveResolver
+ 	}
+ 
+ 	private readonly IAnimationClip m_clip;
++	private readonly PathChecksumCache? m_checksumCache;
+ 
+ 	/// <summary>
+ 	/// Matches AnimationClipConverter.GetReversedPath(AnimationClipConverter.UnknownPathPrefix, hash)
+diff --git a/Source/AssetRipper.Processing/AnimationClips/PathChecksumCache.cs b/Source/AssetRipper.Processing/AnimationClips/PathChecksumCache.cs
+index 691b80e..06549a4 100644
+--- a/Source/AssetRipper.Processing/AnimationClips/PathChecksumCache.cs
++++ b/Source/AssetRipper.Processing/AnimationClips/PathChecksumCache.cs
+@@ -9,6 +9,9 @@ using AssetRipper.SourceGenerated.Classes.ClassID_1;
+ using AssetRipper.SourceGenerated.Classes.ClassID_111;
+ using AssetRipper.SourceGenerated.Classes.ClassID_115;
+ using AssetRipper.SourceGenerated.Classes.ClassID_4;
++using AssetRipper.SourceGenerated.Classes.ClassID_43;
++using AssetRipper.SourceGenerated.Subclasses.MeshBlendShape;
++using AssetRipper.SourceGenerated.Subclasses.MeshBlendShapeChannel;
+ using AssetRipper.SourceGenerated.Classes.ClassID_90;
+ using AssetRipper.SourceGenerated.Classes.ClassID_95;
+ using AssetRipper.SourceGenerated.Extensions;
+@@ -31,6 +34,7 @@ public readonly struct PathChecksumCache
+ 
+ 	private readonly Dictionary<string, uint> cachedPropertyNames = new() { { string.Empty, 0 } };
+ 	private readonly Dictionary<uint, string> cachedChecksums = new() { { 0, string.Empty } };
++	private readonly Dictionary<uint, string> cachedBlendShapeNames = new();
+ 	private readonly HashSet<AssetInfo> processedAssets = new();
+ 	private readonly IAssemblyManager assemblyManager;
+ 
+@@ -111,6 +115,9 @@ public readonly struct PathChecksumCache
+ 				case IAnimation animation:
+ 					AddAnimationPathsToCache(animation);
+ 					break;
++				case IMesh mesh:
++					AddMeshBlendShapesToCache(mesh);
++					break;
+ 			}
+ 		}
+ 	}
+@@ -172,6 +179,37 @@ public readonly struct PathChecksumCache
+ 		}
+ 	}
+ 
++	private void AddMeshBlendShapesToCache(IMesh mesh)
++	{
++		if (mesh.Has_Shapes())
++		{
++			foreach (MeshBlendShapeChannel blendChannel in mesh.Shapes.Channels)
++			{
++				string name = blendChannel.Name.String;
++				if (!string.IsNullOrEmpty(name))
++				{
++					cachedBlendShapeNames.TryAdd(blendChannel.NameHash, name);
++				}
++			}
++		}
++		else if (mesh.Has_ShapesList())
++		{
++			foreach (MeshBlendShape_4_1 blendShape in mesh.ShapesList)
++			{
++				string name = blendShape.Name.String;
++				if (!string.IsNullOrEmpty(name))
++				{
++					cachedBlendShapeNames.TryAdd(Crc32Algorithm.HashUTF8(name), name);
++				}
++			}
++		}
++	}
++
++	public bool TryGetBlendShapeName(uint crc, [NotNullWhen(true)] out string? name)
++	{
++		return cachedBlendShapeNames.TryGetValue(crc, out name);
++	}
++
+ 	public bool TryGetPath(uint identifier, [NotNullWhen(true)] out string? path)
+ 	{
+ 		return cachedChecksums.TryGetValue(identifier, out path);
+@@ -181,6 +219,7 @@ public readonly struct PathChecksumCache
+ 	{
+ 		cachedPropertyNames.Clear();
+ 		cachedChecksums.Clear();
++		cachedBlendShapeNames.Clear();
+ 		processedAssets.Clear();
+ 	}
+ 

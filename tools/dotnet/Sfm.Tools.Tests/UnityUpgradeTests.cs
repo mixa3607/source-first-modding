@@ -186,6 +186,63 @@ public sealed class UnityUpgradeTests : IDisposable
         Assert.NotEqual(0, prematureCommit.ExitCode);
     }
 
+    [Fact]
+    public async Task Upgrade_ReplacesUnmodifiedAssetWhenUpstreamRegeneratesGuidAtSamePath()
+    {
+        var repoRoot = Path.Combine(_tempRoot, "repo-guid-replace");
+        var unityDir = Path.Combine(_tempRoot, "unity-guid-replace");
+        Directory.CreateDirectory(repoRoot);
+        Directory.CreateDirectory(unityDir);
+
+        WriteFile(repoRoot, "game.yaml", $$"""
+            game:
+              name: TestGame
+              version: "1.1.0"
+              unityVersion: "2022.3.0f1"
+              scriptingBackend: mono
+            unityProject:
+              localDir: "{{unityDir}}"
+            """);
+
+        await RunGitAsync(unityDir, "init", "-b", "main");
+        await RunGitAsync(unityDir, "config", "user.name", "Test");
+        await RunGitAsync(unityDir, "config", "user.email", "test@local");
+
+        WriteAssetWithMeta(unityDir, "Assets/Scripts/PlainData.cs", "public class PlainData { public int V = 1; }\n", "11111111111111111111111111111111");
+        WriteAssetWithMeta(unityDir, "Assets/Scripts/EditedData.cs", "public class EditedData { public int V = 1; }\n", "22222222222222222222222222222222");
+        WriteFolderMeta(unityDir, "Assets/Scripts", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.0.0");
+        await RunGitAsync(unityDir, "branch", "sfm/upstream");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.0.0", "-m", "sfm/upstream-v1.0.0");
+
+        // Local branch edits only EditedData.cs; PlainData.cs stays untouched
+        WriteFile(unityDir, "Assets/Scripts/EditedData.cs", "public class EditedData { public int V = 99; }\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "Local edit on EditedData");
+
+        // Upstream regenerates GUIDs for both scripts at the exact same paths
+        await RunGitAsync(unityDir, "checkout", "sfm/upstream");
+        WriteAssetWithMeta(unityDir, "Assets/Scripts/PlainData.cs", "public class PlainData { public int V = 2; }\n", "33333333333333333333333333333333");
+        WriteAssetWithMeta(unityDir, "Assets/Scripts/EditedData.cs", "public class EditedData { public int V = 2; }\n", "44444444444444444444444444444444");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.1.0");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.1.0", "-m", "sfm/upstream-v1.1.0");
+        await RunGitAsync(unityDir, "checkout", "main");
+
+        var res = await RunToolAsync("unity", "upgrade", "--repo-root", repoRoot);
+        Assert.Equal(1, res.ExitCode);
+
+        var json = JsonNode.Parse(res.StandardOutput)!.AsObject();
+        var conflicts = json["conflicts"]!.AsArray();
+        var onlyConflict = Assert.Single(conflicts)!;
+        Assert.Equal("Assets/Scripts/EditedData.cs", onlyConflict["path"]!.GetValue<string>());
+        Assert.Equal("pathCollision", onlyConflict["kind"]!.GetValue<string>());
+
+        Assert.Contains("V = 2", File.ReadAllText(Path.Combine(unityDir, "Assets/Scripts/PlainData.cs")));
+        Assert.Contains("33333333333333333333333333333333", File.ReadAllText(Path.Combine(unityDir, "Assets/Scripts/PlainData.cs.meta")));
+    }
+
     private static void WriteFile(string root, string relativePath, string content)
     {
         var fullPath = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));

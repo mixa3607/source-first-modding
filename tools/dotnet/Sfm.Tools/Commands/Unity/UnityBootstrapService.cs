@@ -203,7 +203,7 @@ internal sealed class UnityBootstrapService(
             .ToList();
 
         if (!config.DryRun)
-            EnsureAssetFolderMetas(config.TargetDir);
+            EnsureAssetMetas(config.TargetDir);
 
         return new BootstrapPrepareResult(
             PrimaryScriptsCopied: primaryCopied,
@@ -468,7 +468,7 @@ internal sealed class UnityBootstrapService(
         }
     }
 
-    private void EnsureAssetFolderMetas(string projectRoot)
+    private void EnsureAssetMetas(string projectRoot)
     {
         var assetsDir = Path.Combine(projectRoot, "Assets");
         if (!Directory.Exists(assetsDir))
@@ -476,6 +476,14 @@ internal sealed class UnityBootstrapService(
 
         foreach (var dir in Directory.EnumerateDirectories(assetsDir, "*", SearchOption.AllDirectories))
             _fixes.WriteFolderMetaIfMissing(projectRoot, dir);
+
+        foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+        {
+            if (file.EndsWith(".cs", StringComparison.Ordinal))
+                _fixes.WriteCsMetaIfMissing(projectRoot, file);
+            else if (file.EndsWith(".asmdef", StringComparison.Ordinal))
+                _fixes.WriteAsmdefMetaIfMissing(projectRoot, file);
+        }
     }
 
     private async Task SyncDirectoryAsync(

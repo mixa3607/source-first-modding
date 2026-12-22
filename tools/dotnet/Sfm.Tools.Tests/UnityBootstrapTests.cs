@@ -114,6 +114,41 @@ public sealed class UnityBootstrapTests : IDisposable
         Assert.Equal("Packages/com.custom.panels/Resources/UI/Panel.prefab", warnings[1].PackagePath);
     }
 
+    [Fact]
+    public void DeterministicScriptAndAsmdefMetas_AreStableAcrossCleanRunsAndPreserveExisting()
+    {
+        var fixes = new UnityProjectFixesService();
+        var run1 = Path.Combine(_temp, "meta-run1");
+        var run2 = Path.Combine(_temp, "meta-run2");
+
+        foreach (var root in (string[])[run1, run2])
+        {
+            var editorDir = Path.Combine(root, "Assets", "Editor", "Sfm");
+            Directory.CreateDirectory(editorDir);
+            var cs = Path.Combine(editorDir, "SfmBuildTools.cs");
+            var asmdef = Path.Combine(editorDir, "Sfm.Editor.asmdef");
+            File.WriteAllText(cs, "public class SfmBuildTools {}");
+            File.WriteAllText(asmdef, """{"name":"Sfm.Editor"}""");
+
+            fixes.WriteFolderMetaIfMissing(root, editorDir);
+            fixes.WriteCsMetaIfMissing(root, cs);
+            fixes.WriteAsmdefMetaIfMissing(root, asmdef);
+        }
+
+        Assert.Equal(
+            File.ReadAllText(Path.Combine(run1, "Assets", "Editor", "Sfm", "SfmBuildTools.cs.meta")),
+            File.ReadAllText(Path.Combine(run2, "Assets", "Editor", "Sfm", "SfmBuildTools.cs.meta")));
+        Assert.Equal(
+            File.ReadAllText(Path.Combine(run1, "Assets", "Editor", "Sfm", "Sfm.Editor.asmdef.meta")),
+            File.ReadAllText(Path.Combine(run2, "Assets", "Editor", "Sfm", "Sfm.Editor.asmdef.meta")));
+
+        var existingMetaPath = Path.Combine(run1, "Assets", "Editor", "Sfm", "SfmBuildTools.cs.meta");
+        const string customMeta = "fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\n";
+        File.WriteAllText(existingMetaPath, customMeta);
+        fixes.WriteCsMetaIfMissing(run1, Path.Combine(run1, "Assets", "Editor", "Sfm", "SfmBuildTools.cs"));
+        Assert.Equal(customMeta, File.ReadAllText(existingMetaPath));
+    }
+
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)
     {
         using var fs = File.Create(path);

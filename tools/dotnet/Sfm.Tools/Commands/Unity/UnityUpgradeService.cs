@@ -187,98 +187,114 @@ internal sealed class UnityUpgradeService(
             .OrderBy(g => nextGuids.AssetPathByFileGuid.TryGetValue(g, out var np) ? np : baseGuids.AssetPathByFileGuid[g], StringComparer.Ordinal)
             .ToList();
 
+        var deletedGuids = new List<(string Guid, AssetUnit BaseUnit)>();
+        var keptGuids = new List<(string Guid, AssetUnit BaseUnit, AssetUnit NextUnit)>();
+        var addedGuids = new List<(string Guid, AssetUnit NextUnit)>();
+
         foreach (var guid in orderedGuids)
         {
             var inBase = baseGuids.TryGetUnit(guid, baseTree, out var baseU);
             var inNext = nextGuids.TryGetUnit(guid, nextTree, out var nextU);
 
             if (inBase && inNext)
-            {
-                var assetChanged = !string.Equals(baseU.AssetBlob?.Oid, nextU.AssetBlob?.Oid, StringComparison.Ordinal);
-                var metaChanged = !string.Equals(baseU.MetaBlob.Oid, nextU.MetaBlob.Oid, StringComparison.Ordinal);
-                var pathChanged = !pathComparer.Equals(baseU.AssetPath, nextU.AssetPath);
-
-                if (!assetChanged && !metaChanged && !pathChanged)
-                {
-                    state.UnchangedAssets++;
-                    continue;
-                }
-
-                if (!mainGuids.TryGetUnit(guid, mainTree, out var mainU))
-                {
-                    state.SkippedDeletedLocally.Add(nextU.AssetPath);
-                    continue;
-                }
-
-                var destAssetPath = mainU.AssetPath;
-                if (pathChanged && pathComparer.Equals(mainU.AssetPath, baseU.AssetPath))
-                {
-                    if (mainTree.ContainsKey(nextU.AssetPath) && !state.PathsToRemove.Contains(nextU.AssetPath))
-                    {
-                        state.Conflicts.Add(new UpgradeConflict(
-                            nextU.AssetPath,
-                            "pathCollision",
-                            $"Upstream moved '{baseU.AssetPath}' -> '{nextU.AssetPath}' (guid {guid}), but working branch already has another file there."));
-                        continue;
-                    }
-
-                    destAssetPath = nextU.AssetPath;
-                    state.PathsToRemove.Add(mainU.AssetPath);
-                    state.PathsToRemove.Add(mainU.MetaPath);
-                }
-
-                var movedDest = !pathComparer.Equals(destAssetPath, mainU.AssetPath);
-                if (nextU.AssetBlob is { } nextAssetBlob)
-                {
-                    await ProjectBlob3WayAsync(
-                        git, state, destAssetPath, baseU.AssetBlob, nextAssetBlob, mainU.AssetBlob,
-                        movedDest, trackCounts: true, isMeta: false,
-                        protectShader: destAssetPath.EndsWith(".shader", StringComparison.OrdinalIgnoreCase),
-                        cancellationToken);
-                }
-
-                await ProjectBlob3WayAsync(
-                    git, state, $"{destAssetPath}.meta", baseU.MetaBlob, nextU.MetaBlob, mainU.MetaBlob,
-                    movedDest, trackCounts: false, isMeta: true, protectShader: false, cancellationToken);
-            }
+                keptGuids.Add((guid, baseU, nextU));
             else if (inNext)
+                addedGuids.Add((guid, nextU));
+            else if (inBase)
+                deletedGuids.Add((guid, baseU));
+        }
+
+        // Pass 1: deletions populate PathsToRemove first so replaced/moved assets at vacated paths do not false-collide.
+        foreach (var (guid, baseU) in deletedGuids)
+        {
+            if (!mainGuids.TryGetUnit(guid, mainTree, out var mainU))
+                continue;
+
+            if (string.Equals(mainU.AssetBlob?.Oid, baseU.AssetBlob?.Oid, StringComparison.Ordinal) &&
+                string.Equals(mainU.MetaBlob.Oid, baseU.MetaBlob.Oid, StringComparison.Ordinal))
             {
-                if (mainGuids.AssetPathByFileGuid.ContainsKey(guid))
-                    continue;
-
-                if (mainTree.TryGetValue(nextU.AssetPath, out var existingMain))
-                {
-                    state.ConflictDiskWrites[nextU.AssetPath] = await git.RunBinaryAsync(["cat-file", "blob", existingMain.Oid], cancellationToken: cancellationToken);
-                    state.ConflictStages[nextU.AssetPath] = new ConflictIndexStages(null, existingMain, nextU.AssetBlob ?? nextU.MetaBlob);
-                    state.Conflicts.Add(new UpgradeConflict(
-                        nextU.AssetPath,
-                        "pathCollision",
-                        $"Upstream added '{nextU.AssetPath}' (guid {guid}), but working branch already has a different file at that path."));
-                    continue;
-                }
-
-                if (nextU.AssetBlob is { } nextAssetBlob)
-                    state.FastForwardBlobs[nextU.AssetPath] = nextAssetBlob;
-                state.FastForwardBlobs[nextU.MetaPath] = nextU.MetaBlob;
-                state.AddedCount++;
+                state.PathsToRemove.Add(mainU.AssetPath);
+                state.PathsToRemove.Add(mainU.MetaPath);
+                state.DeletedCount++;
             }
             else
             {
-                if (!mainGuids.TryGetUnit(guid, mainTree, out var mainU))
-                    continue;
-
-                if (string.Equals(mainU.AssetBlob?.Oid, baseU.AssetBlob?.Oid, StringComparison.Ordinal) &&
-                    string.Equals(mainU.MetaBlob.Oid, baseU.MetaBlob.Oid, StringComparison.Ordinal))
-                {
-                    state.PathsToRemove.Add(mainU.AssetPath);
-                    state.PathsToRemove.Add(mainU.MetaPath);
-                    state.DeletedCount++;
-                }
-                else
-                {
-                    state.DeletedModifiedLocally.Add(mainU.AssetPath);
-                }
+                state.DeletedModifiedLocally.Add(mainU.AssetPath);
             }
+        }
+
+        // Pass 2: updates and upstream moves.
+        foreach (var (guid, baseU, nextU) in keptGuids)
+        {
+            var assetChanged = !string.Equals(baseU.AssetBlob?.Oid, nextU.AssetBlob?.Oid, StringComparison.Ordinal);
+            var metaChanged = !string.Equals(baseU.MetaBlob.Oid, nextU.MetaBlob.Oid, StringComparison.Ordinal);
+            var pathChanged = !pathComparer.Equals(baseU.AssetPath, nextU.AssetPath);
+
+            if (!assetChanged && !metaChanged && !pathChanged)
+            {
+                state.UnchangedAssets++;
+                continue;
+            }
+
+            if (!mainGuids.TryGetUnit(guid, mainTree, out var mainU))
+            {
+                state.SkippedDeletedLocally.Add(nextU.AssetPath);
+                continue;
+            }
+
+            var destAssetPath = mainU.AssetPath;
+            if (pathChanged && pathComparer.Equals(mainU.AssetPath, baseU.AssetPath))
+            {
+                if (mainTree.ContainsKey(nextU.AssetPath) && !state.PathsToRemove.Contains(nextU.AssetPath))
+                {
+                    state.Conflicts.Add(new UpgradeConflict(
+                        nextU.AssetPath,
+                        "pathCollision",
+                        $"Upstream moved '{baseU.AssetPath}' -> '{nextU.AssetPath}' (guid {guid}), but working branch already has another file there."));
+                    continue;
+                }
+
+                destAssetPath = nextU.AssetPath;
+                state.PathsToRemove.Add(mainU.AssetPath);
+                state.PathsToRemove.Add(mainU.MetaPath);
+            }
+
+            var movedDest = !pathComparer.Equals(destAssetPath, mainU.AssetPath);
+            if (nextU.AssetBlob is { } nextAssetBlob)
+            {
+                await ProjectBlob3WayAsync(
+                    git, state, destAssetPath, baseU.AssetBlob, nextAssetBlob, mainU.AssetBlob,
+                    movedDest, trackCounts: true, isMeta: false,
+                    protectShader: destAssetPath.EndsWith(".shader", StringComparison.OrdinalIgnoreCase),
+                    cancellationToken);
+            }
+
+            await ProjectBlob3WayAsync(
+                git, state, $"{destAssetPath}.meta", baseU.MetaBlob, nextU.MetaBlob, mainU.MetaBlob,
+                movedDest, trackCounts: false, isMeta: true, protectShader: false, cancellationToken);
+        }
+
+        // Pass 3: additions (paths vacated by unmodified deletions or moves can be occupied cleanly).
+        foreach (var (guid, nextU) in addedGuids)
+        {
+            if (mainGuids.AssetPathByFileGuid.ContainsKey(guid))
+                continue;
+
+            if (mainTree.TryGetValue(nextU.AssetPath, out var existingMain) && !state.PathsToRemove.Contains(nextU.AssetPath))
+            {
+                state.ConflictDiskWrites[nextU.AssetPath] = await git.RunBinaryAsync(["cat-file", "blob", existingMain.Oid], cancellationToken: cancellationToken);
+                state.ConflictStages[nextU.AssetPath] = new ConflictIndexStages(null, existingMain, nextU.AssetBlob ?? nextU.MetaBlob);
+                state.Conflicts.Add(new UpgradeConflict(
+                    nextU.AssetPath,
+                    "pathCollision",
+                    $"Upstream added '{nextU.AssetPath}' (guid {guid}), but working branch already has a different file at that path."));
+                continue;
+            }
+
+            if (nextU.AssetBlob is { } nextAssetBlob)
+                state.FastForwardBlobs[nextU.AssetPath] = nextAssetBlob;
+            state.FastForwardBlobs[nextU.MetaPath] = nextU.MetaBlob;
+            state.AddedCount++;
         }
 
         var nonGuidPaths = new HashSet<string>(pathComparer);
