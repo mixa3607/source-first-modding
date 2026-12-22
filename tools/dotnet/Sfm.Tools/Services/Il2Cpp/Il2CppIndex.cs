@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Sfm.Tools.Services.Roslyn;
 
@@ -338,19 +339,85 @@ public sealed class Il2CppIndex : IDisposable
 
     public List<Il2CppComdatAlias> GetComdatAliasesByVaHex(string vaHex)
     {
+        var seen = new HashSet<Il2CppComdatAlias>();
         var rows = new List<Il2CppComdatAlias>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                              SELECT DISTINCT t.namespace, t.name, m.name
+                              FROM methods m
+                              JOIN types t ON t.id = m.type_id
+                              WHERE m.va_hex = $vaHex
+                              """;
+            cmd.Parameters.AddWithValue("$vaHex", vaHex);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var alias = new Il2CppComdatAlias(r.GetString(0), r.GetString(1), r.GetString(2));
+                if (seen.Add(alias))
+                    rows.Add(alias);
+            }
+        }
+
+        if (TryParseVaHex(vaHex, out var va))
+        {
+            using var smCmd = _connection.CreateCommand();
+            smCmd.CommandText = """
+                                SELECT DISTINCT name
+                                FROM script_methods
+                                WHERE va = $va
+                                """;
+            smCmd.Parameters.AddWithValue("$va", va);
+            using var smReader = smCmd.ExecuteReader();
+            while (smReader.Read())
+            {
+                if (!Il2CppNameHelper.TryParseNativeMethodName(smReader.GetString(0), out var fullType, out var methodName))
+                    continue;
+
+                var lastDot = fullType.LastIndexOf('.');
+                var ns = lastDot > 0 ? fullType[..lastDot] : "";
+                var typeName = lastDot > 0 ? fullType[(lastDot + 1)..] : fullType;
+                var alias = new Il2CppComdatAlias(ns, typeName, methodName);
+                if (seen.Add(alias))
+                    rows.Add(alias);
+            }
+        }
+
+        return rows;
+    }
+
+    public List<string> GetScriptMethodVaHexes(string fullType, string methodName, int limit = 8)
+    {
+        var strippedType = TypeNameHelper.StripGenericArgs(fullType);
+        var exact = $"{strippedType}$${methodName}";
+        var genericPrefix = $"{exact}<";
+        var genericEnd = $"{exact}="; // ASCII '<' (60) + 1 == '=' (61)
+
+        var result = new List<string>();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-                          SELECT DISTINCT t.namespace, t.name, m.name
-                          FROM methods m
-                          JOIN types t ON t.id = m.type_id
-                          WHERE m.va_hex = $vaHex
+                          SELECT DISTINCT va_hex
+                          FROM script_methods
+                          WHERE va_hex IS NOT NULL
+                            AND (name = $exact OR (name >= $genStart AND name < $genEnd))
+                          LIMIT $lim
                           """;
-        cmd.Parameters.AddWithValue("$vaHex", vaHex);
+        cmd.Parameters.AddWithValue("$exact", exact);
+        cmd.Parameters.AddWithValue("$genStart", genericPrefix);
+        cmd.Parameters.AddWithValue("$genEnd", genericEnd);
+        cmd.Parameters.AddWithValue("$lim", limit);
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            rows.Add(new Il2CppComdatAlias(r.GetString(0), r.GetString(1), r.GetString(2)));
-        return rows;
+            result.Add(r.GetString(0));
+        return result;
+    }
+
+    private static bool TryParseVaHex(string vaHex, out long va)
+    {
+        var span = vaHex.AsSpan().Trim();
+        if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            span = span[2..];
+        return long.TryParse(span, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out va);
     }
 
     public List<long> GetDistinctMethodVas(long typeId)

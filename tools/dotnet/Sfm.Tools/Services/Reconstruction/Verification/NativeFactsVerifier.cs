@@ -208,13 +208,20 @@ internal sealed class NativeFactsVerifier(SemanticFactVerifier semanticVerifier)
             }
         }
 
+        if (vaHexes.Count == 0)
+        {
+            foreach (var vaHex in index.GetScriptMethodVaHexes(typePart, methodPart))
+                vaHexes.Add(vaHex);
+        }
+
         foreach (var vaHex in vaHexes)
         {
             foreach (var alias in index.GetComdatAliasesByVaHex(vaHex))
             {
                 var aliasMethod = alias.MethodName;
 
-                if (alias.Namespace.StartsWith("System.", StringComparison.Ordinal) ||
+                if (alias.Namespace is "System" or "Mono" ||
+                    alias.Namespace.StartsWith("System.", StringComparison.Ordinal) ||
                     alias.Namespace.StartsWith("Mono.", StringComparison.Ordinal))
                 {
                     return true;

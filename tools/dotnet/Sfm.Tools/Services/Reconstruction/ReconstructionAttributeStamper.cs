@@ -54,10 +54,18 @@ public static class ReconstructionAttributeStamper
         var parsedAttrList = SyntaxFactory.ParseCompilationUnit($"{attrText}\nclass _Dummy {{}}")
             .Members.OfType<ClassDeclarationSyntax>().Single().AttributeLists[0];
 
-        // Remove any prior Sfm.Reconstruction attribute lists for idempotency.
-        var cleanedLists = targetDecl.AttributeLists
-            .Where(al => !al.Attributes.All(IsReconstructionAttribute))
-            .ToList();
+        // Remove any prior Sfm.Reconstruction attributes (including unqualified [Reconstruction] when `using Sfm;` is in scope).
+        var hasSfmUsing = HasSfmUsing(root, targetDecl);
+        var cleanedLists = new List<AttributeListSyntax>();
+        foreach (var al in targetDecl.AttributeLists)
+        {
+            var remaining = al.Attributes.Where(a => !IsReconstructionAttribute(a, hasSfmUsing)).ToList();
+            if (remaining.Count == 0)
+                continue;
+            cleanedLists.Add(remaining.Count == al.Attributes.Count
+                ? al
+                : al.WithAttributes(SyntaxFactory.SeparatedList(remaining)));
+        }
 
         var newAttrList = parsedAttrList
             .WithLeadingTrivia(leadingTrivia)
@@ -79,12 +87,53 @@ public static class ReconstructionAttributeStamper
         return root.ReplaceNode(targetDecl, updatedDecl).ToFullString();
     }
 
-    private static bool IsReconstructionAttribute(AttributeSyntax attr)
+    public static bool HasStampedAttribute(SyntaxNode root)
+    {
+        foreach (var (decl, _, _, _) in RoslynSymbolHelper.EnumerateTopLevelTypeDeclarations(root))
+        {
+            foreach (var al in decl.AttributeLists)
+            {
+                if (al.Attributes.Any(IsQualifiedReconstructionAttribute))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsQualifiedReconstructionAttribute(AttributeSyntax attr)
     {
         var text = attr.Name.ToString();
         return text is "Sfm.Reconstruction" or "Sfm.ReconstructionAttribute"
             or "global::Sfm.Reconstruction" or "global::Sfm.ReconstructionAttribute";
     }
+
+    private static bool IsReconstructionAttribute(AttributeSyntax attr, bool hasSfmUsing)
+    {
+        if (IsQualifiedReconstructionAttribute(attr))
+            return true;
+        if (!hasSfmUsing)
+            return false;
+        var text = attr.Name.ToString();
+        return text is "Reconstruction" or "ReconstructionAttribute";
+    }
+
+    private static bool HasSfmUsing(SyntaxNode root, SyntaxNode targetDecl)
+    {
+        if (root is CompilationUnitSyntax cu && cu.Usings.Any(IsSfmUsingDirective))
+            return true;
+        foreach (var ns in targetDecl.Ancestors().OfType<BaseNamespaceDeclarationSyntax>())
+        {
+            if (ns.Usings.Any(IsSfmUsingDirective))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsSfmUsingDirective(UsingDirectiveSyntax u) =>
+        u.Alias is null && u.StaticKeyword.IsKind(SyntaxKind.None) &&
+        u.Name?.ToString() is "Sfm" or "global::Sfm";
 
     private static MemberDeclarationSyntax? FindTargetTypeDeclaration(SyntaxNode root, string fullType)
     {

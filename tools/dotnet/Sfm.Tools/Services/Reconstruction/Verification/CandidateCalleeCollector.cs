@@ -93,6 +93,39 @@ internal static class CandidateCalleeCollector
                 AddSymbol(cand, isBaseCall);
         }
 
+        var iDisposableDispose = model.Compilation
+            .GetSpecialType(SpecialType.System_IDisposable)
+            .GetMembers("Dispose")
+            .OfType<IMethodSymbol>()
+            .FirstOrDefault(static m => m.Parameters.Length == 0);
+
+        void AddDisposeMethodForType(ITypeSymbol? resourceType, bool isAsync)
+        {
+            if (resourceType is null)
+                return;
+
+            var methodName = isAsync ? "DisposeAsync" : "Dispose";
+            if (!isAsync &&
+                iDisposableDispose is not null &&
+                resourceType.FindImplementationForInterfaceMember(iDisposableDispose) is IMethodSymbol impl)
+            {
+                AddMethodKey(impl);
+                return;
+            }
+
+            for (var t = resourceType; t is not null; t = t.BaseType)
+            {
+                foreach (var member in t.GetMembers(methodName))
+                {
+                    if (member is IMethodSymbol { Parameters.Length: 0, } m)
+                    {
+                        AddMethodKey(m);
+                        return;
+                    }
+                }
+            }
+        }
+
         foreach (var node in root.DescendantNodes())
         {
             switch (node)
@@ -123,9 +156,56 @@ internal static class CandidateCalleeCollector
                     if (feInfo.CurrentProperty is { GetMethod: { } currentGetter, }) AddMethodKey(currentGetter);
                     if (feInfo.DisposeMethod is not null) AddMethodKey(feInfo.DisposeMethod);
                     break;
+                case UsingStatementSyntax usingStmt:
+                {
+                    var isAsync = !usingStmt.AwaitKeyword.IsKind(SyntaxKind.None);
+                    if (usingStmt.Declaration is { } decl)
+                    {
+                        foreach (var v in decl.Variables)
+                        {
+                            var varType = (model.GetDeclaredSymbol(v) as ILocalSymbol)?.Type
+                                ?? model.GetTypeInfo(decl.Type).Type;
+                            AddDisposeMethodForType(varType, isAsync);
+                        }
+                    }
+                    else if (usingStmt.Expression is { } usingExpr)
+                    {
+                        AddDisposeMethodForType(model.GetTypeInfo(usingExpr).Type, isAsync);
+                    }
+
+                    break;
+                }
+                case LocalDeclarationStatementSyntax localDecl when !localDecl.UsingKeyword.IsKind(SyntaxKind.None):
+                {
+                    var isAsync = !localDecl.AwaitKeyword.IsKind(SyntaxKind.None);
+                    foreach (var v in localDecl.Declaration.Variables)
+                    {
+                        var varType = (model.GetDeclaredSymbol(v) as ILocalSymbol)?.Type
+                            ?? model.GetTypeInfo(localDecl.Declaration.Type).Type;
+                        AddDisposeMethodForType(varType, isAsync);
+                    }
+
+                    break;
+                }
                 case AwaitExpressionSyntax awaitExpr:
                     foreach (var awaitMethod in CSharpFactExtractor.EnumerateAwaitMethods(model, awaitExpr))
                         AddMethodKey(awaitMethod);
+                    break;
+                case CastExpressionSyntax cast:
+                    if (model.GetSymbolInfo(cast).Symbol is IMethodSymbol castOp)
+                        RecordCalleeKey(castOp, recordExternal: false);
+                    break;
+                case BinaryExpressionSyntax binary:
+                    if (model.GetSymbolInfo(binary).Symbol is IMethodSymbol binOp)
+                        RecordCalleeKey(binOp, recordExternal: false);
+                    break;
+                case PrefixUnaryExpressionSyntax prefix:
+                    if (model.GetSymbolInfo(prefix).Symbol is IMethodSymbol prefixOp)
+                        RecordCalleeKey(prefixOp, recordExternal: false);
+                    break;
+                case PostfixUnaryExpressionSyntax postfix:
+                    if (model.GetSymbolInfo(postfix).Symbol is IMethodSymbol postfixOp)
+                        RecordCalleeKey(postfixOp, recordExternal: false);
                     break;
                 case MemberAccessExpressionSyntax member:
                     AddSymbolInfo(model.GetSymbolInfo(member));
@@ -134,6 +214,9 @@ internal static class CandidateCalleeCollector
                     AddSymbolInfo(model.GetSymbolInfo(ident));
                     break;
             }
+
+            if (node is ExpressionSyntax expr && model.GetConversion(expr).MethodSymbol is { } convMethod)
+                RecordCalleeKey(convMethod, recordExternal: false);
         }
 
         CSharpFactExtractor.CollectStringLiterals(root, model, stringLiterals);

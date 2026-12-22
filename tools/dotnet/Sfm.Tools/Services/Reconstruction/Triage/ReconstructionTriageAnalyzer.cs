@@ -16,6 +16,7 @@ public sealed record TriageTypeEntry(
     int Tier,
     int Score,
     bool Reconstructable,
+    bool Reconstructed,
     string? Kind,
     int MethodCount,
     int CompileErrorCount,
@@ -32,6 +33,7 @@ public sealed record TriageRecommendedTypes(
 public sealed record TriageSummary(
     int TotalFiles,
     int ReconstructableTypes,
+    int ReconstructedTypes,
     int NonReconstructableSkipped,
     int Tier1Critical,
     int Tier2High,
@@ -97,6 +99,15 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         ArtifactScanner.Rules.EmptyIf,
     };
 
+    // Triage-only decompiler heuristics that are valid idiomatic C# in reconstructed files
+    // (not flagged by ArtifactScanner.Scan during `reconstruct check`).
+    private static readonly HashSet<string> IdiomaticTriageOnlyRules = new(StringComparer.Ordinal)
+    {
+        ArtifactScanner.Rules.DiscardedOut,
+        ArtifactScanner.Rules.ConstCondBranch,
+        ArtifactScanner.Rules.EmptyIf,
+    };
+
     private readonly ArtifactScanner _artifactScanner = artifactScanner;
 
     public TriageReport Analyze(TriageAnalysisOptions options)
@@ -109,6 +120,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
 
         var totalFiles = 0;
         var reconstructableCount = 0;
+        var reconstructedCount = 0;
         var nonReconstructableSkipped = 0;
         var tier1Count = 0;
         var tier2Count = 0;
@@ -116,6 +128,9 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         var totalCompileErrors = 0;
         var totalArtifactHits = 0;
         var totalRecoveryFlagged = 0;
+
+        var projectHasStampFile = loaded.TreesByFullPath.Keys.Any(p =>
+            string.Equals(Path.GetFileName(p), ReconstructionAttributeStamper.AttributeFileName, StringComparison.OrdinalIgnoreCase));
 
         var compileErrorsByCode = new Dictionary<string, int>(StringComparer.Ordinal);
         var artifactsByRule = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -127,11 +142,15 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         foreach (var (fullPath, tree) in loaded.TreesByFullPath.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             var fileName = Path.GetFileName(fullPath);
-            if (SkippedFileNames.Contains(fileName))
+            var relPath = PathSafety.GetRelativeUnixPath(loaded.ProjectDir, fullPath);
+            if (SkippedFileNames.Contains(fileName) ||
+                relPath.StartsWith("Cpp2ILInjected/", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             totalFiles++;
-            var relPath = PathSafety.GetRelativeUnixPath(loaded.ProjectDir, fullPath);
+            var isReconstructed = projectHasStampFile && ReconstructionAttributeStamper.HasStampedAttribute(tree.GetRoot());
+            if (isReconstructed)
+                reconstructedCount++;
             var (declaredTypes, primarySyntaxKind, hasNonPureEnumOrInterface, methodCount) = ExtractTopLevelTypeInfo(tree);
             var primaryType = declaredTypes.Count > 0
                 ? declaredTypes[0]
@@ -156,6 +175,12 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
 
             // Static artifact & silent corruption patterns
             var artifacts = _artifactScanner.ScanTriagePatterns(tree);
+            if (isReconstructed)
+            {
+                foreach (var rule in IdiomaticTriageOnlyRules)
+                    artifacts.Remove(rule);
+            }
+
             var artifactHits = 0;
             foreach (var (rule, count) in artifacts)
             {
@@ -163,9 +188,10 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
                 Increment(artifactsByRule, rule, count);
             }
 
-            // Cpp2IL recovery-report.json aggregation across all top-level types declared in this file
+            // Cpp2IL recovery-report.json aggregation across all top-level types declared in this file.
+            // Skip stale Cpp2IL flags for types already stamped with [Sfm.Reconstruction] in a reconstructed project.
             Cpp2IlRecoveryTypeInfo? recoveryInfo = null;
-            if (recoveryByMetadataType is not null)
+            if (recoveryByMetadataType is not null && !isReconstructed)
             {
                 var flagged = 0;
                 var exceptions = 0;
@@ -251,6 +277,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
                 tier,
                 score,
                 reconstructable,
+                isReconstructed,
                 kind,
                 methodCount,
                 fileErrorCount,
@@ -287,6 +314,7 @@ public sealed class ReconstructionTriageAnalyzer(ArtifactScanner artifactScanner
         var summary = new TriageSummary(
             TotalFiles: totalFiles,
             ReconstructableTypes: reconstructableCount,
+            ReconstructedTypes: reconstructedCount,
             NonReconstructableSkipped: nonReconstructableSkipped,
             Tier1Critical: tier1Count,
             Tier2High: tier2Count,

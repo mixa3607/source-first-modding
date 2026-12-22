@@ -63,6 +63,13 @@ const renamedThrowHelpersSchema = z.object({
   indexOutOfRange: z.string().optional(),
 });
 
+const idbIntegritySchema = z.object({
+  ok: z.boolean(),
+  rootFilename: z.string(),
+  checked: z.number().int().nonnegative(),
+  issues: z.array(z.string()),
+});
+
 export type NativeFieldAccess = z.infer<typeof nativeFieldAccess>;
 export type NativeFloatConst = z.infer<typeof nativeFloatConst>;
 
@@ -132,16 +139,64 @@ export async function openIdaSession(
 ) {
   await using startup = new AsyncDisposableStack();
   const semaphore = new Semaphore(1);
+  const logger = options.logger;
+  const maxOpenAttempts = 2;
   let client: Awaited<ReturnType<typeof connectIdaMcpClient>>;
-  let instanceId: string;
+  let instanceId = "";
 
   try {
     client = await connectIdaMcpClient(url, { name: "sfm-reconstruction-ida", version: "1" }, 15_000);
     startup.defer(() => closeIdaMcpClient(client));
-    const path = join(workDir, basename(source));
-    await Deno.copyFile(source, path);
-    const result = await callIdaTool(client, "open_database", { path, set_current: false }, 180_000);
-    instanceId = idaDatabaseLeaseSchema.parse(result).instance_id;
+    const verifyScript = await buildIdaScript("verify_idb.py", {
+      imageBase: image.base,
+      imageEnd: image.end,
+      sampleLimit: 20,
+    });
+    for (let attempt = 1; attempt <= maxOpenAttempts; attempt++) {
+      const copyName = attempt === 1 ? basename(source) : `retry-${attempt}-${basename(source)}`;
+      const path = join(workDir, copyName);
+      await Deno.copyFile(source, path);
+      const result = await callIdaTool(client, "open_database", { path, set_current: false }, 180_000);
+      const openedId = idaDatabaseLeaseSchema.parse(result).instance_id;
+      let integrity: z.infer<typeof idbIntegritySchema>;
+      try {
+        const { result: raw } = await executeIdaPython(client, openedId, verifyScript, 30, 60_000);
+        integrity = idbIntegritySchema.parse(raw);
+      } catch (error) {
+        await callIdaTool(client, "close_database", { instance_id: openedId }, closeTimeoutMs, {
+          allowRawText: true,
+        }).catch(() => {});
+        await Deno.remove(path).catch(() => {});
+        if (attempt < maxOpenAttempts) {
+          logger?.warn(
+            `IDA database integrity check errored (attempt ${attempt}/${maxOpenAttempts}): ${
+              String(error)
+            }; retrying with a fresh copy`,
+          );
+          continue;
+        }
+        throw error;
+      }
+      if (integrity.ok) {
+        if (integrity.checked === 0) {
+          logger?.warn("IDA database integrity check passed header checks but found 0 StringLiteral xrefs to sample.");
+        }
+        instanceId = openedId;
+        break;
+      }
+      await callIdaTool(client, "close_database", { instance_id: openedId }, closeTimeoutMs, {
+        allowRawText: true,
+      }).catch(() => {});
+      await Deno.remove(path).catch(() => {});
+      const detail = integrity.issues.join("; ");
+      if (attempt < maxOpenAttempts) {
+        logger?.warn(
+          `IDA database load failed integrity check (attempt ${attempt}/${maxOpenAttempts}): ${detail}; retrying with a fresh copy`,
+        );
+        continue;
+      }
+      throw new Error(`IDA database failed integrity check after ${maxOpenAttempts} attempts: ${detail}`);
+    }
     startup.defer(async () => {
       const permit = await semaphore.tryAcquire(closeWaitMs);
       try {
@@ -152,7 +207,6 @@ export async function openIdaSession(
         permit?.[Symbol.dispose]();
       }
     });
-    await run("def run(db): return True", z.literal(true), 15);
   } catch (error) {
     throw new Error(`Could not open the reconstruction IDA session at ${url}: ${String(error)}`, { cause: error });
   }
@@ -165,7 +219,6 @@ export async function openIdaSession(
   }
 
   const configuredHelpers = options.configuredHelpers ?? emptyHexRaysHelpers;
-  const logger = options.logger;
   let detectedHelpers: HexRaysHelpers = emptyHexRaysHelpers;
   let gcWriteBarriersPresent: boolean | undefined;
   try {

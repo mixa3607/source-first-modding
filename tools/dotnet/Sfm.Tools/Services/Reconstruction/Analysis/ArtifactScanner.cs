@@ -319,6 +319,7 @@ public sealed class ArtifactScanner
                 Report(Rules.DecompilationFailed, node);
             }
             else if (simpleType == "NullReferenceException" &&
+                     (node.ArgumentList is null || node.ArgumentList.Arguments.Count == 0) &&
                      IsDirectThrowTarget(node) &&
                      _observedExceptions?.Contains("NullReferenceException") != true)
             {

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Reconstruction.Analysis;
+using Sfm.Tools.Services.Reconstruction.Triage;
 using Sfm.Tools.Services.Reconstruction.Verification;
 using Sfm.Tools.Services.Roslyn;
 using Xunit;
@@ -213,7 +214,9 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (20, 'Assembly-CSharp.dll', 'Game.Utility', 'MaybeInt', 'struct', NULL, NULL, 'public struct MaybeInt'),
               (21, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'ExternalBox<T>', 'class', NULL, NULL, 'public sealed class ExternalBox<T>'),
               (22, 'UnityEngine.CoreModule.dll', 'UnityEngine', 'InternalArray<T>', 'struct', NULL, NULL, 'internal struct InternalArray<T>'),
-              (23, 'Assembly-CSharp.dll', 'Game.Utility', 'OptBox<T>', 'struct', NULL, NULL, 'public readonly struct OptBox<T>');
+              (23, 'Assembly-CSharp.dll', 'Game.Utility', 'OptBox<T>', 'struct', NULL, NULL, 'public readonly struct OptBox<T>'),
+              (24, 'mscorlib.dll', 'System', 'IntPtr', 'struct', NULL, NULL, 'public readonly struct IntPtr'),
+              (25, 'UnityEngine.ParticleSystemModule.dll', 'UnityEngine', 'ParticleSystem', 'class', NULL, NULL, 'public class ParticleSystem');
 
             -- Fields
             INSERT INTO fields (type_id, name, type_name, offset, offset_hex, is_static, is_const, is_private, is_internal, const_value, declaration) VALUES
@@ -271,7 +274,11 @@ public sealed class SyntheticReconstructFixture : IDisposable
               (19, 'EndInvoke', 0, 0, 1, 67296, '0x106E0', 0, 6442518240, '0x1800106E0', NULL, 'public virtual bool EndInvoke(System.IAsyncResult result)'),
               (20, 'op_Implicit', 1, 0, 1, 67328, '0x10700', 0, 6442518272, '0x180010700', NULL, 'public static Game.Utility.MaybeInt op_Implicit(int value)'),
               (20, 'Unsupported', 0, 0, 0, 67392, '0x10740', 0, 6442518336, '0x180010740', NULL, 'public int Unsupported()'),
-              (20, '.ctor', 0, 0, 1, 67456, '0x10780', 0, 6442518400, '0x180010780', NULL, 'public void .ctor(int value)');
+              (20, '.ctor', 0, 0, 1, 67456, '0x10780', 0, 6442518400, '0x180010780', NULL, 'public void .ctor(int value)'),
+              (24, 'op_Explicit', 1, 0, 1, 67584, '0x10800', 0, 6442518528, '0x180010800', NULL, 'public static long op_Explicit(nint value)'),
+              (25, 'get_trails', 0, 0, 0, 67584, '0x10800', 0, 6442518528, '0x180010800', NULL, 'public object get_trails()'),
+              (25, 'get_foldedImplicit', 0, 0, 0, 67328, '0x10700', 0, 6442518272, '0x180010700', NULL, 'public int get_foldedImplicit()'),
+              (25, 'get_foldedGenericAlias', 0, 0, 0, 131328, '0x20100', 0, 6442582272, '0x180020100', NULL, 'public object get_foldedGenericAlias()');
 
             INSERT INTO function_ranges (start_rva, end_rva, start_va, end_va, name) VALUES
               (67392, 67456, 6442518336, 6442518400, 'Game.Utility.MaybeInt$$Unsupported');
@@ -1358,7 +1365,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             }
             """, TestContext.Current.CancellationToken);
 
-        static string MissionAreaSource(string typeAttr, string propAttr) => $$"""
+        static string MissionAreaSource(string typeAttr, string propAttr, string dictAttr = "") => $$"""
             using System.Collections.Generic;
             using UnityEngine;
 
@@ -1369,7 +1376,7 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
                 public class MissionArea : ScriptableObject
                 {
                     [SerializeField] private MissionRecord[] records;
-                    private Dictionary<int, MissionRecord> dict = new();
+                    {{dictAttr}} private Dictionary<int, MissionRecord> dict = new();
                     {{propAttr}} public StageType StageType { get; private set; }
                     public void Initialize()
                     {
@@ -1399,7 +1406,24 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             Assert.Contains(mismatches, m => m.Contains("[field: SerializeField]", StringComparison.Ordinal));
         }
 
-        // Restoring both passes contract check
+        // Spurious [SerializeField] on a non-serialized private field must be reported
+        await File.WriteAllTextAsync(
+            candidatePath,
+            MissionAreaSource(
+                "[CreateAssetMenu(fileName = \"MissionArea\", menuName = \"ScriptableObjects/MissionArea\")]",
+                "[field: SerializeField]",
+                "[SerializeField]"),
+            TestContext.Current.CancellationToken);
+
+        var spurious = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.NotEqual(0, spurious.ExitCode);
+        using (var doc = JsonDocument.Parse(spurious.StandardOutput))
+        {
+            var mismatches = doc.RootElement.GetProperty("contractMismatches").EnumerateArray().Select(e => e.GetString()!).ToList();
+            Assert.Contains(mismatches, m => m.Contains("dict", StringComparison.Ordinal) && m.Contains("[SerializeField]", StringComparison.Ordinal));
+        }
+
+        // Restoring exact attributes passes contract check
         await File.WriteAllTextAsync(
             candidatePath,
             MissionAreaSource(
@@ -2527,5 +2551,319 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
         Assert.Contains(("Fake.Async.FakeAwaiter", "get_IsCompleted", 0), factsBag.CalledExternalMethods);
         Assert.Contains(("Fake.Async.FakeAwaiter", "GetResult", 0), factsBag.CalledExternalMethods);
         Assert.Contains(("Fake.Async.FakeAwaiter", "UnsafeOnCompleted", 1), factsBag.CalledExternalMethods);
+    }
+
+    [Fact]
+    public void StamperReplacesUnqualifiedReconstructionAttributeWhenUsingSfmPresent()
+    {
+        const string source = """
+            using Sfm;
+
+            namespace Sample
+            {
+                [Reconstruction(Model = "old-model", Run = "old-run", Notes = 1)]
+                public class Player
+                {
+                    public void Tick() { }
+                }
+            }
+            """;
+
+        var stamped = ReconstructionAttributeStamper.StampAttribute(source, "Sample.Player", "new-model", "new-run", 0);
+        Assert.Contains("[Sfm.Reconstruction(Model = \"new-model\", Run = \"new-run\", Notes = 0)]", stamped);
+        Assert.DoesNotContain("old-model", stamped);
+        Assert.DoesNotContain("old-run", stamped);
+    }
+
+    [Fact]
+    public void TriageSkipsStaleCpp2IlRecoveryFlagsForStampedReconstructedTypes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        MetadataReference[] coreRefs =
+        [
+            MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+            MetadataReference.CreateFromFile(Path.Combine(runtimeDir, "System.Runtime.dll")),
+        ];
+
+        var projectDir = Path.Combine(Path.GetTempPath(), $"sfm-triage-test-{Guid.NewGuid():N}");
+        var attrPath = Path.Combine(projectDir, ReconstructionAttributeStamper.AttributeFileName);
+        var cpp2ilPath = Path.Combine(projectDir, "Cpp2ILInjected", "Cpp2ILHelpers.cs");
+        var reconstructedPath = Path.Combine(projectDir, "Sample", "Done.cs");
+        var pendingPath = Path.Combine(projectDir, "Sample", "Todo.cs");
+
+        var attrTree = CSharpSyntaxTree.ParseText(ReconstructionAttributeStamper.AttributeSource, path: attrPath, cancellationToken: ct);
+        var cpp2ilTree = CSharpSyntaxTree.ParseText("""
+            namespace Cpp2ILInjected
+            {
+                internal static class Cpp2ILHelpers
+                {
+                    public static void NoteDecompilerIssue(string message) { }
+                }
+            }
+            """, path: cpp2ilPath, cancellationToken: ct);
+        var doneTree = CSharpSyntaxTree.ParseText("""
+            namespace Sample
+            {
+                [Sfm.Reconstruction(Model = "m", Run = "r", Notes = 0)]
+                public class Done
+                {
+                    public bool TryGet(out int value) { value = 1; return true; }
+                    public int Value() => TryGet(out int _) ? 1 : 0;
+                }
+            }
+            """, path: reconstructedPath, cancellationToken: ct);
+        var todoTree = CSharpSyntaxTree.ParseText("""
+            namespace Sample
+            {
+                public class Todo
+                {
+                    public int Value() => 2;
+                }
+            }
+            """, path: pendingPath, cancellationToken: ct);
+
+        var compilation = CSharpCompilation.Create(
+            "Sample",
+            [attrTree, cpp2ilTree, doneTree, todoTree],
+            coreRefs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var loaded = new LoadedProject(
+            ProjectPath: Path.Combine(projectDir, "Sample.csproj"),
+            ProjectDir: projectDir,
+            ParseOptions: CSharpParseOptions.Default,
+            Compilation: compilation,
+            TreesByFullPath: new Dictionary<string, SyntaxTree>(StringComparer.Ordinal)
+            {
+                [attrPath] = attrTree,
+                [cpp2ilPath] = cpp2ilTree,
+                [reconstructedPath] = doneTree,
+                [pendingPath] = todoTree,
+            });
+
+        var recovery = new Dictionary<string, Cpp2IlRecoveryTypeInfo>(StringComparer.Ordinal)
+        {
+            ["Sample.Done"] = new(FlaggedMethods: 3, DecompilerExceptions: 0, StackImbalances: 0, NativeEhHandlers: 2, Issues: new() { ["NativeExceptionHandler"] = 2 }),
+            ["Sample.Todo"] = new(FlaggedMethods: 2, DecompilerExceptions: 0, StackImbalances: 0, NativeEhHandlers: 1, Issues: new() { ["NativeExceptionHandler"] = 1 }),
+        };
+
+        var analyzer = new ReconstructionTriageAnalyzer(new ArtifactScanner());
+        var report = analyzer.Analyze(new TriageAnalysisOptions(
+            Assembly: "Sample",
+            Backend: "il2cpp",
+            LoadedProject: loaded,
+            RecoveryByMetadataType: recovery,
+            IncludeClean: true));
+
+        Assert.Equal(1, report.Summary.ReconstructedTypes);
+        Assert.Equal(1, report.Summary.Tier1Critical);
+        Assert.Equal(1, report.Summary.Tier3Clean);
+        Assert.Equal(["Sample.Todo"], report.RecommendedTypes.Tier1);
+
+        var doneEntry = Assert.Single(report.Types, t => t.FullType == "Sample.Done");
+        Assert.True(doneEntry.Reconstructed);
+        Assert.Equal(3, doneEntry.Tier);
+        Assert.Null(doneEntry.RecoveryReport);
+    }
+
+    [Fact]
+    public void DeadNullThrowOnlyFlagsParameterlessNullReferenceException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tree = CSharpSyntaxTree.ParseText("""
+            using System;
+            namespace Sample
+            {
+                public class ThrowChecks
+                {
+                    public void ExplicitMessage(object x)
+                    {
+                        if (x == null)
+                            throw new NullReferenceException("Vertices cannot be null.");
+                    }
+
+                    public void Cpp2IlArtifact()
+                    {
+                        throw new NullReferenceException();
+                    }
+                }
+            }
+            """, cancellationToken: ct);
+
+        var scanner = new ArtifactScanner();
+        var counts = scanner.ScanTriagePatterns(tree);
+        Assert.Equal(1, counts["DeadNullThrow"]);
+    }
+
+    [Fact]
+    public async Task ComdatFoldedRootSystemAndUserOperatorAliasesAreRecognized()
+    {
+        var fullType = "Game.World.TalkPoint";
+        var candidatePath = Path.Combine(_temp, "Candidate.cs");
+        var factsPath = Path.Combine(_temp, "native-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using System;
+            using Game.Utility;
+            using UnityEngine;
+
+            namespace Game.World
+            {
+                public class TalkPoint : MonoBehaviour
+                {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+
+                    public TalkPoint()
+                    {
+                        IntPtr ptr = IntPtr.Zero;
+                        _ = (long)ptr;
+                        MaybeInt boxed = 42;
+                        _ = boxed;
+                    }
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 1,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
+                  "name": "Game.World.TalkPoint$$.ctor",
+                  "size": 64,
+                  "callees": [
+                    "UnityEngine.ParticleSystem$$get_trails",
+                    "UnityEngine.ParticleSystem$$get_foldedImplicit"
+                  ],
+                  "strings": [],
+                  "exclusion": null
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var run = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.Equal(0, run.ExitCode);
+        using var doc = JsonDocument.Parse(run.StandardOutput);
+        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Empty(doc.RootElement.GetProperty("semanticMismatches").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task ComdatFoldedScriptMethodGenericAliasesAreRecognized()
+    {
+        var fullType = "Game.World.TalkPoint";
+        var candidatePath = Path.Combine(_temp, "Candidate.cs");
+        var factsPath = Path.Combine(_temp, "native-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using UnityEngine;
+
+            namespace Game.World
+            {
+                public class TalkPoint : MonoBehaviour
+                {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+
+                    public TalkPoint()
+                    {
+                        _ = Demo.Plugin.Shims.FindObjectOfType<TalkPoint>();
+                    }
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 1,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
+                  "name": "Game.World.TalkPoint$$.ctor",
+                  "size": 64,
+                  "callees": [
+                    "UnityEngine.ParticleSystem$$get_foldedGenericAlias"
+                  ],
+                  "strings": [],
+                  "exclusion": null
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var run = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.Equal(0, run.ExitCode);
+        using var doc = JsonDocument.Parse(run.StandardOutput);
+        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Empty(doc.RootElement.GetProperty("semanticMismatches").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task UsingStatementAndDeclarationCollectConcreteDisposeCallee()
+    {
+        var fullType = "Game.World.TalkPoint";
+        var candidatePath = Path.Combine(_temp, "Candidate.cs");
+        var factsPath = Path.Combine(_temp, "native-facts.json");
+
+        await File.WriteAllTextAsync(candidatePath, """
+            using System;
+            using UnityEngine;
+
+            namespace Game.World
+            {
+                public class TalkPoint : MonoBehaviour
+                {
+                    public Transform Talk1Point;
+                    public Transform Talk2Point;
+
+                    private struct LocalHandle : IDisposable
+                    {
+                        public void Dispose() { }
+                    }
+
+                    public TalkPoint()
+                    {
+                        using (var first = new LocalHandle())
+                        {
+                            _ = first;
+                        }
+
+                        using var second = new LocalHandle();
+                        _ = second;
+                    }
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        await File.WriteAllTextAsync(factsPath, $$"""
+            {
+              "schemaVersion": 1,
+              "fullType": "{{fullType}}",
+              "methods": [
+                {
+                  "address": {{SyntheticReconstructFixture.TalkPointCtorVa}},
+                  "name": "Game.World.TalkPoint$$.ctor",
+                  "size": 64,
+                  "callees": [
+                    "Game.World.TalkPoint.LocalHandle$$Dispose"
+                  ],
+                  "strings": [],
+                  "exclusion": null
+                }
+              ]
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var run = await RunCheckAsync(candidatePath, fullType, factsPath, null, _fixture.RepoRoot);
+        Assert.Equal(0, run.ExitCode);
+        using var doc = JsonDocument.Parse(run.StandardOutput);
+        Assert.True(doc.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Empty(doc.RootElement.GetProperty("semanticMismatches").EnumerateArray());
     }
 }

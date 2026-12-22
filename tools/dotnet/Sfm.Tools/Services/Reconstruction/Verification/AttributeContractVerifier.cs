@@ -95,15 +95,9 @@ internal sealed class AttributeContractVerifier(ReferenceModuleLoader moduleLoad
 
             if (TypeNameHelper.TryExtractBackingPropertyName(fname, out var propName))
             {
-                if (serializedBackingProps is not null &&
-                    refField.CustomAttributes.Any(ca =>
-                        string.Equals(ca.Constructor?.DeclaringType?.Name, "SerializeField", StringComparison.Ordinal)))
-                {
+                var refHasSerializeField = HasSerializeField(refField.CustomAttributes);
+                if (serializedBackingProps is not null && refHasSerializeField)
                     serializedBackingProps.Add(propName);
-                }
-
-                if (!HasSignificantAttributes(refField.CustomAttributes) && !refField.IsNotSerialized)
-                    continue;
 
                 IFieldSymbol? candBacking = null;
                 if (candFields.TryGetValue(fname, out var explicitField))
@@ -124,6 +118,12 @@ internal sealed class AttributeContractVerifier(ReferenceModuleLoader moduleLoad
                     continue;
 
                 var label = $"Auto-property '{candType.Name}.{propName}' backing field";
+                if (!refHasSerializeField && HasSerializeField(candBacking.GetAttributes()))
+                    mismatches.Add($"{label} must not have '[field: SerializeField]' (not serialized in original metadata).");
+
+                if (!HasSignificantAttributes(refField.CustomAttributes) && !refField.IsNotSerialized)
+                    continue;
+
                 if (refField.IsNotSerialized && !HasNonSerialized(candBacking))
                     mismatches.Add($"{label} requires '[field: NonSerialized]' (from original metadata).");
 
@@ -140,6 +140,13 @@ internal sealed class AttributeContractVerifier(ReferenceModuleLoader moduleLoad
             var fieldLabel = $"Field '{candType.Name}.{fname}'";
             if (refField.IsNotSerialized && !HasNonSerialized(candField))
                 mismatches.Add($"{fieldLabel} requires '[NonSerialized]' (from original metadata).");
+
+            if (candField.DeclaredAccessibility != Accessibility.Public &&
+                !HasSerializeField(refField.CustomAttributes) &&
+                HasSerializeField(candField.GetAttributes()))
+            {
+                mismatches.Add($"{fieldLabel} must not have '[SerializeField]' (not serialized in original metadata).");
+            }
 
             var skipRedundantSerializeField = candField.DeclaredAccessibility == Accessibility.Public;
             VerifyCustomAttributes(refField.CustomAttributes, candField.GetAttributes(), fieldLabel, targetPrefix: null,
@@ -239,6 +246,14 @@ internal sealed class AttributeContractVerifier(ReferenceModuleLoader moduleLoad
                 VerifyTypeRecursive(refNested, candNestedType, mismatches, serializedBackingProps: null);
         }
     }
+
+    private static bool HasSerializeField(IList<CustomAttribute> refAttributes) =>
+        refAttributes.Any(ca =>
+            string.Equals(ca.Constructor?.DeclaringType?.FullName, "UnityEngine.SerializeField", StringComparison.Ordinal));
+
+    private static bool HasSerializeField(IReadOnlyList<AttributeData> candAttributes) =>
+        candAttributes.Any(ad =>
+            string.Equals(FormatRoslynType(ad.AttributeClass), "UnityEngine.SerializeField", StringComparison.Ordinal));
 
     private static void VerifyCustomAttributes(
         IList<CustomAttribute> refAttributes,
