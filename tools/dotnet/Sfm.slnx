@@ -11,7 +11,6 @@
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Sfm.AssetRipper/Sfm.AssetRipper.csproj" />
-    <Project Path="Sfm.D3DDisassembler/Sfm.D3DDisassembler.csproj" />
     <Project Path="Sfm.Tools/Sfm.Tools.csproj" />
   </Folder>
   <Folder Name="/Vendor/">
@@ -32,6 +31,5 @@
     <Project Path="../../vendor/asset-ripper/install/Source/AssetRipper.SourceGenerated.Extensions/AssetRipper.SourceGenerated.Extensions.csproj" />
     <Project Path="../../vendor/asset-ripper/install/Source/AssetRipper.SourceGenerated.Extensions.SourceGenerator/AssetRipper.SourceGenerated.Extensions.SourceGenerator.csproj" />
     <Project Path="../../vendor/asset-ripper/install/Source/AssetRipper.Yaml/AssetRipper.Yaml.csproj" />
-    <Project Path="../../vendor/shader-ripper/install/src/ShaderRipper/ShaderRipper.csproj" />
   </Folder>
 </Solution>

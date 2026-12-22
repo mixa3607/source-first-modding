@@ -50,7 +50,6 @@ check_vendor() {
     fi
 
     check_vendor_install asset-ripper required Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj
-    check_vendor_install shader-ripper required src/ShaderRipper/ShaderRipper.csproj
     check_vendor_install opencode required opencode
 
     check_vendor_install 3dmigoto optional cmd_Decompiler.exe

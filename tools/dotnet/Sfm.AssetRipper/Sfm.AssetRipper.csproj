@@ -14,18 +14,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sfm.Common\Sfm.Common.csproj" />
-    <ProjectReference Include="..\Sfm.D3DDisassembler\Sfm.D3DDisassembler.csproj"
-                      ReferenceOutputAssembly="false"
-                      SetTargetFramework="TargetFramework=net472" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
     <ProjectReference Include="..\..\..\vendor\asset-ripper\install\Source\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
-    <ProjectReference Include="..\..\..\vendor\shader-ripper\install\src\ShaderRipper\ShaderRipper.csproj" />
   </ItemGroup>
-
-  <Target Name="CopyD3DDisassembler" AfterTargets="Build">
-    <Copy SourceFiles="..\Sfm.D3DDisassembler\bin\$(_BuildHost)\$(Configuration)\net472\Sfm.D3DDisassembler.exe"
-          DestinationFolder="$(OutDir)"
-          SkipUnchangedFiles="true" />
-  </Target>
 
 </Project>

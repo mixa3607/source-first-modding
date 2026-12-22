@@ -26,10 +26,8 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Prepare AssetRipper and ShaderRipper vendor dependencies
-        run: |
-          ./vendor/asset-ripper/fetch.sh
-          ./vendor/shader-ripper/fetch.sh
+      - name: Prepare AssetRipper vendor dependency
+        run: ./vendor/asset-ripper/fetch.sh
 
       - name: Build .NET solution
         run: dotnet build tools/dotnet/Sfm.slnx -c Release

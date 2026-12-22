@@ -30,10 +30,6 @@ internal static class CommandRegistration
         {
             Description = "Existing Unity project directory whose live .meta GUIDs should be preserved",
         });
-        var decompileShadersOpt = command.AddOption(new Option<bool>("--decompile-shaders")
-        {
-            Description = "Decompile shaders via ShaderRipper instead of exporting DummyShader stubs",
-        });
         var logFileOpt = command.AddOption(new Option<string>("--log-file")
         {
             Description = "Write AssetRipper diagnostic log to this file",
@@ -51,7 +47,6 @@ internal static class CommandRegistration
                     UnityProjectDir: r.GetValue(unityProjectOpt),
                     PrimaryContentDir: r.GetValue(primaryContentOpt),
                     GuidBaselineDir: r.GetValue(guidBaselineOpt),
-                    DecompileShaders: r.GetValue(decompileShadersOpt),
                     LogFilePath: r.GetValue(logFileOpt),
                     Overwrite: r.GetValue(overwriteOpt)),
                 r.GetValue(outputOpt)!));

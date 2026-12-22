@@ -14,7 +14,3 @@
 	path = mods/BepInEx--BepInEx/sources
 	url = https://github.com/BepInEx/BepInEx.git
 	branch = master
-[submodule "vendor/shader-ripper/sources"]
-	path = vendor/shader-ripper/sources
-	url = https://github.com/StArraySharp/ShaderRipper.git
-	branch = main

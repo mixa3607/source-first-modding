@@ -89,7 +89,6 @@ dotnet_built=0
 ensure_vendor_dotnet() {
     local missing=()
     [[ -d "$root/vendor/asset-ripper/install/Source" ]] || missing+=("./vendor/asset-ripper/fetch.sh")
-    [[ -d "$root/vendor/shader-ripper/install/src/ShaderRipper" ]] || missing+=("./vendor/shader-ripper/fetch.sh")
     if ((${#missing[@]} > 0)); then
         echo "Missing vendor sources for Sfm.slnx; run: ${missing[*]}" >&2
         exit 1

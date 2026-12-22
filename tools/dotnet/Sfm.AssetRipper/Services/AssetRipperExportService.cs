@@ -17,7 +17,6 @@ internal sealed record AssetRipperExportOptions(
     string? UnityProjectDir,
     string? PrimaryContentDir,
     string? GuidBaselineDir,
-    bool DecompileShaders,
     string? LogFilePath,
     bool Overwrite);
 
