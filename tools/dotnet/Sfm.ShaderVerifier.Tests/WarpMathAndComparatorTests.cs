@@ -1,4 +1,4 @@
-using Sfm.ShaderVerifier.Models;
+using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Warp;
 using Xunit;
 
@@ -11,7 +11,7 @@ public sealed class WarpMathAndComparatorTests
     {
         var env = ProbeUniforms.BuildLogicalUniforms(
             frame: 1,
-            new Dictionary<string, ContractProperty>(StringComparer.Ordinal),
+            new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal),
             zeroFallback: false);
 
         var mObj = env["unity_ObjectToWorld"];
@@ -41,7 +41,7 @@ public sealed class WarpMathAndComparatorTests
     [Fact]
     public void ProbeUniformsClampsHugeRangesAndAppliesZeroFallbackSelectively()
     {
-        var props = new Dictionary<string, ContractProperty>(StringComparer.Ordinal)
+        var props = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal)
         {
             ["_HugeSeed"] = new("_HugeSeed", 3, [500, 0, 1_000_000, 0]),
         };

@@ -40,7 +40,7 @@ internal sealed class UnityShaderMigrateService(
         if (!Directory.Exists(primaryRoot))
             throw new DirectoryNotFoundException($"Primary root directory not found: '{primaryRoot}'.");
 
-        var staleDir = ResolveStaleDir(overridesDir);
+        var staleDir = UnityShaderOverrideStore.ResolveStaleDir(overridesDir);
         var entries = _store.LoadOverrides(overridesDir);
         if (entries.Count == 0)
         {
@@ -48,50 +48,52 @@ internal sealed class UnityShaderMigrateService(
             return new UnityShaderMigrateResult(overridesDir, staleDir, options.DryRun, 0, [], [], [], []);
         }
 
-        var dbByName = UnityShaderHash.QueryShaderRecords(unityDbPath)
-            .ToDictionary(r => r.Name, StringComparer.Ordinal);
-
         var keptUnchanged = new List<string>();
         var updatedBindings = new List<string>();
         var stashedStale = new List<string>();
         var deletedUpstream = new List<string>();
 
-        foreach (var entry in entries)
+        foreach (var inspection in _store.InspectOverrides(entries, unityDbPath, primaryRoot))
         {
+            var entry = inspection.Entry;
             var sidecar = entry.Sidecar;
-            if (!dbByName.TryGetValue(sidecar.ShaderName, out var dbRec))
-            {
-                deletedUpstream.Add(sidecar.ShaderName);
-                if (!options.DryRun)
-                    MoveToStale(entry, staleDir);
-                continue;
-            }
 
-            var fullJsonPath = Path.Combine(primaryRoot, dbRec.JsonPath);
-            if (!File.Exists(fullJsonPath))
-                throw new FileNotFoundException($"Shader JSON dump not found: '{fullJsonPath}'.", fullJsonPath);
-
-            var currentSha = UnityShaderHash.ComputeSourceSha256FromFile(fullJsonPath);
-            if (!string.Equals(currentSha, sidecar.SourceSha256, StringComparison.OrdinalIgnoreCase))
+            switch (inspection.Status)
             {
-                stashedStale.Add(sidecar.ShaderName);
-                if (!options.DryRun)
-                    MoveToStale(entry, staleDir);
-                continue;
-            }
+                case ShaderOverrideStatus.MissingUpstream:
+                    deletedUpstream.Add(sidecar.ShaderName);
+                    if (!options.DryRun)
+                        MoveToStale(entry, staleDir);
+                    break;
 
-            keptUnchanged.Add(sidecar.ShaderName);
-            var guidChanged = !string.Equals(dbRec.Guid, sidecar.Guid, StringComparison.OrdinalIgnoreCase);
-            var pathChanged = !string.Equals(dbRec.AssetPath, sidecar.AssetPath, StringComparison.Ordinal);
-            if (guidChanged || pathChanged)
-            {
-                updatedBindings.Add(sidecar.ShaderName);
-                if (!options.DryRun)
-                {
-                    _store.WriteSidecar(
-                        entry.SidecarPath,
-                        sidecar with { Guid = dbRec.Guid, AssetPath = dbRec.AssetPath });
-                }
+                case ShaderOverrideStatus.MissingDump:
+                    throw new FileNotFoundException(
+                        $"Shader JSON dump not found: '{inspection.MissingDumpPath}'.",
+                        inspection.MissingDumpPath);
+
+                case ShaderOverrideStatus.Stale:
+                    stashedStale.Add(sidecar.ShaderName);
+                    if (!options.DryRun)
+                        MoveToStale(entry, staleDir);
+                    break;
+
+                case ShaderOverrideStatus.Valid:
+                    keptUnchanged.Add(sidecar.ShaderName);
+                    var dbRec = inspection.DbRecord!;
+                    var guidChanged = !string.Equals(dbRec.Guid, sidecar.Guid, StringComparison.OrdinalIgnoreCase);
+                    var pathChanged = !string.Equals(dbRec.AssetPath, sidecar.AssetPath, StringComparison.Ordinal);
+                    if (guidChanged || pathChanged)
+                    {
+                        updatedBindings.Add(sidecar.ShaderName);
+                        if (!options.DryRun)
+                        {
+                            _store.WriteSidecar(
+                                entry.SidecarPath,
+                                sidecar with { Guid = dbRec.Guid, AssetPath = dbRec.AssetPath });
+                        }
+                    }
+
+                    break;
             }
         }
 
@@ -151,13 +153,6 @@ internal sealed class UnityShaderMigrateService(
             : Path.GetDirectoryName(unityDbPath)!;
 
         return (overridesDir, unityDbPath, primaryRoot);
-    }
-
-    private static string ResolveStaleDir(string overridesDir)
-    {
-        var trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(overridesDir));
-        var parent = Path.GetDirectoryName(trimmed) ?? trimmed;
-        return Path.Combine(parent, "stale");
     }
 
     private static void MoveToStale(ShaderOverrideEntry entry, string staleDir)

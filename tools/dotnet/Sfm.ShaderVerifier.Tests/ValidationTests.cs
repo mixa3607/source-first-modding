@@ -1,3 +1,4 @@
+using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Models;
 using Sfm.ShaderVerifier.Validation;
 using Sfm.UnityShaderCompiler;
@@ -67,7 +68,7 @@ public sealed class ValidationTests : IDisposable
         var newVs = MakeBindings(vars: [], textures: []);
         var newPs = MakeBindings(vars: ["_Wind", "_Color"], textures: ["_MainTex"]);
 
-        var props = new Dictionary<string, ContractProperty>(StringComparer.Ordinal)
+        var props = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal)
         {
             ["_Wind"] = new("_Wind", 2, [1]),
             ["_Color"] = new("_Color", 0, [1, 1, 1, 1]),
@@ -106,6 +107,8 @@ public sealed class ValidationTests : IDisposable
             Path.Combine(psDir, "ProjectSettings.asset"),
             """
             %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!129 &1
             PlayerSettings:
               m_ActiveColorSpace: 0
               m_BuildTargetGroupLightmapEncodingQuality:
@@ -126,6 +129,39 @@ public sealed class ValidationTests : IDisposable
         Assert.Equal(pkgLocal.Replace('\\', '/'), redirects["Packages/com.unity.urp"]);
         Assert.Equal(pkgCache.Replace('\\', '/'), redirects["Packages/com.unity.core"]);
         Assert.Equal(builtIn.Replace('\\', '/'), redirects["Packages/com.unity.ugui"]);
+    }
+
+    [Fact]
+    public void StripCommentsAndExtractPropertiesBlockIgnoreCommentedAndBodyMatches()
+    {
+        const string src = """
+            // Shader "Fake/Commented"
+            Shader "Real/Name" {
+                Properties {
+                    // _Ghost ("Ghost", Float) = 0
+                    /* _Block ("Block", Float) = 0 */
+                    _MainTex ("Texture // not comment", 2D) = "white" {}
+                }
+                SubShader {
+                    Pass {
+                        CGPROGRAM
+                        float _BodyOnly(float x) { return x; }
+                        ENDCG
+                    }
+                }
+            }
+            """;
+
+        var stripped = ShaderVerificationRunner.StripComments(src);
+        Assert.DoesNotContain("Fake/Commented", stripped);
+        Assert.DoesNotContain("_Ghost", stripped);
+        Assert.DoesNotContain("_Block", stripped);
+        Assert.Contains("Texture // not comment", stripped);
+
+        var propsBlock = ShaderVerificationRunner.ExtractPropertiesBlock(stripped);
+        Assert.NotNull(propsBlock);
+        Assert.Contains("_MainTex", propsBlock);
+        Assert.DoesNotContain("_BodyOnly", propsBlock);
     }
 
     private static CompiledStageBindings MakeBindings(string[] vars, string[] textures)

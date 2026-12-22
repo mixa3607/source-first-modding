@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Models;
 using Sfm.ShaderVerifier.Validation;
 using Sfm.UnityShaderCompiler;
@@ -140,34 +141,44 @@ internal sealed class WarpEvaluator : IDisposable
     public WarpEvalResult Evaluate(
         byte[] origVs,
         CompiledStageBindings origVsB,
+        DxbcStageInfo origVsInfo,
         byte[] origPs,
         CompiledStageBindings origPsB,
+        DxbcStageInfo origPsInfo,
         byte[] newVs,
         CompiledStageBindings newVsB,
+        DxbcStageInfo newVsInfo,
         byte[] newPs,
         CompiledStageBindings newPsB,
-        IReadOnlyDictionary<string, ContractProperty> propHints,
+        DxbcStageInfo newPsInfo,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         int frames = 4)
     {
         try
         {
             var targets = Math.Max(
-                DxbcReflectionInspector.CountPixelTargets(origPs),
-                DxbcReflectionInspector.CountPixelTargets(newPs));
+                DxbcReflectionInspector.CountPixelTargets(origPsInfo.Outputs),
+                DxbcReflectionInspector.CountPixelTargets(newPsInfo.Outputs));
             var accumulator = new FrameComparisonAccumulator(RtWidth, RtHeight, Sentinel, targets);
 
-            var origVsRefl = DxbcReflectionInspector.ReadStageReflection(origVs);
-            var origPsRefl = DxbcReflectionInspector.ReadStageReflection(origPs);
-            var newVsRefl = DxbcReflectionInspector.ReadStageReflection(newVs);
-            var newPsRefl = DxbcReflectionInspector.ReadStageReflection(newPs);
+            using var origVsShader = _device.CreateVertexShader(origVs);
+            using var origPsShader = _device.CreatePixelShader(origPs);
+            using var origLayout = CreateInputLayoutForVs(origVs, origVsInfo.Inputs);
+            using var newVsShader = _device.CreateVertexShader(newVs);
+            using var newPsShader = _device.CreatePixelShader(newPs);
+            using var newLayout = CreateInputLayoutForVs(newVs, newVsInfo.Inputs);
 
             void RunProbeFrame(FrameComparisonAccumulator targetAcc, int frameIdx, bool zeroFallback)
             {
                 var env = ProbeUniforms.BuildLogicalUniforms(frameIdx, propHints, zeroFallback);
-                var (origRts, origDepth) = RenderOne(origVs, origVsB, origVsRefl, origPs, origPsB, origPsRefl, env,
-                    propHints, targets, zeroFallback);
-                var (newRts, newDepth) = RenderOne(newVs, newVsB, newVsRefl, newPs, newPsB, newPsRefl, env,
-                    propHints, targets, zeroFallback);
+                var (origRts, origDepth) = RenderOne(
+                    origVsShader, origLayout, origVsB, origVsInfo.Reflection,
+                    origPsShader, origPsB, origPsInfo.Reflection,
+                    env, propHints, targets, zeroFallback);
+                var (newRts, newDepth) = RenderOne(
+                    newVsShader, newLayout, newVsB, newVsInfo.Reflection,
+                    newPsShader, newPsB, newPsInfo.Reflection,
+                    env, propHints, targets, zeroFallback);
                 targetAcc.Accumulate(origRts, origDepth, newRts, newDepth);
             }
 
@@ -189,20 +200,18 @@ internal sealed class WarpEvaluator : IDisposable
     }
 
     private (float[][] Rts, float[] Depth) RenderOne(
-        byte[] vsDxbc,
+        ID3D11VertexShader vs,
+        ID3D11InputLayout? layout,
         CompiledStageBindings vsB,
         StageReflectionInfo vsRefl,
-        byte[] psDxbc,
+        ID3D11PixelShader ps,
         CompiledStageBindings psB,
         StageReflectionInfo psRefl,
         Dictionary<string, float[]> env,
-        IReadOnlyDictionary<string, ContractProperty> propHints,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         int targets,
         bool zeroFallback)
     {
-        using var vs = _device.CreateVertexShader(vsDxbc);
-        using var ps = _device.CreatePixelShader(psDxbc);
-        using var layout = CreateInputLayoutForVs(vsDxbc);
         var tempBufs = new List<ID3D11Buffer>();
 
         try
@@ -269,9 +278,8 @@ internal sealed class WarpEvaluator : IDisposable
         }
     }
 
-    private ID3D11InputLayout? CreateInputLayoutForVs(byte[] vsDxbc)
+    private ID3D11InputLayout? CreateInputLayoutForVs(byte[] vsDxbc, IReadOnlyList<SignatureElement> inputs)
     {
-        var (inputs, _) = DxbcReflectionInspector.ReadSignatures(vsDxbc);
         var elements = new List<InputElementDescription>();
         foreach (var inp in inputs)
         {
@@ -308,7 +316,7 @@ internal sealed class WarpEvaluator : IDisposable
         StageReflectionInfo stageRefl,
         bool isVs,
         Dictionary<string, float[]> env,
-        IReadOnlyDictionary<string, ContractProperty> propHints,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         List<ID3D11Buffer> tempBufs,
         bool zeroFallback)
     {
@@ -368,7 +376,7 @@ internal sealed class WarpEvaluator : IDisposable
     private static ShaderVariableType ResolveVarType(
         string name,
         StageReflectionInfo stageRefl,
-        IReadOnlyDictionary<string, ContractProperty> propHints)
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints)
     {
         if (stageRefl.VariableTypes.TryGetValue(name, out var reflected))
             return reflected;

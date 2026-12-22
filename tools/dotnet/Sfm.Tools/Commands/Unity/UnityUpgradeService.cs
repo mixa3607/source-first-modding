@@ -429,10 +429,8 @@ internal sealed class UnityUpgradeService(
             }
         }
 
-        if (OperatingSystem.IsLinux() && WslInterop.IsWindowsPath(raw))
-            return await WslInterop.ToWslPathAsync(raw, cancellationToken);
-
-        return Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(raw, baseDir);
+        var resolved = await WslInterop.ResolveHostPathAsync(raw, cancellationToken);
+        return Path.IsPathRooted(resolved) ? Path.GetFullPath(resolved) : Path.GetFullPath(resolved, baseDir);
     }
 
     private static async Task ProjectBlob3WayAsync(

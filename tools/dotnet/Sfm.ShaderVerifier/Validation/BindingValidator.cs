@@ -1,11 +1,11 @@
-using Sfm.ShaderVerifier.Models;
+using Sfm.Common.Models;
 using Sfm.UnityShaderCompiler;
 
 namespace Sfm.ShaderVerifier.Validation;
 
 public static class BindingValidator
 {
-    public static CompiledStageBindings ToStageBindings(ContractStageParams? stageParams)
+    public static CompiledStageBindings ToStageBindings(ShaderStageParams? stageParams)
     {
         var bindings = new CompiledStageBindings();
         if (stageParams is null)
@@ -75,7 +75,7 @@ public static class BindingValidator
         CompiledStageBindings origPs,
         CompiledStageBindings newVs,
         CompiledStageBindings newPs,
-        IReadOnlyDictionary<string, ContractProperty> propHints)
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints)
     {
         var issues = new List<string>();
         var newTextures = new HashSet<string>(StringComparer.Ordinal);

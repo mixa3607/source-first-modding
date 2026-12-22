@@ -1,3 +1,6 @@
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
+
 namespace Sfm.ShaderVerifier.Validation;
 
 public static class UnityProjectEnvironment
@@ -25,27 +28,11 @@ public static class UnityProjectEnvironment
         if (!string.IsNullOrWhiteSpace(explicitColorSpace))
             return explicitColorSpace.Trim().Equals("gamma", StringComparison.OrdinalIgnoreCase);
 
-        if (string.IsNullOrEmpty(projectRoot))
+        var playerSettings = TryLoadPlayerSettings(projectRoot);
+        if (playerSettings is null)
             return false;
 
-        var psPath = Path.Combine(projectRoot, "ProjectSettings", "ProjectSettings.asset");
-        if (!File.Exists(psPath))
-            return false;
-
-        try
-        {
-            foreach (var line in File.ReadLines(psPath))
-            {
-                var idx = line.IndexOf("m_ActiveColorSpace:", StringComparison.Ordinal);
-                if (idx >= 0)
-                    return line[(idx + "m_ActiveColorSpace:".Length)..].Trim() == "0";
-            }
-        }
-        catch (IOException)
-        {
-        }
-
-        return false;
+        return TryGetScalar(playerSettings, "m_ActiveColorSpace") == "0";
     }
 
     public static string? ResolveLightmapEncoding(string? explicitEncoding, string? projectRoot)
@@ -53,52 +40,34 @@ public static class UnityProjectEnvironment
         if (!string.IsNullOrWhiteSpace(explicitEncoding))
             return explicitEncoding.Trim().ToLowerInvariant();
 
-        if (string.IsNullOrEmpty(projectRoot))
+        var playerSettings = TryLoadPlayerSettings(projectRoot);
+        if (playerSettings is null)
             return null;
 
-        var psPath = Path.Combine(projectRoot, "ProjectSettings", "ProjectSettings.asset");
-        if (!File.Exists(psPath))
-            return null;
-
-        try
+        if (!playerSettings.Children.TryGetValue(
+                new YamlScalarNode("m_BuildTargetGroupLightmapEncodingQuality"),
+                out var listNode) ||
+            listNode is not YamlSequenceNode seq)
         {
-            var inLmSection = false;
-            var isStandalone = false;
-            foreach (var raw in File.ReadLines(psPath))
-            {
-                var line = raw.Trim();
-                if (line.StartsWith("m_BuildTargetGroupLightmapEncodingQuality:", StringComparison.Ordinal))
-                {
-                    inLmSection = true;
-                    isStandalone = false;
-                    continue;
-                }
-
-                if (!inLmSection)
-                    continue;
-
-                if (raw.Length > 2 && raw[2] != ' ' && raw[2] != '-')
-                    break;
-
-                if (line.StartsWith("- m_BuildTarget:", StringComparison.Ordinal) ||
-                    line.StartsWith("m_BuildTarget:", StringComparison.Ordinal))
-                {
-                    isStandalone = line.Contains("Standalone", StringComparison.OrdinalIgnoreCase);
-                }
-                else if (isStandalone && line.StartsWith("m_EncodingQuality:", StringComparison.Ordinal))
-                {
-                    return line["m_EncodingQuality:".Length..].Trim() switch
-                    {
-                        "0" => "dldr",
-                        "1" => "rgbm",
-                        "2" => "hdr",
-                        _ => null,
-                    };
-                }
-            }
+            return null;
         }
-        catch (IOException)
+
+        foreach (var item in seq.Children)
         {
+            if (item is not YamlMappingNode entry)
+                continue;
+
+            var target = TryGetScalar(entry, "m_BuildTarget");
+            if (target is null || !target.Contains("Standalone", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            return TryGetScalar(entry, "m_EncodingQuality") switch
+            {
+                "0" => "dldr",
+                "1" => "rgbm",
+                "2" => "hdr",
+                _ => null,
+            };
         }
 
         return null;
@@ -117,6 +86,45 @@ public static class UnityProjectEnvironment
         ScanPackageDir(Path.Combine(unityDataDir, "Resources", "PackageManager", "BuiltInPackages"), stripAtVersion: false, map);
         return map;
     }
+
+    private static YamlMappingNode? TryLoadPlayerSettings(string? projectRoot)
+    {
+        if (string.IsNullOrEmpty(projectRoot))
+            return null;
+
+        var psPath = Path.Combine(projectRoot, "ProjectSettings", "ProjectSettings.asset");
+        if (!File.Exists(psPath))
+            return null;
+
+        try
+        {
+            var yaml = new YamlStream();
+            using var reader = new StreamReader(psPath);
+            yaml.Load(reader);
+            foreach (var doc in yaml.Documents)
+            {
+                if (doc.RootNode is YamlMappingNode root &&
+                    root.Children.TryGetValue(new YamlScalarNode("PlayerSettings"), out var psNode) &&
+                    psNode is YamlMappingNode playerSettings)
+                {
+                    return playerSettings;
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (YamlException)
+        {
+        }
+
+        return null;
+    }
+
+    private static string? TryGetScalar(YamlMappingNode map, string key) =>
+        map.Children.TryGetValue(new YamlScalarNode(key), out var node) && node is YamlScalarNode scalar
+            ? scalar.Value?.Trim()
+            : null;
 
     private static void ScanPackageDir(string dir, bool stripAtVersion, Dictionary<string, string> map)
     {

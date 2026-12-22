@@ -120,6 +120,17 @@ Validates committed shader overrides (`<slug>.shader` + `<slug>.json` under `dat
   [--dry-run] [--repo-root .]
 ```
 
+### `unity scan-shaders`
+
+Scans `Assets/**/*.shader` in a Unity project for shader names, `.shader.meta` GUIDs, `DummyShader` stubs, and resolves the sibling `stale/` directory for `shader-reconstruct`.
+
+```sh
+./tools/sfm-tools.sh unity scan-shaders \
+  --project /path/to/unity-project \
+  [--overrides-dir extracted/reconstructed-shaders/overrides] \
+  [--repo-root .]
+```
+
 ### `unity check-shader`
 
 Compiles a candidate `.shader` with Unity's `UnityShaderCompiler.exe` (`d3d11`, resolving local/package includes and project color-space/lightmap settings), validates `UsePass` declarations, DXBC `VS -> PS` linkage, and material bindings, and verifies headless Direct3D 11 WARP render equivalence against the contract's original game DXBC blobs. Requires Windows `.NET 10` runtime (`dotnet.exe` on Windows `PATH`, checked by `./tools/doctor.sh`). Exits `0` when passed, `1` when verification fails, `2` on invalid input or tool error.

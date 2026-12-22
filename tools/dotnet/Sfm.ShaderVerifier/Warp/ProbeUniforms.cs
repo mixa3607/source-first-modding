@@ -1,5 +1,5 @@
 using System.Numerics;
-using Sfm.ShaderVerifier.Models;
+using Sfm.Common.Models;
 using Sfm.UnityShaderCompiler;
 
 namespace Sfm.ShaderVerifier.Warp;
@@ -10,7 +10,7 @@ public static class ProbeUniforms
 
     public static Dictionary<string, float[]> BuildLogicalUniforms(
         int frame,
-        IReadOnlyDictionary<string, ContractProperty> propHints,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         bool zeroFallback)
     {
         var env = new Dictionary<string, float[]>(StringComparer.Ordinal);

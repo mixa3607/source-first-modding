@@ -10,15 +10,27 @@ public sealed record StageReflectionInfo(
     Dictionary<int, bool> SamplerIsComparison,
     Dictionary<string, ShaderVariableType> VariableTypes);
 
+public sealed record DxbcStageInfo(
+    List<SignatureElement> Inputs,
+    List<SignatureElement> Outputs,
+    StageReflectionInfo Reflection)
+{
+    public static DxbcStageInfo Empty { get; } = new(
+        [],
+        [],
+        new StageReflectionInfo([], [], new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal)));
+}
+
 public static class DxbcReflectionInspector
 {
-    public static (List<SignatureElement> Inputs, List<SignatureElement> Outputs) ReadSignatures(byte[] dxbc)
+    public static DxbcStageInfo InspectStage(byte[] dxbc)
     {
         if (dxbc.Length == 0)
-            return ([], []);
+            return DxbcStageInfo.Empty;
 
         using var reflection = Compiler.Reflect<ID3D11ShaderReflection>(dxbc);
         var desc = reflection.Description;
+
         var inputs = new List<SignatureElement>((int)desc.InputParameters);
         for (uint i = 0; i < desc.InputParameters; i++)
             inputs.Add(ToElement(reflection.GetInputParameterDescription(i)));
@@ -27,40 +39,10 @@ public static class DxbcReflectionInspector
         for (uint i = 0; i < desc.OutputParameters; i++)
             outputs.Add(ToElement(reflection.GetOutputParameterDescription(i)));
 
-        return (inputs, outputs);
-    }
-
-    public static int CountPixelTargets(byte[] psDxbc)
-    {
-        var (_, outputs) = ReadSignatures(psDxbc);
-        return CountPixelTargets(outputs);
-    }
-
-    public static int CountPixelTargets(IReadOnlyList<SignatureElement> outputs)
-    {
-        var maxTarget = -1;
-        foreach (var output in outputs)
-        {
-            if (output.SemanticName.Equals("SV_Target", StringComparison.OrdinalIgnoreCase) &&
-                (int)output.SemanticIndex > maxTarget)
-            {
-                maxTarget = (int)output.SemanticIndex;
-            }
-        }
-
-        return Math.Clamp(maxTarget + 1, 0, 4);
-    }
-
-    public static StageReflectionInfo ReadStageReflection(byte[] dxbc)
-    {
         var dims = new Dictionary<int, ShaderResourceViewDimension>();
         var samplers = new Dictionary<int, bool>();
         var varTypes = new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal);
-        if (dxbc.Length == 0)
-            return new StageReflectionInfo(dims, samplers, varTypes);
 
-        using var reflection = Compiler.Reflect<ID3D11ShaderReflection>(dxbc);
-        var desc = reflection.Description;
         for (uint i = 0; i < desc.BoundResources; i++)
         {
             var binding = reflection.GetResourceBindingDescription(i);
@@ -91,14 +73,22 @@ public static class DxbcReflectionInspector
             }
         }
 
-        return new StageReflectionInfo(dims, samplers, varTypes);
+        return new DxbcStageInfo(inputs, outputs, new StageReflectionInfo(dims, samplers, varTypes));
     }
 
-    public static List<string> CheckVsPsLinkage(byte[] vsDxbc, byte[] psDxbc)
+    public static int CountPixelTargets(IReadOnlyList<SignatureElement> outputs)
     {
-        var (_, vsOutputs) = ReadSignatures(vsDxbc);
-        var (psInputs, _) = ReadSignatures(psDxbc);
-        return CheckVsPsLinkage(vsOutputs, psInputs);
+        var maxTarget = -1;
+        foreach (var output in outputs)
+        {
+            if (output.SemanticName.Equals("SV_Target", StringComparison.OrdinalIgnoreCase) &&
+                (int)output.SemanticIndex > maxTarget)
+            {
+                maxTarget = (int)output.SemanticIndex;
+            }
+        }
+
+        return Math.Clamp(maxTarget + 1, 0, 4);
     }
 
     public static List<string> CheckVsPsLinkage(

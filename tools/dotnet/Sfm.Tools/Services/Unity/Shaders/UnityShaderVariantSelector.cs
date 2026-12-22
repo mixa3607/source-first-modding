@@ -55,6 +55,8 @@ internal static class UnityShaderVariantSelector
         "m_KeywordIndices",
     ];
 
+    public static bool IsStandardKeyword(string keyword) => StandardKeywords.Contains(keyword);
+
     public static Dictionary<int, string> ReadKeywordLookup(
         JsonElement parsedForm,
         Dictionary<int, string> invNameIndices)

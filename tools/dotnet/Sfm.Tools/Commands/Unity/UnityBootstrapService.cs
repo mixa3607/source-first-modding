@@ -117,9 +117,7 @@ internal sealed class UnityBootstrapService(
                 $"Unity {config.UnityVersion} executable is not configured. Set unityProject.unityExe in game.local.yaml or UNITY_EXE.");
         }
 
-        var resolved = OperatingSystem.IsLinux() && WslInterop.IsWindowsPath(raw)
-            ? await WslInterop.ToWslPathAsync(raw, cancellationToken)
-            : raw;
+        var resolved = await WslInterop.ResolveHostPathAsync(raw, cancellationToken);
         if (!File.Exists(resolved))
             throw new FileNotFoundException($"Unity executable not found: '{resolved}'.", resolved);
 

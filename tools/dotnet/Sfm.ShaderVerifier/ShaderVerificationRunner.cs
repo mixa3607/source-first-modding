@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Models;
 using Sfm.ShaderVerifier.Validation;
 using Sfm.ShaderVerifier.Warp;
@@ -26,34 +27,50 @@ internal static class ShaderVerificationRunner
         PropertyNameCaseInsensitive = true,
     };
 
+    private static readonly Regex CommentsRegex = new(
+        @"""(?:\\.|[^""\\])*""|//[^\r\n]*|/\*[\s\S]*?\*/",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ShaderHeaderRegex = new(
+        @"^\s*Shader\s+""([^""]+)""",
+        RegexOptions.Multiline | RegexOptions.Compiled);
+
+    private static readonly Regex PropertiesHeaderRegex = new(
+        @"\bProperties\s*\{",
+        RegexOptions.Compiled);
+
     public static ShaderVerificationReport Run(ShaderVerificationRequest request)
     {
         if (!string.IsNullOrEmpty(request.DumpDxbcDir))
             Directory.CreateDirectory(request.DumpDxbcDir);
 
         var sw = Stopwatch.StartNew();
-        var contractJson = File.ReadAllText(request.ContractPath, Encoding.UTF8);
+        var fullContractPath = Path.GetFullPath(request.ContractPath);
+        var contractDir = Path.GetDirectoryName(fullContractPath) ?? string.Empty;
+        var contractJson = File.ReadAllText(fullContractPath, Encoding.UTF8);
         var contract = JsonSerializer.Deserialize<ShaderContractDocument>(contractJson, JsonReadOptions)
             ?? throw new InvalidDataException($"Failed to parse shader contract JSON: '{request.ContractPath}'.");
 
         var fullShaderPath = Path.GetFullPath(request.ShaderPath);
         var shaderSource = File.ReadAllText(fullShaderPath, Encoding.UTF8);
+        var uncommentedSource = StripComments(shaderSource);
 
         var globalErrors = new List<string>();
         var variantReports = new List<VariantVerificationReport>();
 
-        var nameMatch = Regex.Match(shaderSource, @"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline);
+        var nameMatch = ShaderHeaderRegex.Match(uncommentedSource);
         if (!nameMatch.Success || nameMatch.Groups[1].Value != contract.Name)
         {
             var actual = nameMatch.Success ? nameMatch.Groups[1].Value : "(none)";
             globalErrors.Add($"Shader name mismatch: expected '{contract.Name}', got '{actual}'");
         }
 
-        var propHints = new Dictionary<string, ContractProperty>(StringComparer.Ordinal);
+        var propertiesBlock = ExtractPropertiesBlock(uncommentedSource);
+        var propHints = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal);
         foreach (var p in contract.Properties)
         {
             propHints[p.Name] = p;
-            if (!Regex.IsMatch(shaderSource, $@"\b{Regex.Escape(p.Name)}\s*\("))
+            if (propertiesBlock is null || !Regex.IsMatch(propertiesBlock, $@"\b{Regex.Escape(p.Name)}\s*\("))
                 globalErrors.Add($"Missing Properties entry: '{p.Name}'");
         }
 
@@ -87,7 +104,7 @@ internal static class ShaderVerificationRunner
 
         foreach (var useName in usePasses)
         {
-            if (!Regex.IsMatch(shaderSource, $@"UsePass\s+""{Regex.Escape(useName)}""", RegexOptions.IgnoreCase))
+            if (!Regex.IsMatch(uncommentedSource, $@"\bUsePass\s+""{Regex.Escape(useName)}""", RegexOptions.IgnoreCase))
                 globalErrors.Add($"Missing UsePass entry: '{useName}'");
         }
 
@@ -108,6 +125,7 @@ internal static class ShaderVerificationRunner
                     EvaluatePassVariants(
                         normalPasses[npIdx],
                         pp.Snippets[npIdx],
+                        contractDir,
                         usc,
                         warp,
                         propHints,
@@ -126,12 +144,56 @@ internal static class ShaderVerificationRunner
         return new ShaderVerificationReport(contract.Name, overallPass, sw.ElapsedMilliseconds, globalErrors, variantReports);
     }
 
+    internal static string StripComments(string source) =>
+        CommentsRegex.Replace(source, match => match.Value[0] == '"' ? match.Value : string.Empty);
+
+    internal static string? ExtractPropertiesBlock(string uncommentedSource)
+    {
+        var match = PropertiesHeaderRegex.Match(uncommentedSource);
+        if (!match.Success)
+            return null;
+
+        var start = match.Index + match.Length;
+        var depth = 1;
+        var inString = false;
+        for (var i = start; i < uncommentedSource.Length; i++)
+        {
+            var c = uncommentedSource[i];
+            if (inString)
+            {
+                if (c == '\\' && i + 1 < uncommentedSource.Length)
+                    i++;
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+            }
+            else if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return uncommentedSource[start..i];
+            }
+        }
+
+        return null;
+    }
+
     private static void EvaluatePassVariants(
-        ContractPass pass,
+        ShaderContractPass pass,
         UscSnippet snippet,
+        string contractDir,
         UnityShaderCompilerClient usc,
         WarpEvaluator warp,
-        Dictionary<string, ContractProperty> propHints,
+        Dictionary<string, ShaderContractProperty> propHints,
         string includeBaseDir,
         string relShaderFile,
         string? dumpDxbcDir,
@@ -144,8 +206,8 @@ internal static class ShaderVerificationRunner
             if (passLightModeDefine is not null && !keywords.Contains(passLightModeDefine))
                 keywords.Add(passLightModeDefine);
 
-            var origVsDxbc = File.ReadAllBytes(variant.VsDxbcWin);
-            var origPsDxbc = File.ReadAllBytes(variant.PsDxbcWin);
+            var origVsDxbc = File.ReadAllBytes(ResolveContractRelativePath(variant.VsDxbc, contractDir));
+            var origPsDxbc = File.ReadAllBytes(ResolveContractRelativePath(variant.PsDxbc, contractDir));
 
             var vsRes = usc.CompileSnippet(snippet.Text, UscShaderStage.Vertex, keywords, includeBaseDir, relShaderFile);
             var psRes = usc.CompileSnippet(snippet.Text, UscShaderStage.Fragment, keywords, includeBaseDir, relShaderFile);
@@ -176,7 +238,12 @@ internal static class ShaderVerificationRunner
 
             if (report.Errors.Count == 0)
             {
-                var linkIssues = DxbcReflectionInspector.CheckVsPsLinkage(vsRes.Dxbc, psRes.Dxbc);
+                var origVsInfo = DxbcReflectionInspector.InspectStage(origVsDxbc);
+                var origPsInfo = DxbcReflectionInspector.InspectStage(origPsDxbc);
+                var newVsInfo = DxbcReflectionInspector.InspectStage(vsRes.Dxbc);
+                var newPsInfo = DxbcReflectionInspector.InspectStage(psRes.Dxbc);
+
+                var linkIssues = DxbcReflectionInspector.CheckVsPsLinkage(newVsInfo.Outputs, newPsInfo.Inputs);
                 report.LinkageIssues = linkIssues;
                 foreach (var li in linkIssues)
                     report.Errors.Add("LINKAGE: " + li);
@@ -191,8 +258,10 @@ internal static class ShaderVerificationRunner
                     report.Errors.Add("BINDING: " + mb);
 
                 var eval = warp.Evaluate(
-                    origVsDxbc, origVsB, origPsDxbc, origPsB,
-                    vsRes.Dxbc, vsRes.Bindings, psRes.Dxbc, psRes.Bindings,
+                    origVsDxbc, origVsB, origVsInfo,
+                    origPsDxbc, origPsB, origPsInfo,
+                    vsRes.Dxbc, vsRes.Bindings, newVsInfo,
+                    psRes.Dxbc, psRes.Bindings, newPsInfo,
                     propHints);
 
                 PopulateWarpMetrics(report, eval);
@@ -208,6 +277,11 @@ internal static class ShaderVerificationRunner
             variantReports.Add(report);
         }
     }
+
+    private static string ResolveContractRelativePath(string path, string contractDir) =>
+        Path.IsPathRooted(path) || string.IsNullOrEmpty(contractDir)
+            ? path
+            : Path.GetFullPath(Path.Combine(contractDir, path));
 
     private static void PopulateWarpMetrics(VariantVerificationReport report, WarpEvalResult eval)
     {

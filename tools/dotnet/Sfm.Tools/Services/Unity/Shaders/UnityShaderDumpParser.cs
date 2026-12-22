@@ -84,12 +84,20 @@ internal sealed class UnityShaderDumpParser
 
                         variantsCount++;
 
+                        var customKeywords = entry.GlobalKeywords
+                            .Concat(entry.LocalKeywords)
+                            .Where(k => !UnityShaderVariantSelector.IsStandardKeyword(k))
+                            .Distinct(StringComparer.Ordinal)
+                            .OrderBy(k => k, StringComparer.Ordinal)
+                            .ToList();
+
                         variants.Add(new ShaderVariantMeta(
                             Stage: stage,
                             Tag: tag,
                             BlobIndex: blobIndex,
                             GlobalKeywords: entry.GlobalKeywords,
                             LocalKeywords: entry.LocalKeywords,
+                            CustomKeywords: customKeywords,
                             DxbcFile: entry.Dxbc.Length > 0 ? fname : "",
                             HlslFile: entry.Dxbc.Length > 0
                                 ? UnityShaderFileNames.ReplaceDxbcSuffix(fname, UnityShaderFileNames.AnnotatedHlslSuffix)

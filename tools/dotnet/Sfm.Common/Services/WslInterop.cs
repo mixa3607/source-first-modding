@@ -184,6 +184,43 @@ public static class WslInterop
 
     public static string ToWindowsPath(string path) => ToWindowsPathAsync(path).GetAwaiter().GetResult();
 
+    public static Task<string> ResolveHostPathAsync(string path, CancellationToken cancellationToken = default) =>
+        OperatingSystem.IsLinux() && IsWindowsPath(path)
+            ? ToWslPathAsync(path, cancellationToken)
+            : Task.FromResult(path);
+
+    public static Task<string> ToWindowsPathIfLinuxAsync(string path, CancellationToken cancellationToken = default) =>
+        OperatingSystem.IsLinux() && !IsWindowsPath(path)
+            ? ToWindowsPathAsync(Path.GetFullPath(path), cancellationToken)
+            : Task.FromResult(path);
+
+    /// <summary>
+    /// Translates a host file path to a Windows path on WSL, caching parent-directory translations
+    /// to avoid spawning <c>wslpath</c> repeatedly for sibling files.
+    /// </summary>
+    public static async Task<string> ToWindowsPathCachedAsync(
+        string path,
+        IDictionary<string, string> dirCache,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsLinux() || IsWindowsPath(path))
+            return path;
+
+        var fullPath = Path.GetFullPath(path);
+        var dir = Path.GetDirectoryName(fullPath);
+        var name = Path.GetFileName(fullPath);
+        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(name))
+            return await ToWindowsPathAsync(fullPath, cancellationToken);
+
+        if (!dirCache.TryGetValue(dir, out var winDir))
+        {
+            winDir = await ToWindowsPathAsync(dir, cancellationToken);
+            dirCache[dir] = winDir;
+        }
+
+        return winDir.EndsWith('\\') ? winDir + name : winDir + "\\" + name;
+    }
+
     private static async Task<string?> ResolveWorkingDirectoryAsync(
         string? workingDirectory,
         CancellationToken cancellationToken)

@@ -23,11 +23,40 @@ public sealed record ShaderOverrideEntry(
     string SidecarPath,
     ReconstructedShaderSidecar Sidecar);
 
+public enum ShaderOverrideStatus
+{
+    Valid,
+    Stale,
+    MissingUpstream,
+    MissingDump,
+}
+
+public sealed record ShaderOverrideInspection(
+    ShaderOverrideEntry Entry,
+    ShaderOverrideStatus Status,
+    UnityShaderDbRecord? DbRecord,
+    string? MissingDumpPath = null);
+
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record RemainingDummyShader(
     string ShaderName,
     string AssetPath,
     string? Guid);
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record ProjectShaderInfo(
+    string ShaderName,
+    string AssetPath,
+    string FullPath,
+    string? Guid,
+    bool IsDummy);
+
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public sealed record ProjectShaderScanResult(
+    string ProjectDir,
+    string? StaleDir,
+    List<ProjectShaderInfo> Shaders,
+    List<string> DummyShaderNames);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderOverlayResult(
@@ -44,6 +73,13 @@ internal sealed class UnityShaderOverrideStore
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+
+    public static string ResolveStaleDir(string overridesDir)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(overridesDir));
+        var parent = Path.GetDirectoryName(trimmed) ?? trimmed;
+        return Path.Combine(parent, "stale");
+    }
 
     public List<ShaderOverrideEntry> LoadOverrides(string overridesDir)
     {
@@ -86,6 +122,71 @@ internal sealed class UnityShaderOverrideStore
     {
         var json = JsonSerializer.Serialize(sidecar, JsonOptions) + "\n";
         FileOps.WriteAllTextUtf8(sidecarPath, json);
+    }
+
+    public List<ShaderOverrideInspection> InspectOverrides(
+        IReadOnlyList<ShaderOverrideEntry> entries,
+        string unityDbPath,
+        string primaryRoot)
+    {
+        var dbByName = UnityShaderIndexRepository.QueryShaderRecords(unityDbPath)
+            .ToDictionary(r => r.Name, StringComparer.Ordinal);
+
+        var results = new List<ShaderOverrideInspection>(entries.Count);
+        foreach (var entry in entries)
+        {
+            if (!dbByName.TryGetValue(entry.Sidecar.ShaderName, out var dbRec))
+            {
+                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.MissingUpstream, null));
+                continue;
+            }
+
+            var fullJsonPath = Path.Combine(primaryRoot, dbRec.JsonPath);
+            if (!File.Exists(fullJsonPath))
+            {
+                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.MissingDump, dbRec, fullJsonPath));
+                continue;
+            }
+
+            var currentSha = UnityShaderHash.ComputeSourceSha256FromFile(fullJsonPath);
+            var status = string.Equals(currentSha, entry.Sidecar.SourceSha256, StringComparison.OrdinalIgnoreCase)
+                ? ShaderOverrideStatus.Valid
+                : ShaderOverrideStatus.Stale;
+            results.Add(new ShaderOverrideInspection(entry, status, dbRec));
+        }
+
+        return results;
+    }
+
+    public ProjectShaderScanResult ScanProjectShaders(string projectDir, string? overridesDir = null)
+    {
+        var fullProjectDir = Path.GetFullPath(projectDir);
+        var assetsDir = Path.Combine(fullProjectDir, "Assets");
+        var staleDir = string.IsNullOrWhiteSpace(overridesDir) ? null : ResolveStaleDir(overridesDir);
+        if (!Directory.Exists(assetsDir))
+            return new ProjectShaderScanResult(fullProjectDir, staleDir, [], []);
+
+        var shaders = new List<ProjectShaderInfo>();
+        var dummyNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
+                     .OrderBy(p => p, StringComparer.Ordinal))
+        {
+            var rel = PathSafety.GetRelativeUnixPath(fullProjectDir, file);
+            var guid = UnityMetaFileHelper.TryReadGuid(file + ".meta");
+            if (!UnityAssetIndexer.TryInspectShader(file, out var shaderName, out var isDummy))
+                continue;
+
+            shaders.Add(new ProjectShaderInfo(shaderName, rel, file, guid, isDummy));
+            if (isDummy)
+                dummyNames.Add(shaderName);
+        }
+
+        return new ProjectShaderScanResult(
+            fullProjectDir,
+            staleDir,
+            shaders,
+            dummyNames.OrderBy(n => n, StringComparer.Ordinal).ToList());
     }
 
     public ShaderOverlayResult OverlayIntoProject(
@@ -150,56 +251,33 @@ internal sealed class UnityShaderOverrideStore
         return new ShaderOverlayResult(overlaid.Count, overlaid, unmatched);
     }
 
-    public List<RemainingDummyShader> FindRemainingDummyShaders(string projectDir)
-    {
-        var fullProjectDir = Path.GetFullPath(projectDir);
-        var assetsDir = Path.Combine(fullProjectDir, "Assets");
-        if (!Directory.Exists(assetsDir))
-            return [];
+    public List<RemainingDummyShader> FindRemainingDummyShaders(string projectDir) =>
+        ScanProjectShaders(projectDir)
+            .Shaders
+            .Where(s => s.IsDummy)
+            .Select(s => new RemainingDummyShader(s.ShaderName, s.AssetPath, s.Guid))
+            .ToList();
 
-        var remaining = new List<RemainingDummyShader>();
-        foreach (var file in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
-                     .OrderBy(p => p, StringComparer.Ordinal))
-        {
-            if (!UnityAssetIndexer.TryInspectShader(file, out var shaderName, out var isDummy) || !isDummy)
-                continue;
-
-            var rel = PathSafety.GetRelativeUnixPath(fullProjectDir, file);
-            var guid = UnityMetaFileHelper.TryReadGuid(file + ".meta");
-            remaining.Add(new RemainingDummyShader(shaderName, rel, guid));
-        }
-
-        return remaining;
-    }
-
-    private static void ValidateOverridesAgainstDatabase(
+    private void ValidateOverridesAgainstDatabase(
         IReadOnlyList<ShaderOverrideEntry> entries,
         string unityDbPath,
         string primaryRoot)
     {
-        var dbByName = UnityShaderHash.QueryShaderRecords(unityDbPath)
-            .ToDictionary(r => r.Name, StringComparer.Ordinal);
-
         var problems = new List<string>();
-        foreach (var entry in entries)
+        foreach (var inspection in InspectOverrides(entries, unityDbPath, primaryRoot))
         {
-            if (!dbByName.TryGetValue(entry.Sidecar.ShaderName, out var dbRec))
+            var name = inspection.Entry.Sidecar.ShaderName;
+            switch (inspection.Status)
             {
-                problems.Add($"'{entry.Sidecar.ShaderName}' (absent from current unity-assets.sqlite)");
-                continue;
-            }
-
-            var fullJsonPath = Path.Combine(primaryRoot, dbRec.JsonPath);
-            if (!File.Exists(fullJsonPath))
-            {
-                problems.Add($"'{entry.Sidecar.ShaderName}' (missing dump '{fullJsonPath}')");
-                continue;
-            }
-
-            var currentSha = UnityShaderHash.ComputeSourceSha256FromFile(fullJsonPath);
-            if (!string.Equals(currentSha, entry.Sidecar.SourceSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                problems.Add($"'{entry.Sidecar.ShaderName}' (sourceSha256 mismatch)");
+                case ShaderOverrideStatus.MissingUpstream:
+                    problems.Add($"'{name}' (absent from current unity-assets.sqlite)");
+                    break;
+                case ShaderOverrideStatus.MissingDump:
+                    problems.Add($"'{name}' (missing dump '{inspection.MissingDumpPath}')");
+                    break;
+                case ShaderOverrideStatus.Stale:
+                    problems.Add($"'{name}' (sourceSha256 mismatch)");
+                    break;
             }
         }
 

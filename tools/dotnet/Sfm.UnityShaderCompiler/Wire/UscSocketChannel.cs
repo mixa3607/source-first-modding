@@ -3,53 +3,39 @@ using System.Net.Sockets;
 
 namespace Sfm.UnityShaderCompiler.Wire;
 
-internal sealed class UscSocketChannel
+internal sealed class UscSocketChannel : IDisposable
 {
     private const int DefaultTimeoutMs = 30_000;
+    private const int BufferSize = 65536;
 
-    private readonly Socket _socket;
-    private readonly byte[] _recvBuffer = new byte[65536];
-    private int _recvOffset;
-    private int _recvCount;
+    private readonly NetworkStream _networkStream;
+    private readonly BufferedStream _stream;
 
     public UscSocketChannel(Socket socket)
     {
-        _socket = socket;
+        _networkStream = new NetworkStream(socket, ownsSocket: false)
+        {
+            ReadTimeout = DefaultTimeoutMs,
+            WriteTimeout = DefaultTimeoutMs,
+        };
+        _stream = new BufferedStream(_networkStream, BufferSize);
     }
 
-    public void SendAll(ReadOnlySpan<byte> data)
+    public void Write(ReadOnlySpan<byte> data)
     {
-        var sent = 0;
-        while (sent < data.Length)
-        {
-            var written = _socket.Send(data[sent..], SocketFlags.None);
-            if (written <= 0)
-                throw new IOException("USC socket closed on send.");
-            sent += written;
-        }
+        _stream.Write(data);
+    }
+
+    public void Flush()
+    {
+        _stream.Flush();
     }
 
     public void ReadExact(Span<byte> destination, int timeoutMs = DefaultTimeoutMs)
     {
-        var filled = 0;
-        while (filled < destination.Length)
-        {
-            var available = _recvCount - _recvOffset;
-            if (available > 0)
-            {
-                var toCopy = Math.Min(available, destination.Length - filled);
-                _recvBuffer.AsSpan(_recvOffset, toCopy).CopyTo(destination[filled..]);
-                _recvOffset += toCopy;
-                filled += toCopy;
-                continue;
-            }
-
-            _socket.ReceiveTimeout = timeoutMs;
-            _recvOffset = 0;
-            _recvCount = _socket.Receive(_recvBuffer, 0, _recvBuffer.Length, SocketFlags.None);
-            if (_recvCount <= 0)
-                throw new EndOfStreamException("USC IPC stream closed unexpectedly.");
-        }
+        if (_networkStream.ReadTimeout != timeoutMs)
+            _networkStream.ReadTimeout = timeoutMs;
+        _stream.ReadExactly(destination);
     }
 
     public uint ReadMagic(uint expectedMagic)
@@ -60,5 +46,11 @@ internal sealed class UscSocketChannel
         if (actual != expectedMagic)
             throw new InvalidDataException($"USC bad magic: expected 0x{expectedMagic:X8}, got 0x{actual:X8}.");
         return actual;
+    }
+
+    public void Dispose()
+    {
+        _stream.Dispose();
+        _networkStream.Dispose();
     }
 }

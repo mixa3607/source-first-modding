@@ -15,7 +15,7 @@ build_stamp="$out_dir/.build.stamp"
 needs_build() {
     [[ ! -f "$dll" || ! -f "$out_dir/shader-verifier/Sfm.ShaderVerifier.dll" || ! -f "$build_stamp" || "$dll" -nt "$build_stamp" ]] && return 0
     [[ -n "$(find "$project_dir" "$common_dir" "$usc_dir" "$verifier_dir" "$dotnet_dir/Directory.Build.props" \
-        \( -path "$project_dir/bin" -o -path "$project_dir/obj" -o -path "$common_dir/bin" -o -path "$common_dir/obj" -o -path "$usc_dir/bin" -o -path "$usc_dir/obj" -o -path "$verifier_dir/bin" -o -path "$verifier_dir/obj" \) -prune -o \
+        \( -name bin -o -name obj \) -type d -prune -o \
         \( -type d -o -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' \) \) \
         -newer "$build_stamp" -print -quit 2>/dev/null)" ]]
 }

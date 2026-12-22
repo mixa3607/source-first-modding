@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Sfm.Common.Models;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
@@ -16,7 +17,10 @@ internal sealed partial class UnityShaderHlslAnnotator
     [GeneratedRegex(@"\bt(\d+)\.(?:Sample|Load|Gather)")]
     private static partial Regex TextureSampleRegex();
 
-    public string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters)
+    public string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters) =>
+        AnnotateHlsl(hlsl, ToStageParams(parameters));
+
+    public string AnnotateHlsl(string hlsl, ShaderStageParams parameters)
     {
         var (cbMap, texMap, cbNames) = BuildSymbolTables(parameters);
 
@@ -80,11 +84,21 @@ internal sealed partial class UnityShaderHlslAnnotator
         return string.Join('\n', lines) + "\n";
     }
 
+    private static ShaderStageParams ToStageParams(ShaderSubProgramParams p) =>
+        new(
+            CbBindings: p.CbBindings.Select(b => new Sfm.Common.Models.ShaderCbBinding(b.Name, b.CbSlot)).ToList(),
+            ConstantBuffers: p.ConstantBuffers.Select(cb => new Sfm.Common.Models.ShaderConstantBuffer(
+                cb.Name,
+                cb.Size,
+                cb.Fields.Select(f => new Sfm.Common.Models.ShaderBufferField(f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg)).ToList(),
+                cb.Matrices.Select(m => new Sfm.Common.Models.ShaderBufferField(m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg)).ToList())).ToList(),
+            Textures: p.Textures.Select(t => new Sfm.Common.Models.ShaderTextureBinding(t.Name, t.TSlot, t.SSlot)).ToList());
+
     private static (Dictionary<(int Slot, int Reg), List<string>> CbMap, Dictionary<int, string> TexMap,
-        Dictionary<int, string> CbNames) BuildSymbolTables(ShaderSubProgramParams parameters)
+        Dictionary<int, string> CbNames) BuildSymbolTables(ShaderStageParams parameters)
     {
-        var cbByName = new Dictionary<string, ShaderConstantBuffer>(StringComparer.Ordinal);
-        foreach (var cb in parameters.ConstantBuffers)
+        var cbByName = new Dictionary<string, Sfm.Common.Models.ShaderConstantBuffer>(StringComparer.Ordinal);
+        foreach (var cb in parameters.ConstantBuffers ?? [])
             cbByName[cb.Name] = cb;
 
         var cbMap = new Dictionary<(int Slot, int Reg), List<string>>();
@@ -101,13 +115,13 @@ internal sealed partial class UnityShaderHlslAnnotator
             list.Add(label);
         }
 
-        foreach (var binding in parameters.CbBindings)
+        foreach (var binding in parameters.CbBindings ?? [])
         {
             cbNames[binding.CbSlot] = binding.Name;
             if (!cbByName.TryGetValue(binding.Name, out var cb))
                 continue;
 
-            foreach (var f in cb.Fields)
+            foreach (var f in cb.Fields ?? [])
             {
                 var baseReg = f.Offset / 16;
                 var compOff = (f.Offset % 16) / 4;
@@ -135,7 +149,7 @@ internal sealed partial class UnityShaderHlslAnnotator
                 }
             }
 
-            foreach (var m in cb.Matrices)
+            foreach (var m in cb.Matrices ?? [])
             {
                 var baseReg = m.Offset / 16;
                 var rows = Math.Max(1, m.Rows);
@@ -145,7 +159,7 @@ internal sealed partial class UnityShaderHlslAnnotator
         }
 
         var texMap = new Dictionary<int, string>();
-        foreach (var tex in parameters.Textures)
+        foreach (var tex in parameters.Textures ?? [])
             texMap[tex.TSlot] = tex.Name;
 
         return (cbMap, texMap, cbNames);

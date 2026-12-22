@@ -1,12 +1,13 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using CliWrap;
 using CliWrap.Buffered;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Models;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
+using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -39,8 +40,9 @@ internal sealed class UnityShaderCheckService(
     UnityShaderHlslAnnotator hlslAnnotator,
     ILogger<UnityShaderCheckService> logger)
 {
-    private static readonly JsonSerializerOptions JsonReadOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
     };
 
@@ -49,7 +51,7 @@ internal sealed class UnityShaderCheckService(
     private readonly UnityShaderHlslAnnotator _hlslAnnotator = hlslAnnotator;
     private readonly ILogger<UnityShaderCheckService> _logger = logger;
 
-    public async Task<JsonObject> CheckAsync(
+    public async Task<ShaderVerificationReport> CheckAsync(
         UnityShaderCheckOptions options,
         CancellationToken cancellationToken)
     {
@@ -61,7 +63,12 @@ internal sealed class UnityShaderCheckService(
         if (!File.Exists(shaderPath))
             throw new FileNotFoundException($"Candidate shader file not found: '{shaderPath}'.", shaderPath);
 
-        var unityDir = ResolveUnityDir(options.UnityDir, options.RepoRoot, contractPath);
+        var unityDir = await UnityToolPaths.ResolveUnityEditorRootAsync(
+            _configService,
+            options.UnityDir,
+            options.RepoRoot,
+            Path.GetDirectoryName(contractPath),
+            cancellationToken);
         var verifierDll = Path.Combine(AppContext.BaseDirectory, "shader-verifier", "Sfm.ShaderVerifier.dll");
         if (!File.Exists(verifierDll))
             throw new FileNotFoundException($"Sfm.ShaderVerifier.dll not found beside Sfm.Tools: '{verifierDll}'.", verifierDll);
@@ -71,40 +78,48 @@ internal sealed class UnityShaderCheckService(
         Directory.CreateDirectory(tempDir);
         try
         {
-            var contractNode = JsonNode.Parse(await File.ReadAllTextAsync(contractPath, Encoding.UTF8, cancellationToken))
-                as JsonObject
+            var rawContractJson = await File.ReadAllTextAsync(contractPath, Encoding.UTF8, cancellationToken);
+            var contract = JsonSerializer.Deserialize<ShaderContractDocument>(rawContractJson, JsonOptions)
                 ?? throw new InvalidDataException($"Invalid shader contract JSON: '{contractPath}'.");
 
-            if (contractNode["passes"] is JsonArray passes)
+            var dirCache = new Dictionary<string, string>(StringComparer.Ordinal);
+            var translatedPasses = new List<ShaderContractPass>(contract.Passes.Count);
+            foreach (var pass in contract.Passes)
             {
-                foreach (var passNode in passes)
+                if (pass.Variants is null || pass.Variants.Count == 0)
                 {
-                    if (passNode?["variants"] is not JsonArray variants)
-                        continue;
-
-                    foreach (var vNode in variants)
-                    {
-                        if (vNode is not JsonObject vObj)
-                            continue;
-
-                        var vsPath = vObj["vsDxbc"]?.GetValue<string>();
-                        var psPath = vObj["psDxbc"]?.GetValue<string>();
-                        if (!string.IsNullOrEmpty(vsPath))
-                            vObj["vsDxbcWin"] = await ToWinPathIfLinuxAsync(ResolveRelativeTo(vsPath, contractDir), cancellationToken);
-                        if (!string.IsNullOrEmpty(psPath))
-                            vObj["psDxbcWin"] = await ToWinPathIfLinuxAsync(ResolveRelativeTo(psPath, contractDir), cancellationToken);
-                    }
+                    translatedPasses.Add(pass);
+                    continue;
                 }
+
+                var translatedVariants = new List<ShaderContractVariant>(pass.Variants.Count);
+                foreach (var variant in pass.Variants)
+                {
+                    var vsDxbc = !string.IsNullOrEmpty(variant.VsDxbc)
+                        ? await WslInterop.ToWindowsPathCachedAsync(ResolveRelativeTo(variant.VsDxbc, contractDir), dirCache, cancellationToken)
+                        : variant.VsDxbc;
+                    var psDxbc = !string.IsNullOrEmpty(variant.PsDxbc)
+                        ? await WslInterop.ToWindowsPathCachedAsync(ResolveRelativeTo(variant.PsDxbc, contractDir), dirCache, cancellationToken)
+                        : variant.PsDxbc;
+                    translatedVariants.Add(variant with { VsDxbc = vsDxbc, PsDxbc = psDxbc });
+                }
+
+                translatedPasses.Add(pass with { Variants = translatedVariants });
             }
 
-            var tmpContractPath = Path.Combine(tempDir, "contract.win.json");
+            var translatedContract = contract with { Passes = translatedPasses };
+            var tmpContractPath = Path.Combine(tempDir, "contract.json");
             var tmpResultPath = Path.Combine(tempDir, "result.json");
-            await File.WriteAllTextAsync(tmpContractPath, contractNode.ToJsonString(), FileOps.Utf8NoBom, cancellationToken);
+            await File.WriteAllTextAsync(
+                tmpContractPath,
+                JsonSerializer.Serialize(translatedContract, JsonOptions),
+                FileOps.Utf8NoBom,
+                cancellationToken);
 
-            var winUnityDir = await ToWinPathIfLinuxAsync(unityDir, cancellationToken);
-            var winContractPath = await ToWinPathIfLinuxAsync(tmpContractPath, cancellationToken);
-            var winShaderPath = await ToWinPathIfLinuxAsync(shaderPath, cancellationToken);
-            var winResultPath = await ToWinPathIfLinuxAsync(tmpResultPath, cancellationToken);
+            var winUnityDir = await WslInterop.ToWindowsPathIfLinuxAsync(unityDir, cancellationToken);
+            var winContractPath = await WslInterop.ToWindowsPathCachedAsync(tmpContractPath, dirCache, cancellationToken);
+            var winShaderPath = await WslInterop.ToWindowsPathCachedAsync(shaderPath, dirCache, cancellationToken);
+            var winResultPath = await WslInterop.ToWindowsPathCachedAsync(tmpResultPath, dirCache, cancellationToken);
 
             var verifierArgs = new List<string>
             {
@@ -122,7 +137,7 @@ internal sealed class UnityShaderCheckService(
             if (!string.IsNullOrWhiteSpace(projectDir))
             {
                 verifierArgs.Add("--project");
-                verifierArgs.Add(await ToWinPathIfLinuxAsync(projectDir, cancellationToken));
+                verifierArgs.Add(await WslInterop.ToWindowsPathIfLinuxAsync(projectDir, cancellationToken));
             }
 
             if (!string.IsNullOrWhiteSpace(options.ColorSpace))
@@ -142,11 +157,11 @@ internal sealed class UnityShaderCheckService(
                 var dumpDir = Path.GetFullPath(options.DumpDxbcDir);
                 Directory.CreateDirectory(dumpDir);
                 verifierArgs.Add("--dump-dxbc-dir");
-                verifierArgs.Add(await ToWinPathIfLinuxAsync(dumpDir, cancellationToken));
+                verifierArgs.Add(await WslInterop.ToWindowsPathIfLinuxAsync(dumpDir, cancellationToken));
             }
 
             var timeout = TimeSpan.FromSeconds(Math.Clamp(options.TimeoutSeconds, 10, 600));
-            var winVerifierDll = await ToWinPathIfLinuxAsync(verifierDll, cancellationToken);
+            var winVerifierDll = await WslInterop.ToWindowsPathIfLinuxAsync(verifierDll, cancellationToken);
             var dotnetArgs = new List<string>(verifierArgs.Count + 1) { winVerifierDll };
             dotnetArgs.AddRange(verifierArgs);
 
@@ -183,22 +198,17 @@ internal sealed class UnityShaderCheckService(
             }
 
             var resultJson = await File.ReadAllTextAsync(tmpResultPath, Encoding.UTF8, cancellationToken);
-            var parsed = JsonNode.Parse(resultJson) as JsonObject
+            var report = JsonSerializer.Deserialize<ShaderVerificationReport>(resultJson, JsonOptions)
                 ?? throw new InvalidDataException("Failed to deserialize Sfm.ShaderVerifier JSON output.");
-
-            var passed = parsed["passed"]?.GetValue<bool>() == true;
-            var shader = parsed["shader"]?.GetValue<string>() ?? "";
-            var variantsCount = (parsed["variants"] as JsonArray)?.Count ?? 0;
-            var elapsedMs = parsed["elapsedMs"]?.GetValue<long>() ?? 0;
 
             _logger.LogInformation(
                 "Shader check {Status}: {Shader} ({Variants} variants, {ElapsedMs} ms)",
-                passed ? "PASS" : "FAIL",
-                shader,
-                variantsCount,
-                elapsedMs);
+                report.Passed ? "PASS" : "FAIL",
+                report.Shader,
+                report.Variants.Count,
+                report.ElapsedMs);
 
-            return parsed;
+            return report;
         }
         finally
         {
@@ -206,24 +216,60 @@ internal sealed class UnityShaderCheckService(
         }
     }
 
-    private string ResolveUnityDir(string? explicitUnityDir, string? repoRoot, string fallbackProbePath)
+    public async Task<UnityDecompileDxbcResult> DecompileDxbcAsync(
+        UnityDecompileDxbcOptions options,
+        CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(explicitUnityDir))
-            return explicitUnityDir;
+        var dxbcPath = Path.GetFullPath(options.DxbcPath);
+        if (!File.Exists(dxbcPath))
+            throw new FileNotFoundException($"DXBC file not found: '{dxbcPath}'.", dxbcPath);
 
-        var resolvedRoot = _configService.FindRepoRoot(repoRoot ?? Path.GetDirectoryName(fallbackProbePath));
-        var config = _configService.Load(resolvedRoot);
-        if (!config.TryBind<string>("unityProject.unityExe", out var unityExe) || string.IsNullOrWhiteSpace(unityExe))
+        string? bindingsPath = null;
+        if (!string.IsNullOrWhiteSpace(options.BindingsPath))
         {
-            throw new InvalidOperationException(
-                "Unity Editor directory not provided (--unity-dir) and 'unityProject.unityExe' is not configured in game.local.yaml.");
+            bindingsPath = Path.GetFullPath(options.BindingsPath);
+            if (!File.Exists(bindingsPath))
+                throw new FileNotFoundException($"Shader bindings file not found: '{bindingsPath}'.", bindingsPath);
         }
 
-        // unityExe is typically .../2022.3.62f2/Editor/Unity.exe -> return .../2022.3.62f2
-        var normalized = unityExe.Replace('\\', '/');
-        var editorDir = Path.GetDirectoryName(normalized);
-        var rootDir = string.IsNullOrEmpty(editorDir) ? null : Path.GetDirectoryName(editorDir);
-        return string.IsNullOrEmpty(rootDir) ? unityExe : rootDir;
+        var decompilerPath = UnityToolPaths.ResolveDecompilerPath(
+            _configService,
+            options.DecompilerPath,
+            Path.GetDirectoryName(dxbcPath));
+        if (string.IsNullOrEmpty(decompilerPath) || !File.Exists(decompilerPath))
+        {
+            throw new FileNotFoundException(
+                "3Dmigoto cmd_Decompiler.exe not found. Run ./vendor/3dmigoto/fetch.sh or pass --decompiler.",
+                decompilerPath);
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-dxbc-inspect-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var localDxbc = Path.Combine(tempDir, "target.dxbc");
+            File.Copy(dxbcPath, localDxbc, overwrite: true);
+
+            var (ok, _) = await _decompilerRunner.DecompileBatchAsync(decompilerPath, [localDxbc], cancellationToken);
+            var rawHlslPath = Path.Combine(tempDir, "target" + UnityShaderFileNames.DecompiledHlslSuffix);
+            if (ok == 0 || !File.Exists(rawHlslPath))
+                return new UnityDecompileDxbcResult(dxbcPath, false, "");
+
+            var rawHlsl = await File.ReadAllTextAsync(rawHlslPath, Encoding.UTF8, cancellationToken);
+            if (bindingsPath is not null)
+            {
+                var bindingsJson = await File.ReadAllTextAsync(bindingsPath, Encoding.UTF8, cancellationToken);
+                var parameters = JsonSerializer.Deserialize<ShaderStageParams>(bindingsJson, JsonOptions);
+                if (parameters is not null)
+                    rawHlsl = _hlslAnnotator.AnnotateHlsl(rawHlsl, parameters);
+            }
+
+            return new UnityDecompileDxbcResult(dxbcPath, true, rawHlsl);
+        }
+        finally
+        {
+            FileOps.TryDeleteDirectory(tempDir);
+        }
     }
 
     private async Task<string?> ResolveOptionalProjectDirAsync(
@@ -258,81 +304,6 @@ internal sealed class UnityShaderCheckService(
         return null;
     }
 
-    public async Task<UnityDecompileDxbcResult> DecompileDxbcAsync(
-        UnityDecompileDxbcOptions options,
-        CancellationToken cancellationToken)
-    {
-        var dxbcPath = Path.GetFullPath(options.DxbcPath);
-        if (!File.Exists(dxbcPath))
-            throw new FileNotFoundException($"DXBC file not found: '{dxbcPath}'.", dxbcPath);
-
-        string? bindingsPath = null;
-        if (!string.IsNullOrWhiteSpace(options.BindingsPath))
-        {
-            bindingsPath = Path.GetFullPath(options.BindingsPath);
-            if (!File.Exists(bindingsPath))
-                throw new FileNotFoundException($"Shader bindings file not found: '{bindingsPath}'.", bindingsPath);
-        }
-
-        var decompilerPath = ResolveDecompilerPath(options.DecompilerPath, Path.GetDirectoryName(dxbcPath));
-        if (string.IsNullOrEmpty(decompilerPath) || !File.Exists(decompilerPath))
-        {
-            throw new FileNotFoundException(
-                "3Dmigoto cmd_Decompiler.exe not found. Run ./vendor/3dmigoto/fetch.sh or pass --decompiler.",
-                decompilerPath);
-        }
-
-        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-dxbc-inspect-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        try
-        {
-            var localDxbc = Path.Combine(tempDir, "target.dxbc");
-            File.Copy(dxbcPath, localDxbc, overwrite: true);
-
-            var (ok, _) = await _decompilerRunner.DecompileBatchAsync(decompilerPath, [localDxbc], cancellationToken);
-            var rawHlslPath = Path.Combine(tempDir, "target" + UnityShaderFileNames.DecompiledHlslSuffix);
-            if (ok == 0 || !File.Exists(rawHlslPath))
-                return new UnityDecompileDxbcResult(dxbcPath, false, "");
-
-            var rawHlsl = await File.ReadAllTextAsync(rawHlslPath, Encoding.UTF8, cancellationToken);
-            if (bindingsPath is not null)
-            {
-                var bindingsJson = await File.ReadAllTextAsync(bindingsPath, Encoding.UTF8, cancellationToken);
-                var parameters = JsonSerializer.Deserialize<ShaderSubProgramParams>(bindingsJson, JsonReadOptions);
-                if (parameters is not null)
-                    rawHlsl = _hlslAnnotator.AnnotateHlsl(rawHlsl, parameters);
-            }
-
-            return new UnityDecompileDxbcResult(dxbcPath, true, rawHlsl);
-        }
-        finally
-        {
-            FileOps.TryDeleteDirectory(tempDir);
-        }
-    }
-
-    private string? ResolveDecompilerPath(string? explicitPath, string? fallbackStartDir)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-            return Path.GetFullPath(explicitPath);
-
-        foreach (var probe in new[] { fallbackStartDir, AppContext.BaseDirectory })
-        {
-            try
-            {
-                var root = _configService.FindRepoRoot(probe);
-                var candidate = Path.Combine(root, "vendor", "3dmigoto", "install", "cmd_Decompiler.exe");
-                if (File.Exists(candidate))
-                    return candidate;
-            }
-            catch (ConfigUsageException)
-            {
-            }
-        }
-
-        return null;
-    }
-
     private static string ResolveRelativeTo(string path, string baseDir) =>
         Path.IsPathRooted(path) || WslInterop.IsWindowsPath(path) ? path : Path.Combine(baseDir, path);
 
@@ -341,19 +312,9 @@ internal sealed class UnityShaderCheckService(
         string? baseDir,
         CancellationToken cancellationToken)
     {
-        if (OperatingSystem.IsLinux() && WslInterop.IsWindowsPath(path))
-            return await WslInterop.ToWslPathAsync(path, cancellationToken);
-
-        return Path.IsPathRooted(path) || baseDir is null
-            ? Path.GetFullPath(path)
-            : Path.GetFullPath(Path.Combine(baseDir, path));
-    }
-
-    private static async Task<string> ToWinPathIfLinuxAsync(string path, CancellationToken cancellationToken)
-    {
-        if (!OperatingSystem.IsLinux() || WslInterop.IsWindowsPath(path))
-            return path;
-
-        return await WslInterop.ToWindowsPathAsync(Path.GetFullPath(path), cancellationToken);
+        var resolved = await WslInterop.ResolveHostPathAsync(path, cancellationToken);
+        return Path.IsPathRooted(resolved) || baseDir is null
+            ? Path.GetFullPath(resolved)
+            : Path.GetFullPath(Path.Combine(baseDir, resolved));
     }
 }

@@ -16,8 +16,13 @@ public enum UscProtocolKind
 public sealed record UscDetectedProtocol(
     UscProtocolKind Kind,
     int PlatformCount,
-    bool HasCachingPreprocessor,
-    UscBinary64Profile? Binary64Profile);
+    bool HasCachingPreprocessor = false,
+    bool HasPreprocessDefines = false,
+    bool HasKeywordsPrunedAndUsed = false,
+    bool HasCompileShaderName = false,
+    bool Has64BitCompileFlags = false,
+    bool HasCompileInjectedCodeAndToolchain = false,
+    bool UseV6BindingTuples = false);
 
 /// <summary>
 /// Auto-detects the exact wire protocol of a <c>UnityShaderCompiler.exe</c> binary directly
@@ -38,82 +43,61 @@ public static class UscBinaryDetector
     private static readonly byte[] MarkerOpenGl = "\0opengl\0"u8.ToArray();
     private static readonly byte[] MarkerD3D9 = "\0d3d9\0"u8.ToArray();
 
-    public static UscDetectedProtocol Detect(string uscExePath)
-    {
-        var bytes = File.ReadAllBytes(uscExePath);
-        return Detect(bytes);
-    }
+    public static UscDetectedProtocol Detect(string uscExePath) =>
+        Detect(File.ReadAllBytes(uscExePath));
 
-    public static UscDetectedProtocol Detect(ReadOnlySpan<byte> peBytes)
+    public static UscDetectedProtocol Detect(byte[] peBytes)
     {
-        var (imageBase, sections) = ReadPeLayout(peBytes);
-        var platformCount = DetectPlatformCount(peBytes, imageBase, sections)
+        using var stream = new MemoryStream(peBytes, writable: false);
+        using var peReader = new PEReader(stream);
+        var peHeaders = peReader.PEHeaders;
+        var peHeader = peHeaders.PEHeader
+            ?? throw new InvalidDataException("UnityShaderCompiler.exe is missing a valid PE header.");
+
+        var span = peBytes.AsSpan();
+        var sections = peHeaders.SectionHeaders;
+        var platformCount = DetectPlatformCount(span, peHeader.ImageBase, peHeaders, sections)
             ?? throw new InvalidDataException("Unable to detect ShaderCompilerPlatform table in UnityShaderCompiler.exe.");
 
-        if (peBytes.IndexOf(MarkerAsciiMagicError) >= 0)
-        {
-            return new UscDetectedProtocol(
-                UscProtocolKind.AsciiV1,
-                platformCount,
-                HasCachingPreprocessor: false,
-                Binary64Profile: null);
-        }
+        if (span.IndexOf(MarkerAsciiMagicError) >= 0)
+            return new UscDetectedProtocol(UscProtocolKind.AsciiV1, platformCount);
 
-        if (peBytes.IndexOf(MarkerReadUInt64) < 0)
+        if (span.IndexOf(MarkerReadUInt64) < 0)
         {
             return new UscDetectedProtocol(
                 UscProtocolKind.Binary32,
                 platformCount,
-                HasCachingPreprocessor: peBytes.IndexOf(MarkerCachingPp) >= 0,
-                Binary64Profile: null);
+                HasCachingPreprocessor: span.IndexOf(MarkerCachingPp) >= 0);
         }
 
-        var nameTokenOffset = peBytes.IndexOf(MarkerNameLogToken);
+        var nameTokenOffset = span.IndexOf(MarkerNameLogToken);
         var hasCompileShaderName = false;
         if (nameTokenOffset >= 0 && TryFileOffsetToRva(nameTokenOffset + 1, sections, out var nameRva))
-            hasCompileShaderName = CountRipRelativeLeaRefs(peBytes, sections, nameRva) >= 2;
-
-        var profile = new UscBinary64Profile(
-            PlatformCount: platformCount,
-            HasPreprocessDefines: peBytes.IndexOf(MarkerPreprocessDefines) >= 0,
-            HasKeywordsPrunedAndUsed: peBytes.IndexOf(MarkerKeywordsPruned) >= 0,
-            HasCompileShaderName: hasCompileShaderName,
-            Has64BitCompileFlags: peBytes.IndexOf(MarkerSnip64Flags) >= 0,
-            HasCompileInjectedCodeAndToolchain: peBytes.IndexOf(MarkerCompileToolchain) >= 0,
-            UseV6BindingTuples: peBytes.IndexOf(MarkerV6Bindings) >= 0);
+            hasCompileShaderName = CountRipRelativeLeaRefs(span, sections, nameRva) >= 2;
 
         return new UscDetectedProtocol(
             UscProtocolKind.Binary64,
             platformCount,
-            HasCachingPreprocessor: false,
-            Binary64Profile: profile);
+            HasPreprocessDefines: span.IndexOf(MarkerPreprocessDefines) >= 0,
+            HasKeywordsPrunedAndUsed: span.IndexOf(MarkerKeywordsPruned) >= 0,
+            HasCompileShaderName: hasCompileShaderName,
+            Has64BitCompileFlags: span.IndexOf(MarkerSnip64Flags) >= 0,
+            HasCompileInjectedCodeAndToolchain: span.IndexOf(MarkerCompileToolchain) >= 0,
+            UseV6BindingTuples: span.IndexOf(MarkerV6Bindings) >= 0);
     }
 
     internal static IUscProtocol CreateProtocol(UscDetectedProtocol detected, UscSocketChannel channel)
     {
-        return detected.Kind switch
-        {
-            UscProtocolKind.AsciiV1 => new UscProtocolAsciiV1(channel, detected.PlatformCount),
-            UscProtocolKind.Binary32 => new UscProtocolBinary32(channel, detected.PlatformCount, detected.HasCachingPreprocessor),
-            UscProtocolKind.Binary64 => new UscProtocolBinary64(
-                channel,
-                detected.Binary64Profile ?? throw new InvalidOperationException("Missing Binary64Profile.")),
-            _ => throw new NotSupportedException($"Unsupported USC protocol kind: {detected.Kind}"),
-        };
-    }
-
-    private static (ulong ImageBase, ImmutableArray<SectionHeader> Sections) ReadPeLayout(ReadOnlySpan<byte> peBytes)
-    {
-        using var stream = new MemoryStream(peBytes.ToArray(), writable: false);
-        using var peReader = new PEReader(stream);
-        var peHeader = peReader.PEHeaders.PEHeader
-            ?? throw new InvalidDataException("UnityShaderCompiler.exe is missing a valid PE header.");
-        return (peHeader.ImageBase, peReader.PEHeaders.SectionHeaders);
+        IUscWire wire = detected.Kind == UscProtocolKind.AsciiV1
+            ? new AsciiUscWire(channel)
+            : new BinaryUscWire(channel);
+        return new UscProtocol(wire, detected);
     }
 
     private static int? DetectPlatformCount(
         ReadOnlySpan<byte> peBytes,
         ulong imageBase,
+        PEHeaders peHeaders,
         ImmutableArray<SectionHeader> sections)
     {
         var openGlVas = CollectStringVas(peBytes, MarkerOpenGl, imageBase, sections);
@@ -141,7 +125,7 @@ public static class UscBinaryDetector
                     if ((tableOffset & 7) != 0)
                         continue;
 
-                    var count = CountPlatformEntries(peBytes, tableOffset, imageBase, sections);
+                    var count = CountPlatformEntries(peBytes, tableOffset, imageBase, peHeaders, sections);
                     if (count >= 15)
                         return count;
                 }
@@ -155,6 +139,7 @@ public static class UscBinaryDetector
         ReadOnlySpan<byte> peBytes,
         int tableOffset,
         ulong imageBase,
+        PEHeaders peHeaders,
         ImmutableArray<SectionHeader> sections)
     {
         var count = 0;
@@ -162,7 +147,7 @@ public static class UscBinaryDetector
         for (var offset = tableOffset; offset + 8 <= peBytes.Length; offset += 8)
         {
             var va = BinaryPrimitives.ReadUInt64LittleEndian(peBytes.Slice(offset, 8));
-            var name = TryReadAsciiStringAtVa(peBytes, va, imageBase, sections);
+            var name = TryReadAsciiStringAtVa(peBytes, va, imageBase, peHeaders, sections);
             if (name is null || !IsPlatformIdentifier(name))
                 break;
 
@@ -216,40 +201,40 @@ public static class UscBinaryDetector
         ReadOnlySpan<byte> peBytes,
         ulong va,
         ulong imageBase,
+        PEHeaders peHeaders,
         ImmutableArray<SectionHeader> sections)
     {
-        if (va < imageBase || va - imageBase > uint.MaxValue)
+        if (va < imageBase || va - imageBase > int.MaxValue)
             return null;
 
-        var rva = (uint)(va - imageBase);
-        foreach (var sec in sections)
+        var rva = (int)(va - imageBase);
+        var secIndex = peHeaders.GetContainingSectionIndex(rva);
+        if (secIndex < 0)
+            return null;
+
+        var sec = sections[secIndex];
+        var relOffset = rva - sec.VirtualAddress;
+        if (relOffset < 0 || relOffset >= sec.SizeOfRawData)
+            return null;
+
+        var fileOffset = sec.PointerToRawData + relOffset;
+        if (fileOffset < 0 || fileOffset >= peBytes.Length)
+            return null;
+
+        var maxLen = Math.Min(64, peBytes.Length - fileOffset);
+        var slice = peBytes.Slice(fileOffset, maxLen);
+        var nul = slice.IndexOf((byte)0);
+        if (nul <= 0)
+            return null;
+
+        var raw = slice[..nul];
+        foreach (var b in raw)
         {
-            var secStart = (uint)sec.VirtualAddress;
-            var secRawSize = (uint)sec.SizeOfRawData;
-            if (rva < secStart || rva >= secStart + secRawSize)
-                continue;
-
-            var fileOffset = sec.PointerToRawData + (int)(rva - secStart);
-            if (fileOffset < 0 || fileOffset >= peBytes.Length)
+            if (b is < 0x20 or >= 0x7F)
                 return null;
-
-            var maxLen = Math.Min(64, peBytes.Length - fileOffset);
-            var slice = peBytes.Slice(fileOffset, maxLen);
-            var nul = slice.IndexOf((byte)0);
-            if (nul <= 0)
-                return null;
-
-            var raw = slice[..nul];
-            foreach (var b in raw)
-            {
-                if (b is < 0x20 or >= 0x7F)
-                    return null;
-            }
-
-            return Encoding.ASCII.GetString(raw);
         }
 
-        return null;
+        return Encoding.ASCII.GetString(raw);
     }
 
     private static bool TryFileOffsetToRva(int fileOffset, ImmutableArray<SectionHeader> sections, out uint rva)

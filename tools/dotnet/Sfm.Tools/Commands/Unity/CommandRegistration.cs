@@ -31,6 +31,7 @@ internal static class CommandRegistration
         RegisterCheckShader(command, services);
         RegisterDecompileDxbc(command, services);
         RegisterMigrateShaders(command, services);
+        RegisterScanShaders(command, services);
         RegisterDecodeAddressables(command, services);
     }
 
@@ -394,6 +395,25 @@ internal static class CommandRegistration
                 PrimaryRoot: opts.GetValue(primaryRootOpt)?.FullName,
                 DryRun: opts.GetValue(dryRunOpt),
                 RepoRootOrStartPath: opts.GetValue(repoRootOpt)?.FullName)));
+    }
+
+    private static void RegisterScanShaders(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("scan-shaders",
+            "Scan Assets/**/*.shader in a Unity project for shader names, .meta GUIDs, DummyShader stubs, and the sibling stale/ directory");
+
+        var projectOpt = AddProjectOption(command);
+        var overridesDirOpt = command.AddOption(new Option<DirectoryInfo?>("--overrides-dir")
+        {
+            Description = "Optional overrides directory used to resolve sibling stale/ directory (defaults to datasets.reconstructedShadersRoot)",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.ScanShaders(
+                opts.GetRequiredValue(projectOpt),
+                opts.GetValue(overridesDirOpt),
+                opts.GetValue(repoRootOpt)));
     }
 
     private static void RegisterDecodeAddressables(Command parentCommand, IServiceCollection services)

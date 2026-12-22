@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using CliWrap;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
-using Sfm.ShaderVerifier.Models;
 using Xunit;
 
 namespace Sfm.ShaderVerifier.Tests;
@@ -27,7 +26,7 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
         var unityDir = TryResolveUnityDir();
         Assert.SkipUnless(unityDir is not null, "No Unity Editor configured in game.local.yaml.");
 
-        var verifierDll = typeof(ShaderContractDocument).Assembly.Location;
+        var verifierDll = typeof(ShaderVerificationRunner).Assembly.Location;
         Assert.True(File.Exists(verifierDll), $"Missing Sfm.ShaderVerifier.dll at '{verifierDll}'.");
 
         const string refShader = """
@@ -235,8 +234,8 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
                         {
                             ["tag"] = "base",
                             ["keywords"] = new JsonArray(),
-                            ["vsDxbcWin"] = winVs,
-                            ["psDxbcWin"] = winPs,
+                            ["vsDxbc"] = winVs,
+                            ["psDxbc"] = winPs,
                             ["vsParams"] = JsonNode.Parse(vsParamsJson),
                             ["psParams"] = JsonNode.Parse(psParamsJson),
                         },

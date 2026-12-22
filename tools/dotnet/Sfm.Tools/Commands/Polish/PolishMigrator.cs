@@ -1,12 +1,9 @@
 using JetBrains.Annotations;
-using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
-using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services.Polish;
 using Sfm.Tools.Services.Polish.Analysis;
-using Sfm.Tools.Services.Polish.Planning;
 using Sfm.Tools.Services.Polish.Verification;
 using Sfm.Tools.Services.Roslyn;
 
@@ -36,19 +33,15 @@ internal sealed record PolishMigrateSummary(
 
 internal sealed class PolishMigrator(
     RepoConfigService configService,
-    SerializationService serializer,
     ProjectLoader projectLoader,
     CompilationReferenceIndexBuilder indexBuilder,
-    PolishPlanApplier planApplier,
-    IlEquivalenceVerifier ilVerifier,
+    PolishBatchVerifier batchVerifier,
     ILogger<PolishMigrator> logger)
 {
     private readonly RepoConfigService _configService = configService;
-    private readonly SerializationService _serializer = serializer;
     private readonly ProjectLoader _projectLoader = projectLoader;
     private readonly CompilationReferenceIndexBuilder _indexBuilder = indexBuilder;
-    private readonly PolishPlanApplier _planApplier = planApplier;
-    private readonly IlEquivalenceVerifier _ilVerifier = ilVerifier;
+    private readonly PolishBatchVerifier _batchVerifier = batchVerifier;
     private readonly ILogger<PolishMigrator> _logger = logger;
 
     public PolishMigrateSummary Migrate(
@@ -130,12 +123,7 @@ internal sealed class PolishMigrator(
         if (!Directory.Exists(plansDir))
             return new PolishAssemblyMigrationReport(assembly, 0, 0, 0, 0, []);
 
-        var planFiles = Directory.EnumerateFiles(plansDir, "*.json", SearchOption.AllDirectories)
-            .Select(Path.GetFullPath)
-            .Select(full => (RelPath: PathSafety.GetRelativeUnixPath(plansDir, full), FullPath: full))
-            .OrderBy(static item => item.RelPath, StringComparer.Ordinal)
-            .ToList();
-
+        var planFiles = PolishBatchVerifier.EnumeratePlanFiles(plansDir);
         if (planFiles.Count == 0)
             return new PolishAssemblyMigrationReport(assembly, 0, 0, 0, 0, []);
 
@@ -155,7 +143,7 @@ internal sealed class PolishMigrator(
                 includeNamedArguments: true,
                 includeStringLiterals: renameObfuscatedPrivateMembers);
 
-            var validCandidates = new List<AppliedCandidate>();
+            var validCandidates = new List<AppliedPolishPlanEntry>();
 
             foreach (var (relPlanPath, fullPlanPath) in planFiles)
             {
@@ -176,8 +164,7 @@ internal sealed class PolishMigrator(
                 PolishPlan plan;
                 try
                 {
-                    plan = _serializer.DeserializeJson<PolishPlan?>(File.ReadAllText(fullPlanPath))
-                           ?? throw new InvalidDataException("Plan deserialized to null.");
+                    plan = _batchVerifier.DeserializePlan(File.ReadAllText(fullPlanPath), fullPlanPath);
                 }
                 catch (Exception ex)
                 {
@@ -185,7 +172,7 @@ internal sealed class PolishMigrator(
                     continue;
                 }
 
-                var applied = _planApplier.Apply(
+                var applied = _batchVerifier.ApplyPlan(
                     project,
                     targetPath,
                     plan,
@@ -205,7 +192,7 @@ internal sealed class PolishMigrator(
                     continue;
                 }
 
-                validCandidates.Add(new AppliedCandidate(relPlanPath, origTree, applied));
+                validCandidates.Add(new AppliedPolishPlanEntry(relPlanPath, relCsPath, origTree, applied));
             }
 
             VerifyCandidatesIl(project, validCandidates, entries);
@@ -228,63 +215,72 @@ internal sealed class PolishMigrator(
 
     private void VerifyCandidatesIl(
         LoadedProject project,
-        List<AppliedCandidate> candidates,
+        List<AppliedPolishPlanEntry> candidates,
         Dictionary<string, PolishPlanMigrationEntry> entries)
     {
         if (candidates.Count == 0)
             return;
 
-        if (VerifyGroup(project, candidates).Passed)
+        if (_batchVerifier.VerifyGroup(project, candidates).Passed)
         {
             foreach (var c in candidates)
-                entries[c.RelPlanPath] = new PolishPlanMigrationEntry(c.RelPlanPath, "keptValid");
+                entries[c.RelativePlanPath] = new PolishPlanMigrationEntry(c.RelativePlanPath, "keptValid");
             return;
         }
 
+        var individuallyPassing = new List<AppliedPolishPlanEntry>(candidates.Count);
         foreach (var c in candidates)
         {
-            var single = VerifyGroup(project, [c]);
+            var single = _batchVerifier.VerifyGroup(project, [c]);
             if (single.Passed)
             {
-                entries[c.RelPlanPath] = new PolishPlanMigrationEntry(c.RelPlanPath, "keptValid");
+                individuallyPassing.Add(c);
             }
             else
             {
-                var err = single.CompileErrors.FirstOrDefault()
-                          ?? (single.Diffs.Count > 0
-                              ? $"IL diff in {single.Diffs[0].TypeName}.{single.Diffs[0].MemberName} ({single.Diffs[0].Category})"
-                              : "IL equivalence verification failed");
-                entries[c.RelPlanPath] = new PolishPlanMigrationEntry(c.RelPlanPath, "stashedStale", err);
+                entries[c.RelativePlanPath] = new PolishPlanMigrationEntry(
+                    c.RelativePlanPath,
+                    "stashedStale",
+                    DescribeFailure(single));
+            }
+        }
+
+        if (individuallyPassing.Count == 0)
+            return;
+
+        if (individuallyPassing.Count == 1 || _batchVerifier.VerifyGroup(project, individuallyPassing).Passed)
+        {
+            foreach (var c in individuallyPassing)
+                entries[c.RelativePlanPath] = new PolishPlanMigrationEntry(c.RelativePlanPath, "keptValid");
+            return;
+        }
+
+        // Combined verification failed despite individual passes (cross-plan conflict): accept greedily in deterministic order.
+        var accepted = new List<AppliedPolishPlanEntry>(individuallyPassing.Count);
+        foreach (var c in individuallyPassing)
+        {
+            accepted.Add(c);
+            var combined = _batchVerifier.VerifyGroup(project, accepted);
+            if (combined.Passed)
+            {
+                entries[c.RelativePlanPath] = new PolishPlanMigrationEntry(c.RelativePlanPath, "keptValid");
+            }
+            else
+            {
+                accepted.RemoveAt(accepted.Count - 1);
+                entries[c.RelativePlanPath] = new PolishPlanMigrationEntry(
+                    c.RelativePlanPath,
+                    "stashedStale",
+                    $"Cross-plan conflict: {DescribeFailure(combined)}");
             }
         }
     }
 
-    private IlVerificationResult VerifyGroup(LoadedProject project, IReadOnlyList<AppliedCandidate> group)
-    {
-        var edits = new List<(SyntaxTree, string)>(group.Count);
-        var authParams = new List<AuthorizedParameterRename>();
-        var authLifted = new List<AuthorizedLiftedLocalRename>();
-        var authPrivate = new List<AuthorizedPrivateMemberRename>();
-        var targetTypes = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var item in group)
-        {
-            edits.Add((item.OriginalTree, item.Applied.ModifiedSource!));
-            authParams.AddRange(item.Applied.AuthorizedParameterRenames);
-            authLifted.AddRange(item.Applied.AuthorizedLiftedLocalRenames);
-            authPrivate.AddRange(item.Applied.AuthorizedPrivateMemberRenames);
-            targetTypes.UnionWith(item.Applied.TargetTypeFullNames);
-        }
-
-        return _ilVerifier.Verify(
-            project.Compilation,
-            edits,
-            project.ParseOptions,
-            authParams,
-            authLifted,
-            targetTypes,
-            authPrivate);
-    }
+    private static string DescribeFailure(IlVerificationResult result) =>
+        result.CompileErrors.FirstOrDefault()
+        ?? (result.Diffs.Count > 0
+            ? $"IL diff in {result.Diffs[0].TypeName}.{result.Diffs[0].MemberName} ({result.Diffs[0].Category})"
+            : "IL equivalence verification failed");
 
     private static void ApplyMigrationMoves(
         string datasetDir,
@@ -309,9 +305,4 @@ internal sealed class PolishMigrator(
         if (Directory.Exists(plansRoot))
             FileOps.PruneEmptyDirectories(plansRoot);
     }
-
-    private sealed record AppliedCandidate(
-        string RelPlanPath,
-        SyntaxTree OriginalTree,
-        PlanApplicationOutput Applied);
 }

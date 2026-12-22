@@ -1,14 +1,12 @@
-using System.Text;
 using System.Text.Json;
-using Sfm.ShaderVerifier.Models;
+using Sfm.Common.Models;
+using Sfm.Common.Services;
 using Sfm.UnityShaderCompiler;
 
 namespace Sfm.ShaderVerifier.Validation;
 
 internal static class StageArtifactDumper
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -27,32 +25,32 @@ internal static class StageArtifactDumper
         var prefix = Path.Combine(dumpDir, $"p{passIndex}_{stage}_{tag}");
         File.WriteAllBytes(prefix + ".dxbc", result.Dxbc);
 
-        var cbBindings = new List<ContractCbBinding>();
-        var constantBuffers = new List<ContractConstantBuffer>();
+        var cbBindings = new List<ShaderCbBinding>();
+        var constantBuffers = new List<ShaderConstantBuffer>();
         foreach (var cb in result.Bindings.ConstantBuffers.Values)
         {
             if (cb.Slot >= 0)
-                cbBindings.Add(new ContractCbBinding(cb.Name, cb.Slot));
+                cbBindings.Add(new ShaderCbBinding(cb.Name, cb.Slot));
 
-            var fields = new List<ContractBufferField>();
-            var matrices = new List<ContractBufferField>();
+            var fields = new List<ShaderBufferField>();
+            var matrices = new List<ShaderBufferField>();
             foreach (var v in cb.Vars)
             {
-                var item = new ContractBufferField(v.Name, v.Offset, v.Rows, v.Cols, v.ArraySize);
+                var item = new ShaderBufferField(v.Name, v.Offset, v.Rows, v.Cols, v.ArraySize);
                 if (v.IsMatrix)
                     matrices.Add(item);
                 else
                     fields.Add(item);
             }
 
-            constantBuffers.Add(new ContractConstantBuffer(cb.Name, cb.Size, fields, matrices));
+            constantBuffers.Add(new ShaderConstantBuffer(cb.Name, cb.Size, fields, matrices));
         }
 
         var textures = result.Bindings.Textures
-            .Select(t => new ContractTextureBinding(t.Name, t.TSlot, t.SSlot))
+            .Select(t => new ShaderTextureBinding(t.Name, t.TSlot, t.SSlot))
             .ToList();
 
-        var payload = new ContractStageParams(cbBindings, constantBuffers, textures);
-        File.WriteAllText(prefix + ".bindings.json", JsonSerializer.Serialize(payload, JsonOptions), Utf8NoBom);
+        var payload = new ShaderStageParams(cbBindings, constantBuffers, textures);
+        File.WriteAllText(prefix + ".bindings.json", JsonSerializer.Serialize(payload, JsonOptions), FileOps.Utf8NoBom);
     }
 }

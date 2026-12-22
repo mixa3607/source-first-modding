@@ -5,6 +5,7 @@ using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Index;
 using Sfm.Tools.Services.Unity.Plugins;
+using Sfm.Tools.Services.Unity.Shaders;
 using Sfm.Common.CommandLine;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -18,6 +19,7 @@ internal sealed class CommandHandlers(
     UnityShaderExtractService shaderExtractService,
     UnityShaderCheckService shaderCheckService,
     UnityShaderMigrateService shaderMigrateService,
+    UnityShaderOverrideStore shaderOverrideStore,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
     UnityUpgradeService upgradeService,
@@ -33,6 +35,7 @@ internal sealed class CommandHandlers(
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
     private readonly UnityShaderCheckService _shaderCheckService = shaderCheckService;
     private readonly UnityShaderMigrateService _shaderMigrateService = shaderMigrateService;
+    private readonly UnityShaderOverrideStore _shaderOverrideStore = shaderOverrideStore;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
     private readonly UnityUpgradeService _upgradeService = upgradeService;
@@ -170,7 +173,7 @@ internal sealed class CommandHandlers(
             _serializer,
             "Unity shader verification",
             () => _shaderCheckService.CheckAsync(options, cancellationToken),
-            result => result["passed"]?.GetValue<bool>() == true ? 0 : 1);
+            result => result.Passed ? 0 : 1);
 
     public Task<int> DecompileDxbcAsync(
         UnityDecompileDxbcOptions options,
@@ -190,6 +193,38 @@ internal sealed class CommandHandlers(
             _serializer,
             "Unity shader override migration",
             () => _shaderMigrateService.Migrate(options));
+
+    public int ScanShaders(DirectoryInfo projectDir, DirectoryInfo? overridesDir, DirectoryInfo? repoRoot) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Unity project shader scan",
+            () =>
+            {
+                var resolvedOverrides = overridesDir?.FullName;
+                if (string.IsNullOrWhiteSpace(resolvedOverrides))
+                {
+                    try
+                    {
+                        var config = _configService.Load(repoRoot?.FullName);
+                        if (config.TryBind<string>("datasets.reconstructedShadersRoot", out var configured) &&
+                            !string.IsNullOrWhiteSpace(configured))
+                        {
+                            resolvedOverrides = config.ResolvePath(configured);
+                        }
+                        else
+                        {
+                            resolvedOverrides = Path.Combine(config.RepoRoot, "extracted", "reconstructed-shaders", "overrides");
+                        }
+                    }
+                    catch (ConfigUsageException)
+                    {
+                    }
+                }
+
+                return _shaderOverrideStore.ScanProjectShaders(projectDir.FullName, resolvedOverrides);
+            });
 
     public int DecodeAddressables(UnityAddressablesDecodeOptions options) =>
         CommandExecution.RunJson(

@@ -14,6 +14,7 @@ public sealed class UnityShaderCompilerClient : IDisposable
     private readonly Process? _process;
     private readonly TcpListener? _listener;
     private readonly Socket? _socket;
+    private readonly UscSocketChannel? _channel;
     private readonly IUscProtocol _protocol;
     private readonly string _logPath;
     private readonly string[] _platformKeywords;
@@ -89,8 +90,8 @@ public sealed class UnityShaderCompilerClient : IDisposable
             _listener.Stop();
             _socket.NoDelay = true;
 
-            var channel = new UscSocketChannel(_socket);
-            _protocol = UscBinaryDetector.CreateProtocol(DetectedProtocol, channel);
+            _channel = new UscSocketChannel(_socket);
+            _protocol = UscBinaryDetector.CreateProtocol(DetectedProtocol, _channel);
             _platformKeywords = UscResponseParser.BuildPlatformKeywords(
                 gammaColorSpace,
                 lightmapEncoding,
@@ -153,6 +154,20 @@ public sealed class UnityShaderCompilerClient : IDisposable
         {
             if (_socket is { Connected: true })
                 _protocol.Shutdown();
+        }
+        catch (IOException)
+        {
+        }
+        catch (SocketException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        try
+        {
+            _channel?.Dispose();
         }
         catch (IOException)
         {

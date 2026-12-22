@@ -3,7 +3,9 @@ using System.Text.Json;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
+using Sfm.Common.Services.Config;
 using Sfm.Common.Services.Serialization;
+using Sfm.Tools.Services.Unity;
 using Sfm.Tools.Services.Unity.Shaders;
 
 namespace Sfm.Tools.Commands.Unity;
@@ -42,14 +44,14 @@ internal sealed record UnityShaderExtractResult(
     List<UnityShaderExtractSummary> Shaders);
 
 internal sealed class UnityShaderExtractService(
-    RepoManager repoManager,
+    RepoConfigService configService,
     SerializationService serializer,
     UnityShaderDumpParser dumpParser,
     UnityShaderDecompilerRunner decompilerRunner,
     UnityShaderHlslAnnotator hlslAnnotator,
     ILogger<UnityShaderExtractService> logger)
 {
-    private readonly RepoManager _repoManager = repoManager;
+    private readonly RepoConfigService _configService = configService;
     private readonly SerializationService _serializer = serializer;
     private readonly UnityShaderDumpParser _dumpParser = dumpParser;
     private readonly UnityShaderDecompilerRunner _decompilerRunner = decompilerRunner;
@@ -71,7 +73,11 @@ internal sealed class UnityShaderExtractService(
         var outDir = Path.GetFullPath(options.OutDir);
         Directory.CreateDirectory(outDir);
 
-        var decompilerPath = ResolveDecompilerPath(options.DecompilerPath);
+        var decompilerPath = UnityToolPaths.ResolveDecompilerPath(
+            _configService,
+            options.DecompilerPath,
+            Path.GetDirectoryName(dbPath),
+            throwIfExplicitMissing: true);
         var shaderRows = QueryShaders(dbPath, options.NamePrefixes, options.ExactNames ?? []);
 
         var dxbcTasks = new List<(string DxbcPath, ShaderSubProgramParams Params)>();
@@ -166,28 +172,6 @@ internal sealed class UnityShaderExtractService(
             Shaders: summaries);
     }
 
-    private string? ResolveDecompilerPath(string? explicitPath)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-        {
-            var full = Path.GetFullPath(explicitPath);
-            if (!File.Exists(full))
-                throw new FileNotFoundException($"Decompiler executable not found: '{full}'.", full);
-            return full;
-        }
-
-        try
-        {
-            var repoRoot = _repoManager.GetRepoRoot();
-            var candidate = Path.Combine(repoRoot, "vendor", "3dmigoto", "install", "cmd_Decompiler.exe");
-            return File.Exists(candidate) ? candidate : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private static List<UnityShaderDbRecord> QueryShaders(
         string dbPath,
         IReadOnlyList<string> namePrefixes,
@@ -199,7 +183,7 @@ internal sealed class UnityShaderExtractService(
         var hasFilters = namePrefixes.Count > 0 || exactSet is not null;
 
         var rows = new List<UnityShaderDbRecord>();
-        foreach (var rec in UnityShaderHash.QueryShaderRecords(dbPath))
+        foreach (var rec in UnityShaderIndexRepository.QueryShaderRecords(dbPath))
         {
             if (hasFilters)
             {

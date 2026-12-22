@@ -85,6 +85,7 @@ public sealed record ShaderVariantMeta(
     int BlobIndex,
     List<string> GlobalKeywords,
     List<string> LocalKeywords,
+    List<string> CustomKeywords,
     string DxbcFile,
     string HlslFile,
     int DxbcBytes,

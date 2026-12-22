@@ -12,5 +12,6 @@ public static class PolishServiceRegistration
             .AddSingleton<CompilationReferenceIndexBuilder>()
             .AddSingleton<PolishCodeInspector>()
             .AddSingleton<PolishPlanApplier>()
-            .AddSingleton<IlEquivalenceVerifier>();
+            .AddSingleton<IlEquivalenceVerifier>()
+            .AddSingleton<PolishBatchVerifier>();
 }
