@@ -60,7 +60,8 @@ internal static class Program
     {
         if (args.Length < 1)
         {
-            Console.Error.WriteLine("Usage: PackRefsPoc <sfm-repo-path> [--output <dir>] [--no-bepinex] [--keep-il2cpp-internals]");
+            Console.Error.WriteLine(
+                "Usage: PackRefsPoc <sfm-repo-path> [--output <dir>] [--no-bepinex] [--no-publicize] [--no-xml-docs] [--keep-il2cpp-internals]");
             return 1;
         }
 
@@ -68,6 +69,8 @@ internal static class Program
         string outputDir = Path.GetFullPath("./output");
         bool includeBepInEx = true;
         bool stripIl2CppInternals = true;
+        bool publicizeMono = true;
+        bool includeXmlDocs = true;
 
         for (int i = 1; i < args.Length; i++)
         {
@@ -78,6 +81,12 @@ internal static class Program
                     break;
                 case "--no-bepinex":
                     includeBepInEx = false;
+                    break;
+                case "--no-publicize":
+                    publicizeMono = false;
+                    break;
+                case "--no-xml-docs":
+                    includeXmlDocs = false;
                     break;
                 case "--keep-il2cpp-internals":
                     stripIl2CppInternals = false;
@@ -97,6 +106,7 @@ internal static class Program
 
         GameMeta meta = ReadGameYaml(repoPath, gameYamlPath);
         string tfm = meta.Backend == "mono" ? "netstandard2.1" : "net6.0";
+        bool doPublicize = meta.Backend == "mono" && publicizeMono;
         string packageId = $"Sfm.GameRefs.{SanitizeIdentifier(meta.Name)}";
         string packageVersion = NormalizeSemVer(meta.Version);
 
@@ -105,6 +115,7 @@ internal static class Program
             : Path.Combine(repoPath, "extracted", "bepinex-libs", "output", "interop");
 
         string bepInExCoreDir = Path.Combine(repoPath, "extracted", "bepinex-libs", "output", "core");
+        string plansRoot = Path.Combine(repoPath, "extracted", "polished-cs", "plans");
 
         if (!Directory.Exists(gameDllsDir))
         {
@@ -133,19 +144,22 @@ internal static class Program
         }
 
         Directory.CreateDirectory(outputDir);
-        string suffix = includeBepInEx ? "" : ".game-only";
-        if (!stripIl2CppInternals && meta.Backend == "il2cpp")
-            suffix += ".raw-il2cpp";
-        string nupkgPath = Path.Combine(outputDir, $"{packageId}.{packageVersion}{suffix}.nupkg");
+        string nupkgPath = Path.Combine(outputDir, $"{packageId}.{packageVersion}.nupkg");
 
         long rawBytesTotal = 0;
         long strippedBytesTotal = 0;
-        long gameRawBytes = 0;
-        long gameStrippedBytes = 0;
-        long bepRawBytes = 0;
-        long bepStrippedBytes = 0;
+        long xmlBytesTotal = 0;
+        int xmlFilesCount = 0;
+        int planFilesCount = 0;
+        int polishedXmlExtracted = 0;
+        int polishedXmlMatched = 0;
         int strippedFieldsTotal = 0;
         int strippedAttrsTotal = 0;
+        int pubTypesTotal = 0;
+        int pubFieldsTotal = 0;
+        int pubMethodsTotal = 0;
+        var publicizedAssemblyNames = new List<string>();
+        bool packageExportsIgnoresAccessChecksAttr = false;
         var perFileStats = new List<(string Name, string Category, long Raw, long Stripped)>();
 
         if (File.Exists(nupkgPath))
@@ -156,38 +170,96 @@ internal static class Program
         {
             WriteTextEntry(zip, "[Content_Types].xml", BuildContentTypesXml());
             WriteTextEntry(zip, "_rels/.rels", BuildRelsXml(packageId));
-            WriteTextEntry(zip, $"{packageId}.nuspec", BuildNuspecXml(packageId, packageVersion, meta, tfm));
+            WriteTextEntry(zip, $"{packageId}.nuspec", BuildNuspecXml(packageId, packageVersion, meta, tfm, doPublicize));
 
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (dllPath, category) in inputs)
             {
                 string fileName = Path.GetFileName(dllPath);
+                string stem = Path.GetFileNameWithoutExtension(dllPath);
                 if (!seenNames.Add(fileName))
                     continue;
 
                 long rawLen = new FileInfo(dllPath).Length;
-                (byte[] strippedBytes, int fieldsRemoved, int attrsRemoved) = StripAssembly(
+                bool isGame = category == "game";
+
+                ModuleDefinition module = ModuleDefinition.FromFile(dllPath);
+
+                if (module.TopLevelTypes.Any(t =>
+                        t.IsPublic
+                        && t.Namespace?.Value == "System.Runtime.CompilerServices"
+                        && t.Name?.Value == "IgnoresAccessChecksToAttribute"))
+                {
+                    packageExportsIgnoresAccessChecksAttr = true;
+                }
+
+                // Harvest XML docs from committed polished-cs/plans BEFORE stripping (matching against actual metadata)
+                if (includeXmlDocs)
+                {
+                    if (isGame && Directory.Exists(Path.Combine(plansRoot, stem)))
+                    {
+                        var (xmlContent, xmlStats) = XmlDocHarvester.HarvestFromPlans(
+                            Path.Combine(plansRoot, stem),
+                            module,
+                            isIl2Cpp: meta.Backend == "il2cpp");
+                        planFilesCount += xmlStats.PlanFiles;
+                        polishedXmlExtracted += xmlStats.ExtractedComments;
+                        polishedXmlMatched += xmlStats.MatchedMembers;
+                        if (xmlContent is not null)
+                        {
+                            byte[] xmlBytes = Encoding.UTF8.GetBytes(xmlContent);
+                            WriteBytesEntry(zip, $"ref/{tfm}/{stem}.xml", xmlBytes);
+                            xmlBytesTotal += xmlBytes.Length;
+                            xmlFilesCount++;
+                        }
+                    }
+                    else if (!isGame)
+                    {
+                        string coreXmlPath = Path.ChangeExtension(dllPath, ".xml");
+                        if (File.Exists(coreXmlPath))
+                        {
+                            byte[] xmlBytes = File.ReadAllBytes(coreXmlPath);
+                            WriteBytesEntry(zip, $"ref/{tfm}/{stem}.xml", xmlBytes);
+                            xmlBytesTotal += xmlBytes.Length;
+                            xmlFilesCount++;
+                        }
+                    }
+                }
+
+                // Publicize game assemblies on Mono
+                if (doPublicize && isGame)
+                {
+                    PublicizeStats pub = Publicizer.PublicizeModule(module);
+                    pubTypesTotal += pub.Types;
+                    pubFieldsTotal += pub.Fields;
+                    pubMethodsTotal += pub.Methods;
+                    if (module.Assembly?.Name?.Value is { } asmName)
+                        publicizedAssemblyNames.Add(asmName);
+                }
+
+                // Strip IL bodies, resources, debug data, and IL2CPP internal noise
+                (byte[] strippedBytes, int fieldsRemoved, int attrsRemoved) = StripModule(
+                    module,
                     dllPath,
-                    stripIl2Cpp: meta.Backend == "il2cpp" && category == "game" && stripIl2CppInternals);
+                    stripIl2Cpp: meta.Backend == "il2cpp" && isGame && stripIl2CppInternals);
 
                 rawBytesTotal += rawLen;
                 strippedBytesTotal += strippedBytes.Length;
                 strippedFieldsTotal += fieldsRemoved;
                 strippedAttrsTotal += attrsRemoved;
 
-                if (category == "game")
-                {
-                    gameRawBytes += rawLen;
-                    gameStrippedBytes += strippedBytes.Length;
-                }
-                else
-                {
-                    bepRawBytes += rawLen;
-                    bepStrippedBytes += strippedBytes.Length;
-                }
-
                 perFileStats.Add((fileName, category, rawLen, strippedBytes.Length));
                 WriteBytesEntry(zip, $"ref/{tfm}/{fileName}", strippedBytes);
+            }
+
+            // On publicized Mono packages, inject IgnoresAccessChecksTo via buildTransitive
+            if (doPublicize && publicizedAssemblyNames.Count > 0)
+            {
+                WriteTextEntry(zip, $"buildTransitive/{packageId}.props", BuildIgnoresAccessChecksProps());
+                WriteTextEntry(
+                    zip,
+                    "buildTransitive/Sfm.IgnoresAccessChecksTo.g.cs",
+                    BuildIgnoresAccessChecksSource(publicizedAssemblyNames, emitAttributeType: !packageExportsIgnoresAccessChecksAttr));
             }
         }
 
@@ -195,18 +267,14 @@ internal static class Program
         Console.WriteLine($"=== {Path.GetFileName(repoPath)} ({meta.Name} {meta.Version} | {meta.Backend} / {tfm}) ===");
         Console.WriteLine($"  Package:      {Path.GetFileName(nupkgPath)}");
         Console.WriteLine($"  Assemblies:   {perFileStats.Count} ({perFileStats.Count(x => x.Category == "game")} game, {perFileStats.Count(x => x.Category == "bepinex")} bepinex)");
-        Console.WriteLine($"  Game DLLs:    {FormatBytes(gameRawBytes)} -> {FormatBytes(gameStrippedBytes)} stripped");
-        if (includeBepInEx)
-            Console.WriteLine($"  BepInEx DLLs: {FormatBytes(bepRawBytes)} -> {FormatBytes(bepStrippedBytes)} stripped");
         Console.WriteLine($"  Total DLLs:   {FormatBytes(rawBytesTotal)} -> {FormatBytes(strippedBytesTotal)} stripped");
+        if (doPublicize)
+            Console.WriteLine($"  Publicized:   {pubTypesTotal:N0} types, {pubFieldsTotal:N0} fields, {pubMethodsTotal:N0} methods (+ IgnoresAccessChecksTo for {publicizedAssemblyNames.Count} assemblies)");
         if (meta.Backend == "il2cpp" && stripIl2CppInternals)
             Console.WriteLine($"  IL2CPP clean: removed {strippedFieldsTotal:N0} Native*InfoPtr fields, {strippedAttrsTotal:N0} noise attrs");
+        if (includeXmlDocs)
+            Console.WriteLine($"  XML docs:     {xmlFilesCount} files ({FormatBytes(xmlBytesTotal)} raw); plans ({planFilesCount} files) matched {polishedXmlMatched:N0}/{polishedXmlExtracted:N0} comments");
         Console.WriteLine($"  .nupkg size:  {FormatBytes(nupkgBytes)}");
-        Console.WriteLine("  Top 8 largest stripped DLLs:");
-        foreach (var item in perFileStats.OrderByDescending(x => x.Stripped).Take(8))
-        {
-            Console.WriteLine($"    {item.Name,-42} {FormatBytes(item.Raw),9} -> {FormatBytes(item.Stripped),9} [{item.Category}]");
-        }
 
         return 0;
     }
@@ -223,9 +291,11 @@ internal static class Program
         return false;
     }
 
-    private static (byte[] Bytes, int FieldsRemoved, int AttrsRemoved) StripAssembly(string dllPath, bool stripIl2Cpp)
+    private static (byte[] Bytes, int FieldsRemoved, int AttrsRemoved) StripModule(
+        ModuleDefinition module,
+        string dllPath,
+        bool stripIl2Cpp)
     {
-        ModuleDefinition module = ModuleDefinition.FromFile(dllPath);
         module.Resources.Clear();
         module.DebugData.Clear();
 
@@ -344,10 +414,46 @@ internal static class Program
         module.Assembly.CustomAttributes.Add(customAttr);
     }
 
-    private static void WriteTextEntry(ZipArchive zip, string entryName, string content)
+    private static string BuildIgnoresAccessChecksProps() =>
+        """
+        <Project>
+          <ItemGroup>
+            <Compile Include="$(MSBuildThisFileDirectory)Sfm.IgnoresAccessChecksTo.g.cs"
+                     Link="Sfm.IgnoresAccessChecksTo.g.cs"
+                     Visible="false" />
+          </ItemGroup>
+        </Project>
+        """;
+
+    private static string BuildIgnoresAccessChecksSource(IEnumerable<string> assemblyNames, bool emitAttributeType)
     {
-        WriteBytesEntry(zip, entryName, Encoding.UTF8.GetBytes(content));
+        var sb = new StringBuilder();
+        sb.AppendLine("// <auto-generated/>");
+        sb.AppendLine("#nullable enable");
+        sb.AppendLine();
+        foreach (string asm in assemblyNames.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            string escaped = asm.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            sb.AppendLine($"[assembly: global::System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"{escaped}\")]");
+        }
+        if (emitAttributeType)
+        {
+            sb.AppendLine();
+            sb.AppendLine("namespace System.Runtime.CompilerServices");
+            sb.AppendLine("{");
+            sb.AppendLine("    [global::System.AttributeUsage(global::System.AttributeTargets.Assembly, AllowMultiple = true)]");
+            sb.AppendLine("    internal sealed class IgnoresAccessChecksToAttribute : global::System.Attribute");
+            sb.AppendLine("    {");
+            sb.AppendLine("        public IgnoresAccessChecksToAttribute(string assemblyName) => AssemblyName = assemblyName;");
+            sb.AppendLine("        public string AssemblyName { get; }");
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+        }
+        return sb.ToString();
     }
+
+    private static void WriteTextEntry(ZipArchive zip, string entryName, string content) =>
+        WriteBytesEntry(zip, entryName, Encoding.UTF8.GetBytes(content));
 
     private static void WriteBytesEntry(ZipArchive zip, string entryName, byte[] data)
     {
@@ -364,6 +470,9 @@ internal static class Program
           <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />
           <Default Extension="nuspec" ContentType="application/octet" />
           <Default Extension="dll" ContentType="application/octet" />
+          <Default Extension="xml" ContentType="application/octet" />
+          <Default Extension="props" ContentType="application/octet" />
+          <Default Extension="cs" ContentType="application/octet" />
         </Types>
         """;
 
@@ -375,7 +484,7 @@ internal static class Program
         </Relationships>
         """;
 
-    private static string BuildNuspecXml(string id, string version, GameMeta meta, string tfm) =>
+    private static string BuildNuspecXml(string id, string version, GameMeta meta, string tfm, bool publicized) =>
         $"""
         <?xml version="1.0" encoding="utf-8"?>
         <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
@@ -383,7 +492,7 @@ internal static class Program
             <id>{SecurityElement.Escape(id)}</id>
             <version>{SecurityElement.Escape(version)}</version>
             <authors>SFM</authors>
-            <description>Stripped compile-time reference assemblies for {SecurityElement.Escape(meta.Name)} ({SecurityElement.Escape(meta.Backend)} / {tfm}).</description>
+            <description>Stripped compile-time reference assemblies for {SecurityElement.Escape(meta.Name)} ({SecurityElement.Escape(meta.Backend)} / {tfm}{(publicized ? ", publicized" : "")}).</description>
             <dependencies>
               <group targetFramework="{tfm}" />
             </dependencies>
@@ -430,7 +539,6 @@ internal static class Program
     private static string NormalizeSemVer(string rawVersion)
     {
         string trimmed = rawVersion.Trim();
-        // Split optional prerelease suffix
         string main = trimmed;
         string? pre = null;
         int dash = trimmed.IndexOf('-');
@@ -443,7 +551,6 @@ internal static class Program
         string[] parts = main.Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 1 && parts[0].All(char.IsDigit))
         {
-            // Single integer build number like "109098311" -> "0.0.109098311"
             main = $"0.0.{parts[0]}";
         }
         else if (parts.Length == 2 && parts.All(p => p.All(char.IsDigit)))
