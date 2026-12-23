@@ -6,9 +6,4 @@
     <IsBepInExTarget>true</IsBepInExTarget>
   </PropertyGroup>
 
-  <ItemGroup>
-    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
-    <BepInExGameReference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule" />
-  </ItemGroup>
-
 </Project>

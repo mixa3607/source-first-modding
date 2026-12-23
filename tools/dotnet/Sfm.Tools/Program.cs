@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sfm.Common.CommandLine;
 using Sfm.Tools.Services.GameProfiles;
 using Sfm.Tools.Services.Lfs;
+using Sfm.Tools.Services.Mods;
 using Sfm.Tools.Services.Polish;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Roslyn;
@@ -22,6 +23,7 @@ public static class Program
         Commands.Config.CommandRegistration.Register(rootCommand, services);
         Commands.GameProfiles.CommandRegistration.Register(rootCommand, services);
         Commands.Lfs.CommandRegistration.Register(rootCommand, services);
+        Commands.Mods.CommandRegistration.Register(rootCommand, services);
         Commands.Polish.CommandRegistration.Register(rootCommand, services);
         Commands.Reconstruction.CommandRegistration.Register(rootCommand, services);
         Commands.Unity.CommandRegistration.Register(rootCommand, services);
@@ -36,6 +38,7 @@ public static class Program
             .AddSingleton<ProjectLoader>()
             .AddGameProfilesServices()
             .AddLfsServices()
+            .AddModsServices()
             .AddPolishServices()
             .AddReconstructionServices()
             .AddUnityServices();

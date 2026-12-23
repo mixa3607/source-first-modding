@@ -1,6 +1,12 @@
 # SFM mods
 
-Build from this directory:
+Before building for a game baseline (or after updating BepInEx or Stage 2 polish plans), generate the stripped reference package and `src/Build/Game.props` from the repository root:
+
+```sh
+./tools/sfm-tools.sh mods sync
+```
+
+Then build, test, and publish from this directory (works on fresh clones and CI without `original/files/` or `extracted/bepinex-libs/`):
 
 ```sh
 dotnet build src/Sfm.Mods.slnx -c Release
@@ -8,10 +14,9 @@ dotnet test src/Sfm.Mods.slnx -c Release
 dotnet publish src/Sfm.Mods.slnx -c Release
 ```
 
-Projects with `IsBepInExTarget=true` use `ScriptingBackend` and `GameDataDir`
-configured in [`src/Directory.Build.props`](src/Directory.Build.props):
-- `il2cpp`: targets `net6.0`, defines `SFM_IL2CPP`, and references `BepInEx.Unity.IL2CPP` + `extracted/bepinex-libs/output/interop/`.
-- `mono`: targets `netstandard2.1`, defines `SFM_MONO`, and references `BepInEx.Unity.Mono` + `original/files/<dataDir>/Managed/`.
+Projects with `IsBepInExTarget=true` consume the single compile-time reference package configured in generated `src/Build/Game.props` (sourced from `refs/*.nupkg` locally, or from a configured NuGet feed when `refs/` is omitted):
+- `il2cpp`: targets `net6.0`, defines `SFM_IL2CPP`, and compiles against stripped `interop/` + BepInEx core references.
+- `mono`: targets `netstandard2.1`, defines `SFM_MONO`, and compiles against stripped, publicized `Managed/` + BepInEx core references with auto-injected `IgnoresAccessChecksTo`.
 
 These projects publish game-root-relative payloads to `bin/publish/`, and each
 installable project provides a `layer.yaml` next to its project file. Published

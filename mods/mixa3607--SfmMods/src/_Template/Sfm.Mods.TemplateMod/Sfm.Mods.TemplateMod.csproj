@@ -11,11 +11,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
-    <BepInExGameReference Include="UnityEngine;UnityEngine.CoreModule" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="../../Shared/Sfm.Mods.Shared/Sfm.Mods.Shared.csproj">
       <Private>false</Private>
     </ProjectReference>

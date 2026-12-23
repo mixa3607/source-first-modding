@@ -9,8 +9,6 @@
 
   <ItemGroup>
     <PackageReference Update="JetBrains.Annotations" Aliases="JbAnnotations" />
-    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
-    <BepInExGameReference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.ScreenCaptureModule" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">

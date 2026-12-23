@@ -1,8 +1,8 @@
 # Stage 3b Runbook — Runtime Mods & Profiles
 
-Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against the immutable baseline in `original/files/` using layered Windows NTFS profiles. The BepInEx build script selects the backend automatically from `game.scriptingBackend` in [`game.yaml`](../../game.yaml); `SfmMods` sets `ScriptingBackend` and `GameDataDir` explicitly in [`Directory.Build.props`](../../mods/mixa3607--SfmMods/src/Directory.Build.props).
+Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against the immutable baseline in `original/files/` using layered Windows NTFS profiles. The BepInEx build script selects the backend automatically from `game.scriptingBackend` in [`game.yaml`](../../game.yaml), and `./tools/sfm-tools.sh mods sync` packs stripped game + BepInEx reference assemblies into `mods/mixa3607--SfmMods/refs/` and writes `src/Build/Game.props`.
 
-Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), and [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md).
+Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), [`tools/dotnet/Sfm.Tools/docs/mods.md`](../../tools/dotnet/Sfm.Tools/docs/mods.md), and [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md).
 
 Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b outputs (`mods/BepInEx--BepInEx/output/payload`, `extracted/bepinex-libs/output`) and NTFS `profiles.localDir`. Stage 2 reconstructed C# (`extracted/polished-cs/`) is optional but strongly recommended for choosing reliable Harmony patch targets.
 
@@ -12,9 +12,15 @@ Stage 3b is independent of Hard-Lock #2 / Stage 3a and requires only Stage 1b ou
 - `mods/BepInEx--BepInEx/output/payload/` exists.
 - `extracted/bepinex-libs/output/core/` exists (plus `output/interop/` when `game.scriptingBackend: il2cpp`).
 
-## 2. Author a BepInEx mod
+## 2. Sync game references & author a BepInEx mod
 
-Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)). Set `ScriptingBackend` (`il2cpp` or `mono`) and `GameDataDir` in `Directory.Build.props` so `BepInEx.Plugin.targets` selects `net6.0` + `SFM_IL2CPP` (`BasePlugin`, `interop/`) or `netstandard2.1` + `SFM_MONO` (`BaseUnityPlugin`, `Managed/`):
+First sync the stripped reference `.nupkg` and `src/Build/Game.props` from `game.yaml` (re-run whenever `original/files`, `bepinex-libs`, or `extracted/polished-cs/plans` changes):
+
+```bash
+./tools/sfm-tools.sh mods sync
+```
+
+Under `mods/mixa3607--SfmMods/src/`, copy the layout of `_Template/Sfm.Mods.TemplateMod` (e.g. `Mods.<ModName>/Sfm.Mods.<ModName>/`) — including its `.csproj` conventions (`IsBepInExTarget`, `Sfm.Mods.Shared` reference) and sibling `layer.yaml` (see [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md)). `BepInEx.Plugin.targets` automatically wires the single `Sfm.GameRefs.*` reference package (`net6.0` + `SFM_IL2CPP` or `netstandard2.1` + `SFM_MONO` with publicized game members and `IgnoresAccessChecksTo`):
 
 1. Register the new project (and test project, if any) in `mods/mixa3607--SfmMods/src/Sfm.Mods.slnx`.
 2. Respect `Directory.Build.props` gates (warnings as errors, XML docs on public types/members, nullable enabled, code style).

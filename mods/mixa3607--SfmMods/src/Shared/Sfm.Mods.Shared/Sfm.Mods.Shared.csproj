@@ -10,9 +10,4 @@
     <InternalsVisibleTo Include="Sfm.Mods.Shared.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
-    <BepInExCoreReference Include="BepInEx.Core;BepInEx.Unity.Common;0Harmony" />
-    <BepInExGameReference Include="UnityEngine;UnityEngine.AssetBundleModule;UnityEngine.CoreModule" />
-  </ItemGroup>
-
 </Project>
