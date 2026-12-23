@@ -1,10 +1,9 @@
-using System.Security;
-using System.Text;
-using System.Text.Json;
-using System.Xml.Linq;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
+using Microsoft.Extensions.Logging;
+using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Services.Polish;
+using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mods;
 
@@ -12,75 +11,47 @@ internal readonly record struct XmlDocHarvestStats(int PlanFiles, int TotalComme
 
 internal static class ModXmlDocHarvester
 {
-    public static (string? XmlContent, XmlDocHarvestStats Stats) HarvestFromPlans(
+    private static readonly string[] ParameterModifierPrefixes = ["ref ", "out ", "in ", "params ",];
+
+    public static (byte[]? XmlBytes, XmlDocHarvestStats Stats) HarvestFromPlans(
         string plansAssemblyDir,
         ModuleDefinition module,
-        bool isIl2Cpp)
+        bool isIl2Cpp,
+        SerializationService serialization,
+        ILogger logger)
     {
-        if (!Directory.Exists(plansAssemblyDir))
+        var planFiles = PolishBatchVerifier.EnumeratePlanFiles(plansAssemblyDir)
+            .Where(p => p.RelativePath.EndsWith(".cs.json", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (planFiles.Count == 0)
             return (null, default);
 
-        var planFiles = Directory.GetFiles(plansAssemblyDir, "*.json", SearchOption.AllDirectories);
-        if (planFiles.Length == 0)
-            return (null, default);
-
-        var allTypes = module.GetAllTypes().Where(t => !t.IsModuleType).ToList();
-        var byFullExact = new Dictionary<string, TypeDefinition>(StringComparer.Ordinal);
-        var byFullNoArity = new Dictionary<string, List<TypeDefinition>>(StringComparer.Ordinal);
-        var byShortNoArity = new Dictionary<string, List<TypeDefinition>>(StringComparer.Ordinal);
-
-        foreach (var type in allTypes)
-        {
-            var full = GetTypeDocName(type);
-            byFullExact.TryAdd(full, type);
-
-            var fullNoArity = StripAllArity(full);
-            AddToMultiMap(byFullNoArity, fullNoArity, type);
-
-            var chain = StripAllArity(GetNestedChain(type));
-            AddToMultiMap(byShortNoArity, chain, type);
-
-            var leaf = StripArity(type.Name?.Value ?? "");
-            if (leaf != chain)
-                AddToMultiMap(byShortNoArity, leaf, type);
-        }
-
+        var typeIndex = new ModuleTypeIndex(module);
         var docMap = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var validPlanCount = 0;
         var totalComments = 0;
         var matchedComments = 0;
 
-        foreach (var planFile in planFiles.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        foreach (var (relativePath, fullPath) in planFiles)
         {
             PolishPlan? plan;
             try
             {
-                plan = JsonSerializer.Deserialize<PolishPlan>(File.ReadAllText(planFile));
+                plan = serialization.DeserializeJson<PolishPlan?>(File.ReadAllText(fullPath));
             }
-            catch (JsonException)
+            catch (Exception ex)
             {
+                logger.LogWarning(ex, "Skipping malformed polish plan '{PlanPath}' while harvesting XML docs", fullPath);
                 continue;
             }
 
+            validPlanCount++;
             if (plan is null || plan.Comments.Count == 0)
                 continue;
 
-            var relPath = Path.GetRelativePath(plansAssemblyDir, planFile).Replace('\\', '/');
-            var relDir = Path.GetDirectoryName(relPath)?.Replace('\\', '/');
-            var nsHint = string.IsNullOrEmpty(relDir) ? "" : relDir.Replace('/', '.');
-
-            // Reverse map for member renames (newName -> oldName) so comments targeting renamed members
-            // still resolve against original binary names in the assembly.
-            var reverseMemberRenames = new Dictionary<(string Type, string NewName), string>();
-            foreach (var r in plan.Renames)
-            {
-                if (string.IsNullOrWhiteSpace(r.Old) || string.IsNullOrWhiteSpace(r.New))
-                    continue;
-                if (string.Equals(r.Kind, "local", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(r.Kind, "parameter", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                reverseMemberRenames[(StripAllArity((r.Type ?? "").Trim()), r.New.Trim())] = r.Old.Trim();
-            }
+            var lastSlash = relativePath.LastIndexOf('/');
+            var nsHint = lastSlash > 0 ? relativePath[..lastSlash].Replace('/', '.') : "";
+            var reverseMemberRenames = BuildReverseMemberRenames(plan);
 
             foreach (var comment in plan.Comments)
             {
@@ -94,7 +65,7 @@ internal static class ModXmlDocHarvester
                     ? (!string.IsNullOrWhiteSpace(comment.Name) ? comment.Name.Trim() : (comment.Type ?? "").Trim())
                     : (comment.Type ?? "").Trim();
 
-                var typeDef = ResolveType(requestedType, nsHint, byFullExact, byFullNoArity, byShortNoArity);
+                var typeDef = typeIndex.Resolve(requestedType, nsHint);
                 if (typeDef is null)
                     continue;
 
@@ -102,82 +73,41 @@ internal static class ModXmlDocHarvester
                 if (docId is null)
                     continue;
 
-                var formattedSummary = FormatSummaryXml(comment.Summary);
-                if (docMap.TryAdd(docId, formattedSummary))
+                if (docMap.TryAdd(docId, comment.Summary.Trim()))
+                {
                     matchedComments++;
+                }
+                else
+                {
+                    logger.LogDebug("Duplicate XML doc ID '{DocId}' in '{PlanPath}'; keeping first summary", docId, relativePath);
+                }
             }
         }
 
         if (docMap.Count == 0)
-            return (null, new XmlDocHarvestStats(planFiles.Length, totalComments, 0));
+            return (null, new XmlDocHarvestStats(validPlanCount, totalComments, 0));
 
         var assemblyName = module.Assembly?.Name?.Value ?? Path.GetFileName(plansAssemblyDir);
-        var sb = new StringBuilder();
-        sb.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
-        sb.AppendLine("<doc>");
-        sb.AppendLine("  <assembly>");
-        sb.Append("    <name>").Append(SecurityElement.Escape(assemblyName)).AppendLine("</name>");
-        sb.AppendLine("  </assembly>");
-        sb.AppendLine("  <members>");
-        foreach (var (id, innerXml) in docMap)
-        {
-            sb.Append("    <member name=\"").Append(SecurityElement.Escape(id)).AppendLine("\">");
-            sb.Append("      ").AppendLine(innerXml);
-            sb.AppendLine("    </member>");
-        }
-
-        sb.AppendLine("  </members>");
-        sb.AppendLine("</doc>");
-
-        return (sb.ToString(), new XmlDocHarvestStats(planFiles.Length, totalComments, matchedComments));
+        var xmlBytes = XmlDocIdFormatter.BuildXmlDocumentBytes(assemblyName, docMap);
+        return (xmlBytes, new XmlDocHarvestStats(validPlanCount, totalComments, matchedComments));
     }
 
-    private static TypeDefinition? ResolveType(
-        string requested,
-        string nsHint,
-        Dictionary<string, TypeDefinition> byFullExact,
-        Dictionary<string, List<TypeDefinition>> byFullNoArity,
-        Dictionary<string, List<TypeDefinition>> byShortNoArity)
+    private static Dictionary<(string Type, string NewName), string> BuildReverseMemberRenames(PolishPlan plan)
     {
-        if (string.IsNullOrWhiteSpace(requested))
-            return null;
-
-        var normalized = requested.Replace('+', '.').Replace('/', '.');
-        var noAngles = StripGenericAngleBrackets(normalized);
-
-        if (byFullExact.TryGetValue(normalized, out var exact))
-            return exact;
-
-        if (!string.IsNullOrEmpty(nsHint))
+        var reverseRenames = new Dictionary<(string Type, string NewName), string>();
+        foreach (var r in plan.Renames)
         {
-            var withNs = $"{nsHint}.{normalized}";
-            if (byFullExact.TryGetValue(withNs, out var exactNs))
-                return exactNs;
+            if (string.IsNullOrWhiteSpace(r.Old) || string.IsNullOrWhiteSpace(r.New))
+                continue;
+            if (string.Equals(r.Kind, "local", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Kind, "parameter", StringComparison.OrdinalIgnoreCase))
+                continue;
 
-            var withNsNoArity = StripAllArity($"{nsHint}.{noAngles}");
-            if (byFullNoArity.TryGetValue(withNsNoArity, out var nsMatches) && nsMatches.Count == 1)
-                return nsMatches[0];
+            var normalizedType = NormalizeTypeKey(r.Type ?? "");
+            reverseRenames[(normalizedType, r.New.Trim())] = r.Old.Trim();
         }
 
-        var noArity = StripAllArity(noAngles);
-        if (byFullNoArity.TryGetValue(noArity, out var fullMatches) && fullMatches.Count == 1)
-            return fullMatches[0];
-
-        if (byShortNoArity.TryGetValue(noArity, out var shortMatches))
-        {
-            if (shortMatches.Count == 1)
-                return shortMatches[0];
-
-            if (!string.IsNullOrEmpty(nsHint))
-            {
-                var best = shortMatches.FirstOrDefault(t =>
-                    string.Equals(t.Namespace?.Value ?? "", nsHint, StringComparison.Ordinal));
-                if (best is not null)
-                    return best;
-            }
-        }
-
-        return null;
+        return reverseRenames;
     }
 
     private static string? ResolveDocId(
@@ -187,130 +117,123 @@ internal static class ModXmlDocHarvester
         Dictionary<(string Type, string NewName), string> reverseRenames,
         bool isIl2Cpp)
     {
-        var typeDocName = GetTypeDocName(typeDef);
-        var typeShort = StripAllArity(GetNestedChain(typeDef));
+        var typeDocName = XmlDocIdFormatter.FormatTypeDocName(typeDef);
 
-        string Unrename(string rawName)
+        return kind switch
         {
-            if (reverseRenames.TryGetValue((typeShort, rawName), out var orig))
-                return orig;
-            var leaf = StripArity(typeDef.Name?.Value ?? "");
-            if (reverseRenames.TryGetValue((leaf, rawName), out var origLeaf))
-                return origLeaf;
-            if (reverseRenames.TryGetValue(("", rawName), out var origAny))
-                return origAny;
-            return rawName;
-        }
-
-        switch (kind)
-        {
-            case "type":
-                return $"T:{typeDocName}";
-
-            case "field":
-            {
-                var req = (comment.Name ?? "").Trim();
-                var orig = Unrename(req);
-                var field = typeDef.Fields.FirstOrDefault(f => f.Name?.Value == orig || f.Name?.Value == req);
-                if (field?.Name is { } fieldName)
-                    return $"F:{typeDocName}.{fieldName.Value}";
-
-                if (isIl2Cpp)
-                {
-                    var prop = typeDef.Properties.FirstOrDefault(p => p.Name?.Value == orig || p.Name?.Value == req);
-                    if (prop?.Name is { } propName)
-                        return $"P:{typeDocName}.{propName.Value}";
-                }
-
-                return null;
-            }
-
-            case "property":
-            {
-                var req = (comment.Name ?? "").Trim();
-                var orig = Unrename(req);
-                var prop = typeDef.Properties.FirstOrDefault(p => p.Name?.Value == orig || p.Name?.Value == req);
-                return prop?.Name is { } propName ? $"P:{typeDocName}.{propName.Value}" : null;
-            }
-
-            case "event":
-            {
-                var req = (comment.Name ?? "").Trim();
-                var orig = Unrename(req);
-                var ev = typeDef.Events.FirstOrDefault(e => e.Name?.Value == orig || e.Name?.Value == req);
-                if (ev?.Name is { } evName)
-                    return $"E:{typeDocName}.{evName.Value}";
-
-                if (isIl2Cpp)
-                {
-                    var prop = typeDef.Properties.FirstOrDefault(p => p.Name?.Value == orig || p.Name?.Value == req);
-                    if (prop?.Name is { } propName)
-                        return $"P:{typeDocName}.{propName.Value}";
-                }
-
-                return null;
-            }
-
-            case "method":
-            {
-                var reqRaw = (comment.Method ?? comment.Name ?? "").Trim();
-                var reqOrig = Unrename(reqRaw);
-                var leafTypeName = StripArity(typeDef.Name?.Value ?? "");
-                var isCtor = reqRaw == ".ctor" || reqRaw == leafTypeName || reqOrig == ".ctor";
-
-                var candidates = typeDef.Methods
-                    .Where(m =>
-                    {
-                        var mname = m.Name?.Value ?? "";
-                        var nameMatch = isCtor
-                            ? mname == ".ctor"
-                            : mname == reqOrig || mname == reqRaw;
-                        if (!nameMatch)
-                            return false;
-
-                        return comment.ParameterTypes is null || m.Parameters.Count == comment.ParameterTypes.Count;
-                    })
-                    .ToList();
-
-                if (candidates.Count == 0)
-                    return null;
-
-                MethodDefinition chosen;
-                if (candidates.Count == 1 || comment.ParameterTypes is null)
-                {
-                    chosen = candidates[0];
-                }
-                else
-                {
-                    var normalizedParams = comment.ParameterTypes.Select(NormalizePlanParamType).ToArray();
-                    chosen = candidates.FirstOrDefault(m => ParametersRoughlyMatch(m, normalizedParams)) ?? candidates[0];
-                }
-
-                return FormatMethodDocId(typeDocName, chosen);
-            }
-
-            default:
-                return null;
-        }
+            "type" => $"T:{typeDocName}",
+            "field" => ResolveFieldDocId(comment, typeDef, typeDocName, reverseRenames, isIl2Cpp),
+            "property" => ResolvePropertyDocId(comment, typeDef, typeDocName, reverseRenames),
+            "method" => ResolveMethodDocId(comment, typeDef, typeDocName, reverseRenames),
+            _ => null,
+        };
     }
 
-    private static string FormatSummaryXml(string summary)
+    private static string? ResolveFieldDocId(
+        CommentEntry comment,
+        TypeDefinition typeDef,
+        string typeDocName,
+        Dictionary<(string Type, string NewName), string> reverseRenames,
+        bool isIl2Cpp)
     {
-        var trimmed = summary.Trim();
-        if (trimmed.StartsWith("<summary", StringComparison.Ordinal))
+        var req = (comment.Name ?? "").Trim();
+        var orig = Unrename(typeDef, typeDocName, req, reverseRenames);
+
+        var field = typeDef.Fields.FirstOrDefault(f => f.Name?.Value == orig || f.Name?.Value == req);
+        if (field?.Name is { } fieldName)
+            return $"F:{typeDocName}.{fieldName.Value}";
+
+        if (isIl2Cpp)
         {
-            try
-            {
-                var parsed = XElement.Parse($"<member>{trimmed}</member>");
-                return string.Concat(parsed.Nodes().Select(n => n.ToString(SaveOptions.DisableFormatting)));
-            }
-            catch (System.Xml.XmlException)
-            {
-                // Fall through to plain escaped <summary> wrapper.
-            }
+            var prop = typeDef.Properties.FirstOrDefault(p => p.Name?.Value == orig || p.Name?.Value == req);
+            if (prop?.Name is { } propName)
+                return $"P:{typeDocName}.{propName.Value}";
         }
 
-        return new XElement("summary", trimmed).ToString(SaveOptions.DisableFormatting);
+        return null;
+    }
+
+    private static string? ResolvePropertyDocId(
+        CommentEntry comment,
+        TypeDefinition typeDef,
+        string typeDocName,
+        Dictionary<(string Type, string NewName), string> reverseRenames)
+    {
+        var req = (comment.Name ?? "").Trim();
+        var orig = Unrename(typeDef, typeDocName, req, reverseRenames);
+        var prop = typeDef.Properties.FirstOrDefault(p => p.Name?.Value == orig || p.Name?.Value == req);
+        return prop?.Name is { } propName ? $"P:{typeDocName}.{propName.Value}" : null;
+    }
+
+    private static string? ResolveMethodDocId(
+        CommentEntry comment,
+        TypeDefinition typeDef,
+        string typeDocName,
+        Dictionary<(string Type, string NewName), string> reverseRenames)
+    {
+        var reqRaw = (comment.Method ?? comment.Name ?? "").Trim();
+        var reqOrig = Unrename(typeDef, typeDocName, reqRaw, reverseRenames);
+        var leafTypeName = TypeNameHelper.StripGenericArity(typeDef.Name?.Value ?? "");
+        var isCtor = reqRaw == ".ctor" || reqRaw == leafTypeName || reqOrig == ".ctor";
+
+        var candidates = typeDef.Methods
+            .Where(m =>
+            {
+                var mname = m.Name?.Value ?? "";
+                var nameMatch = isCtor
+                    ? mname == ".ctor"
+                    : mname == reqOrig || mname == reqRaw;
+                if (!nameMatch)
+                    return false;
+
+                return comment.ParameterTypes is null || m.Parameters.Count == comment.ParameterTypes.Count;
+            })
+            .ToList();
+
+        if (candidates.Count == 0)
+            return null;
+
+        MethodDefinition? chosen;
+        if (comment.ParameterTypes is null)
+        {
+            chosen = candidates[0];
+        }
+        else
+        {
+            var normalizedParams = comment.ParameterTypes.Select(NormalizePlanParamType).ToArray();
+            chosen = candidates.FirstOrDefault(m => ParametersRoughlyMatch(m, normalizedParams));
+            if (chosen is null)
+                return null;
+        }
+
+        return XmlDocIdFormatter.FormatMethodDocId(typeDocName, chosen);
+    }
+
+    private static string Unrename(
+        TypeDefinition typeDef,
+        string typeDocName,
+        string rawName,
+        Dictionary<(string Type, string NewName), string> reverseRenames)
+    {
+        if (reverseRenames.Count == 0)
+            return rawName;
+
+        var fullKey = TypeNameHelper.StripGenericArity(typeDocName);
+        if (reverseRenames.TryGetValue((fullKey, rawName), out var origFull))
+            return origFull;
+
+        var chainKey = TypeNameHelper.StripGenericArity(GetNestedChain(typeDef));
+        if (reverseRenames.TryGetValue((chainKey, rawName), out var origChain))
+            return origChain;
+
+        var leafKey = TypeNameHelper.StripGenericArity(typeDef.Name?.Value ?? "");
+        if (reverseRenames.TryGetValue((leafKey, rawName), out var origLeaf))
+            return origLeaf;
+
+        if (reverseRenames.TryGetValue(("", rawName), out var origAny))
+            return origAny;
+
+        return rawName;
     }
 
     private static bool ParametersRoughlyMatch(MethodDefinition method, string[] planSimpleNames)
@@ -328,19 +251,27 @@ internal static class ModXmlDocHarvester
     private static string NormalizePlanParamType(string raw)
     {
         var s = raw.Trim();
-        foreach (var mod in new[] { "ref ", "out ", "in ", "params ", })
+        foreach (var mod in ParameterModifierPrefixes)
         {
             if (s.StartsWith(mod, StringComparison.Ordinal))
                 s = s[mod.Length..].Trim();
         }
 
-        var isArray = s.EndsWith("[]", StringComparison.Ordinal);
-        if (isArray)
-            s = s[..^2].Trim();
+        var arraySuffix = "";
+        while (s.EndsWith(']'))
+        {
+            var open = s.LastIndexOf('[');
+            if (open < 0)
+                break;
+
+            arraySuffix = s[open..] + arraySuffix;
+            s = s[..open].Trim();
+        }
+
         if (s.EndsWith('?'))
             s = s[..^1].Trim();
 
-        s = StripGenericAngleBrackets(s);
+        s = TypeNameHelper.StripGenericArgs(s);
         var dot = s.LastIndexOf('.');
         if (dot >= 0)
             s = s[(dot + 1)..];
@@ -366,115 +297,126 @@ internal static class ModXmlDocHarvester
             _ => s,
         };
 
-        return isArray ? s + "[]" : s;
+        return s + arraySuffix;
     }
 
     private static string GetSimpleTypeName(TypeSignature sig)
     {
-        if (sig is GenericInstanceTypeSignature gi)
-            return StripArity(gi.GenericType.Name?.Value ?? "");
-
-        while (sig is TypeSpecificationSignature spec)
+        while (true)
         {
-            if (spec is SzArrayTypeSignature or ArrayTypeSignature)
-                return GetSimpleTypeName(spec.BaseType) + "[]";
-            sig = spec.BaseType;
-            if (sig is GenericInstanceTypeSignature giInner)
-                return StripArity(giInner.GenericType.Name?.Value ?? "");
+            switch (sig)
+            {
+                case GenericInstanceTypeSignature gi:
+                {
+                    var name = TypeNameHelper.StripGenericArity(gi.GenericType.Name?.Value ?? "");
+                    if (name == "Nullable" && gi.TypeArguments.Count == 1)
+                    {
+                        sig = gi.TypeArguments[0];
+                        continue;
+                    }
+
+                    return name;
+                }
+                case SzArrayTypeSignature szArr:
+                    return GetSimpleTypeName(szArr.BaseType) + "[]";
+                case ArrayTypeSignature arr:
+                    return $"{GetSimpleTypeName(arr.BaseType)}[{new string(',', arr.Rank - 1)}]";
+                case TypeSpecificationSignature spec:
+                    sig = spec.BaseType;
+                    continue;
+                default:
+                    return TypeNameHelper.StripGenericArity(sig.Name);
+            }
         }
-
-        return StripArity(sig.Name);
     }
 
-    private static string StripGenericAngleBrackets(string s)
-    {
-        var lt = s.IndexOf('<');
-        return lt >= 0 ? s[..lt] : s;
-    }
-
-    private static string StripArity(string name)
-    {
-        var tick = name.IndexOf('`');
-        return tick >= 0 ? name[..tick] : name;
-    }
-
-    private static string StripAllArity(string dotted) =>
-        string.Join('.', dotted.Split('.').Select(StripArity));
+    private static string NormalizeTypeKey(string raw) =>
+        TypeNameHelper.StripGenericArity(TypeNameHelper.StripGenericArgs(raw.Trim().Replace('+', '.').Replace('/', '.')));
 
     private static string GetNestedChain(TypeDefinition type) =>
         type.DeclaringType is not null
             ? $"{GetNestedChain(type.DeclaringType)}.{type.Name?.Value}"
             : type.Name?.Value ?? "";
 
-    private static string GetTypeDocName(TypeDefinition type)
+    private sealed class ModuleTypeIndex
     {
-        if (type.DeclaringType is not null)
-            return $"{GetTypeDocName(type.DeclaringType)}.{type.Name?.Value}";
-        var ns = type.Namespace?.Value ?? "";
-        return string.IsNullOrEmpty(ns) ? type.Name?.Value ?? "" : $"{ns}.{type.Name?.Value}";
-    }
+        private readonly Dictionary<string, TypeDefinition> _byFullExact = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<TypeDefinition>> _byFullNoArity = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<TypeDefinition>> _byShortNoArity = new(StringComparer.Ordinal);
 
-    private static void AddToMultiMap(Dictionary<string, List<TypeDefinition>> map, string key, TypeDefinition value)
-    {
-        if (!map.TryGetValue(key, out var list))
+        public ModuleTypeIndex(ModuleDefinition module)
         {
-            list = [];
-            map[key] = list;
+            foreach (var type in module.GetAllTypes())
+            {
+                if (type.IsModuleType)
+                    continue;
+
+                var full = XmlDocIdFormatter.FormatTypeDocName(type);
+                _byFullExact.TryAdd(full, type);
+
+                AddToMultiMap(_byFullNoArity, TypeNameHelper.StripGenericArity(full), type);
+
+                var chain = TypeNameHelper.StripGenericArity(GetNestedChain(type));
+                AddToMultiMap(_byShortNoArity, chain, type);
+
+                var leaf = TypeNameHelper.StripGenericArity(type.Name?.Value ?? "");
+                if (leaf != chain)
+                    AddToMultiMap(_byShortNoArity, leaf, type);
+            }
         }
 
-        list.Add(value);
-    }
-
-    private static string FormatMethodDocId(string typeDocName, MethodDefinition method)
-    {
-        var rawName = method.Name?.Value ?? "";
-        var docMethodName = rawName.Replace('.', '#');
-        var aritySuffix = method.GenericParameters.Count > 0 ? $"``{method.GenericParameters.Count}" : "";
-
-        if (method.Parameters.Count == 0)
-            return $"M:{typeDocName}.{docMethodName}{aritySuffix}";
-
-        var paramList = string.Join(',', method.Parameters.Select(p => FormatTypeSigForDocId(p.ParameterType)));
-        return $"M:{typeDocName}.{docMethodName}{aritySuffix}({paramList})";
-    }
-
-    private static string FormatTypeSigForDocId(TypeSignature sig)
-    {
-        switch (sig)
+        public TypeDefinition? Resolve(string requested, string nsHint)
         {
-            case ByReferenceTypeSignature byRef:
-                return FormatTypeSigForDocId(byRef.BaseType) + "@";
-            case PointerTypeSignature ptr:
-                return FormatTypeSigForDocId(ptr.BaseType) + "*";
-            case SzArrayTypeSignature szArr:
-                return FormatTypeSigForDocId(szArr.BaseType) + "[]";
-            case ArrayTypeSignature arr:
-            {
-                var dims = string.Join(',', Enumerable.Repeat("0:", arr.Rank));
-                return $"{FormatTypeSigForDocId(arr.BaseType)}[{dims}]";
-            }
-            case GenericParameterSignature gp:
-                return gp.ParameterType == GenericParameterType.Type ? $"`{gp.Index}" : $"``{gp.Index}";
-            case GenericInstanceTypeSignature gi:
-            {
-                var baseName = StripArity(FormatTypeDefOrRefForDocId(gi.GenericType));
-                var args = string.Join(',', gi.TypeArguments.Select(FormatTypeSigForDocId));
-                return $"{baseName}{{{args}}}";
-            }
-            case CustomModifierTypeSignature mod:
-                return FormatTypeSigForDocId(mod.BaseType);
-            case TypeDefOrRefSignature tdor:
-                return FormatTypeDefOrRefForDocId(tdor.Type);
-            default:
-                return sig.FullName.Replace('/', '.');
-        }
-    }
+            if (string.IsNullOrWhiteSpace(requested))
+                return null;
 
-    private static string FormatTypeDefOrRefForDocId(ITypeDefOrRef type)
-    {
-        if (type.DeclaringType is not null)
-            return $"{FormatTypeDefOrRefForDocId(type.DeclaringType)}.{type.Name?.Value}";
-        var ns = type.Namespace?.Value ?? "";
-        return string.IsNullOrEmpty(ns) ? type.Name?.Value ?? "" : $"{ns}.{type.Name?.Value}";
+            var normalized = requested.Replace('+', '.').Replace('/', '.');
+            var noAngles = TypeNameHelper.StripGenericArgs(normalized);
+
+            if (_byFullExact.TryGetValue(normalized, out var exact))
+                return exact;
+
+            if (!string.IsNullOrEmpty(nsHint))
+            {
+                var withNs = $"{nsHint}.{normalized}";
+                if (_byFullExact.TryGetValue(withNs, out var exactNs))
+                    return exactNs;
+
+                var withNsNoArity = TypeNameHelper.StripGenericArity($"{nsHint}.{noAngles}");
+                if (_byFullNoArity.TryGetValue(withNsNoArity, out var nsMatches) && nsMatches.Count == 1)
+                    return nsMatches[0];
+            }
+
+            var noArity = TypeNameHelper.StripGenericArity(noAngles);
+            if (_byFullNoArity.TryGetValue(noArity, out var fullMatches) && fullMatches.Count == 1)
+                return fullMatches[0];
+
+            if (_byShortNoArity.TryGetValue(noArity, out var shortMatches))
+            {
+                if (shortMatches.Count == 1)
+                    return shortMatches[0];
+
+                if (!string.IsNullOrEmpty(nsHint))
+                {
+                    var best = shortMatches.FirstOrDefault(t =>
+                        string.Equals(t.Namespace?.Value ?? "", nsHint, StringComparison.Ordinal));
+                    if (best is not null)
+                        return best;
+                }
+            }
+
+            return null;
+        }
+
+        private static void AddToMultiMap(Dictionary<string, List<TypeDefinition>> map, string key, TypeDefinition value)
+        {
+            if (!map.TryGetValue(key, out var list))
+            {
+                list = [];
+                map[key] = list;
+            }
+
+            list.Add(value);
+        }
     }
 }

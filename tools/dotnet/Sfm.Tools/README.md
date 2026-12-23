@@ -1,6 +1,6 @@
 # Sfm.Tools
 
-Repository CLI for layered configuration, Windows game profiles, IL2CPP/Mono decompilation and class reconstruction verification/export, IL-verified polishing, Unity project repair, and Git LFS tar archives.
+Repository CLI for layered configuration, Windows game profiles, IL2CPP/Mono decompilation and class reconstruction verification/export, IL-verified polishing, Unity project repair, mod reference packaging, and Git LFS tar archives.
 
 ## Build and run
 
@@ -24,7 +24,7 @@ dotnet build tools/dotnet/Sfm.Tools -c Release
 - [`polish`](docs/polish.md) — inspect, IL-verify, batch-apply, migrate, and export declarative cross-class polish plans for `extracted/polished-cs/`.
 - [`unity`](docs/unity.md) — bootstrap and upgrade standalone Unity projects, fetch pinned plugins, index assets (`unity-assets.sqlite`), rebind YAML GUIDs, extract/verify/migrate shaders, decode Addressables, and parse compile logs.
 - [`lfs`](docs/lfs.md) — pack, unpack, and diff deterministic `.tar` archives declared in [`config/lfs.yaml`](../../../config/lfs.yaml).
-- [`mods`](docs/mods.md) — pack stripped Mono/IL2CPP game reference `.nupkg` packages (with publicizing and polish-plan XML docs) and sync `mods/mixa3607--SfmMods/src/Build/Game.props`.
+- [`mods`](docs/mods.md) — pack stripped Mono/IL2CPP game reference `.nupkg` packages (with Mono publicizing and polish-plan XML docs) and sync `Game.props`.
 
 ## Verification
 

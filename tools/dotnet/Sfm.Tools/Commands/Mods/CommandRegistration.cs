@@ -22,10 +22,7 @@ public static class CommandRegistration
             "pack-refs",
             "pack stripped game and BepInEx reference assemblies into a deterministic .nupkg");
 
-        var repoOpt = command.AddOption(new Option<string?>("--repo")
-        {
-            Description = "Repository root (or subdirectory) containing game.yaml; defaults to current directory",
-        });
+        var repoRootOpt = command.AddRepoRootOption();
         var outputDirOpt = command.AddOption(new Option<string?>("--output-dir")
         {
             Description = "Directory where the .nupkg is written (defaults to mods/mixa3607--SfmMods/refs)",
@@ -42,21 +39,16 @@ public static class CommandRegistration
         {
             Description = "Do not include BepInEx XML docs or harvest comments from extracted/polished-cs/plans",
         });
-        var noBepInExOpt = command.AddOption(new Option<bool>("--no-bepinex")
-        {
-            Description = "Exclude BepInEx core reference assemblies from the package",
-        });
         var outputOpt = command.AddOutputOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.PackRefs(
                 new PackRefsOptions(
-                    RepoPath: opts.GetValue(repoOpt),
+                    RepoRoot: opts.GetValue(repoRootOpt)?.FullName,
                     OutputDir: opts.GetValue(outputDirOpt),
                     Clean: opts.GetValue(cleanOpt),
                     Publicize: !opts.GetValue(noPublicizeOpt),
-                    IncludeXmlDocs: !opts.GetValue(noXmlDocsOpt),
-                    IncludeBepInEx: !opts.GetValue(noBepInExOpt)),
+                    IncludeXmlDocs: !opts.GetValue(noXmlDocsOpt)),
                 opts.GetRequiredValue(outputOpt)));
     }
 
@@ -66,25 +58,10 @@ public static class CommandRegistration
             "sync",
             "pack game reference .nupkg into refs/ and regenerate src/Build/Game.props from game.yaml");
 
-        var repoOpt = command.AddOption(new Option<string?>("--repo")
-        {
-            Description = "Repository root (or subdirectory) containing game.yaml; defaults to current directory",
-        });
+        var repoRootOpt = command.AddRepoRootOption();
         var modDirOpt = command.AddOption(new Option<string?>("--mod-dir")
         {
             Description = "Mod solution root directory containing src/ (defaults to mods/mixa3607--SfmMods)",
-        });
-        var refsDirOpt = command.AddOption(new Option<string?>("--refs-dir")
-        {
-            Description = "Local NuGet feed directory for .nupkg output (defaults to <mod-dir>/refs)",
-        });
-        var noPackOpt = command.AddOption(new Option<bool>("--no-pack")
-        {
-            Description = "Skip packing and regenerate Game.props from an existing .nupkg or --package-version",
-        });
-        var pkgVersionOpt = command.AddOption(new Option<string?>("--package-version")
-        {
-            Description = "Explicit package version to write into Game.props (used with --no-pack)",
         });
         var noPublicizeOpt = command.AddOption(new Option<bool>("--no-publicize")
         {
@@ -94,23 +71,15 @@ public static class CommandRegistration
         {
             Description = "Do not include BepInEx XML docs or harvest comments from extracted/polished-cs/plans",
         });
-        var noBepInExOpt = command.AddOption(new Option<bool>("--no-bepinex")
-        {
-            Description = "Exclude BepInEx core reference assemblies from the package",
-        });
         var outputOpt = command.AddOutputOption();
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Sync(
                 new SyncModsOptions(
-                    RepoPath: opts.GetValue(repoOpt),
+                    RepoRoot: opts.GetValue(repoRootOpt)?.FullName,
                     ModDir: opts.GetValue(modDirOpt),
-                    RefsDir: opts.GetValue(refsDirOpt),
-                    Pack: !opts.GetValue(noPackOpt),
-                    PackageVersion: opts.GetValue(pkgVersionOpt),
                     Publicize: !opts.GetValue(noPublicizeOpt),
-                    IncludeXmlDocs: !opts.GetValue(noXmlDocsOpt),
-                    IncludeBepInEx: !opts.GetValue(noBepInExOpt)),
+                    IncludeXmlDocs: !opts.GetValue(noXmlDocsOpt)),
                 opts.GetRequiredValue(outputOpt)));
     }
 }

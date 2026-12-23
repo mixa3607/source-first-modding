@@ -2,7 +2,7 @@
 
 Unified `.NET` solution for the repository's C# CLIs and shared infrastructure:
 
-- [`Sfm.Tools`](Sfm.Tools/README.md) (`net10.0`, wrapper: `./tools/sfm-tools.sh`) — layered configuration, Windows game profiles, IL2CPP/Mono decompilation and reconstruction verification, IL-verified polishing, Unity project bootstrap/repair/shader checks, and Git LFS tar archives.
+- [`Sfm.Tools`](Sfm.Tools/README.md) (`net10.0`, wrapper: `./tools/sfm-tools.sh`) — layered configuration, Windows game profiles, IL2CPP/Mono decompilation and reconstruction verification, IL-verified polishing, Unity project bootstrap/repair/shader checks, mod reference packaging, and Git LFS tar archives.
 - [`Sfm.AssetRipper`](Sfm.AssetRipper/README.md) (`net11.0`, wrapper: `./tools/sfm-asset-ripper.sh`) — headless Linux CLI over [`vendor/asset-ripper/`](../../vendor/asset-ripper/README.md).
 - `Sfm.ShaderVerifier` (`net10.0`, copied beside `Sfm.Tools` under `shader-verifier/`) — headless Windows shader oracle (UnityShaderCompiler + DXBC reflection + D3D11 WARP pixel/MRT/depth verification), invoked via Windows `dotnet.exe` from WSL2.
 - `Sfm.UnityShaderCompiler` (`net10.0`) — standalone client library for Unity's `UnityShaderCompiler.exe` IPC protocol.

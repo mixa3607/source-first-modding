@@ -14,9 +14,9 @@
   </ItemGroup>
 
   <Target Name="ValidateGameRefsConfigured"
-          BeforeTargets="BeforeBuild;CoreCompile"
+          BeforeTargets="BeforeBuild"
           Condition="'$(IsBepInExTarget)' == 'true' And '$(DesignTimeBuild)' != 'true' And ('$(GameRefsPackageId)' == '' Or '$(GameRefsPackageVersion)' == '')">
-    <Error Text="Game reference package is not configured (missing Build/Game.props). Run './tools/sfm-tools.sh mods sync' first." />
+    <Error Text="Game reference package is not configured (missing or incomplete Build/Game.props). Run './tools/sfm-tools.sh mods sync' first." />
   </Target>
 
   <Target Name="CleanBepInExPublishDirectory"

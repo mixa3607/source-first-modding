@@ -1,12 +1,12 @@
 # SFM mods
 
-Before building for a game baseline (or after updating BepInEx or Stage 2 polish plans), generate the stripped reference package and `src/Build/Game.props` from the repository root:
+Before building for a game baseline (or after updating BepInEx or Stage 2 polish plans), generate the stripped reference package and `src/Build/Game.props` from the repository root (see [`tools/dotnet/Sfm.Tools/docs/mods.md`](../../tools/dotnet/Sfm.Tools/docs/mods.md)):
 
 ```sh
 ./tools/sfm-tools.sh mods sync
 ```
 
-Then build, test, and publish from this directory (works on fresh clones and CI without `original/files/` or `extracted/bepinex-libs/`):
+Commit `src/Build/Game.props` and `refs/*.nupkg` (or publish the package to a NuGet feed) so fresh clones and CI can build without `original/files/` or `extracted/bepinex-libs/`. Then build, test, and publish from this directory:
 
 ```sh
 dotnet build src/Sfm.Mods.slnx -c Release

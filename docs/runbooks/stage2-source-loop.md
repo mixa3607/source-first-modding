@@ -104,5 +104,5 @@ Process remaining assemblies **bottom-up by domain dependency** (leaf data/forma
 ## 6. Stage 2 exit check
 
 1. Every target assembly compiles cleanly in `extracted/reconstructed-cs/output/` and passes IL-equivalent polishing at `game.langVersion` in `extracted/polished-cs/output/`.
-2. Check off `reconstructed-cs` and `polished-cs` in [`STATUS.md`](../../STATUS.md).
+2. Check off `reconstructed-cs` and `polished-cs` in [`STATUS.md`](../../STATUS.md). If Stage 3b mods are active, re-run `./tools/sfm-tools.sh mods sync` so exported polish plans flow into mod XML docs.
 3. Proceed to [Hard-Lock #2: Unity Handoff](unity-handoff.md).

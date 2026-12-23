@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.Mods;
@@ -8,7 +7,6 @@ public sealed class ModGameConfig
 {
     public string Name { get; init; } = "";
     public string Version { get; init; } = "1.0.0";
-    public string DataDir { get; init; } = "";
     public string? ScriptingBackend { get; init; }
 }
 
@@ -16,26 +14,20 @@ public sealed class ModGameConfig
 public sealed class ModDatasetsConfig
 {
     public string? ManagedDir { get; init; }
-    public string? PolishedRoot { get; init; }
 }
 
 public sealed record PackRefsOptions(
-    string? RepoPath = null,
+    string? RepoRoot = null,
     string? OutputDir = null,
     bool Clean = false,
     bool Publicize = true,
-    bool IncludeXmlDocs = true,
-    bool IncludeBepInEx = true);
+    bool IncludeXmlDocs = true);
 
 public sealed record SyncModsOptions(
-    string? RepoPath = null,
+    string? RepoRoot = null,
     string? ModDir = null,
-    string? RefsDir = null,
-    bool Pack = true,
-    string? PackageVersion = null,
     bool Publicize = true,
-    bool IncludeXmlDocs = true,
-    bool IncludeBepInEx = true);
+    bool IncludeXmlDocs = true);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class PackRefsResult
@@ -75,7 +67,5 @@ public sealed class SyncModsResult
     public required string PackageVersion { get; init; }
     public required string GamePropsPath { get; init; }
     public required string RefsDir { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public PackRefsResult? Pack { get; init; }
+    public required PackRefsResult Pack { get; init; }
 }

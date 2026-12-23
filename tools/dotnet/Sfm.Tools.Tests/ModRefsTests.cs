@@ -32,10 +32,11 @@ public sealed class ModRefsTests : IDisposable
         WriteFile("game.yaml",
             """
             game:
-              name: Test Game
-              version: "109098311"
-              dataDir: TestGame_Data
+              name: Test Game...
+              version: "109098311+build42"
               scriptingBackend: mono
+            datasets:
+              managedDir: original/files/TestGame_Data/Managed
             """);
 
         var managedDir = Path.Combine(_tempRoot, "original", "files", "TestGame_Data", "Managed");
@@ -44,18 +45,43 @@ public sealed class ModRefsTests : IDisposable
             "Assembly-CSharp",
             """
             using System;
+            using System.Runtime.CompilerServices;
 
-            namespace Demo;
+            [assembly: IgnoresAccessChecksTo("SomeOtherDll")]
 
-            internal class HiddenHelper
+            namespace System.Runtime.CompilerServices
             {
-                public const int Magic = 42;
-                private int _secret;
-                public event Action? Changed;
+                [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+                internal sealed class IgnoresAccessChecksToAttribute : Attribute
+                {
+                    public IgnoresAccessChecksToAttribute(string name) {}
+                }
 
-                private int Compute(int x) => x + _secret + Magic;
+                internal static class IsExternalInit {}
+            }
 
-                public void Raise() => Changed?.Invoke();
+            namespace Demo
+            {
+                internal class HiddenHelper
+                {
+                    public const int Magic = 42;
+                    private int _secret;
+                    public int Score { get; private set; }
+                    public event Action? Changed;
+
+                    private int Compute(int x) => x + _secret + Magic;
+                    private int Compute(int? x, int[,] grid) => (x ?? 0) + grid.Length;
+
+                    public void Raise() => Changed?.Invoke();
+                }
+
+                public class Outer<T>
+                {
+                    public class Inner
+                    {
+                        public void Ping() {}
+                    }
+                }
             }
             """,
             Path.Combine(managedDir, "Assembly-CSharp.dll"));
@@ -69,7 +95,7 @@ public sealed class ModRefsTests : IDisposable
         CompileAssembly("BepInEx.Core", "namespace BepInEx { public class PluginMarker {} }", Path.Combine(coreDir, "BepInEx.Core.dll"));
         WriteFile("extracted/bepinex-libs/output/core/BepInEx.Core.xml", "<doc><assembly><name>BepInEx.Core</name></assembly><members /></doc>");
 
-        // Polish plan with a field rename + comments targeting the renamed field and type.
+        // Polish plan with rename, nested generic type, nullable/multi-dim overload, and non-matching overload.
         WriteFile("extracted/polished-cs/plans/Assembly-CSharp/Demo/HiddenHelper.cs.json",
             """
             {
@@ -79,18 +105,21 @@ public sealed class ModRefsTests : IDisposable
               "comments": [
                 { "target": "type", "type": "HiddenHelper", "name": "HiddenHelper", "summary": "Demo helper type." },
                 { "target": "field", "type": "HiddenHelper", "name": "secretOffset", "summary": "Private secret offset." },
-                { "target": "method", "type": "HiddenHelper", "method": "Compute", "parameterTypes": ["int"], "summary": "Computes total." }
+                { "target": "method", "type": "HiddenHelper", "method": "Compute", "parameterTypes": ["int"], "summary": "Computes total." },
+                { "target": "method", "type": "HiddenHelper", "method": "Compute", "parameterTypes": ["int?", "int[,]"], "summary": "Computes grid total." },
+                { "target": "method", "type": "HiddenHelper", "method": "Compute", "parameterTypes": ["string"], "summary": "Non-existent overload must not attach." },
+                { "target": "type", "type": "Outer<T>.Inner", "name": "Outer<T>.Inner", "summary": "Nested inner type." }
               ]
             }
             """);
 
         var modDir = Path.Combine(_tempRoot, "mods", "mixa3607--SfmMods");
         var refsDir = Path.Combine(modDir, "refs");
-        Directory.CreateDirectory(Path.Combine(modDir, "src", "Build"));
+        Directory.CreateDirectory(Path.Combine(modDir, "src"));
         Directory.CreateDirectory(refsDir);
 
         // Stale package for the same ID should be deleted; unrelated files must survive.
-        var stalePkg = Path.Combine(refsDir, "Sfm.GameRefs.TestGame.0.0.1-sfm.00000000.nupkg");
+        var stalePkg = Path.Combine(refsDir, "Sfm.GameRefs.TestGame.0.0.1-sfm00000000.nupkg");
         var unrelatedPkg = Path.Combine(refsDir, "Other.Package.1.0.0.nupkg");
         File.WriteAllText(stalePkg, "stale");
         File.WriteAllText(unrelatedPkg, "keep");
@@ -100,8 +129,10 @@ public sealed class ModRefsTests : IDisposable
 
         using var doc1 = JsonDocument.Parse(run1.StandardOutput);
         var root1 = doc1.RootElement;
+        Assert.Equal("Sfm.GameRefs.TestGame", root1.GetProperty("packageId").GetString());
         var pkgVersion = root1.GetProperty("packageVersion").GetString()!;
-        Assert.StartsWith("0.0.109098311-sfm.", pkgVersion, StringComparison.Ordinal);
+        Assert.StartsWith("0.0.109098311-sfm", pkgVersion, StringComparison.Ordinal);
+        Assert.DoesNotContain("-sfm.", pkgVersion, StringComparison.Ordinal);
 
         var nupkgPath = Path.Combine(refsDir, $"Sfm.GameRefs.TestGame.{pkgVersion}.nupkg");
         Assert.True(File.Exists(nupkgPath));
@@ -130,7 +161,8 @@ public sealed class ModRefsTests : IDisposable
         var ignoresProps = ReadZipText(zip, "build/Sfm.GameRefs.TestGame.props");
         Assert.Contains("IgnoresAccessChecksToAttribute", ignoresProps);
         Assert.Contains("<_Parameter1>Assembly-CSharp</_Parameter1>", ignoresProps);
-        Assert.NotNull(zip.GetEntry("build/Sfm.GameRefs.TestGame.targets"));
+        var ignoresTargets = ReadZipText(zip, "build/Sfm.GameRefs.TestGame.targets");
+        Assert.DoesNotContain("DesignTimeBuild", ignoresTargets);
         var ignoresCs = ReadZipText(zip, "build/Sfm.IgnoresAccessChecksToAttribute.g.cs");
         Assert.Contains("internal sealed class IgnoresAccessChecksToAttribute", ignoresCs);
 
@@ -139,21 +171,49 @@ public sealed class ModRefsTests : IDisposable
         var module = ModuleDefinition.FromBytes(strippedBytes);
         Assert.Contains(module.Assembly!.CustomAttributes,
             a => a.Constructor?.DeclaringType?.FullName == "System.Runtime.CompilerServices.ReferenceAssemblyAttribute");
+        // IgnoresAccessChecksToAttribute and its assembly attribute must be stripped from game DLLs too.
+        Assert.DoesNotContain(module.TopLevelTypes, t => t.Name == "IgnoresAccessChecksToAttribute");
+        Assert.DoesNotContain(module.Assembly.CustomAttributes,
+            a => a.Constructor?.DeclaringType?.FullName == "System.Runtime.CompilerServices.IgnoresAccessChecksToAttribute");
+        // Internal compiler polyfill in System.Runtime.CompilerServices must NOT be publicized.
+        Assert.False(module.TopLevelTypes.Single(t => t.FullName == "System.Runtime.CompilerServices.IsExternalInit").IsPublic);
 
         var helper = module.TopLevelTypes.Single(t => t.FullName == "Demo.HiddenHelper");
         Assert.True(helper.IsPublic);
         Assert.True(helper.Fields.Single(f => f.Name == "_secret").IsPublic);
-        Assert.False(helper.Fields.Single(f => f.Name == "Changed").IsPublic); // event backing field must stay non-public
-        var compute = helper.Methods.Single(m => m.Name == "Compute");
+        Assert.False(helper.Fields.Single(f => f.Name == "Changed").IsPublic); // event backing field stays non-public
+        Assert.True(helper.Properties.Single(p => p.Name == "Score").SetMethod!.IsPublic); // { get; private set; } IS publicized
+        var compute = helper.Methods.Single(m => m.Name == "Compute" && m.Parameters.Count == 1);
         Assert.True(compute.IsPublic);
         Assert.Null(compute.CilMethodBody);
 
-        // Inspect harvested XML docs (including reverse-mapped renamed field).
+        // Inspect harvested XML docs.
         var xmlDoc = XDocument.Parse(ReadZipText(zip, "ref/netstandard2.1/Assembly-CSharp.xml"));
         var memberIds = xmlDoc.Descendants("member").Select(m => m.Attribute("name")?.Value).ToHashSet();
         Assert.Contains("T:Demo.HiddenHelper", memberIds);
         Assert.Contains("F:Demo.HiddenHelper._secret", memberIds);
         Assert.Contains("M:Demo.HiddenHelper.Compute(System.Int32)", memberIds);
+        Assert.Contains("M:Demo.HiddenHelper.Compute(System.Nullable{System.Int32},System.Int32[0:,0:])", memberIds);
+        Assert.Contains("T:Demo.Outer`1.Inner", memberIds);
+        Assert.DoesNotContain("T:Demo.Outer`1", memberIds); // Outer<T>.Inner must NOT attach to Outer<T>
+        Assert.Equal(5, memberIds.Count); // Non-existent string overload was NOT attached
+    }
+
+    [Fact]
+    public async Task Sync_Mono_FailsWhenManagedDirMissing()
+    {
+        WriteFile("game.yaml",
+            """
+            game:
+              name: MissingManaged
+              version: "1.0.0"
+              scriptingBackend: mono
+            """);
+
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "mods", "mixa3607--SfmMods", "src"));
+        var run = await RunToolAsync("mods", "sync");
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("datasets.managedDir", run.StandardError);
     }
 
     [Fact]
@@ -164,7 +224,6 @@ public sealed class ModRefsTests : IDisposable
             game:
               name: My IL2CPP Game
               version: "1.2"
-              dataDir: MyGame_Data
               scriptingBackend: il2cpp
             """);
 
@@ -215,14 +274,14 @@ public sealed class ModRefsTests : IDisposable
             """);
 
         var modDir = Path.Combine(_tempRoot, "mods", "mixa3607--SfmMods");
-        Directory.CreateDirectory(Path.Combine(modDir, "src", "Build"));
+        Directory.CreateDirectory(Path.Combine(modDir, "src"));
 
         var run = await RunToolAsync("mods", "sync");
         Assert.True(run.ExitCode == 0, run.StandardError + "\n" + run.StandardOutput);
 
         using var doc = JsonDocument.Parse(run.StandardOutput);
         var pkgVersion = doc.RootElement.GetProperty("packageVersion").GetString()!;
-        Assert.StartsWith("1.2.0-sfm.", pkgVersion, StringComparison.Ordinal);
+        Assert.StartsWith("1.2.0-sfm", pkgVersion, StringComparison.Ordinal);
 
         var nupkgPath = Path.Combine(modDir, "refs", $"Sfm.GameRefs.MyIL2CPPGame.{pkgVersion}.nupkg");
         using var zip = ZipFile.OpenRead(nupkgPath);
