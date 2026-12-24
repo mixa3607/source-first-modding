@@ -4,14 +4,14 @@ import { loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
 const directory = import.meta.dirname!;
 
 const sectionSchema = z.strictObject({
-  root: z.string().trim().min(1).nullable().default(null),
-  files: z.array(z.string().trim().min(1)).default([]),
-  excludeGlobs: z.array(z.string().trim().min(1)).default([]),
-  checkLinks: z.boolean().default(true),
-  checkAnchors: z.boolean().default(true),
-  checkMermaid: z.boolean().default(true),
-  checkFrontmatter: z.boolean().default(true),
-  checkFences: z.boolean().default(true),
+  root: z.string().trim().min(1).nullable(),
+  files: z.array(z.string().trim().min(1)),
+  excludeGlobs: z.array(z.string().trim().min(1)),
+  checkLinks: z.boolean(),
+  checkAnchors: z.boolean(),
+  checkMermaid: z.boolean(),
+  checkFrontmatter: z.boolean(),
+  checkFences: z.boolean(),
 });
 
 const schema = z.object({

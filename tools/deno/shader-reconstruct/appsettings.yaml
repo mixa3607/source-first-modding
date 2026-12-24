@@ -1,6 +1,7 @@
 shaderReconstruct:
   model: opencode-go/deepseek-v4.1-flash#low
   concurrency: 4
+  verifyConcurrency: 2
   steps: 40
   timeoutMinutes: 15
   agentDir: tools/deno/shader-reconstruct/agents/shader-reconstruct

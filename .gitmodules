@@ -6,11 +6,11 @@
 	path = vendor/cpp2il/sources
 	url = https://github.com/mixa3607/Cpp2IL.git
 	branch = development
-[submodule "vendor/il2cpp-dumper/sources"]
-	path = vendor/il2cpp-dumper/sources
-	url = https://github.com/c01ns/Il2CppDumper.git
-	branch = master
 [submodule "mods/BepInEx--BepInEx/sources"]
 	path = mods/BepInEx--BepInEx/sources
 	url = https://github.com/BepInEx/BepInEx.git
 	branch = master
+[submodule "vendor/kuna/sources"]
+	path = vendor/kuna/sources
+	url = https://github.com/mixa3607/kuna-il2cpp.git
+	branch = main

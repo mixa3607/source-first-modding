@@ -13,7 +13,6 @@ Stage lock rules live in [`docs/workflow.md`](docs/workflow.md); execution gates
 
 ### Stage 1a — Binary & code extraction
 - [ ] `extracted/il2cpp-metadata` (`il2cpp` only)
-- [ ] `extracted/ida-db` (`il2cpp` only)
 - [ ] `extracted/cpp2il` (`il2cpp` only)
 - [ ] `extracted/decompiled-cs`
 

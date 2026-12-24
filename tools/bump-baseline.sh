@@ -70,7 +70,6 @@ fi
 
 rm -rf \
     "$root/extracted/il2cpp-metadata/output" \
-    "$root/extracted/ida-db/output" \
     "$root/extracted/cpp2il/output" \
     "$root/extracted/bepinex-libs/output" \
     "$root/extracted/reconstructed-cs/output" \

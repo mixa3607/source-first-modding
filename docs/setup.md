@@ -9,10 +9,10 @@ SFM targets **Windows x64 Unity** games (`IL2CPP` and `Mono`) on a **Windows + W
 
 ### Host prerequisites
 
-Run `./tools/doctor.sh` from the repository root to verify all host prerequisites, CLI utilities, vendor tools, IDA MCP reachability, and the configured Unity Editor in one pass:
+Run `./tools/doctor.sh` from the repository root to verify all host prerequisites, CLI utilities, vendor tools, and the configured Unity Editor in one pass:
 
 - **WSL2 Linux**: `.NET 10 SDK` + `.NET 11 SDK`, `Deno 2.9+`, `Python 3.11+`, Docker with Buildx, Git + Git LFS, and the CLI utilities checked by `./tools/doctor.sh`.
-- **Native RE (`il2cpp` only)**: **IDA Pro 9.5** with its built-in MCP server (`ida-mcp`, exposing `open_database`, `execute_python`, `save_database`, `close_database`) mounted with access to the repository at the same POSIX path. Not required when `game.scriptingBackend: mono`.
+- **Native RE (`il2cpp` only)**: all native IL2CPP tooling (`Sfm.Il2Cpp`, pinned [Kuna](../vendor/kuna/README.md), and pinned [Cpp2IL](../vendor/cpp2il/README.md)) builds locally via `.NET` and Docker Buildx — no proprietary disassembler is required.
 - **Windows Stage 3 tools**: Unity Editor matching `game.unityVersion` (`unityProject.unityExe` in `game.local.yaml`), Windows `.NET 10` runtime (`dotnet.exe` on Windows `PATH`, required by `Sfm.ShaderVerifier` during Hard-Lock #2c), and Windows `git.exe` (+ `git-lfs` when LFS is enabled for the Unity repo).
 
 ## Onboarding a game baseline

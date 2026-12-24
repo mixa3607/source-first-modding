@@ -18,7 +18,7 @@ public sealed class ProfileSafetyTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(Source, "Data"));
         Directory.CreateDirectory(Profile);
-        File.WriteAllText(Path.Combine(_repo, "game.yaml"), "game:\n  exeName: TestGame\n");
+        File.WriteAllText(Path.Combine(_repo, "game.yaml"), "game:\n  exeName: TestGame\n  scriptingBackend: il2cpp\n");
         File.WriteAllText(Path.Combine(Source, "asset"), "original");
         File.WriteAllText(Path.Combine(Source, "Data/settings"), "defaults");
         Configure("""

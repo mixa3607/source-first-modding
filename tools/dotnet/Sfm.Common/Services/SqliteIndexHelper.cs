@@ -1,9 +1,8 @@
 using Microsoft.Data.Sqlite;
-using Sfm.Common.Services;
 
-namespace Sfm.Tools.Services;
+namespace Sfm.Common.Services;
 
-internal static class SqliteIndexHelper
+public static class SqliteIndexHelper
 {
     public static void BuildAtomic(
         string outputPath,

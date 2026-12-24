@@ -18,29 +18,22 @@ fi
 game_assembly_rel="$("$root/tools/sfm-tools.sh" config get datasets.gameAssembly)"
 game_assembly="$([[ "$game_assembly_rel" = /* ]] && printf '%s' "$game_assembly_rel" || printf '%s/%s' "$root" "$game_assembly_rel")"
 data_dir="$("$root/tools/sfm-tools.sh" config get game.dataDir)"
+unity_version="$("$root/tools/sfm-tools.sh" config get game.unityVersion)"
+metadata_path="$root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat"
 
 work="$(mktemp -d "$here/.extract.XXXXXX")"
 trap 'if [[ $? == 0 ]]; then rm -rf -- "$work"; else echo "Failed extraction retained at $work" >&2; fi' EXIT
 
-# Il2CppDumper reads config.json beside its managed entry assembly; use a private tool copy.
-mkdir "$work/tool"
-cp -a "$root/vendor/il2cpp-dumper/install/." "$work/tool/"
-cp config.json "$work/tool/config.json"
 mkdir "$work/data"
-(
-    cd "$work"
-    ./tool/Il2CppDumper \
-        "$game_assembly" \
-        "$root/original/files/$data_dir/il2cpp_data/Metadata/global-metadata.dat" \
-        "$work/data" < /dev/null > extract.log 2>&1
-)
-for file in script.json stringliteral.json il2cpp.h DummyDll/UnityEngine.CoreModule.dll; do
+"$root/tools/sfm-il2cpp.sh" export \
+    --game-assembly "$game_assembly" \
+    --metadata "$metadata_path" \
+    --unity-version "$unity_version" \
+    --output-dir "$work/data" > "$work/extract.log" 2>&1
+
+for file in kuna-metadata.json types.h il2cpp.sqlite; do
     test -s "$work/data/$file"
 done
-"$root/tools/sfm-tools.sh" reconstruct il2cpp-index \
-    --input-dir "$work/data" \
-    --output "$work/data/il2cpp.sqlite" >> "$work/extract.log" 2>&1
-test -s "$work/data/il2cpp.sqlite"
 mv "$work/extract.log" "$work/data/extract.log"
-mv "$work/data" "$here/output"
+mv -T "$work/data" "$here/output"
 echo "Metadata extracted to $here/output"

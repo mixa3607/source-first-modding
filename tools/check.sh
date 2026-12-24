@@ -89,6 +89,7 @@ dotnet_built=0
 ensure_vendor_dotnet() {
     local missing=()
     [[ -d "$root/vendor/asset-ripper/install/Source" ]] || missing+=("./vendor/asset-ripper/fetch.sh")
+    [[ -s "$root/vendor/cpp2il/sources/LibCpp2IL/LibCpp2IL.csproj" ]] || missing+=("'git submodule update --init --depth 1 vendor/cpp2il/sources'")
     if ((${#missing[@]} > 0)); then
         echo "Missing vendor sources for Sfm.slnx; run: ${missing[*]}" >&2
         exit 1

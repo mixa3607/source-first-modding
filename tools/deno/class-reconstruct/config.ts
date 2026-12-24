@@ -14,23 +14,21 @@ import { findRepoRoot } from "../lib/paths.ts";
 import {
   buildGameLayout,
   type GameLayout,
-  hexraysHelpersSchema,
+  kunaConfigSchema,
   optionalNonEmptyString,
   reconstructDatasetPathAnchors,
   reconstructDatasetsSchema,
-  reconstructMcpConfigSchema,
   validateBackendDatasetConfig,
 } from "../lib/reconstruct/config.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
 import { fullTypeName } from "../lib/reconstruct/types.ts";
 
 const directory = import.meta.dirname!;
 
 export const stepBudgetSchema = z.strictObject({
-  base: z.number().min(0).max(1000).default(18),
-  perKb: z.number().min(0).max(100).default(0.8),
-  min: z.number().int().min(1).max(1000).default(20),
-  max: z.number().int().min(1).max(1000).default(60),
+  base: z.number().min(0).max(1000),
+  perKb: z.number().min(0).max(100),
+  min: z.number().int().min(1).max(1000),
+  max: z.number().int().min(1).max(1000),
 }).refine((budget) => budget.min <= budget.max, {
   message: "stepBudget.min must be <= stepBudget.max",
   path: ["min"],
@@ -38,17 +36,10 @@ export const stepBudgetSchema = z.strictObject({
 
 export type StepBudgetConfig = z.infer<typeof stepBudgetSchema>;
 
-export const defaultStepBudget: StepBudgetConfig = {
-  base: 18,
-  perKb: 0.8,
-  min: 20,
-  max: 60,
-};
-
 export function resolveTaskSteps(
   sourceBytes: number,
   fixedSteps: number | null,
-  budget: StepBudgetConfig = defaultStepBudget,
+  budget: StepBudgetConfig,
 ): number {
   if (fixedSteps !== null) return fixedSteps;
   const computed = Math.ceil(budget.base + (Math.max(0, sourceBytes) / 1024) * budget.perKb);
@@ -62,11 +53,11 @@ export function defaultAgentDir(repoRoot: string, backend: ScriptingBackend): st
 
 const sectionSchema = z.strictObject({
   model: z.string().trim().min(1),
-  assembly: z.string().trim().min(1).default("Assembly-CSharp"),
+  assembly: z.string().trim().min(1),
   concurrency: z.number().int().min(1).max(64),
-  steps: z.number().int().min(1).max(1000).nullable().default(null),
-  stepBudget: stepBudgetSchema.default(defaultStepBudget),
-  maxStalledChecks: z.number().int().min(0).max(100).default(6),
+  steps: z.number().int().min(1).max(1000).nullable(),
+  stepBudget: stepBudgetSchema,
+  maxStalledChecks: z.number().int().min(0).max(100),
   timeoutMinutes: z.number().int().min(1).max(1440),
   output: z.string().trim().min(1),
   agentDir: optionalNonEmptyString,
@@ -78,13 +69,12 @@ const sectionSchema = z.strictObject({
 
 const schema = z.object({
   game: gameIdentitySchema,
-  mcp: reconstructMcpConfigSchema,
   datasets: reconstructDatasetsSchema,
+  kuna: kunaConfigSchema,
   mcpReconstruct: z.object({
     sourceRoot: optionalNonEmptyString,
-    workRoot: optionalNonEmptyString,
-    hexraysHelpers: hexraysHelpersSchema,
-  }).optional(),
+    workRoot: z.string().trim().min(1),
+  }),
   opencode: openCodeSectionSchema,
   classReconstruct: sectionSchema,
 }).superRefine((cfg, ctx) => validateBackendDatasetConfig(cfg, ctx));
@@ -98,7 +88,6 @@ export interface ClassReconstructConfig {
   stepBudget: StepBudgetConfig;
   maxStalledChecks: number;
   timeoutMinutes: number;
-  idaUrl: string | null;
   managedDir: string | null;
   output: string;
   agentDir: string;
@@ -109,7 +98,6 @@ export interface ClassReconstructConfig {
   providers: ProvidersMap;
   types: string[];
   layout: GameLayout;
-  hexraysHelpers: HexRaysHelpers;
 }
 
 export async function loadConfig(
@@ -137,18 +125,15 @@ export async function loadConfig(
   const merged = await mergeConfigLayers(baseLayer, anchors, profiles, overrides);
   const loaded = validateSettings(schema, merged);
 
-  const { game, mcp, datasets, mcpReconstruct, opencode, classReconstruct } = loaded;
+  const { game, datasets, kuna, mcpReconstruct, opencode, classReconstruct } = loaded;
   const layout = buildGameLayout({
     repoRoot,
     scriptingBackend: game.scriptingBackend,
     assembly: classReconstruct.assembly,
-    sourceRootOverride: mcpReconstruct?.sourceRoot,
+    sourceRootOverride: mcpReconstruct.sourceRoot,
     datasets,
+    kuna,
   });
-  const hexraysHelpers: HexRaysHelpers = mcpReconstruct?.hexraysHelpers ?? {
-    ...emptyHexRaysHelpers,
-    gcWriteBarrierGlobals: [],
-  };
 
   return {
     game,
@@ -159,17 +144,15 @@ export async function loadConfig(
     stepBudget: classReconstruct.stepBudget,
     maxStalledChecks: classReconstruct.maxStalledChecks,
     timeoutMinutes: classReconstruct.timeoutMinutes,
-    idaUrl: mcp?.idaPro?.url ?? null,
     managedDir: layout.managedDir,
     output: classReconstruct.output,
     agentDir: classReconstruct.agentDir ?? defaultAgentDir(repoRoot, game.scriptingBackend),
     opencode: opencode.binary,
     tempRoot: opencode.tempRoot,
-    workRoot: mcpReconstruct?.workRoot ?? join(repoRoot, "tools", "deno", "mcp-reconstruct"),
+    workRoot: mcpReconstruct.workRoot,
     env: opencode.env,
     providers: opencode.providers,
     types: classReconstruct.types,
     layout,
-    hexraysHelpers,
   };
 }

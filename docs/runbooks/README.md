@@ -9,7 +9,7 @@ Architectural rules and stage lock contracts live in [`docs/workflow.md`](../wor
 Before taking action on any pipeline request:
 
 1. Read [`STATUS.md`](../../STATUS.md) and [`game.yaml`](../../game.yaml).
-2. Run `./tools/doctor.sh` to check host prerequisites, NTFS path locality, IDA MCP reachability, Unity Editor, and installed vendor tools.
+2. Run `./tools/doctor.sh` to check host prerequisites, NTFS path locality, Unity Editor, and installed vendor tools.
 3. Check [`AGENTS.md`](../../AGENTS.md) for project-specific boundaries.
 4. At onboarding, optionally offer to track stage metrics and toolkit friction under `research/YYYY-MM-DD-<topic>/README.md` (skip by default for normal runs; useful for toolkit evaluation, backports, or bug reports).
 
@@ -20,7 +20,7 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 | Stage | Exit gate in `STATUS.md` | Runbook |
 | --- | --- | --- |
 | **Stage 0 — Baseline** | `original/files/` verified, `game.yaml` + `game.local.yaml` configured, core `vendor/*` installed | [Stage 0: Onboarding](stage0-onboarding.md) |
-| **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `ida-db`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
+| **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
 | **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
 | **Hard-Lock #2 — Unity Handoff** | `2a` Freeze Git tag & init repo → `2b` `unity bootstrap` (`0` compile errors) → `2c` `reconstructed-shaders` (`0` DummyShaders) → `2d` Anchor `sfm/upstream` | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
 | **Stage 3a — Unity Recovery** | Dynamic TMP fonts, Addressables, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
@@ -36,7 +36,7 @@ Whenever invoking Windows executables (`Unity.exe`, `git.exe`, game `.exe`), Pow
 In addition to repository-wide rules in [`AGENTS.md`](../../AGENTS.md) (baseline immutability, >50 MB commits, >30 min runs, paid external APIs, host software installs), propose a concrete default and confirm these stage decisions before proceeding:
 
 - **Hard-Lock #1 (Stage 0)**: Choose baseline storage (pinned `fetch.sh`, Git LFS, or local-only untracked for large commercial/Steam builds).
-- **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `ida-db`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
+- **Soft-Lock (Stage 1a)**: Never regenerate `il2cpp-metadata`, `cpp2il`, or `decompiled-cs` after `extracted/reconstructed-cs/overrides/` accumulate.
 - **Stage 2 scope & strategy**: Confirm providers/models in `game.local.yaml`, assembly scope (exclude OSS/UPM vs full run), and errors-first vs full reconstruction with estimated wall time and quota/cost.
 - **Hard-Lock #2 (Unity Handoff)**: Confirm Stage 2 exit criteria, freeze tag name, Unity repo topology (separate submodule repo vs orphan branch), Git LFS toggle, and custom shader reconstruction quota/model before running `2c`.
 - **Stage 3a heavy fan-out & live launches**: Confirm before fanning out heavy Phase A audits so quota burn is expected, and **always separately** before Phase B live visual parity (which launches game executables on the desktop).

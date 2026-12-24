@@ -53,7 +53,7 @@ internal sealed class RuntimeEvalCompiler(
         var backend = config.TryBind<string>("game.scriptingBackend", out var rawBackend) &&
                       !string.IsNullOrWhiteSpace(rawBackend)
             ? rawBackend.Trim().ToLowerInvariant()
-            : "il2cpp";
+            : throw new ConfigQueryException("Configuration key 'game.scriptingBackend' must not be empty.");
 
         var managedDir = config.TryBind<string>("datasets.managedDir", out var rawManagedDir) &&
                          !string.IsNullOrWhiteSpace(rawManagedDir)

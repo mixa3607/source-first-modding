@@ -57,7 +57,7 @@ internal sealed class ReconstructionMigrator(
     {
         var config = _configResolver.LoadConfig(repoRoot);
         var backend = _configResolver.ResolveScriptingBackend(config);
-        var nextDecompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot);
+        var nextDecompiledRoot = _configResolver.ResolveDecompiledRoot(config);
         if (!Directory.Exists(nextDecompiledRoot))
         {
             throw new DirectoryNotFoundException(
@@ -74,7 +74,7 @@ internal sealed class ReconstructionMigrator(
         var resolvedDataset = !string.IsNullOrWhiteSpace(datasetDir)
             ? Path.GetFullPath(datasetDir)
             : Path.Combine(repoRoot, "extracted", "reconstructed-cs");
-        var refDir = _configResolver.ResolveReferenceDir(config, repoRoot, backend);
+        var refDir = _configResolver.ResolveReferenceDir(config, backend);
 
         var overridesRoot = Path.Combine(resolvedDataset, "overrides");
         var targetAssemblies = ResolveTargetAssemblies(config, overridesRoot, assembly, allAssemblies);

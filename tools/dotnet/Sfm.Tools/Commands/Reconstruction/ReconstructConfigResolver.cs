@@ -18,7 +18,7 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
             ? overrideValue.Trim()
             : config.TryBind<string>("game.langVersion", out var configured) && !string.IsNullOrWhiteSpace(configured)
                 ? configured.Trim()
-                : null;
+                : throw new ConfigUsageException("Missing 'game.langVersion' in game.yaml (or --lang-version).");
         return AssemblyDecompiler.ParseRoslynLanguageVersion(raw);
     }
 
@@ -26,9 +26,10 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
     {
         var raw = !string.IsNullOrWhiteSpace(overrideValue)
             ? overrideValue.Trim()
-            : config.TryBind<string>("game.scriptingBackend", out var configured)
-                ? configured!.Trim()
-                : "il2cpp";
+            : config.TryBind<string>("game.scriptingBackend", out var configured) && !string.IsNullOrWhiteSpace(configured)
+                ? configured.Trim()
+                : throw new ConfigUsageException(
+                    "Missing 'game.scriptingBackend' in game.yaml (expected 'il2cpp' or 'mono').");
         return raw.ToLowerInvariant() switch
         {
             "il2cpp" => "il2cpp",
@@ -46,24 +47,21 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
             "Mono backend requires 'datasets.managedDir' in game.yaml (or --managed-dir).");
     }
 
-    public string ResolveDatasetPath(ResolvedConfig config, string key, string defaultPath)
+    public string ResolveRequiredDatasetPath(ResolvedConfig config, string key)
     {
         if (config.TryBind<string>(key, out var configured) && !string.IsNullOrWhiteSpace(configured))
             return config.ResolvePath(configured);
 
-        return defaultPath;
+        throw new ConfigUsageException($"Missing '{key}' in game.yaml.");
     }
 
-    public string ResolveDecompiledRoot(ResolvedConfig config, string repoRoot) =>
-        ResolveDatasetPath(
-            config,
-            "datasets.decompiledRoot",
-            Path.Combine(repoRoot, "extracted", "decompiled-cs", "output", "cs-code"));
+    public string ResolveDecompiledRoot(ResolvedConfig config) =>
+        ResolveRequiredDatasetPath(config, "datasets.decompiledRoot");
 
-    public string ResolveReferenceDir(ResolvedConfig config, string repoRoot, string backend) =>
+    public string ResolveReferenceDir(ResolvedConfig config, string backend) =>
         backend == "mono"
             ? ResolveManagedDir(config)
-            : Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "DummyDll");
+            : ResolveCpp2IlOutputDir(config);
 
     public string ResolvePrevDecompiledRoot(string repoRoot, string? prevVersion, string? prevDir)
     {
@@ -77,23 +75,14 @@ internal sealed class ReconstructConfigResolver(RepoConfigService configService)
             : Path.Combine(repoRoot, "extracted", $".prev-{prevVersion!.Trim()}", "decompiled-cs", "output", "cs-code");
     }
 
-    public string ResolveIl2CppDatabasePath(ResolvedConfig config, string repoRoot) =>
-        ResolveDatasetPath(
-            config,
-            "datasets.il2cppDatabase",
-            Path.Combine(repoRoot, "extracted", "il2cpp-metadata", "output", "il2cpp.sqlite"));
+    public string ResolveIl2CppDatabasePath(ResolvedConfig config) =>
+        ResolveRequiredDatasetPath(config, "datasets.il2cppDatabase");
 
-    public string ResolveGameAssemblyPath(ResolvedConfig config, string repoRoot) =>
-        ResolveDatasetPath(
-            config,
-            "datasets.gameAssembly",
-            Path.Combine(repoRoot, "original", "files", "GameAssembly.dll"));
+    public string ResolveGameAssemblyPath(ResolvedConfig config) =>
+        ResolveRequiredDatasetPath(config, "datasets.gameAssembly");
 
-    public string ResolveCpp2IlOutputDir(ResolvedConfig config, string repoRoot) =>
-        ResolveDatasetPath(
-            config,
-            "datasets.cpp2ilOutput",
-            Path.Combine(repoRoot, "extracted", "cpp2il", "output"));
+    public string ResolveCpp2IlOutputDir(ResolvedConfig config) =>
+        ResolveRequiredDatasetPath(config, "datasets.cpp2ilOutput");
 
     public string ResolveReferenceCacheDir(string repoRoot) =>
         Path.Combine(repoRoot, "tools", "dotnet", ".cache", "reconstruction", "references");

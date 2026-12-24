@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Repository configuration, game baseline, IDA MCP, and Unity Editor checks.
+# Repository configuration, game baseline, and Unity Editor checks.
 
 scripting_backend="il2cpp"
 
@@ -53,7 +53,6 @@ PY
 check_repo() {
     section "Repository & native tools"
 
-    local ida_url=""
     local unity_version=""
     local unity_exe_cfg=""
     local data_dir=""
@@ -64,7 +63,6 @@ check_repo() {
     if [[ -f "$repo_root/game.yaml" ]]; then
         ok "game.yaml present"
         if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" ]]; then
-            ida_url="$("$tools_dir/sfm-tools.sh" config get mcp.idaPro.url --repo-root "$repo_root" 2>/dev/null || true)"
             unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion --repo-root "$repo_root" 2>/dev/null || true)"
             scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" 2>/dev/null || true)"
             data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir --repo-root "$repo_root" 2>/dev/null || true)"
@@ -141,20 +139,6 @@ check_repo() {
         fi
     else
         warn "Game baseline not initialized yet (populate original/files/ and run ./original/init-manifest.sh)"
-    fi
-
-    if [[ "$scripting_backend" == "mono" ]]; then
-        ok "IDA Pro MCP skipped (not required for Mono backend)"
-    elif [[ -n "$ida_url" ]]; then
-        local http_code
-        http_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "$ida_url" 2>/dev/null || true)"
-        if [[ -n "$http_code" && "$http_code" != "000" ]]; then
-            ok "IDA Pro 9.5 MCP reachable at $ida_url (HTTP $http_code)"
-        else
-            warn "IDA Pro 9.5 MCP not reachable at $ida_url (required for ida-db, cpp2il hints, and reconstruct)"
-        fi
-    else
-        warn "Could not resolve mcp.idaPro.url from config"
     fi
 
     if [[ -n "$unity_version" ]]; then

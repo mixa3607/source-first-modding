@@ -85,6 +85,7 @@ public sealed class MonoReconstructionTests
                   exeName: Demo
                   dataDir: Demo_Data
                   unityVersion: 2022.3.26f1
+                  langVersion: "9.0"
                   scriptingBackend: mono
                 datasets:
                   managedDir: original/files/Demo_Data/Managed

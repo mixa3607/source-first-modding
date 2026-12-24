@@ -7,14 +7,15 @@ game:
   langVersion: "9.0"
   scriptingBackend: il2cpp
 
-mcp:
-  idaPro:
-    url: http://127.0.0.1:8737/mcp
+kuna:
+  binary: vendor/kuna/install/kuna
+  il2cppDir: null
+  ssa: true
+  lang: c
 
 datasets:
   gameAssembly: original/files/GameAssembly.dll
   managedDir: null
-  idaDatabase: extracted/ida-db/output/GameAssembly.dll.i64
   il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
   cpp2ilOutput: extracted/cpp2il/output
   unityDatabase: extracted/unity-assets/output/unity-assets.sqlite

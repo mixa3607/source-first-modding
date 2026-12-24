@@ -6,7 +6,7 @@ usage() {
 Usage: ./tools/doctor.sh
 
 Check Windows + WSL2 host prerequisites, CLI binaries, repository onboarding
-state, pinned vendor tools, IDA Pro MCP reachability, and matching Unity Editor.
+state, pinned vendor tools, and matching Unity Editor.
 
 Exit codes:
   0  All hard host prerequisites are present (warnings may still be reported).

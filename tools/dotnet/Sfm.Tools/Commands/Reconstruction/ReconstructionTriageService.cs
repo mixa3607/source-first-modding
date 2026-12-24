@@ -25,7 +25,7 @@ internal sealed class ReconstructionTriageService(
     {
         var config = _configResolver.LoadConfig(repoRoot);
         var backend = _configResolver.ResolveScriptingBackend(config);
-        var projectPath = ResolveProjectPath(repoRoot, config, assembly, projectPathOverride);
+        var projectPath = ResolveProjectPath(config, assembly, projectPathOverride);
         var loaded = _projectLoader.Load(projectPath);
 
         var recoveryByMetadataType = LoadRecoveryReport(config, assembly, recoveryReportOverride);
@@ -41,7 +41,6 @@ internal sealed class ReconstructionTriageService(
     }
 
     private string ResolveProjectPath(
-        string repoRoot,
         ResolvedConfig config,
         string assembly,
         string? projectPathOverride)
@@ -49,7 +48,7 @@ internal sealed class ReconstructionTriageService(
         if (!string.IsNullOrWhiteSpace(projectPathOverride))
             return Path.GetFullPath(projectPathOverride);
 
-        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config, repoRoot);
+        var decompiledRoot = _configResolver.ResolveDecompiledRoot(config);
         var projectPath = Path.GetFullPath(Path.Combine(decompiledRoot, assembly, $"{assembly}.csproj"));
         if (!File.Exists(projectPath))
         {

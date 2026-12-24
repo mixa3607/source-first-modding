@@ -10,4 +10,3 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
 
 FROM scratch
 COPY --from=build /out/ /
-COPY --from=build /src/utils/export_ida_hints.py /

@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sfm.Common.Services.Il2Cpp;
 using Sfm.Tools.Services.Il2Cpp;
 using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Reconstruction.Analysis;
@@ -59,9 +60,13 @@ public sealed class SyntheticReconstructFixture : IDisposable
               exeName: DemoGame
               dataDir: DemoGame_Data
               unityVersion: "2022.3.62f2"
+              langVersion: "9.0"
+              scriptingBackend: il2cpp
             datasets:
               gameAssembly: original/files/GameAssembly.dll
               il2cppDatabase: extracted/il2cpp-metadata/output/il2cpp.sqlite
+              cpp2ilOutput: extracted/cpp2il/output
+              decompiledRoot: extracted/decompiled-cs/output/cs-code
             """);
 
         File.WriteAllText(Path.Combine(configDir, "reconstruct.yaml"), """
@@ -2212,147 +2217,6 @@ public sealed class ReconstructionCheckTests(SyntheticReconstructFixture fixture
             .WithArguments(args)
             .WithValidation(CommandResultValidation.None)
             .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task Il2CppIndexBuilderReadsDummyDllMetadataDirectlyWithoutDumpCs()
-    {
-        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-il2cpp-dummy-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        try
-        {
-            var dummyDir = Path.Combine(tempDir, "DummyDll");
-            Directory.CreateDirectory(dummyDir);
-
-            var coreRefs = new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System.Runtime.dll")),
-            };
-
-            static void EmitDll(string path, string asmName, string src, IEnumerable<MetadataReference> refs)
-            {
-                var tree = CSharpSyntaxTree.ParseText(src);
-                var comp = CSharpCompilation.Create(
-                    asmName, [tree], refs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-                var res = comp.Emit(path);
-                Assert.True(res.Success, string.Join("\n", res.Diagnostics));
-            }
-
-            var dummyAttrDll = Path.Combine(dummyDir, "Il2CppDummyDll.dll");
-            EmitDll(dummyAttrDll, "Il2CppDummyDll", """
-                using System;
-                namespace Il2CppDummyDll
-                {
-                    [AttributeUsage(AttributeTargets.All)]
-                    public class AddressAttribute : Attribute
-                    {
-                        public string RVA;
-                        public string Offset;
-                        public string VA;
-                        public string Slot;
-                    }
-                    [AttributeUsage(AttributeTargets.Field)]
-                    public class FieldOffsetAttribute : Attribute
-                    {
-                        public string Offset;
-                    }
-                }
-                """, coreRefs);
-
-            var asmDll = Path.Combine(dummyDir, "Assembly-CSharp.dll");
-            EmitDll(asmDll, "Assembly-CSharp", """
-                using Il2CppDummyDll;
-                namespace Game.Core
-                {
-                    public enum Mode : byte
-                    {
-                        Idle = 0,
-                        Active = 5
-                    }
-
-                    public class Controller
-                    {
-                        public enum InnerState : short
-                        {
-                            Off = -1,
-                            On = 1
-                        }
-
-                        [FieldOffset(Offset = "0x18")]
-                        private int _health;
-
-                        [Address(RVA = "0x1000", Offset = "0x400", VA = "0x180001000", Slot = "4")]
-                        public void Tick(float dt) { }
-                    }
-                }
-                """, coreRefs.Append(MetadataReference.CreateFromFile(dummyAttrDll)));
-
-            File.WriteAllText(Path.Combine(tempDir, "script.json"), """
-                {
-                  "ScriptMethod": [{ "Address": 4096, "Name": "Game.Core.Controller$$Tick", "Signature": "void Tick(float)", "TypeSignature": "vii" }],
-                  "ScriptString": [{ "Address": 8192, "Value": "hello" }],
-                  "ScriptMetadata": [],
-                  "ScriptMetadataMethod": [],
-                  "Addresses": [4096, 4160]
-                }
-                """);
-
-            var outputDb = Path.Combine(tempDir, "il2cpp.sqlite");
-            var buildResult = await Cli.Wrap("dotnet")
-                .WithArguments([
-                    typeof(Program).Assembly.Location,
-                    "reconstruct",
-                    "il2cpp-index",
-                    "--input-dir",
-                    tempDir,
-                    "--output",
-                    outputDb,
-                ])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-
-            Assert.True(buildResult.ExitCode == 0, $"STDOUT:\n{buildResult.StandardOutput}\nSTDERR:\n{buildResult.StandardError}");
-
-            using var idx = new Il2CppIndex(outputDb);
-            var controller = idx.FindRequiredAssemblyType("Game.Core.Controller");
-            var nested = idx.GetNestedTypes(controller.Id);
-            Assert.Contains(nested, n => n.QualifiedName == "Game.Core.Controller.InnerState");
-
-            var fields = idx.GetFields(controller.Id);
-            var health = Assert.Single(fields, f => f.Name == "_health");
-            Assert.Equal(0x18, health.Offset);
-            Assert.True(health.IsPrivate);
-            Assert.Equal("int", health.TypeName);
-
-            var tick = Assert.Single(idx.GetMethodsByName(controller.Id, "Tick"));
-            Assert.Equal(0x1000L, tick.Rva);
-            Assert.Equal(0x180001000L, tick.Va);
-            Assert.Equal(1, tick.ParamCount);
-            Assert.False(tick.IsPrivate);
-
-            using var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = outputDb, Mode = SqliteOpenMode.ReadOnly }.ToString());
-            con.Open();
-            using var enumCmd = con.CreateCommand();
-            enumCmd.CommandText = """
-                SELECT t.namespace, t.name, t.enum_underlying_nbytes, f.name, f.const_value
-                FROM types t JOIN fields f ON f.type_id = t.id
-                WHERE t.kind = 'enum' AND f.is_const = 1
-                ORDER BY t.name, f.name
-                """;
-            var enumRows = new List<(string Ns, string Name, int Bytes, string Member, long Val)>();
-            using var r = enumCmd.ExecuteReader();
-            while (r.Read())
-                enumRows.Add((r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetInt64(4)));
-
-            Assert.Contains(("Game.Core", "Mode", 1, "Active", 5L), enumRows);
-            Assert.Contains(("Game.Core", "Controller.InnerState", 2, "Off", -1L), enumRows);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
-        }
     }
 
     [Fact]

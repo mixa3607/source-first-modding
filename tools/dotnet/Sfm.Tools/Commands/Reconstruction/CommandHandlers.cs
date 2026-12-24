@@ -18,7 +18,6 @@ internal sealed class CommandHandlers(
     ReconstructionExporter exporter,
     ReconstructionMigrator migrator,
     ReconstructionTriageService triage,
-    Il2CppMetadataIndexBuilder il2CppIndexBuilder,
     MonoMetadataIndexBuilder monoIndexBuilder,
     MonoIlDisassembler monoIlDisassembler,
     GameAssemblyPeInspector peInspector,
@@ -34,7 +33,6 @@ internal sealed class CommandHandlers(
     private readonly ReconstructionExporter _exporter = exporter;
     private readonly ReconstructionMigrator _migrator = migrator;
     private readonly ReconstructionTriageService _triage = triage;
-    private readonly Il2CppMetadataIndexBuilder _il2CppIndexBuilder = il2CppIndexBuilder;
     private readonly MonoMetadataIndexBuilder _monoIndexBuilder = monoIndexBuilder;
     private readonly MonoIlDisassembler _monoIlDisassembler = monoIlDisassembler;
     private readonly GameAssemblyPeInspector _peInspector = peInspector;
@@ -85,9 +83,9 @@ internal sealed class CommandHandlers(
                     FullType: fullType,
                     Source: source,
                     Assembly: assembly,
-                    Il2CppDatabasePath: _configResolver.ResolveIl2CppDatabasePath(config, repoRoot),
-                    GameAssemblyPath: _configResolver.ResolveGameAssemblyPath(config, repoRoot),
-                    Cpp2IlOutputDir: _configResolver.ResolveCpp2IlOutputDir(config, repoRoot),
+                    Il2CppDatabasePath: _configResolver.ResolveIl2CppDatabasePath(config),
+                    GameAssemblyPath: _configResolver.ResolveGameAssemblyPath(config),
+                    Cpp2IlOutputDir: _configResolver.ResolveCpp2IlOutputDir(config),
                     ReferenceCacheDir: cacheDir,
                     Facts: facts,
                     ExtraFacts: extra,
@@ -96,14 +94,6 @@ internal sealed class CommandHandlers(
                     LanguageVersion: resolvedLangVersion));
             },
             report => report.Passed ? 0 : 1);
-
-    public int BuildIl2CppIndex(DirectoryInfo inputDir, FileInfo? output) =>
-        CommandExecution.RunJson(
-            _logger,
-            _files,
-            _serializer,
-            "IL2CPP metadata index build",
-            () => _il2CppIndexBuilder.Build(inputDir.FullName, output?.FullName));
 
     public int BuildMonoIndex(DirectoryInfo managedDir, FileInfo output, string assembly = "Assembly-CSharp") =>
         CommandExecution.RunJson(

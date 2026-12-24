@@ -36,8 +36,8 @@ export const providersMapSchema = z.record(z.string().min(1), providerSchema);
 export const openCodeSectionSchema = z.strictObject({
   binary: z.string().trim().min(1),
   tempRoot: z.string().trim().min(1),
-  env: z.record(z.string().min(1), z.string()).default({}),
-  providers: providersMapSchema.default({}),
+  env: z.record(z.string().min(1), z.string()),
+  providers: providersMapSchema,
 });
 
 export type ProviderConfig = z.infer<typeof providerSchema>;

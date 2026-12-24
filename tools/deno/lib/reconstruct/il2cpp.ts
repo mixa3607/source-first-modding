@@ -65,15 +65,11 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
      ORDER BY id`,
   );
   const selectMethodTypesAtVa = database.prepare(
-    "SELECT DISTINCT type_id FROM methods WHERE va_hex = ?",
+    "SELECT DISTINCT type_id FROM methods WHERE va = ?",
   );
   const selectScriptNamesAtVa = database.prepare(
-    "SELECT name FROM script_methods WHERE va_hex = ? LIMIT 8",
+    "SELECT name FROM script_methods WHERE va = ? LIMIT 8",
   );
-
-  function resolveStringLiteral(id: number): string | undefined {
-    return (stringById.get(id) as StringRow | undefined)?.value;
-  }
 
   function queryMethods(types: TypeRow[], filter?: string): MethodMatch[] {
     if (types.length === 0) return [];
@@ -223,22 +219,21 @@ export function createIl2CppIndex(database: DatabaseSync, source: CSharpReferenc
     },
   );
 
-  function isSharedAddress(fullType: string, vaHex: string): boolean {
+  function isSharedAddress(fullType: string, va: number): boolean {
     const ownIds = new Set(getTypeRows(fullType, assemblyImage).map((row) => row.id));
-    const methodTypes = selectMethodTypesAtVa.all(vaHex) as { type_id: number }[];
+    const methodTypes = selectMethodTypesAtVa.all(va) as { type_id: number }[];
     if (ownIds.size > 0 && methodTypes.some((row) => !ownIds.has(row.type_id))) {
       return true;
     }
     const stripped = stripGenericArguments(fullType);
     const prefixes = [`${stripped}<`, `${stripped}.`, `${stripped}$$`];
-    const scriptRows = selectScriptNamesAtVa.all(vaHex) as { name: string }[];
+    const scriptRows = selectScriptNamesAtVa.all(va) as { name: string }[];
     return scriptRows.some((row) => !prefixes.some((prefix) => row.name.startsWith(prefix)));
   }
 
   return {
     getMethodAddresses,
     isSharedAddress,
-    resolveStringLiteral,
     ...shared,
   };
 }

@@ -272,7 +272,8 @@ Deno.test("Unity YAML preserves nested m_Name and multiple Button callbacks; gen
       using db = new DatabaseSync(fixture.layout.il2cppDatabase);
       db.exec(`
         INSERT INTO methods (type_id, name, is_static, is_private, param_count, rva, rva_hex, file_offset, va, va_hex, slot, declaration) VALUES
-          (6, 'Noop', 0, 0, 0, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Noop()');
+          (6, 'Noop', 0, 0, 0, 4096, '0x1000', 1024, 6442455040, '0x180001000', NULL, 'public void Noop()'),
+          (6, 'NoopHex', 0, 0, 0, 43792, '0xAB10', 1024, 6442494736, '0x18000AB10', NULL, 'public void NoopHex()');
       `);
     }
 
@@ -284,8 +285,9 @@ Deno.test("Unity YAML preserves nested m_Name and multiple Button callbacks; gen
     assertMatch(summary, /\[Button\] DoorRoot\/MultiButton -> PlayChime\(\)/);
     assertEquals(summary.includes("m_Mode"), false);
 
-    assertEquals(evidence.isSharedAddress("Game.World.DoorController", "0x180001000"), true);
-    assertEquals(evidence.isSharedAddress("Game.Save.PairBox<TKey, TVal>", "0x180002080"), false);
+    assertEquals(evidence.isSharedAddress("Game.World.DoorController", 0x180001000), true);
+    assertEquals(evidence.isSharedAddress("Game.World.DoorController", 0x18000ab10), true);
+    assertEquals(evidence.isSharedAddress("Game.Save.PairBox<TKey, TVal>", 0x180002080), false);
     assertEquals(stripGenericArguments("Game.Save.Box<List<Pair<int, string>>>"), "Game.Save.Box");
     assertEquals(parseFullType("Game.Save.Box<System.Collections.List<T>>"), [
       "Game",

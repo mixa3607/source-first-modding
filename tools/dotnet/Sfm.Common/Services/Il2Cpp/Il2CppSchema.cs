@@ -1,6 +1,6 @@
-namespace Sfm.Tools.Services.Il2Cpp;
+namespace Sfm.Common.Services.Il2Cpp;
 
-internal static class Il2CppSchema
+public static class Il2CppSchema
 {
     public const long DefaultImageBase = 0x180000000L;
 

@@ -34,8 +34,6 @@ if (import.meta.main) {
         await using batch = await startReconstructionServer({
           layout: config.layout,
           assembly: config.assembly,
-          idaUrl: config.idaUrl,
-          hexraysHelpers: config.hexraysHelpers,
           workspaceRoot: config.workspaceRoot,
           workRoot: config.workRoot,
           tasks: config.tasks,

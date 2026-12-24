@@ -91,9 +91,9 @@ internal sealed class PolishMigrator(
 
         var config = _configService.Load(repoRoot);
         if (!config.TryBind<string>("datasets.reconstructedRoot", out var rel) || string.IsNullOrWhiteSpace(rel))
-            return Path.Combine(repoRoot, "extracted", "reconstructed-cs", "output");
+            throw new ConfigUsageException("Missing 'datasets.reconstructedRoot' in game.yaml (or --reconstructed-root).");
 
-        return Path.IsPathRooted(rel) ? Path.GetFullPath(rel) : Path.GetFullPath(Path.Combine(repoRoot, rel));
+        return config.ResolvePath(rel);
     }
 
     private static List<string> ResolveTargetAssemblies(string plansRoot, string assembly, bool allAssemblies)

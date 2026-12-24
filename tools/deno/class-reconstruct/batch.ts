@@ -32,12 +32,11 @@ import type { ReconstructLogger } from "../lib/reconstruct/backend.ts";
 import type { CheckReport } from "../lib/reconstruct/checker.ts";
 import type { GameLayout } from "../lib/reconstruct/config.ts";
 import { createCSharpReference } from "../lib/reconstruct/csharp.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
 import type { TaskNote } from "../lib/reconstruct/mcp_tools.ts";
 import { type ReconstructionSlotHandle, startReconstructionServer } from "../lib/reconstruct/server.ts";
 import { parseFullType, splitTypeCandidates } from "../lib/reconstruct/types.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName, type ReconstructSlotConfigSpec } from "./agent.ts";
-import { defaultStepBudget, resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
+import { resolveTaskSteps, type StepBudgetConfig } from "./config.ts";
 
 export type TaskStatus = "passed" | "check-failed" | "infra-failed" | "not-run";
 export type BatchStatus = "passed" | "failed" | "aborted";
@@ -51,14 +50,13 @@ export interface BatchOptions {
   concurrency: number;
   model: string;
   steps: number | null;
-  stepBudget?: StepBudgetConfig;
-  maxStalledChecks?: number;
+  stepBudget: StepBudgetConfig;
+  maxStalledChecks: number;
   timeoutMinutes: number;
   opencode: string;
   output: string;
   tempRoot: string;
   workRoot?: string;
-  idaUrl?: string | null;
   managedDir?: string | null;
   agentDir?: string;
   agent?: AgentFiles;
@@ -66,7 +64,6 @@ export interface BatchOptions {
   env: Record<string, string>;
   hostEnv: Record<string, string>;
   layout: GameLayout;
-  hexraysHelpers?: HexRaysHelpers;
   signal?: AbortSignal;
   logger?: ReconstructLogger;
 }
@@ -139,7 +136,6 @@ export interface BatchSummary {
   steps: number | null;
   stepBudget: StepBudgetConfig;
   maxStalledChecks: number;
-  idaUrl: string | null;
   aborted: boolean;
   counts: {
     passed: number;
@@ -168,10 +164,6 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
 
   const sourceRoot = await Deno.realPath(options.layout.sourceRoot);
   const layout: GameLayout = { ...options.layout, sourceRoot };
-  const hexraysHelpers: HexRaysHelpers = options.hexraysHelpers ?? {
-    ...emptyHexRaysHelpers,
-    gcWriteBarrierGlobals: [],
-  };
   const sources = await resolveTypeSources(layout, options.types);
 
   const startedAt = new Date().toISOString();
@@ -207,8 +199,6 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
   await using server = await startReconstructionServer({
     layout: effectiveLayout,
     assembly,
-    idaUrl: options.idaUrl ?? null,
-    hexraysHelpers,
     workspaceRoot: workspace.serverWorkDir,
     workRoot: options.workRoot ?? workspace.privateRoot,
     tasks: taskSpecs.map(({ source }) => ({ fullType: source.fullType })),
@@ -217,7 +207,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchSummary> {
       mcpServerName: `reconstruct_${slotDirs.index}`,
     })),
     signal: options.signal,
-    maxStalledChecks: options.maxStalledChecks ?? 0,
+    maxStalledChecks: options.maxStalledChecks,
     logger: options.logger,
   });
   assertServerTaskOrder(server.tasks, taskSpecs);
@@ -698,9 +688,8 @@ async function writeSummary(
     agent: agentName,
     concurrency: options.concurrency,
     steps: options.steps,
-    stepBudget: options.stepBudget ?? defaultStepBudget,
-    maxStalledChecks: options.maxStalledChecks ?? 0,
-    idaUrl: options.idaUrl ?? null,
+    stepBudget: options.stepBudget,
+    maxStalledChecks: options.maxStalledChecks,
     aborted,
     counts,
     tasks,

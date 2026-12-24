@@ -17,7 +17,6 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
     const config = await loadConfig([], [
       ["game.scriptingBackend", "il2cpp"],
       ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
-      ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
       ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
       ["mcpReconstruct.workspaceRoot", workspace],
@@ -26,17 +25,20 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
       ["mcpReconstruct.tasks[0].fullType", "Example.Other"],
     ]);
     assertEquals(config.scriptingBackend, "il2cpp");
-    assertEquals(config.idaUrl?.href, "http://127.0.0.1:8737/mcp");
     assertEquals(config.workspaceRoot, workspace);
     assertEquals(config.workRoot, join(root, "work"));
     assertEquals(config.tasks[0].fullType, "Example.Other");
     assertEquals(config.tasks[0].sourcePath, join(taskDir, "Candidate.cs"));
     assert(config.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Assembly-CSharp"));
+    assert(config.layout.kuna !== null);
+    assert(config.layout.kuna.binary.endsWith("/vendor/kuna/install/kuna"));
+    assert(config.layout.kuna.il2cppDir.endsWith("/extracted/il2cpp-metadata/output"));
+    assertEquals(config.layout.kuna.ssa, true);
+    assertEquals(config.layout.kuna.lang, "c");
 
-    // Mono backend does not require IDA or IL2CPP datasets and derives managedDir + sourceRoot cleanly.
+    // Mono backend does not require IL2CPP datasets and derives managedDir + sourceRoot cleanly.
     const monoConfig = await loadConfig([], [
       ["game.scriptingBackend", "mono"],
-      ["mcp.idaPro.url", null],
       ["datasets.il2cppDatabase", null],
       ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.managedDir", "original/files/Demo_Data/Managed"],
@@ -45,26 +47,31 @@ Deno.test("loadConfig rejects escaping candidate directories and resolves IL2CPP
       ["mcpReconstruct.tasks", [{ fullType: "Example.Candidate", directory: "task" }]],
     ]);
     assertEquals(monoConfig.scriptingBackend, "mono");
-    assertEquals(monoConfig.idaUrl, null);
+    assertEquals(monoConfig.layout.kuna, null);
     assert(monoConfig.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Example.Plugin"));
     assert(monoConfig.layout.managedDir?.endsWith("/original/files/Demo_Data/Managed"));
 
-    // Derives sourceRoot from datasets.decompiledRoot + assembly and parses hexraysHelpers overrides.
+    // Derives sourceRoot from datasets.decompiledRoot + assembly and honors kuna.* overrides.
     const defaultDerived = await loadConfig([], [
       ["game.scriptingBackend", "il2cpp"],
       ["datasets.gameAssembly", "original/files/GameAssembly.dll"],
-      ["datasets.idaDatabase", "extracted/ida-db/output/GameAssembly.dll.i64"],
       ["datasets.decompiledRoot", "extracted/decompiled-cs/output/cs-code"],
       ["datasets.il2cppDatabase", "extracted/il2cpp-metadata/output/il2cpp.sqlite"],
+      ["kuna.binary", join(root, "custom-kuna")],
+      ["kuna.il2cppDir", join(root, "custom-meta")],
+      ["kuna.ssa", false],
+      ["kuna.lang", "csharp"],
       ["mcpReconstruct.assembly", "Example.Plugin"],
       ["mcpReconstruct.workspaceRoot", workspace],
       ["mcpReconstruct.tasks", [{ fullType: "Example.Candidate", directory: "task" }]],
-      ["mcpReconstruct.hexraysHelpers.metadataInit", "sub_180001110"],
-      ["mcpReconstruct.hexraysHelpers.gcWriteBarrierGlobals", ["0x182000010"]],
     ]);
     assert(defaultDerived.layout.sourceRoot.endsWith("/extracted/decompiled-cs/output/cs-code/Example.Plugin"));
-    assertEquals(defaultDerived.hexraysHelpers.metadataInit, "sub_180001110");
-    assertEquals(defaultDerived.hexraysHelpers.gcWriteBarrierGlobals, [0x182000010]);
+    assertEquals(defaultDerived.layout.kuna, {
+      binary: join(root, "custom-kuna"),
+      il2cppDir: join(root, "custom-meta"),
+      ssa: false,
+      lang: "csharp",
+    });
 
     await assertRejects(
       () =>

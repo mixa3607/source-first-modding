@@ -34,7 +34,7 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 
 ## Documentation
 
-- [Setup & onboarding](docs/setup.md) — hard host requirements (Windows + WSL2, IDA Pro 9.5 for IL2CPP), game onboarding, `game.yaml` / `game.local.yaml`, and vendor tool setup.
+- [Setup & onboarding](docs/setup.md) — hard host requirements (Windows + WSL2), game onboarding, `game.yaml` / `game.local.yaml`, and vendor tool setup.
 - [Pipeline workflow & stage locks](docs/workflow.md) — stage boundaries, change propagation rules, and exit criteria.
 - [Operator runbooks](docs/runbooks/README.md) — stage-by-stage execution playbooks, operator gates, and WSL ↔ Windows interop rules.
 - [Tested stack & field notes](docs/tested-stack.md) — verified Unity line, RE tools, workhorse LLM models, and known boundaries.
@@ -44,10 +44,10 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 ## Component entry points
 
 - [`extracted/`](extracted/README.md) — extraction and source-materialization recipes.
-- [`tools/doctor.sh`](tools/doctor.sh) — preflight check for WSL2/Windows prerequisites, IDA MCP, Unity Editor, and pinned vendor tools.
+- [`tools/doctor.sh`](tools/doctor.sh) — preflight check for WSL2/Windows prerequisites, Unity Editor, and pinned vendor tools.
 - [`tools/check.sh`](tools/check.sh) — unified code, test, static analysis (`jb`, Deno `audit`), script, and docs verification.
-- [`tools/dotnet/`](tools/dotnet/README.md) — `.NET` CLIs and libraries (pipeline CLI, AssetRipper wrapper, Unity shader compiler & D3D11 WARP verifier).
-- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (MCP servers, LLM batch runners for C#/polish/shaders, IDA automation, and docs checks).
+- [`tools/dotnet/`](tools/dotnet/README.md) — `.NET` CLIs and libraries (pipeline CLI, `Sfm.Il2Cpp` metadata exporter, AssetRipper wrapper, Unity shader compiler & D3D11 WARP verifier).
+- [`tools/deno/`](tools/deno/README.md) — `Deno` tools (MCP servers, LLM batch runners for C#/polish/shaders, and docs checks).
 - [`unity-project/`](unity-project/README.md) — standalone Unity project submodule pointer (`sources/`).
 - [`mods/`](mods/README.md) & [`profiles/`](profiles/README.md) — mod recipes and layered Windows game profiles.
 - [`AGENTS.md`](AGENTS.md) — repository structure, write boundaries, and contributor rules.
@@ -56,4 +56,4 @@ Runtime mods (BepInEx) can be built before every class is reconstructed, but the
 
 This repository's own code, scripts, and documentation are licensed under the [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`).
 
-Third-party tools and mods referenced as submodules under `vendor/` and `mods/` retain their own upstream licenses. This repository does not include game files or proprietary third-party software (such as IDA Pro or Unity Editor).
+Third-party tools and mods referenced as submodules under `vendor/` and `mods/` retain their own upstream licenses. This repository does not include game files or proprietary third-party software (such as Unity Editor).

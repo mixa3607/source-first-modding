@@ -1,36 +1,29 @@
-import { join, resolve } from "@std/path";
+import { dirname, join, resolve } from "@std/path";
 import { z } from "zod";
-import { httpUrl, type ScriptingBackend } from "../config.ts";
+import type { ScriptingBackend } from "../config.ts";
 import { assertFileWithin, isWithin } from "../paths.ts";
-import { emptyHexRaysHelpers } from "./hexrays.ts";
 
 export const optionalNonEmptyString = z.string().trim().min(1).nullable().optional();
 
-const identifierSchema = z.string().trim().regex(
-  /^[A-Za-z_][A-Za-z0-9_]*$/,
-  "Expected a valid C identifier (for example sub_180001000)",
-);
-const hexAddressValueSchema = z.union([
-  z.number().int().positive(),
-  z.string().trim().regex(/^0x[0-9a-fA-F]{1,16}$/, "Expected a hex address like 0x182EB5D50"),
-]).transform((value) => {
-  const parsed = typeof value === "number" ? value : Number.parseInt(value, 16);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new Error(`Invalid hexrays helper address: ${value}`);
-  }
-  return parsed;
+export const kunaLangSchema = z.enum(["c", "csharp"]);
+export type KunaLang = z.infer<typeof kunaLangSchema>;
+
+export const kunaConfigSchema = z.strictObject({
+  binary: optionalNonEmptyString,
+  il2cppDir: optionalNonEmptyString,
+  ssa: z.boolean(),
+  lang: kunaLangSchema,
 });
 
-export const hexraysHelpersSchema = z.strictObject({
-  metadataInit: identifierSchema.nullable().default(null),
-  nullReference: identifierSchema.nullable().default(null),
-  indexOutOfRange: identifierSchema.nullable().default(null),
-  gcWriteBarrierGlobals: z.array(hexAddressValueSchema).default([]),
-}).default(() => ({ ...emptyHexRaysHelpers, gcWriteBarrierGlobals: [] }));
+export interface ResolvedKunaConfig {
+  binary: string;
+  il2cppDir: string;
+  ssa: boolean;
+  lang: KunaLang;
+}
 
 export const reconstructDatasetsSchema = z.object({
   gameAssembly: optionalNonEmptyString,
-  idaDatabase: optionalNonEmptyString,
   il2cppDatabase: optionalNonEmptyString,
   cpp2ilOutput: optionalNonEmptyString,
   managedDir: optionalNonEmptyString,
@@ -39,41 +32,29 @@ export const reconstructDatasetsSchema = z.object({
   reconstructedRoot: optionalNonEmptyString,
 });
 
-export const reconstructMcpConfigSchema = z.object({
-  idaPro: z.object({
-    url: httpUrl.nullable().optional(),
-  }).optional(),
-}).optional();
-
 export function reconstructDatasetPathAnchors(root: string): Record<string, string> {
   return {
     "datasets.gameAssembly": root,
-    "datasets.idaDatabase": root,
     "datasets.il2cppDatabase": root,
     "datasets.cpp2ilOutput": root,
     "datasets.managedDir": root,
     "datasets.unityDatabase": root,
     "datasets.decompiledRoot": root,
     "datasets.reconstructedRoot": root,
+    "kuna.binary": root,
+    "kuna.il2cppDir": root,
   };
 }
 
 export function validateBackendDatasetConfig(
   cfg: {
     game: { scriptingBackend: ScriptingBackend };
-    mcp?: { idaPro?: { url?: string | null } };
     datasets: z.infer<typeof reconstructDatasetsSchema>;
+    kuna?: z.infer<typeof kunaConfigSchema>;
   },
   ctx: z.RefinementCtx,
 ): void {
   if (cfg.game.scriptingBackend === "il2cpp") {
-    if (!cfg.mcp?.idaPro?.url) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["mcp", "idaPro", "url"],
-        message: "mcp.idaPro.url is required when game.scriptingBackend is 'il2cpp'",
-      });
-    }
     if (!cfg.datasets.gameAssembly) {
       ctx.addIssue({
         code: "custom",
@@ -81,18 +62,18 @@ export function validateBackendDatasetConfig(
         message: "datasets.gameAssembly is required when game.scriptingBackend is 'il2cpp'",
       });
     }
-    if (!cfg.datasets.idaDatabase) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["datasets", "idaDatabase"],
-        message: "datasets.idaDatabase is required when game.scriptingBackend is 'il2cpp'",
-      });
-    }
     if (!cfg.datasets.il2cppDatabase) {
       ctx.addIssue({
         code: "custom",
         path: ["datasets", "il2cppDatabase"],
         message: "datasets.il2cppDatabase is required when game.scriptingBackend is 'il2cpp'",
+      });
+    }
+    if (!cfg.kuna?.binary) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["kuna", "binary"],
+        message: "kuna.binary is required when game.scriptingBackend is 'il2cpp'",
       });
     }
   } else if (!cfg.datasets.managedDir) {
@@ -108,14 +89,14 @@ export interface GameLayout {
   repoRoot: string;
   scriptingBackend: ScriptingBackend;
   gameAssembly: string | null;
-  idaDatabase: string | null;
   il2cppDatabase: string | null;
-  cpp2ilOutput?: string | null;
+  cpp2ilOutput: string | null;
   managedDir: string | null;
   unityDatabase: string | null;
   decompiledRoot: string;
   reconstructedRoot?: string | null;
   sourceRoot: string;
+  kuna: ResolvedKunaConfig | null;
 }
 
 export function buildGameLayout(options: {
@@ -124,14 +105,23 @@ export function buildGameLayout(options: {
   assembly: string;
   sourceRootOverride?: string | null;
   datasets: z.infer<typeof reconstructDatasetsSchema>;
+  kuna?: z.infer<typeof kunaConfigSchema>;
 }): GameLayout {
-  const { repoRoot, scriptingBackend, assembly, sourceRootOverride, datasets } = options;
+  const { repoRoot, scriptingBackend, assembly, sourceRootOverride, datasets, kuna } = options;
   const sourceRoot = sourceRootOverride ?? join(datasets.decompiledRoot, assembly);
+  const resolvedKuna: ResolvedKunaConfig | null = scriptingBackend === "il2cpp" && kuna?.binary &&
+      (kuna.il2cppDir || datasets.il2cppDatabase)
+    ? {
+      binary: kuna.binary,
+      il2cppDir: kuna.il2cppDir ?? dirname(datasets.il2cppDatabase!),
+      ssa: kuna.ssa,
+      lang: kuna.lang,
+    }
+    : null;
   return {
     repoRoot,
     scriptingBackend,
     gameAssembly: datasets.gameAssembly ?? null,
-    idaDatabase: datasets.idaDatabase ?? null,
     il2cppDatabase: datasets.il2cppDatabase ?? null,
     cpp2ilOutput: datasets.cpp2ilOutput ?? null,
     managedDir: datasets.managedDir ?? null,
@@ -139,6 +129,7 @@ export function buildGameLayout(options: {
     decompiledRoot: datasets.decompiledRoot,
     reconstructedRoot: datasets.reconstructedRoot ?? null,
     sourceRoot,
+    kuna: resolvedKuna,
   };
 }
 

@@ -1,10 +1,10 @@
 import { formatError } from "../cli.ts";
 import type { NativeQuery, ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import { createChecker } from "./checker.ts";
+import type { ResolvedKunaConfig } from "./config.ts";
 import { openEvidence } from "./evidence.ts";
 import { formatAddress, readGameImage } from "./game_image.ts";
-import { annotateDisassembly, annotateStringLiterals, type HexRaysHelpers } from "./hexrays.ts";
-import { openIdaSession } from "./ida.ts";
+import { type KunaEhInfo, openKunaSession } from "./kuna.ts";
 
 export interface Il2CppBackendOptions {
   repoRoot: string;
@@ -13,12 +13,10 @@ export interface Il2CppBackendOptions {
   workDir: string;
   sourceRoot: string;
   gameAssembly: string;
-  idaDatabase: string;
   il2cppDatabase: string;
   recoveryReportPath?: string | null;
   unityDatabase: string | null;
-  idaUrl: URL;
-  hexraysHelpers: HexRaysHelpers;
+  kuna: ResolvedKunaConfig;
   logger?: ReconstructLogger;
 }
 
@@ -34,9 +32,13 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
     }),
   );
   const image = await readGameImage(options.repoRoot, options.gameAssembly);
-  const ida = startup.use(
-    await openIdaSession(options.idaUrl, options.idaDatabase, options.workDir, image, {
-      configuredHelpers: options.hexraysHelpers,
+  const native = startup.use(
+    await openKunaSession({
+      kunaBin: options.kuna.binary,
+      il2cppDir: options.kuna.il2cppDir,
+      gameAssembly: options.gameAssembly,
+      ssa: options.kuna.ssa,
+      lang: options.kuna.lang,
       logger: options.logger,
     }),
   );
@@ -44,10 +46,9 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
     options.repoRoot,
     options.workspaceRoot,
     options.workDir,
-    ida,
-    evidence.resolveStringLiteral,
+    native,
     options.assembly,
-    (fullType, address) => evidence.isSharedAddress(fullType, formatAddress(address)),
+    (fullType, address) => evidence.isSharedAddress(fullType, address),
   );
   const addressesByType = new Map<string, number[]>();
 
@@ -65,9 +66,9 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
 
   async function disassembleFunclet(address: number, fHex: string, errorPrefix: string): Promise<string | null> {
     try {
-      const fDis = await ida.disassemble(address, 0, 80);
+      const fDis = await native.disassemble(address, 0, 80);
       if (fDis.text === "") return null;
-      return `${fDis.name}\n\`\`\`asm\n${annotateDisassembly(fDis.text, evidence.resolveStringLiteral)}\n\`\`\``;
+      return `${fDis.name}\n\`\`\`asm\n${fDis.text}\n\`\`\``;
     } catch (error) {
       return `${errorPrefix} ${fHex}: ${formatError(error)}`;
     }
@@ -98,25 +99,32 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
         }
         seen.add(address);
         sections.push(`### ${label} @ ${hex}`);
+        const codeFence = !raw && options.kuna.lang === "csharp" ? "csharp" : "c";
+        let eh: KunaEhInfo | null | undefined;
+        let attachedSet = new Set<number>();
+        let cleanDecompileRan = false;
         if (mode !== "disasm") {
           try {
-            const code = await ida.decompile(address, raw);
-            const body = raw ? code.text : annotateStringLiterals(code.text, evidence.resolveStringLiteral);
-            sections.push(`${code.name}\n\`\`\`c\n${body}\n\`\`\``);
+            const code = await native.decompile(address, raw);
+            if (!raw) {
+              eh = code.eh;
+              cleanDecompileRan = true;
+              attachedSet = new Set(code.attachedFunclets);
+            }
+            sections.push(`${code.name}\n\`\`\`${codeFence}\n${code.text}\n\`\`\``);
           } catch (error) {
-            sections.push(`Hex-Rays could not decompile ${hex}: ${formatError(error)}`);
+            sections.push(`Kuna could not decompile ${hex}: ${formatError(error)}`);
           }
         }
         if (mode !== "pseudocode") {
           try {
-            const disassembly = await ida.disassemble(address, instructionOffset, instructionLimit);
+            const disassembly = await native.disassemble(address, instructionOffset, instructionLimit);
             if (disassembly.text === "") {
               sections.push(
                 `${disassembly.name}\nNo instructions at offset ${instructionOffset} (function has ${disassembly.totalInstructions} instructions).`,
               );
             } else {
-              const text = annotateDisassembly(disassembly.text, evidence.resolveStringLiteral);
-              sections.push(`${disassembly.name}\n\`\`\`asm\n${text}\n\`\`\``);
+              sections.push(`${disassembly.name}\n\`\`\`asm\n${disassembly.text}\n\`\`\``);
               if (disassembly.nextOffset !== null) {
                 sections.push(`More instructions: set instructionOffset to ${disassembly.nextOffset}.`);
               }
@@ -125,32 +133,41 @@ export async function openIl2CppBackend(options: Il2CppBackendOptions): Promise<
             sections.push(`Could not disassemble ${hex}: ${formatError(error)}`);
           }
         }
-        const funclets = await image.findCatchFunclets(address);
-        if (funclets.length > 0) {
-          const decompiledFunclets = mode !== "disasm"
+        if (eh === undefined) {
+          try {
+            eh = await native.getEh(address);
+          } catch {
+            eh = null;
+          }
+        }
+        const missingFunclets = (eh?.funclets ?? []).filter((f) => !attachedSet.has(f.address));
+        if (missingFunclets.length > 0) {
+          // When clean decompile already ran, Kuna already tried decompiling every funclet in eh.funclets;
+          // only retry decompile when inspecting in raw mode (or if main decompile failed).
+          const shouldTryDecompile = mode !== "disasm" && !cleanDecompileRan;
+          const decompiledFunclets = shouldTryDecompile
             ? await Promise.all(
-              funclets.map(async (funclet) => {
+              missingFunclets.map(async (funclet) => {
                 try {
-                  return { funclet, code: await ida.decompile(funclet.address, raw) };
+                  return { funclet, code: await native.decompile(funclet.address, raw) };
                 } catch {
                   return { funclet, code: null };
                 }
               }),
             )
-            : funclets.map((funclet) => ({ funclet, code: null }));
+            : missingFunclets.map((funclet) => ({ funclet, code: null }));
 
           for (const { funclet, code: fCode } of decompiledFunclets) {
             const fHex = formatAddress(funclet.address);
             const contNote = funclet.continuations.length > 0
               ? ` (continues at ${funclet.continuations.map(formatAddress).join(", ")})`
               : "";
-            const header = funclet.isCatchAll
+            const header = funclet.is_catch_all
               ? `#### Catch-all / finally funclet @ ${fHex}${contNote} (NOTE: if it rethrows without \`il2cpp_class_is_assignable_from\`, this is a \`finally\` block, not \`catch {}\`)`
               : `#### Catch funclet @ ${fHex}${contNote}`;
             sections.push(header);
             if (fCode) {
-              const fBody = raw ? fCode.text : annotateStringLiterals(fCode.text, evidence.resolveStringLiteral);
-              sections.push(`${fCode.name}\n\`\`\`c\n${fBody}\n\`\`\``);
+              sections.push(`${fCode.name}\n\`\`\`${codeFence}\n${fCode.text}\n\`\`\``);
             } else {
               const errorPrefix = mode !== "disasm"
                 ? "Could not inspect catch funclet"

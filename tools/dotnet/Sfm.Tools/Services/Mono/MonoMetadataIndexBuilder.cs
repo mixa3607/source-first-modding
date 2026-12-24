@@ -3,6 +3,7 @@ using AsmResolver.PE.DotNet.Cil;
 using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.Services;
 using Sfm.Tools.Services.Roslyn;
 
 namespace Sfm.Tools.Services.Mono;

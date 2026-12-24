@@ -145,7 +145,7 @@ export function createCandidateMcp(
     {
       description: isMono
         ? "Inspect target or cross-class Mono CIL disassembly by method name, Type.Method, or token (0x06...). Use raw to disable proxy-call resolution."
-        : "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered Hex-Rays.",
+        : "Inspect target or cross-class methods by name, RVA or VA. Use raw for unfiltered pseudocode.",
       inputSchema: isMono ? monoNativeInput.shape : il2CppNativeInput.shape,
     },
     (query: z.infer<typeof monoNativeInput> & { mode?: "pseudocode" | "disasm" | "both" }) =>

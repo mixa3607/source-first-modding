@@ -41,12 +41,12 @@ check_vendor() {
 
     if [[ "$scripting_backend" == "mono" ]]; then
         local skipped
-        for skipped in il2cpp-dumper cpp2il; do
+        for skipped in kuna cpp2il; do
             ok "vendor/$skipped skipped (not required for Mono backend)"
         done
     else
-        check_vendor_install il2cpp-dumper required Il2CppDumper
-        check_vendor_install cpp2il required Cpp2IL export_ida_hints.py
+        check_vendor_install kuna required kuna
+        check_vendor_install cpp2il required Cpp2IL
     fi
 
     check_vendor_install asset-ripper required Source/AssetRipper.Export.UnityProjects/AssetRipper.Export.UnityProjects.csproj

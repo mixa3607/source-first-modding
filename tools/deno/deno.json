@@ -6,8 +6,7 @@
     "./class-reconstruct",
     "./class-polish",
     "./shader-reconstruct",
-    "./docs-check",
-    "./ida-db"
+    "./docs-check"
   ],
   "imports": {
     "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@1.32.2",
@@ -34,8 +33,8 @@
     "zod": "npm:zod@4.6.7"
   },
   "tasks": {
-    "check": "deno check audit.ts lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts shader-reconstruct/*.ts shader-reconstruct/test/*.ts docs-check/*.ts docs-check/test/*.ts ida-db/*.ts ida-db/test/*.ts",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/ shader-reconstruct/test/ docs-check/test/ ida-db/test/",
+    "check": "deno check audit.ts lib/*.ts lib/opencode/*.ts lib/reconstruct/*.ts lib/test/*.ts mcp-bridge/*.ts mcp-bridge/test/*.ts mcp-reconstruct/*.ts mcp-reconstruct/test/*.ts class-reconstruct/*.ts class-reconstruct/test/*.ts class-polish/*.ts class-polish/test/*.ts shader-reconstruct/*.ts shader-reconstruct/test/*.ts docs-check/*.ts docs-check/test/*.ts",
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env --allow-run lib/test/ mcp-bridge/test/ mcp-reconstruct/test/ class-reconstruct/test/ class-polish/test/ shader-reconstruct/test/ docs-check/test/",
     "docs-check": "deno run --allow-read --allow-env --allow-run docs-check/cli.ts",
     "lint": "deno lint",
     "audit": "deno run --allow-read --allow-write --allow-run audit.ts",

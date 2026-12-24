@@ -18,11 +18,11 @@ Run from the repository root:
 ./extracted/reconstructed-cs/extract.sh
 ```
 
-Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cs-code/<assembly>/`), and reference DLLs from [`extracted/il2cpp-metadata/`](../il2cpp-metadata/README.md) (`output/DummyDll/` on `il2cpp`) or `datasets.managedDir` (`mono`).
+Requires Bash, .NET 10 SDK ([`Sfm.Tools`](../../tools/dotnet/Sfm.Tools/README.md)), [`extracted/decompiled-cs/`](../decompiled-cs/README.md) (`output/cs-code/<assembly>/`), and reference DLLs from [`extracted/cpp2il/`](../cpp2il/README.md) (`datasets.cpp2ilOutput` on `il2cpp`) or `datasets.managedDir` (`mono`).
 
 Outputs:
 
-- `output/<assembly>/` — independent copy of each target assembly declared in `reconstruct.userAssemblies` in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) with all committed files from `overrides/<assembly>/` applied on top, compiler-generated helper stubs removed, and `<assembly>.csproj` targeting `net10.0` with non-BCL references pointing to `DummyDll/` (`il2cpp`) or `datasets.managedDir` (`mono`).
+- `output/<assembly>/` — independent copy of each target assembly declared in `reconstruct.userAssemblies` in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) with all committed files from `overrides/<assembly>/` applied on top, compiler-generated helper stubs removed, and `<assembly>.csproj` targeting `net10.0` with non-BCL references pointing to `datasets.cpp2ilOutput` (`il2cpp`) or `datasets.managedDir` (`mono`).
 
 ## Committed provenance
 
@@ -36,7 +36,7 @@ Outputs:
 
 - `<provider>/<model>` — blind LLM reconstruction from `tools/deno/class-reconstruct`.
 - `audit-verified/surgical-fix` — **manual/agent surgical edits** applied on top
-  of a blind LLM candidate against Hex-Rays pseudocode (fixing subtle semantic
+  of a blind LLM candidate against native pseudocode (fixing subtle semantic
   bugs or regressions) and verified by 2-pass `reconstruct check`.
 
 ## Refreshing `overrides/` from new runs

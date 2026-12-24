@@ -13,6 +13,7 @@
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Sfm.AssetRipper/Sfm.AssetRipper.csproj" />
+    <Project Path="Sfm.Il2Cpp/Sfm.Il2Cpp.csproj" />
     <Project Path="Sfm.ShaderVerifier/Sfm.ShaderVerifier.csproj" />
     <Project Path="Sfm.Tools/Sfm.Tools.csproj" />
   </Folder>

@@ -14,18 +14,18 @@ const relativeCsPath = relativePathSchema.refine(
 const sectionSchema = z
   .strictObject({
     model: z.string().trim().min(1),
-    assembly: z.string().trim().min(1).default("Assembly-CSharp"),
+    assembly: z.string().trim().min(1),
     concurrency: z.number().int().min(1).max(64),
-    verifyConcurrency: z.number().int().min(1).max(32).default(4),
+    verifyConcurrency: z.number().int().min(1).max(32),
     steps: z.number().int().min(1).max(100),
     timeoutMinutes: z.number().int().min(1).max(240),
     project: z.string().trim().min(1).nullable().optional(),
     agentDir: z.string().trim().min(1),
     output: z.string().trim().min(1),
-    renameObfuscatedPrivateMembers: z.boolean().default(false),
-    maxIncomingNeighbors: z.number().int().min(0).max(100).default(20),
-    all: z.boolean().default(false),
-    files: z.array(relativeCsPath).default([]),
+    renameObfuscatedPrivateMembers: z.boolean(),
+    maxIncomingNeighbors: z.number().int().min(0).max(100),
+    all: z.boolean(),
+    files: z.array(relativeCsPath),
   })
   .superRefine((config, ctx) => {
     if (config.all && config.files.length > 0) {

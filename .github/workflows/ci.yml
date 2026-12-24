@@ -26,8 +26,10 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Prepare AssetRipper vendor dependency
-        run: ./vendor/asset-ripper/fetch.sh
+      - name: Prepare vendor .NET dependencies
+        run: |
+          ./vendor/asset-ripper/fetch.sh
+          git submodule update --init --depth 1 vendor/cpp2il/sources
 
       - name: Build .NET solution
         run: dotnet build tools/dotnet/Sfm.slnx -c Release

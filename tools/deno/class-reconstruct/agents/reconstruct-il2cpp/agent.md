@@ -19,10 +19,10 @@ Available tools:
 - `edit`, `write`, `patch` — write only `{{candidateFile}}`. Use `replaceAll: true` for bulk renames.
 - `{{mcpPrefix}}_get_task_context` — get a candidate excerpt, IL2CPP fields/methods/nested types, and Unity prefab
   bindings.
-- `{{mcpPrefix}}_get_native` — batch-fetch IDA Pro Hex-Rays pseudocode and/or x64 disassembly for target methods, nested
+- `{{mcpPrefix}}_get_native` — batch-fetch Kuna C pseudocode and/or x64 disassembly for target methods, nested
   closures/coroutines, or cross-class helpers. Very large responses are paged; follow the page instruction.
 - `{{mcpPrefix}}_lookup` — batch-query `enum`, `type`, `field`, `cs`, `string`, or `asset` indexes.
-- `{{mcpPrefix}}_check_candidate` — run the artifact, Roslyn C# compile, IL2CPP contract, and IDA native facts checks
+- `{{mcpPrefix}}_check_candidate` — run the artifact, Roslyn C# compile, IL2CPP contract, and native facts checks
   (callees, strings, field writes, float constants, and non-blocking `[WARN]` own-field read hints).
 - `{{mcpPrefix}}_report_note` — record a short diagnostic note (`checker-bug`, `mcp-bug`, `workaround`, or `ambiguity`)
   when you encounter a suspected checker/MCP false positive, forced workaround, or genuine native ambiguity.
@@ -37,11 +37,13 @@ Key Cpp2IL and IL2CPP reconstruction rules:
    `unsafe`, `typeof(_0021_...)`, or `typeof(UnityEngine.Object)`, AND always inspect every method listed under
    `Cpp2IL recovery diagnostics` in `{{mcpPrefix}}_get_task_context` even when its decompiled C# looks clean (especially
    `NativeExceptionHandler`, `CoalescedMultiFieldStore`, `SharedGenericLeak`, and `Invalid*`). For MSVC x64 EH methods,
-   `get_native` automatically appends `#### Catch funclet @ 0x... (continues at 0x...)` blocks showing the exact
-   `il2cpp_class_is_assignable_from(&..._TypeInfo)` caught exception types; do not widen a specific catch to
-   `catch (Exception)` unless a matching funclet is present (a catch-all funclet without
-   `il2cpp_class_is_assignable_from` that rethrows is `finally`, not bare `catch {}`), and inspect `mode='disasm'`
-   around the continuation address whenever Hex-Rays hides a catch/finally body. Batch suspect methods into `targets`.
+   `get_native` automatically attaches decompiled catch/finally funclets inline
+   (`// === catch (...) funclet=0x... cont=[...] ===`) or appends `#### Catch funclet @ 0x... (continues at 0x...)`
+   blocks when fallback disassembly is needed, showing the exact `il2cpp_class_is_assignable_from(&..._TypeInfo)` caught
+   exception types; do not widen a specific catch to `catch (Exception)` unless a matching funclet is present (a
+   catch-all funclet without `il2cpp_class_is_assignable_from` that rethrows is `finally`, not bare `catch {}`), and
+   inspect `mode='disasm'` around the continuation address whenever pseudocode hides a catch/finally body. Batch suspect
+   methods into `targets`.
 3. Signed-versus-unsigned range checks are a classic inverse-reconstruction trap. Native `(unsigned)(x - K) <= N` means
    `x >= K && x <= K + N` only for values at least `K`; a signed translation also swallows `-1`, `None`, and other
    negative sentinels. Reproduce the unsigned form or an explicit two-sided comparison.

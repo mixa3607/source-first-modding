@@ -4,10 +4,10 @@ Recover compiling, verified, clean C# sources targeting `game.langVersion` from 
 
 Tool contracts and flags live in [`tools/deno/class-reconstruct/README.md`](../../tools/deno/class-reconstruct/README.md), [`tools/deno/class-polish/README.md`](../../tools/deno/class-polish/README.md), [`tools/dotnet/Sfm.Tools/docs/reconstruct.md`](../../tools/dotnet/Sfm.Tools/docs/reconstruct.md), and [`tools/dotnet/Sfm.Tools/docs/polish.md`](../../tools/dotnet/Sfm.Tools/docs/polish.md).
 
-**Prerequisites (`il2cpp` only):** IDA Pro 9.5 MCP must be running at `mcp.idaPro.url` with the repository mounted at the same POSIX path. Run only **one `class-reconstruct` batch at a time** (each batch holds a single shared lease on the IDA database).
+**Prerequisites (`il2cpp` only):** Pinned `vendor/kuna/install/kuna` and `extracted/il2cpp-metadata/output/` (`kuna-metadata.json`, `types.h`, `il2cpp.sqlite`) must be present. Each `class-reconstruct` batch owns one shared persistent `kuna serve` daemon across all worker slots.
 
 > [!TIP]
-> **Mono workflow (`game.scriptingBackend: mono`):** Because `original/files/<dataDir>/Managed/*.dll` already contains original managed IL, IDA Pro is never needed:
+> **Mono workflow (`game.scriptingBackend: mono`):** Because `original/files/<dataDir>/Managed/*.dll` already contains original managed IL, Kuna and IL2CPP metadata are never needed:
 > 1. Declare first-party assemblies in [`config/reconstruct.yaml`](../../config/reconstruct.yaml) under `reconstruct.userAssemblies`.
 > 2. **Clean Mono assemblies** can skip `class-reconstruct` and go straight to `./extracted/reconstructed-cs/extract.sh` (plus minimal manual overrides in `overrides/<asm>/` for isolated C# syntax edge cases). **Obfuscated or ILSpy-broken Mono classes** (control-flow flattening, `goto IL_`, ConfuserEx `privatescope` proxies, decompiler failures) can be repaired with the same `class-reconstruct` CLI — it automatically selects the Mono backend (`Managed/*.dll` + CIL disassembly with proxy resolution) and exports overrides cleanly via `sfm-tools reconstruct export`.
 > 3. Optionally run `class-polish` for IL-verified local/parameter renames and XML `<summary>` comments (works on Mono projects out of the box), or run `./extracted/polished-cs/extract.sh` in pass-through mode when `plans/` is absent.
@@ -94,7 +94,7 @@ On a new game (especially modular `.asmdef` games), complete the **smallest** ta
 
 ## 5. Scale across remaining assemblies (bottom-up)
 
-Process remaining assemblies **bottom-up by domain dependency** (leaf data/format/utility assemblies first, top-level gameplay/UI assemblies last) so domain types are already understood before tackling callers (note: Stage 2 compiles each assembly against `DummyDll/*.dll`, not sibling `reconstructed-cs` outputs):
+Process remaining assemblies **bottom-up by domain dependency** (leaf data/format/utility assemblies first, top-level gameplay/UI assemblies last) so domain types are already understood before tackling callers (note: Stage 2 compiles each assembly against `extracted/cpp2il/output/*.dll` on `il2cpp` or `Managed/*.dll` on `mono`, not sibling `reconstructed-cs` outputs):
 
 - Audit `notes.jsonl` and `check.json` between batches to harvest `/OPT:ICF` aliases early.
 - Commit `config/runs/`, `extracted/reconstructed-cs/overrides/`, and `extracted/polished-cs/plans/` incrementally per assembly.

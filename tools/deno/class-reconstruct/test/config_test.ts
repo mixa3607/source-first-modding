@@ -3,7 +3,7 @@ import { join } from "@std/path";
 import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
 import { resolveStaleOverridePath } from "../batch.ts";
-import { defaultAgentDir, defaultStepBudget, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
+import { defaultAgentDir, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
 const agentDirectory = join(toolDirectory, "agents/reconstruct-il2cpp");
@@ -183,21 +183,22 @@ Deno.test("CLI supports --config and --set for both whole-array and indexed type
 });
 
 Deno.test("resolveTaskSteps scales with source size, clamps to [min, max], and respects fixed overrides", () => {
-  assertEquals(resolveTaskSteps(1024, null, defaultStepBudget), 20);
-  assertEquals(resolveTaskSteps(8 * 1024, null, defaultStepBudget), 25);
-  assertEquals(resolveTaskSteps(15 * 1024, null, defaultStepBudget), 30);
-  assertEquals(resolveTaskSteps(30 * 1024, null, defaultStepBudget), 42);
-  assertEquals(resolveTaskSteps(120 * 1024, null, defaultStepBudget), 60);
+  const budget = { base: 18, perKb: 0.8, min: 20, max: 60 };
+  assertEquals(resolveTaskSteps(1024, null, budget), 20);
+  assertEquals(resolveTaskSteps(8 * 1024, null, budget), 25);
+  assertEquals(resolveTaskSteps(15 * 1024, null, budget), 30);
+  assertEquals(resolveTaskSteps(30 * 1024, null, budget), 42);
+  assertEquals(resolveTaskSteps(120 * 1024, null, budget), 60);
 
   // Explicit fixed steps override dynamic budget
-  assertEquals(resolveTaskSteps(1024, 45, defaultStepBudget), 45);
-  assertEquals(resolveTaskSteps(120 * 1024, 15, defaultStepBudget), 15);
+  assertEquals(resolveTaskSteps(1024, 45, budget), 45);
+  assertEquals(resolveTaskSteps(120 * 1024, 15, budget), 15);
 
   // Invalid budget bounds are rejected
   assertThrows(() => stepBudgetSchema.parse({ base: 18, perKb: 0.8, min: 40, max: 20 }));
 });
 
-Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction agent prompt by default", async () => {
+Deno.test("Mono config selects the Mono reconstruction agent prompt by default", async () => {
   const directory = await Deno.makeTempDir({ prefix: "class-reconstruct-mono-" });
   try {
     const profile = join(directory, "mono.yaml");
@@ -208,9 +209,6 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
         "  scriptingBackend: mono",
         "datasets:",
         "  managedDir: original/files/Demo_Data/Managed",
-        "mcp:",
-        "  idaPro:",
-        "    url: null",
         "opencode:",
         "  env:",
         "    NOUS_API_KEY: test-key-123456",
@@ -236,7 +234,6 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
 
     const cfg = await loadConfig([profile]);
     assertEquals(cfg.game.scriptingBackend, "mono");
-    assertEquals(cfg.idaUrl, null);
     assertEquals(cfg.layout.managedDir, join(cfg.layout.repoRoot, "original", "files", "Demo_Data", "Managed"));
     assert(cfg.agentDir.endsWith("/agents/reconstruct-mono"));
     assert(defaultAgentDir("/repo", "il2cpp").endsWith("/agents/reconstruct-il2cpp"));
@@ -247,7 +244,7 @@ Deno.test("Mono config allows null idaUrl and selects the Mono reconstruction ag
     assert(monoAgent.agent.system.includes("Unity {{unityVersion}} Mono"));
 
     assertEquals(cfg.workRoot, join(cfg.layout.repoRoot, "tools", "deno", "mcp-reconstruct"));
-    const customWorkRoot = join(directory, "ida-work");
+    const customWorkRoot = join(directory, "reconstruct-work");
     const overridden = await loadConfig([profile], [["mcpReconstruct.workRoot", customWorkRoot]]);
     assertEquals(overridden.workRoot, customWorkRoot);
   } finally {

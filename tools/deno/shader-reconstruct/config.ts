@@ -1,4 +1,4 @@
-import { dirname, join } from "@std/path";
+import { dirname } from "@std/path";
 import { z } from "zod";
 import { type GameIdentity, gameIdentitySchema, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
@@ -10,27 +10,27 @@ const sectionSchema = z
   .strictObject({
     model: z.string().trim().min(1),
     concurrency: z.number().int().min(1).max(32),
-    verifyConcurrency: z.number().int().min(1).max(16).optional(),
+    verifyConcurrency: z.number().int().min(1).max(16),
     steps: z.number().int().min(1).max(100),
     timeoutMinutes: z.number().int().min(1).max(240),
     agentDir: z.string().trim().min(1),
     output: z.string().trim().min(1),
-    unityDir: z.string().trim().min(1).nullable().optional(),
-    decompiler: z.string().trim().min(1).nullable().optional(),
-    checkTimeoutSeconds: z.number().int().min(10).max(600).default(60),
-    writeToProject: z.boolean().default(false),
-    writeToOverrides: z.boolean().default(false),
-    overridesDir: z.string().trim().min(1).nullable().optional(),
-    namePrefixes: z.array(z.string().trim().min(1)).default([]),
-    shaders: z.array(z.string().trim().min(1)).default([]),
+    unityDir: z.string().trim().min(1).nullable(),
+    decompiler: z.string().trim().min(1).nullable(),
+    checkTimeoutSeconds: z.number().int().min(10).max(600),
+    writeToProject: z.boolean(),
+    writeToOverrides: z.boolean(),
+    overridesDir: z.string().trim().min(1).nullable(),
+    namePrefixes: z.array(z.string().trim().min(1)),
+    shaders: z.array(z.string().trim().min(1)),
   });
 
 const schema = z.object({
   game: gameIdentitySchema,
   datasets: z.object({
     unityDatabase: z.string().trim().min(1),
-    polishedRoot: z.string().trim().min(1).optional(),
-    reconstructedShadersRoot: z.string().trim().min(1).optional(),
+    polishedRoot: z.string().trim().min(1),
+    reconstructedShadersRoot: z.string().trim().min(1),
   }),
   unityProject: z.object({
     localDir: z.string().trim().min(1).nullable().optional(),
@@ -112,7 +112,7 @@ export async function loadConfig(
   const unityProjectDir = unityProject?.localDir ? await toHostPath(unityProject.localDir, repoRoot) : null;
   const overridesDir = shaderReconstruct.overridesDir
     ? await toHostPath(shaderReconstruct.overridesDir, repoRoot)
-    : datasets.reconstructedShadersRoot ?? join(repoRoot, "extracted", "reconstructed-shaders", "overrides");
+    : datasets.reconstructedShadersRoot;
 
   if (shaderReconstruct.namePrefixes.length === 0 && shaderReconstruct.shaders.length === 0 && !unityProjectDir) {
     throw new Error(
@@ -130,18 +130,18 @@ export async function loadConfig(
     game,
     model: shaderReconstruct.model,
     concurrency: shaderReconstruct.concurrency,
-    verifyConcurrency: Math.min(shaderReconstruct.verifyConcurrency ?? 2, shaderReconstruct.concurrency),
+    verifyConcurrency: Math.min(shaderReconstruct.verifyConcurrency, shaderReconstruct.concurrency),
     steps: shaderReconstruct.steps,
     timeoutMinutes: shaderReconstruct.timeoutMinutes,
     agentDir: shaderReconstruct.agentDir,
     output: shaderReconstruct.output,
     unityDatabase: datasets.unityDatabase,
     primaryRoot: dirname(datasets.unityDatabase),
-    polishedCsDir: datasets.polishedRoot ?? join(repoRoot, "extracted", "polished-cs", "output"),
+    polishedCsDir: datasets.polishedRoot,
     overridesDir,
     unityProjectDir,
     unityDir,
-    decompiler: shaderReconstruct.decompiler ?? null,
+    decompiler: shaderReconstruct.decompiler,
     checkTimeoutSeconds: shaderReconstruct.checkTimeoutSeconds,
     writeToProject: shaderReconstruct.writeToProject,
     writeToOverrides: shaderReconstruct.writeToOverrides,

@@ -1,10 +1,10 @@
+import { exists } from "@std/fs";
 import { join } from "@std/path";
 import { ActiveTaskTracker, type McpConnection, startAuthenticatedMcpHttpServer } from "../mcp.ts";
 import { removeIfExists } from "../paths.ts";
 import type { ReconstructionBackend, ReconstructLogger } from "./backend.ts";
 import type { CheckReport } from "./checker.ts";
 import { type GameLayout, validateCandidateDir } from "./config.ts";
-import { emptyHexRaysHelpers, type HexRaysHelpers } from "./hexrays.ts";
 import { openIl2CppBackend } from "./il2cpp_backend.ts";
 import { type Candidate, createCandidateMcp, createStallTracker, type TaskNote } from "./mcp_tools.ts";
 import { openMonoBackend } from "./mono_backend.ts";
@@ -23,8 +23,6 @@ export interface ReconstructionSlotSpec {
 export interface StartReconstructionServerOptions {
   layout: GameLayout;
   assembly?: string;
-  idaUrl?: URL | string | null;
-  hexraysHelpers?: HexRaysHelpers;
   workspaceRoot: string;
   workRoot: string;
   tasks: readonly ReconstructionTaskSpec[];
@@ -66,11 +64,6 @@ export async function startReconstructionServer(options: StartReconstructionServ
   }
   const assembly = options.assembly?.trim() || "Assembly-CSharp";
   const layout = options.layout;
-  const idaUrl = typeof options.idaUrl === "string" ? new URL(options.idaUrl) : options.idaUrl ?? null;
-  const hexraysHelpers: HexRaysHelpers = options.hexraysHelpers ?? {
-    ...emptyHexRaysHelpers,
-    gcWriteBarrierGlobals: [],
-  };
   const workspaceRoot = await Deno.realPath(options.workspaceRoot);
 
   const isSlotted = Boolean(options.slots && options.slots.length > 0);
@@ -109,8 +102,6 @@ export async function startReconstructionServer(options: StartReconstructionServ
     await createBackend({
       layout,
       assembly,
-      idaUrl,
-      hexraysHelpers,
       workspaceRoot,
       workDir,
       logger: options.logger,
@@ -277,13 +268,11 @@ export async function startReconstructionServer(options: StartReconstructionServ
 async function createBackend(options: {
   layout: GameLayout;
   assembly: string;
-  idaUrl: URL | null;
-  hexraysHelpers: HexRaysHelpers;
   workspaceRoot: string;
   workDir: string;
   logger?: ReconstructLogger;
 }): Promise<ReconstructionBackend> {
-  const { layout, assembly, idaUrl, hexraysHelpers, workspaceRoot, workDir, logger } = options;
+  const { layout, assembly, workspaceRoot, workDir, logger } = options;
   if (layout.scriptingBackend === "mono") {
     if (!layout.managedDir) {
       throw new Error("Mono reconstruction backend requires datasets.managedDir");
@@ -300,12 +289,25 @@ async function createBackend(options: {
     });
   }
 
-  if (!idaUrl || !layout.gameAssembly || !layout.idaDatabase || !layout.il2cppDatabase) {
+  if (!layout.gameAssembly || !layout.il2cppDatabase || !layout.kuna) {
     throw new Error(
-      "IL2CPP reconstruction backend requires mcp.idaPro.url, datasets.gameAssembly, datasets.idaDatabase, and datasets.il2cppDatabase",
+      "IL2CPP reconstruction backend requires datasets.gameAssembly, datasets.il2cppDatabase, and kuna.binary",
     );
   }
-  const cpp2ilOutputDir = layout.cpp2ilOutput ?? join(layout.repoRoot, "extracted", "cpp2il", "output");
+  if (!await exists(layout.kuna.binary)) {
+    throw new Error(
+      `Kuna binary not found at '${layout.kuna.binary}'. Run './vendor/kuna/fetch.sh' or configure kuna.binary.`,
+    );
+  }
+  for (const requiredFile of ["kuna-metadata.json", "types.h"]) {
+    const filePath = join(layout.kuna.il2cppDir, requiredFile);
+    if (!await exists(filePath)) {
+      throw new Error(
+        `Missing Kuna IL2CPP metadata file '${filePath}'. Run './extracted/il2cpp-metadata/extract.sh' or configure kuna.il2cppDir.`,
+      );
+    }
+  }
+  const recoveryReportPath = layout.cpp2ilOutput ? join(layout.cpp2ilOutput, "recovery-report.json") : null;
   return await openIl2CppBackend({
     repoRoot: layout.repoRoot,
     assembly,
@@ -313,12 +315,10 @@ async function createBackend(options: {
     workDir,
     sourceRoot: layout.sourceRoot,
     gameAssembly: layout.gameAssembly,
-    idaDatabase: layout.idaDatabase,
     il2cppDatabase: layout.il2cppDatabase,
-    recoveryReportPath: join(cpp2ilOutputDir, "recovery-report.json"),
+    recoveryReportPath,
     unityDatabase: layout.unityDatabase,
-    idaUrl,
-    hexraysHelpers,
+    kuna: layout.kuna,
     logger,
   });
 }

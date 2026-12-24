@@ -70,7 +70,7 @@ public sealed record NativeFacts(int SchemaVersion, string? FullType, List<Nativ
             if (method.Exclusion is { } reason)
             {
                 var validExclusion = (reason == "shared-small-function" && method.Size is > 0 and <= 32) ||
-                                     (reason == "no-ida-function" && method.Size == 0);
+                                     (reason is "no-native-function" or "no-ida-function" && method.Size == 0);
                 if (!validExclusion)
                     throw new InvalidDataException($"Invalid exclusion for native method '{method.Name}'.");
 

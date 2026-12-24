@@ -21,7 +21,7 @@ export const gameIdentitySchema = z.object({
   name: z.string().trim().min(1),
   version: z.string().trim().min(1),
   unityVersion: z.string().trim().min(1),
-  scriptingBackend: scriptingBackendSchema.default("il2cpp"),
+  scriptingBackend: scriptingBackendSchema,
 });
 
 export type GameIdentity = z.infer<typeof gameIdentitySchema>;

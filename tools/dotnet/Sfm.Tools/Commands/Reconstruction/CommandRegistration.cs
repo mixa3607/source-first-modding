@@ -21,7 +21,6 @@ internal static class CommandRegistration
         RegisterExport(command, services);
         RegisterMigrate(command, services);
         RegisterTriage(command, services);
-        RegisterIl2CppIndex(command, services);
         RegisterMonoIndex(command, services);
         RegisterMonoIl(command, services);
         RegisterPeInspect(command, services);
@@ -73,28 +72,6 @@ internal static class CommandRegistration
                 opts.GetValue(backendOpt),
                 opts.GetValue(managedDirOpt),
                 opts.GetValue(langVersionOpt)
-            ));
-    }
-
-    private static void RegisterIl2CppIndex(Command parentCommand, IServiceCollection services)
-    {
-        var command = parentCommand.AddCommand("il2cpp-index",
-            "Build il2cpp.sqlite from Il2CppDumper outputs (DummyDll/, script.json, stringliteral.json)");
-
-        var inputDirOpt = command.AddOption(new Option<DirectoryInfo>("--input-dir")
-        {
-            Required = true,
-            Description = "Directory containing Il2CppDumper outputs (DummyDll/, script.json, optional stringliteral.json)",
-        });
-        var outputOpt = command.AddOption(new Option<FileInfo?>("--output")
-        {
-            Description = "Destination SQLite database path (defaults to <input-dir>/il2cpp.sqlite)",
-        });
-
-        command.SetAction<CommandHandlers>(services,
-            (handler, opts) => handler.BuildIl2CppIndex(
-                opts.GetRequiredValue(inputDirOpt),
-                opts.GetValue(outputOpt)
             ));
     }
 
@@ -194,7 +171,7 @@ internal static class CommandRegistration
         var refDirOpt = command.AddOption(new Option<DirectoryInfo>("--ref-dir")
         {
             Required = true,
-            Description = "Directory containing non-BCL reference *.dll files (DummyDll/ or Managed/)",
+            Description = "Directory containing non-BCL reference *.dll files (extracted/cpp2il/output/ or Managed/)",
         });
         var assemblyOpt = command.AddOption(new Option<string?>("--assembly")
         {

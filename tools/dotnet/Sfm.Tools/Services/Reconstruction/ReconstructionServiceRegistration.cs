@@ -11,7 +11,6 @@ public static class ReconstructionServiceRegistration
 {
     public static IServiceCollection AddReconstructionServices(this IServiceCollection services) =>
         services
-            .AddSingleton<Il2CppMetadataIndexBuilder>()
             .AddSingleton<MonoMetadataIndexBuilder>()
             .AddSingleton<MonoIlDisassembler>()
             .AddSingleton<MonoCilFactExtractor>()

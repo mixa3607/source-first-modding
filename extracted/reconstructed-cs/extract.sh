@@ -20,7 +20,8 @@ case "$scripting_backend" in
         ref_dir="$([[ "$managed_rel" = /* ]] && printf '%s' "$managed_rel" || printf '%s/%s' "$root" "$managed_rel")"
         ;;
     il2cpp)
-        ref_dir="$root/extracted/il2cpp-metadata/output/DummyDll"
+        cpp2il_rel="$("$root/tools/sfm-tools.sh" config get datasets.cpp2ilOutput)"
+        ref_dir="$([[ "$cpp2il_rel" = /* ]] && printf '%s' "$cpp2il_rel" || printf '%s/%s' "$root" "$cpp2il_rel")"
         ;;
     *)
         echo "Unsupported game.scriptingBackend '$scripting_backend' (expected 'il2cpp' or 'mono')." >&2
@@ -68,5 +69,5 @@ for asm in "${assemblies[@]}"; do
     fi
 done
 
-mv "$work/data" "$here/output"
+mv -T "$work/data" "$here/output"
 echo "Reconstructed assemblies materialized at $here/output: ${assemblies[*]}"

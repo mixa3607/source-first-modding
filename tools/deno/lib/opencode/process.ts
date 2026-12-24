@@ -1,5 +1,6 @@
 import { join } from "@std/path";
-import { TextLineStream, toText } from "@std/streams";
+import { toText } from "@std/streams";
+import { createProcessTerminator, drainTextLines } from "../process.ts";
 import { redactSecrets } from "./config.ts";
 
 export interface WorkerMetrics {
@@ -138,8 +139,8 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
     }
   };
 
-  const stdoutDrain = drainLines(child.stdout, handleLine);
-  const stderrDrain = drainLines(child.stderr, handleLine);
+  const stdoutDrain = drainTextLines(child.stdout, handleLine);
+  const stderrDrain = drainTextLines(child.stderr, handleLine);
   const statusPromise = child.status.then((status) => {
     const logs = redactSecrets(recentLogs.join("\n"), secrets);
     if (!started) {
@@ -192,19 +193,6 @@ export async function startOpenCodeServer(options: OpenCodeServerOptions): Promi
     close,
     [Symbol.asyncDispose]: close,
   };
-}
-
-async function drainLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const lines = stream
-    .pipeThrough(new TextDecoderStream())
-    .pipeThrough(new TextLineStream({ allowCR: true }));
-  try {
-    for await (const line of lines) {
-      onLine(line);
-    }
-  } catch {
-    // Ignore stream close errors during shutdown.
-  }
 }
 
 export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcome> {
@@ -301,7 +289,7 @@ export async function runWorker(options: WorkerRunOptions): Promise<WorkerOutcom
   };
   options.signal?.addEventListener("abort", abort, { once: true });
 
-  const stdoutDrain = drainLines(child.stdout, (line) => {
+  const stdoutDrain = drainTextLines(child.stdout, (line) => {
     stdoutLines.push(line);
     if (fatalProviderError) return;
     const remainingTimeoutMs = Math.max(0, options.timeoutMs - (Date.now() - startedAtMs));
@@ -376,29 +364,6 @@ export async function runWorkerSafe(options: WorkerRunOptions): Promise<WorkerOu
       metrics: emptyMetrics(),
     };
   }
-}
-
-function createProcessTerminator(child: Deno.ChildProcess) {
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
-  return {
-    stop() {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        return;
-      }
-      killTimer ??= setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // Process already exited.
-        }
-      }, 5_000);
-    },
-    clear() {
-      if (killTimer !== undefined) clearTimeout(killTimer);
-    },
-  };
 }
 
 async function prepareBaseEnvironment(

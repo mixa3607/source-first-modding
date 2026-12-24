@@ -2,7 +2,7 @@ import { z } from "zod";
 import { memoizeAsync } from "../cache.ts";
 import { readFileWithin, removeIfExists, writeTextAtomic } from "../paths.ts";
 import { runSfmToolsJson } from "../sfm_tools.ts";
-import type { IdaSession, NativeFieldAccess, NativeFloatConst } from "./ida.ts";
+import type { NativeFieldAccess, NativeFloatConst, NativeSession } from "./kuna.ts";
 import { splitFullType } from "./metadata_index.ts";
 import { stripGenericArguments } from "./types.ts";
 
@@ -88,36 +88,27 @@ export function createChecker(
   repoRoot: string,
   workspaceRoot: string,
   workDir: string,
-  ida: IdaSession,
-  resolveStringLiteral: (id: number) => string | undefined,
+  native: NativeSession,
   assembly = "Assembly-CSharp",
   isSharedOutsideType?: (fullType: string, address: number) => boolean,
 ) {
   const extraFactsCache = new Map<number, Promise<ExtraFactMethod>>();
 
-  function resolveStrings(stringIds: number[]): string[] {
-    return stringIds.map((id) => {
-      const value = resolveStringLiteral(id);
-      if (value === undefined) throw new Error(`IDA refers to unknown StringLiteral_${id}`);
-      return value;
-    });
-  }
-
   async function collectExtraFacts(addresses: number[]): Promise<ExtraFactMethod[]> {
     const unique = [...new Set(addresses)];
     const uncached = unique.filter((address) => !extraFactsCache.has(address));
     if (uncached.length > 0) {
-      const batchPromise = ida.collectFacts(uncached).then((rows) => {
+      const batchPromise = native.collectFacts(uncached).then((rows) => {
         const byAddress = new Map<number, ExtraFactMethod>();
-        for (const { stringIds, missing: _missing, ...method } of rows) {
-          byAddress.set(method.address, { ...method, strings: resolveStrings(stringIds) });
+        for (const { missing: _missing, ...method } of rows) {
+          byAddress.set(method.address, method);
         }
         return byAddress;
       });
       for (const address of uncached) {
         const entry = batchPromise.then((byAddress) => {
           const found = byAddress.get(address);
-          if (!found) throw new Error(`IDA did not return facts for 0x${address.toString(16)}`);
+          if (!found) throw new Error(`Kuna did not return facts for 0x${address.toString(16)}`);
           return found;
         });
         entry.catch(() => {
@@ -131,14 +122,13 @@ export function createChecker(
 
   const factsFor = memoizeAsync(async (fullType: string, addresses: number[]) => {
     const baseName = stripGenericArguments(splitFullType(fullType).name);
-    const rows = await ida.collectFacts(addresses);
+    const rows = await native.collectFacts(addresses);
     return {
       schemaVersion: 2,
       fullType,
-      methods: rows.map(({ stringIds, missing, ...method }) => ({
+      methods: rows.map(({ missing, ...method }) => ({
         ...method,
-        strings: resolveStrings(stringIds),
-        exclusion: missing ? "no-ida-function" : method.size <= sharedFunctionMaxSize &&
+        exclusion: missing ? "no-native-function" : method.size <= sharedFunctionMaxSize &&
             (isSharedOutsideType ? isSharedOutsideType(fullType, method.address) : !method.name.includes(baseName))
           ? "shared-small-function"
           : null,

@@ -130,7 +130,7 @@ internal sealed class UnityShaderMigrateService(
         }
         else
         {
-            overridesDir = Path.Combine(config.RepoRoot, "extracted", "reconstructed-shaders", "overrides");
+            throw new ConfigUsageException("Missing 'datasets.reconstructedShadersRoot' in game.yaml (or --overrides-dir).");
         }
 
         string unityDbPath;
@@ -145,7 +145,7 @@ internal sealed class UnityShaderMigrateService(
         }
         else
         {
-            unityDbPath = Path.Combine(config.RepoRoot, "extracted", "unity-assets", "output", "unity-assets.sqlite");
+            throw new ConfigUsageException("Missing 'datasets.unityDatabase' in game.yaml (or --unity-db).");
         }
 
         var primaryRoot = !string.IsNullOrWhiteSpace(options.PrimaryRoot)

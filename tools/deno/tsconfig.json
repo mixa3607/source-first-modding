@@ -19,7 +19,6 @@
     "class-reconstruct/**/*.ts",
     "class-polish/**/*.ts",
     "shader-reconstruct/**/*.ts",
-    "docs-check/**/*.ts",
-    "ida-db/**/*.ts"
+    "docs-check/**/*.ts"
   ]
 }

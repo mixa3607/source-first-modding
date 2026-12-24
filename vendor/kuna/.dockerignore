@@ -1,0 +1,7 @@
+*
+!sources/
+!sources/**
+sources/.git
+sources/decompiler/target/
+sources/specs/**/*.sla
+sources/specs/**/*.sla.lock

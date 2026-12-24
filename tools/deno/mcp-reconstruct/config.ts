@@ -1,18 +1,15 @@
-import { join } from "@std/path";
 import { z } from "zod";
 import { loadRepoToolConfigWithRoot, type Override, scriptingBackendSchema } from "../lib/config.ts";
 import {
   buildGameLayout,
   type GameLayout,
-  hexraysHelpersSchema,
+  kunaConfigSchema,
   optionalNonEmptyString,
   reconstructDatasetPathAnchors,
   reconstructDatasetsSchema,
-  reconstructMcpConfigSchema,
   validateBackendDatasetConfig,
   validateCandidateDir,
 } from "../lib/reconstruct/config.ts";
-import type { HexRaysHelpers } from "../lib/reconstruct/hexrays.ts";
 import { fullTypeName } from "../lib/reconstruct/types.ts";
 
 const directory = import.meta.dirname!;
@@ -24,28 +21,25 @@ const taskSchema = z.strictObject({
 
 const schema = z.object({
   game: z.object({
-    scriptingBackend: scriptingBackendSchema.default("il2cpp"),
-  }).default({ scriptingBackend: "il2cpp" }),
-  mcp: reconstructMcpConfigSchema,
+    scriptingBackend: scriptingBackendSchema,
+  }),
   datasets: reconstructDatasetsSchema,
+  kuna: kunaConfigSchema,
   mcpReconstruct: z.strictObject({
-    assembly: z.string().trim().min(1).default("Assembly-CSharp"),
+    assembly: z.string().trim().min(1),
     sourceRoot: optionalNonEmptyString,
     workspaceRoot: optionalNonEmptyString,
-    workRoot: optionalNonEmptyString,
+    workRoot: z.string().trim().min(1),
     tasks: z.array(taskSchema).min(1).nullable().optional(),
-    hexraysHelpers: hexraysHelpersSchema,
   }),
 }).superRefine((cfg, ctx) => validateBackendDatasetConfig(cfg, ctx));
 
 export interface McpReconstructConfig {
   scriptingBackend: GameLayout["scriptingBackend"];
-  idaUrl: URL | null;
   assembly: string;
   workspaceRoot: string;
   workRoot: string;
   tasks: { fullType: string; directory: string; sourcePath: string }[];
-  hexraysHelpers: HexRaysHelpers;
   layout: GameLayout;
 }
 
@@ -67,7 +61,7 @@ export async function loadConfig(
     }),
   });
 
-  const { game, mcp, datasets, mcpReconstruct } = loaded;
+  const { game, datasets, kuna, mcpReconstruct } = loaded;
   if (!mcpReconstruct.workspaceRoot || !mcpReconstruct.tasks) {
     throw new Error("Batch configuration requires mcpReconstruct.workspaceRoot and mcpReconstruct.tasks");
   }
@@ -86,16 +80,15 @@ export async function loadConfig(
     assembly: mcpReconstruct.assembly,
     sourceRootOverride: mcpReconstruct.sourceRoot,
     datasets,
+    kuna,
   });
 
   return {
     scriptingBackend: layout.scriptingBackend,
-    idaUrl: mcp?.idaPro?.url ? new URL(mcp.idaPro.url) : null,
     assembly: mcpReconstruct.assembly,
     workspaceRoot,
-    workRoot: mcpReconstruct.workRoot ?? join(repoRoot, "tools", "deno", "mcp-reconstruct"),
+    workRoot: mcpReconstruct.workRoot,
     tasks,
-    hexraysHelpers: mcpReconstruct.hexraysHelpers,
     layout,
   };
 }

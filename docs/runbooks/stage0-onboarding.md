@@ -7,7 +7,7 @@ Reference contract: [`docs/setup.md`](../setup.md) and [`original/README.md`](..
 ## 1. Host pre-flight
 
 Run `./tools/doctor.sh`.
-- Stop and report any `[FAIL]` items caused by missing host software, along with concrete install/start instructions (e.g. starting Docker or IDA MCP; Unity Editor install link comes from Step 3 once `game.unityVersion` is known).
+- Stop and report any `[FAIL]` items caused by missing host software, along with concrete install/start instructions (e.g. starting Docker; Unity Editor install link comes from Step 3 once `game.unityVersion` is known).
 - `[WARN]` items for `game.local.yaml`, `original/`, `vendor/*`, and matching Unity Editor (before `game.yaml` is customized) are expected at the start of Stage 0.
 - `profiles.localDir` will report `[FAIL]` until `game.local.yaml` is created in Step 5.
 
@@ -85,11 +85,11 @@ Run the core Stage 1–2 `fetch.sh` scripts **sequentially** — several invoke 
 
 ```bash
 # For game.scriptingBackend: il2cpp
-for tool in opencode il2cpp-dumper cpp2il asset-ripper; do
+for tool in opencode kuna cpp2il asset-ripper; do
     ./vendor/"$tool"/fetch.sh
 done
 
-# For game.scriptingBackend: mono (il2cpp-dumper and cpp2il are not required)
+# For game.scriptingBackend: mono (kuna and cpp2il are not required)
 for tool in opencode asset-ripper; do
     ./vendor/"$tool"/fetch.sh
 done
