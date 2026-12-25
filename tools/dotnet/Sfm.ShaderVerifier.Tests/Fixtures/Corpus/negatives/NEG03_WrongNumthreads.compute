@@ -1,0 +1,22 @@
+#pragma kernel CSMain
+
+Texture2D<float4> _InputTex;
+SamplerState sampler_LinearClamp;
+RWTexture2D<float4> _OutputTex;
+uint _Width;
+uint _Height;
+
+// NEG03_WrongNumthreads: [numthreads(4, 4, 1)] instead of [numthreads(8, 8, 1)]
+[numthreads(4, 4, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Width || id.y >= _Height)
+        return;
+
+    float2 invSize = float2(1.0 / max(_Width, 1u), 1.0 / max(_Height, 1u));
+    float2 uv = (float2(id.xy) + 0.5) * invSize;
+    float4 c0 = _InputTex.SampleLevel(sampler_LinearClamp, uv, 0);
+    float4 c1 = _InputTex.SampleLevel(sampler_LinearClamp, uv + float2(invSize.x, 0.0), 0);
+    float4 c2 = _InputTex.SampleLevel(sampler_LinearClamp, uv + float2(0.0, invSize.y), 0);
+    _OutputTex[id.xy] = (c0 * 0.5 + c1 * 0.25 + c2 * 0.25) * float4(0.9, 1.0, 0.85, 1.0);
+}

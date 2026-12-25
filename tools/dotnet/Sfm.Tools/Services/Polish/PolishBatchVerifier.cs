@@ -49,7 +49,8 @@ internal sealed class PolishBatchVerifier(
 
     public IlVerificationResult VerifyGroup(
         LoadedProject project,
-        IReadOnlyList<AppliedPolishPlanEntry> group)
+        IReadOnlyList<AppliedPolishPlanEntry> group,
+        bool scopeToTargetTypes = false)
     {
         if (group.Count == 0)
         {
@@ -79,6 +80,7 @@ internal sealed class PolishBatchVerifier(
             authParams,
             authLifted,
             targetTypes,
-            authPrivate);
+            authPrivate,
+            scopeToTargetTypes);
     }
 }

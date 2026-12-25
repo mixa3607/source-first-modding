@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using Sfm.UnityShaderCompiler;
 using Xunit;
 
@@ -92,5 +93,120 @@ public sealed class UscResponseParserTests
         Assert.Equal((byte)'C', dxbc[3]);
 
         Assert.Empty(UscResponseParser.ExtractDxbc("not-dxbc-at-all"u8));
+    }
+
+    [Theory]
+    [InlineData(0, 12, 8)] // 2020.3 / 2023.1 (unversioned modern)
+    [InlineData(1, 12, 8)] // 2022.3 / 2023.2
+    [InlineData(1, 16, 8)] // 6000.3
+    [InlineData(3, 24, 12)] // 6000.7
+    public void ExtractComputeBindingsParsesModernBinaryHeaders(int formatVersion, int resTailBytes, int samplerTailBytes)
+    {
+        const uint dxbcLen = 64u;
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+
+        if (formatVersion == 0)
+        {
+            bw.Write(new byte[12]);
+            bw.Write(1UL);
+        }
+        else
+        {
+            bw.Write(ulong.MaxValue);
+            bw.Write((uint)formatVersion);
+            bw.Write(new byte[20]);
+            bw.Write(1UL);
+        }
+
+        // CB pool: 1 CB "$Globals" size 80 with 1 matrix var "_Mat"
+        bw.Write(1UL);
+        WriteUnalignedString(bw, "$Globals");
+        bw.Write(80);
+        bw.Write(1UL);
+        WriteUnalignedString(bw, "_Mat");
+        bw.Write(0); // type
+        bw.Write(16); // offset
+        bw.Write(0); // arraySize
+        bw.Write(4); // rows
+        bw.Write(4); // cols
+
+        // Kernels: 1 kernel "CSMain"
+        bw.Write(1UL);
+        WriteUnalignedString(bw, "CSMain");
+
+        // cbs: 1
+        bw.Write(1UL);
+        WriteModernResource(bw, "$Globals", 0, -1, -1, resTailBytes);
+        // textures: 1
+        bw.Write(1UL);
+        WriteModernResource(bw, "_Src", 1, 2, 2, resTailBytes);
+        // inBuffers: 1
+        bw.Write(1UL);
+        WriteModernResource(bw, "_In", 3, -1, -1, resTailBytes);
+        // outBuffers: 1
+        bw.Write(1UL);
+        WriteModernResource(bw, "_Out", 0, -1, 2, resTailBytes);
+        // builtinSamplers: 1
+        bw.Write(1UL);
+        bw.Write(0x55);
+        bw.Write(1);
+        if (samplerTailBytes > 8)
+            bw.Write(new byte[samplerTailBytes - 8]);
+
+        bw.Write((ulong)dxbcLen);
+        var dxbc = new byte[dxbcLen];
+        "DXBC"u8.CopyTo(dxbc);
+        BinaryPrimitives.WriteUInt32LittleEndian(dxbc.AsSpan(0x18, 4), dxbcLen);
+        bw.Write(dxbc);
+
+        var bindings = UscResponseParser.ExtractComputeBindings(ms.ToArray());
+        Assert.True(bindings.ConstantBuffers.TryGetValue("$Globals", out var cb));
+        Assert.Equal(0, cb.Slot);
+        Assert.Equal(80, cb.Size);
+        var v = Assert.Single(cb.Vars);
+        Assert.Equal("_Mat", v.Name);
+        Assert.True(v.IsMatrix);
+        Assert.Equal(4, v.Rows);
+        Assert.Equal(4, v.Cols);
+
+        var tex = Assert.Single(bindings.Textures);
+        Assert.Equal(("_Src", 1, 2), (tex.Name, tex.TSlot, tex.SSlot));
+        var buf = Assert.Single(bindings.Buffers);
+        Assert.Equal(("_In", 3), (buf.Name, buf.Slot));
+        var uav = Assert.Single(bindings.Uavs);
+        Assert.Equal(("_Out", 0), (uav.Name, uav.Slot));
+        var smp = Assert.Single(bindings.Samplers);
+        Assert.Equal((0x55, 1), (smp.InlineFlags, smp.Slot));
+    }
+
+    private static void WriteUnalignedString(BinaryWriter bw, string value)
+    {
+        var bytes = Encoding.ASCII.GetBytes(value);
+        bw.Write((uint)bytes.Length);
+        bw.Write(bytes);
+    }
+
+    private static void WriteModernResource(BinaryWriter bw, string name, int bindPoint, int samplerBindPoint, int texDim, int tailBytes)
+    {
+        WriteUnalignedString(bw, name);
+        WriteUnalignedString(bw, string.Empty);
+        if (tailBytes == 24)
+        {
+            bw.Write(bindPoint);
+            bw.Write(0u);
+            bw.Write(samplerBindPoint);
+            bw.Write(0u);
+            bw.Write(texDim);
+            bw.Write(1u);
+        }
+        else
+        {
+            bw.Write(bindPoint);
+            bw.Write(samplerBindPoint);
+            bw.Write(texDim);
+            if (tailBytes > 12)
+                bw.Write(new byte[tailBytes - 12]);
+        }
     }
 }

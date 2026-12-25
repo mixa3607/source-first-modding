@@ -9,23 +9,28 @@ import {
   type OpenCodeMcpServerEntry,
 } from "../lib/opencode/config.ts";
 import { removeIfExists } from "../lib/paths.ts";
-import type { ShaderReconstructConfig } from "./config.ts";
+import type { ReconstructKind, ShaderReconstructConfig } from "./config.ts";
 import type { ActiveShaderTask, ShaderSlotHandle } from "./mcp_server.ts";
-import type { PreparedShaderBundle } from "./types.ts";
+import type { PreparedBundle } from "./types.ts";
 
 export interface ReusableSlot {
   index: number;
+  kind: ReconstructKind;
   agentName: string;
   mcpName: string;
   slotDir: string;
   runtimeDir: string;
   compiledDir: string;
   contextPath: string;
+  candidateRelPath: string;
   candidatePath: string;
   handle: ShaderSlotHandle;
 }
 
-export async function createReusableSlots(workspace: OpenCodeBatchWorkspace): Promise<{
+export async function createReusableSlots(
+  workspace: OpenCodeBatchWorkspace,
+  kind: ReconstructKind = "shader",
+): Promise<{
   slots: ReusableSlot[];
   mcpEntries: Map<string, ShaderSlotHandle>;
   mcpTokens: Map<string, string>;
@@ -33,15 +38,16 @@ export async function createReusableSlots(workspace: OpenCodeBatchWorkspace): Pr
   const mcpEntries = new Map<string, ShaderSlotHandle>();
   const mcpTokens = new Map<string, string>();
   const slots: ReusableSlot[] = [];
+  const candidateRelPath = kind === "compute" ? "candidate.compute" : "candidate.shader";
 
   for (const wsSlot of workspace.slots) {
-    const agentName = `shader-${wsSlot.index}`;
-    const mcpName = `shadercheck_${wsSlot.index}`;
+    const agentName = kind === "compute" ? `compute-${wsSlot.index}` : `shader-${wsSlot.index}`;
+    const mcpName = kind === "compute" ? `computecheck_${wsSlot.index}` : `shadercheck_${wsSlot.index}`;
     const compiledDir = join(wsSlot.slotDir, "compiled");
     await Deno.mkdir(compiledDir, { recursive: true });
 
     const contextPath = join(wsSlot.slotDir, "context.md");
-    const candidatePath = join(wsSlot.slotDir, "candidate.shader");
+    const candidatePath = join(wsSlot.slotDir, candidateRelPath);
     const token = `Bearer ${crypto.randomUUID()}`;
     const handle: ShaderSlotHandle = { current: null, mutex: new Semaphore(1) };
 
@@ -49,12 +55,14 @@ export async function createReusableSlots(workspace: OpenCodeBatchWorkspace): Pr
     mcpTokens.set(mcpName, token);
     slots.push({
       index: wsSlot.index,
+      kind,
       agentName,
       mcpName,
       slotDir: wsSlot.slotDir,
       runtimeDir: wsSlot.clientRuntimeDir,
       compiledDir,
       contextPath,
+      candidateRelPath,
       candidatePath,
       handle,
     });
@@ -65,7 +73,7 @@ export async function createReusableSlots(workspace: OpenCodeBatchWorkspace): Pr
 
 export function bindSlotToBundle(options: {
   slot: ReusableSlot;
-  bundle: PreparedShaderBundle;
+  bundle: PreparedBundle;
   batchDir: string;
   extractedDir: string;
 }): Promise<ActiveShaderTask> {
@@ -77,6 +85,7 @@ export function bindSlotToBundle(options: {
     await Deno.writeTextFile(slot.candidatePath, bundle.scaffoldText);
 
     const task: ActiveShaderTask = {
+      kind: bundle.kind,
       shaderName: bundle.shaderName,
       slug: bundle.slug,
       contractPath: join(batchDir, "work", bundle.slug, "contract.json"),
@@ -85,11 +94,13 @@ export function bindSlotToBundle(options: {
       compiledDir: slot.compiledDir,
       notesPath: join(batchDir, "notes.jsonl"),
       origHlslByKey: bundle.origHlslByKey,
+      kernelIndexByName: bundle.kind === "compute" ? bundle.kernelIndexByName : undefined,
       checkCalls: 0,
       inspectCalls: 0,
       includeReads: 0,
       notesCount: 0,
       lastResult: null,
+      lastComputeResult: null,
     };
     slot.handle.current = task;
     return task;
@@ -125,7 +136,7 @@ export function buildBatchOpenCodeConfig(options: {
       system: options.agentFiles.agent.system,
       permissions: buildSlotPermissions({
         slotDir: slot.slotDir,
-        editableRelPath: "candidate.shader",
+        editableRelPath: slot.candidateRelPath,
         editablePath: slot.candidatePath,
         extraReadPaths: ["context.md", slot.contextPath],
         allowWrite: true,

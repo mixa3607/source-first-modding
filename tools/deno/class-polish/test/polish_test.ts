@@ -1,9 +1,15 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
-import { buildPolishServerConfig } from "../agent.ts";
+import { filterByPrefixes, matchesPathPrefix, normalizePathPrefix } from "../../lib/prefix_filter.ts";
+import {
+  buildPolishServerConfig,
+  formatIncomingNeighborList,
+  formatSymbolTable,
+  renderPolishPrompt,
+} from "../agent.ts";
 import { loadConfig } from "../config.ts";
-import { classifyPolishTask, formatIncomingNeighborList, formatSymbolTable, renderPolishPrompt } from "../polish.ts";
 import type { InspectResult } from "../sfm_polish.ts";
+import { classifyPolishTask } from "../summary.ts";
 
 const testProviders: ProvidersMap = {
   "opencode-go": {
@@ -77,6 +83,106 @@ Deno.test("loadConfig validates all vs files, verifyConcurrency, derived project
     Error,
     "relative path",
   );
+  await assertRejects(
+    () =>
+      loadConfig([], [
+        ["classPolish.files", ["Game/Scripts/Base/GameEvent.cs"]],
+        ["classPolish.includePrefixes", ["Game/Scripts"]],
+      ]),
+    Error,
+    "includePrefixes can only be used with all=true",
+  );
+  await assertRejects(
+    () =>
+      loadConfig([], [
+        ["classPolish.files", ["Game/Scripts/Base/GameEvent.cs"]],
+        ["classPolish.excludePrefixes", ["InControl/"]],
+      ]),
+    Error,
+    "excludePrefixes can only be used with all=true",
+  );
+  await assertRejects(
+    () =>
+      loadConfig([], [
+        ["classPolish.all", true],
+        ["classPolish.includePrefixes", ["HumanAPI", "./HumanAPI/"]],
+      ]),
+    Error,
+    "includePrefixes must be unique",
+  );
+  await assertRejects(
+    () =>
+      loadConfig([], [
+        ["classPolish.all", true],
+        ["classPolish.excludePrefixes", ["InControl/", "InControl"]],
+      ]),
+    Error,
+    "excludePrefixes must be unique",
+  );
+  for (const invalid of ["", "   ", "/", "./", "../escape", "HumanAPI/../Other", "C:/Windows", "A//B", "A/./B"]) {
+    await assertRejects(
+      () =>
+        loadConfig([], [
+          ["classPolish.all", true],
+          ["classPolish.includePrefixes", [invalid]],
+        ]),
+      Error,
+      "relative path prefix",
+    );
+  }
+
+  const withPrefixes = await loadConfig([], [
+    ["classPolish.all", true],
+    ["classPolish.includePrefixes", ["./HumanAPI/", "Scripts\\Game\\"]],
+    ["classPolish.excludePrefixes", ["/HumanAPI/Generated/"]],
+  ]);
+  assertEquals(withPrefixes.includePrefixes, ["HumanAPI", "Scripts/Game"]);
+  assertEquals(withPrefixes.excludePrefixes, ["HumanAPI/Generated"]);
+});
+
+Deno.test("filterPolishFiles applies segment-boundary include/exclude prefix filtering", () => {
+  assertEquals(normalizePathPrefix("./HumanAPI/"), "HumanAPI");
+  assertEquals(normalizePathPrefix("\\Scripts\\Game\\"), "Scripts/Game");
+
+  assert(matchesPathPrefix("Foo/A.cs", "Foo"));
+  assert(matchesPathPrefix("Foo/Sub/B.cs", "Foo/"));
+  assert(matchesPathPrefix("Foo/A.cs", "Foo/A.cs"));
+  assert(!matchesPathPrefix("FooBar/A.cs", "Foo"));
+  assert(!matchesPathPrefix("FooBar/A.cs", "Foo/"));
+  assert(!matchesPathPrefix("Foo/A.cs.bak", "Foo/A.cs"));
+
+  const files = [
+    "Foo/A.cs",
+    "Foo/Generated/Gen.cs",
+    "Foo/Sub/B.cs",
+    "FooBar/A.cs",
+    "InControl/Device.cs",
+    "RootType.cs",
+  ];
+
+  const filterPolishFiles = (
+    items: readonly string[],
+    includePrefixes: readonly string[],
+    excludePrefixes: readonly string[],
+  ) => filterByPrefixes(items, includePrefixes, excludePrefixes, matchesPathPrefix, normalizePathPrefix);
+
+  assertEquals(filterPolishFiles(files, [], []), files);
+  assertEquals(filterPolishFiles(files, ["Foo/"], []), [
+    "Foo/A.cs",
+    "Foo/Generated/Gen.cs",
+    "Foo/Sub/B.cs",
+  ]);
+  assertEquals(filterPolishFiles(files, [], ["InControl", "FooBar"]), [
+    "Foo/A.cs",
+    "Foo/Generated/Gen.cs",
+    "Foo/Sub/B.cs",
+    "RootType.cs",
+  ]);
+  assertEquals(filterPolishFiles(files, ["Foo"], ["Foo/Generated/"]), [
+    "Foo/A.cs",
+    "Foo/Sub/B.cs",
+  ]);
+  assertEquals(filterPolishFiles(files, ["Missing"], []), []);
 });
 
 Deno.test("buildPolishServerConfig isolates each slot agent to its own plan file and MCP server", async () => {

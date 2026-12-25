@@ -15,7 +15,10 @@ internal sealed partial class GuidBaseline
     internal readonly record struct BaselineSlot(UnityGuid Guid, int SlotIndex);
 
     private readonly Dictionary<string, UnityGuid> _exactPaths = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<BaselineSlot>> _pathGroups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<UnityGuid>> _logicalGroups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<BaselineSlot>> _resourcesSlots = new(StringComparer.Ordinal);
+    private readonly Dictionary<UnityGuid, Dictionary<string, string>> _spriteIdsByTextureGuid = [];
+    private readonly Dictionary<UnityGuid, string> _singleSpriteIdByTextureGuid = [];
     private readonly Dictionary<string, Dictionary<string, string>> _spriteIdsByTexturePath = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _singleSpriteIdByTexturePath = new(StringComparer.Ordinal);
     private readonly HashSet<UnityGuid> _allGuids = [];
@@ -63,7 +66,10 @@ internal sealed partial class GuidBaseline
             baseline.AddEntry(relAssetLower, guid, spriteIds, singleSpriteId);
         }
 
-        foreach (var group in baseline._pathGroups.Values)
+        foreach (var group in baseline._logicalGroups.Values)
+            group.Sort(static (a, b) => string.CompareOrdinal(a.ToString(), b.ToString()));
+
+        foreach (var group in baseline._resourcesSlots.Values)
             group.Sort(static (a, b) => a.SlotIndex.CompareTo(b.SlotIndex));
 
         logger.LogInformation(
@@ -76,9 +82,9 @@ internal sealed partial class GuidBaseline
 
     public bool ContainsGuid(UnityGuid guid) => !guid.IsZero && _allGuids.Contains(guid);
 
-    public int? TryFindSlotIndex(string normalizedGroupPath, UnityGuid guid)
+    public int? TryFindResourcesSlotIndex(string normalizedGroupPath, UnityGuid guid)
     {
-        if (!_pathGroups.TryGetValue(normalizedGroupPath, out var slots))
+        if (!_resourcesSlots.TryGetValue(normalizedGroupPath, out var slots))
             return null;
 
         foreach (var slot in slots)
@@ -99,9 +105,42 @@ internal sealed partial class GuidBaseline
         return false;
     }
 
-    public IReadOnlyList<BaselineSlot> GetUnclaimedSlots(string normalizedGroupPath)
+    public bool TryClaimLogicalGroup(string normalizedLogicalPath, out UnityGuid guid)
     {
-        if (!_pathGroups.TryGetValue(normalizedGroupPath, out var slots))
+        if (_logicalGroups.TryGetValue(normalizedLogicalPath, out var guids))
+        {
+            foreach (var candidate in guids)
+            {
+                if (_claimed.Add(candidate))
+                {
+                    guid = candidate;
+                    return true;
+                }
+            }
+        }
+
+        guid = default;
+        return false;
+    }
+
+    public IReadOnlyList<UnityGuid> GetUnclaimedLogicalGuids(string normalizedLogicalPath)
+    {
+        if (!_logicalGroups.TryGetValue(normalizedLogicalPath, out var guids))
+            return [];
+
+        var result = new List<UnityGuid>(guids.Count);
+        foreach (var guid in guids)
+        {
+            if (!_claimed.Contains(guid))
+                result.Add(guid);
+        }
+
+        return result;
+    }
+
+    public IReadOnlyList<BaselineSlot> GetUnclaimedResourcesSlots(string normalizedGroupPath)
+    {
+        if (!_resourcesSlots.TryGetValue(normalizedGroupPath, out var slots))
             return [];
 
         var result = new List<BaselineSlot>(slots.Count);
@@ -115,6 +154,24 @@ internal sealed partial class GuidBaseline
     }
 
     public bool TryClaim(UnityGuid guid) => !guid.IsZero && _claimed.Add(guid);
+
+    public bool TryGetSpriteId(UnityGuid textureGuid, string spriteName, out string spriteId)
+    {
+        if (!textureGuid.IsZero)
+        {
+            if (_spriteIdsByTextureGuid.TryGetValue(textureGuid, out var map) &&
+                map.TryGetValue(spriteName, out spriteId!))
+            {
+                return true;
+            }
+
+            if (_singleSpriteIdByTextureGuid.TryGetValue(textureGuid, out spriteId!))
+                return true;
+        }
+
+        spriteId = string.Empty;
+        return false;
+    }
 
     public bool TryGetSpriteId(string normalizedTexturePath, string spriteName, out string spriteId)
     {
@@ -139,37 +196,84 @@ internal sealed partial class GuidBaseline
     {
         _allGuids.Add(guid);
         _exactPaths.TryAdd(relAssetLower, guid);
-        AddGroupSlot(relAssetLower, new BaselineSlot(guid, SlotIndex: -1));
 
         var lastSlash = relAssetLower.LastIndexOf('/');
         var dir = lastSlash >= 0 ? relAssetLower[..lastSlash] : string.Empty;
         var fileName = lastSlash >= 0 ? relAssetLower[(lastSlash + 1)..] : relAssetLower;
-        var dot = fileName.LastIndexOf('.');
-        var stem = dot > 0 ? fileName[..dot] : fileName;
-        var ext = dot > 0 ? fileName[dot..] : string.Empty;
 
-        var match = NumericSuffixRegex().Match(stem);
-        if (match.Success && int.TryParse(match.Groups[2].Value, out var slotIndex))
+        if (UnityResourcePathRules.IsUnderResources(dir))
         {
-            var baseStem = match.Groups[1].Value;
-            var groupKey = string.IsNullOrEmpty(dir)
-                ? $"{baseStem}{ext}"
-                : $"{dir}/{baseStem}{ext}";
-            AddGroupSlot(groupKey, new BaselineSlot(guid, slotIndex));
+            AddLogicalGuid(relAssetLower, guid);
+            AddResourcesSlot(relAssetLower, new BaselineSlot(guid, SlotIndex: -1));
+
+            var dot = fileName.LastIndexOf('.');
+            var stem = dot > 0 ? fileName[..dot] : fileName;
+            var ext = dot > 0 ? fileName[dot..] : string.Empty;
+            var match = NumericSuffixRegex().Match(stem);
+            if (match.Success && int.TryParse(match.Groups[2].Value, out var slotIndex))
+            {
+                var baseStem = match.Groups[1].Value;
+                var groupKey = string.IsNullOrEmpty(dir)
+                    ? $"{baseStem}{ext}"
+                    : $"{dir}/{baseStem}{ext}";
+                AddLogicalGuid(groupKey, guid);
+                AddResourcesSlot(groupKey, new BaselineSlot(guid, slotIndex));
+            }
+        }
+        else if (AssetPathNaming.TryStripCollisionSubdirectory(dir, guid, out var parentDir))
+        {
+            var logicalKey = string.IsNullOrEmpty(parentDir)
+                ? fileName
+                : $"{parentDir}/{fileName}";
+            AddLogicalGuid(logicalKey, guid);
+        }
+        else
+        {
+            AddLogicalGuid(relAssetLower, guid);
+
+            var dot = fileName.LastIndexOf('.');
+            var stem = dot > 0 ? fileName[..dot] : fileName;
+            var ext = dot > 0 ? fileName[dot..] : string.Empty;
+            var match = NumericSuffixRegex().Match(stem);
+            if (match.Success && int.TryParse(match.Groups[2].Value, out _))
+            {
+                var baseStem = match.Groups[1].Value;
+                var groupKey = string.IsNullOrEmpty(dir)
+                    ? $"{baseStem}{ext}"
+                    : $"{dir}/{baseStem}{ext}";
+                AddLogicalGuid(groupKey, guid);
+            }
         }
 
         if (spriteIds is { Count: > 0 })
+        {
+            _spriteIdsByTextureGuid[guid] = spriteIds;
             _spriteIdsByTexturePath[relAssetLower] = spriteIds;
+        }
         else if (!string.IsNullOrEmpty(singleSpriteId))
+        {
+            _singleSpriteIdByTextureGuid[guid] = singleSpriteId;
             _singleSpriteIdByTexturePath[relAssetLower] = singleSpriteId;
+        }
     }
 
-    private void AddGroupSlot(string groupKey, BaselineSlot slot)
+    private void AddLogicalGuid(string logicalKey, UnityGuid guid)
     {
-        if (!_pathGroups.TryGetValue(groupKey, out var list))
+        if (!_logicalGroups.TryGetValue(logicalKey, out var list))
         {
             list = [];
-            _pathGroups[groupKey] = list;
+            _logicalGroups[logicalKey] = list;
+        }
+
+        list.Add(guid);
+    }
+
+    private void AddResourcesSlot(string groupKey, BaselineSlot slot)
+    {
+        if (!_resourcesSlots.TryGetValue(groupKey, out var list))
+        {
+            list = [];
+            _resourcesSlots[groupKey] = list;
         }
 
         list.Add(slot);

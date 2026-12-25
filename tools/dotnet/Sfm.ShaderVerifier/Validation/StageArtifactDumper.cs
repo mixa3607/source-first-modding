@@ -23,11 +23,32 @@ internal static class StageArtifactDumper
             return;
 
         var prefix = Path.Combine(dumpDir, $"p{passIndex}_{stage}_{tag}");
-        File.WriteAllBytes(prefix + ".dxbc", result.Dxbc);
+        DumpBindingsAndDxbc(prefix, result.Dxbc, result.Bindings);
+    }
+
+    public static void DumpComputeArtifacts(
+        string dumpDir,
+        string kernelName,
+        string tag,
+        byte[] dxbc,
+        CompiledStageBindings bindings)
+    {
+        if (dxbc.Length == 0)
+            return;
+
+        var safeKernel = SanitizeFileToken(kernelName);
+        var safeTag = SanitizeFileToken(tag);
+        var prefix = Path.Combine(dumpDir, $"cs_{safeKernel}_{safeTag}");
+        DumpBindingsAndDxbc(prefix, dxbc, bindings);
+    }
+
+    private static void DumpBindingsAndDxbc(string prefix, byte[] dxbc, CompiledStageBindings bindings)
+    {
+        File.WriteAllBytes(prefix + ".dxbc", dxbc);
 
         var cbBindings = new List<ShaderCbBinding>();
         var constantBuffers = new List<ShaderConstantBuffer>();
-        foreach (var cb in result.Bindings.ConstantBuffers.Values)
+        foreach (var cb in bindings.ConstantBuffers.Values)
         {
             if (cb.Slot >= 0)
                 cbBindings.Add(new ShaderCbBinding(cb.Name, cb.Slot));
@@ -46,11 +67,27 @@ internal static class StageArtifactDumper
             constantBuffers.Add(new ShaderConstantBuffer(cb.Name, cb.Size, fields, matrices));
         }
 
-        var textures = result.Bindings.Textures
+        var textures = bindings.Textures
             .Select(t => new ShaderTextureBinding(t.Name, t.TSlot, t.SSlot))
             .ToList();
 
-        var payload = new ShaderStageParams(cbBindings, constantBuffers, textures);
+        var buffers = bindings.Buffers
+            .Select(b => new ShaderSlotBinding(b.Name, b.Slot))
+            .ToList();
+
+        var uavs = bindings.Uavs
+            .Select(u => new ShaderSlotBinding(u.Name, u.Slot))
+            .ToList();
+
+        var payload = new ShaderStageParams(
+            cbBindings,
+            constantBuffers,
+            textures,
+            buffers.Count > 0 ? buffers : null,
+            uavs.Count > 0 ? uavs : null);
         File.WriteAllText(prefix + ".bindings.json", JsonSerializer.Serialize(payload, JsonOptions), FileOps.Utf8NoBom);
     }
+
+    private static string SanitizeFileToken(string token) =>
+        string.Concat(token.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' ? c : '_'));
 }

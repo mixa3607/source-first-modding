@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using CliWrap;
@@ -21,6 +22,16 @@ internal sealed record UnityShaderCheckOptions(
     string? ProjectDir = null,
     string? ColorSpace = null,
     string? LightmapEncoding = null,
+    string? DumpDxbcDir = null,
+    int? GraphicsTier = null);
+
+internal sealed record UnityComputeCheckOptions(
+    string ContractPath,
+    string ComputePath,
+    string? UnityDir,
+    string? RepoRoot,
+    int TimeoutSeconds,
+    string? ProjectDir = null,
     string? DumpDxbcDir = null);
 
 internal sealed record UnityDecompileDxbcOptions(
@@ -63,15 +74,16 @@ internal sealed class UnityShaderCheckService(
         if (!File.Exists(shaderPath))
             throw new FileNotFoundException($"Candidate shader file not found: '{shaderPath}'.", shaderPath);
 
+        if (options.GraphicsTier is { } tier && tier is < 1 or > 3)
+            throw new ArgumentOutOfRangeException(nameof(options), $"Invalid --graphics-tier '{tier}'. Expected 1, 2, or 3.");
+
         var unityDir = await UnityToolPaths.ResolveUnityEditorRootAsync(
             _configService,
             options.UnityDir,
             options.RepoRoot,
             Path.GetDirectoryName(contractPath),
             cancellationToken);
-        var verifierDll = Path.Combine(AppContext.BaseDirectory, "shader-verifier", "Sfm.ShaderVerifier.dll");
-        if (!File.Exists(verifierDll))
-            throw new FileNotFoundException($"Sfm.ShaderVerifier.dll not found beside Sfm.Tools: '{verifierDll}'.", verifierDll);
+        var verifierDll = ResolveVerifierDll();
 
         var contractDir = Path.GetDirectoryName(contractPath) ?? Directory.GetCurrentDirectory();
         var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-shader-check-{Guid.NewGuid():N}");
@@ -95,19 +107,29 @@ internal sealed class UnityShaderCheckService(
                 var translatedVariants = new List<ShaderContractVariant>(pass.Variants.Count);
                 foreach (var variant in pass.Variants)
                 {
-                    var vsDxbc = !string.IsNullOrEmpty(variant.VsDxbc)
-                        ? await WslInterop.ToWindowsPathCachedAsync(ResolveRelativeTo(variant.VsDxbc, contractDir), dirCache, cancellationToken)
-                        : variant.VsDxbc;
-                    var psDxbc = !string.IsNullOrEmpty(variant.PsDxbc)
-                        ? await WslInterop.ToWindowsPathCachedAsync(ResolveRelativeTo(variant.PsDxbc, contractDir), dirCache, cancellationToken)
-                        : variant.PsDxbc;
-                    translatedVariants.Add(variant with { VsDxbc = vsDxbc, PsDxbc = psDxbc });
+                    var vsDxbc = await TranslateOptionalPathAsync(variant.VsDxbc, contractDir, dirCache, cancellationToken);
+                    var psDxbc = await TranslateOptionalPathAsync(variant.PsDxbc, contractDir, dirCache, cancellationToken);
+                    var gsDxbc = await TranslateOptionalPathAsync(variant.GsDxbc, contractDir, dirCache, cancellationToken);
+                    var hsDxbc = await TranslateOptionalPathAsync(variant.HsDxbc, contractDir, dirCache, cancellationToken);
+                    var dsDxbc = await TranslateOptionalPathAsync(variant.DsDxbc, contractDir, dirCache, cancellationToken);
+                    translatedVariants.Add(variant with
+                    {
+                        VsDxbc = vsDxbc ?? variant.VsDxbc,
+                        PsDxbc = psDxbc ?? variant.PsDxbc,
+                        GsDxbc = gsDxbc,
+                        HsDxbc = hsDxbc,
+                        DsDxbc = dsDxbc,
+                    });
                 }
 
                 translatedPasses.Add(pass with { Variants = translatedVariants });
             }
 
-            var translatedContract = contract with { Passes = translatedPasses };
+            var translatedContract = contract with
+            {
+                Passes = translatedPasses,
+                GraphicsTier = options.GraphicsTier ?? contract.GraphicsTier,
+            };
             var tmpContractPath = Path.Combine(tempDir, "contract.json");
             var tmpResultPath = Path.Combine(tempDir, "result.json");
             await File.WriteAllTextAsync(
@@ -152,6 +174,12 @@ internal sealed class UnityShaderCheckService(
                 verifierArgs.Add(options.LightmapEncoding);
             }
 
+            if (options.GraphicsTier is { } graphicsTier)
+            {
+                verifierArgs.Add("--graphics-tier");
+                verifierArgs.Add(graphicsTier.ToString(CultureInfo.InvariantCulture));
+            }
+
             if (!string.IsNullOrWhiteSpace(options.DumpDxbcDir))
             {
                 var dumpDir = Path.GetFullPath(options.DumpDxbcDir);
@@ -160,34 +188,7 @@ internal sealed class UnityShaderCheckService(
                 verifierArgs.Add(await WslInterop.ToWindowsPathIfLinuxAsync(dumpDir, cancellationToken));
             }
 
-            var timeout = TimeSpan.FromSeconds(Math.Clamp(options.TimeoutSeconds, 10, 600));
-            var winVerifierDll = await WslInterop.ToWindowsPathIfLinuxAsync(verifierDll, cancellationToken);
-            var dotnetArgs = new List<string>(verifierArgs.Count + 1) { winVerifierDll };
-            dotnetArgs.AddRange(verifierArgs);
-
-            BufferedCommandResult runResult;
-            try
-            {
-                runResult = OperatingSystem.IsLinux()
-                    ? await WslInterop.RunWindowsExeAsync(
-                        "dotnet.exe",
-                        dotnetArgs,
-                        timeout: timeout,
-                        validation: CommandResultValidation.None,
-                        cancellationToken: cancellationToken)
-                    : await WslInterop.RunExeAsync(
-                        "dotnet",
-                        dotnetArgs,
-                        isWindowsExe: false,
-                        timeout: timeout,
-                        validation: CommandResultValidation.None,
-                        cancellationToken: cancellationToken);
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new TimeoutException($"Sfm.ShaderVerifier timed out after {timeout.TotalSeconds:0}s.", ex);
-            }
-
+            var runResult = await RunVerifierAsync(verifierDll, verifierArgs, options.TimeoutSeconds, cancellationToken);
             if (!File.Exists(tmpResultPath))
             {
                 var detail = string.IsNullOrWhiteSpace(runResult.StandardError)
@@ -206,6 +207,114 @@ internal sealed class UnityShaderCheckService(
                 report.Passed ? "PASS" : "FAIL",
                 report.Shader,
                 report.Variants.Count,
+                report.ElapsedMs);
+
+            return report;
+        }
+        finally
+        {
+            FileOps.TryDeleteDirectory(tempDir);
+        }
+    }
+
+    public async Task<ComputeVerificationReport> CheckComputeAsync(
+        UnityComputeCheckOptions options,
+        CancellationToken cancellationToken)
+    {
+        var contractPath = Path.GetFullPath(options.ContractPath);
+        if (!File.Exists(contractPath))
+            throw new FileNotFoundException($"Compute contract file not found: '{contractPath}'.", contractPath);
+
+        var computePath = Path.GetFullPath(options.ComputePath);
+        if (!File.Exists(computePath))
+            throw new FileNotFoundException($"Candidate compute shader file not found: '{computePath}'.", computePath);
+
+        var unityDir = await UnityToolPaths.ResolveUnityEditorRootAsync(
+            _configService,
+            options.UnityDir,
+            options.RepoRoot,
+            Path.GetDirectoryName(contractPath),
+            cancellationToken);
+        var verifierDll = ResolveVerifierDll();
+
+        var contractDir = Path.GetDirectoryName(contractPath) ?? Directory.GetCurrentDirectory();
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-compute-check-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var rawContractJson = await File.ReadAllTextAsync(contractPath, Encoding.UTF8, cancellationToken);
+            var contract = JsonSerializer.Deserialize<ComputeContractDocument>(rawContractJson, JsonOptions)
+                ?? throw new InvalidDataException($"Invalid compute contract JSON: '{contractPath}'.");
+
+            var dirCache = new Dictionary<string, string>(StringComparer.Ordinal);
+            var translatedKernels = new List<ComputeContractKernel>(contract.Kernels.Count);
+            foreach (var kernel in contract.Kernels)
+            {
+                var csDxbc = await TranslateOptionalPathAsync(kernel.CsDxbc, contractDir, dirCache, cancellationToken);
+                translatedKernels.Add(kernel with { CsDxbc = csDxbc ?? kernel.CsDxbc });
+            }
+
+            var translatedContract = contract with { Kernels = translatedKernels };
+            var tmpContractPath = Path.Combine(tempDir, "compute-contract.json");
+            var tmpResultPath = Path.Combine(tempDir, "compute-result.json");
+            await File.WriteAllTextAsync(
+                tmpContractPath,
+                JsonSerializer.Serialize(translatedContract, JsonOptions),
+                FileOps.Utf8NoBom,
+                cancellationToken);
+
+            var winUnityDir = await WslInterop.ToWindowsPathIfLinuxAsync(unityDir, cancellationToken);
+            var winContractPath = await WslInterop.ToWindowsPathCachedAsync(tmpContractPath, dirCache, cancellationToken);
+            var winComputePath = await WslInterop.ToWindowsPathCachedAsync(computePath, dirCache, cancellationToken);
+            var winResultPath = await WslInterop.ToWindowsPathCachedAsync(tmpResultPath, dirCache, cancellationToken);
+
+            var verifierArgs = new List<string>
+            {
+                "--mode", "compute",
+                "--unity", winUnityDir,
+                "--contract", winContractPath,
+                "--shader", winComputePath,
+                "--out", winResultPath,
+            };
+
+            var projectDir = await ResolveOptionalProjectDirAsync(
+                options.ProjectDir,
+                options.RepoRoot,
+                contractPath,
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(projectDir))
+            {
+                verifierArgs.Add("--project");
+                verifierArgs.Add(await WslInterop.ToWindowsPathIfLinuxAsync(projectDir, cancellationToken));
+            }
+
+            if (!string.IsNullOrWhiteSpace(options.DumpDxbcDir))
+            {
+                var dumpDir = Path.GetFullPath(options.DumpDxbcDir);
+                Directory.CreateDirectory(dumpDir);
+                verifierArgs.Add("--dump-dxbc-dir");
+                verifierArgs.Add(await WslInterop.ToWindowsPathIfLinuxAsync(dumpDir, cancellationToken));
+            }
+
+            var runResult = await RunVerifierAsync(verifierDll, verifierArgs, options.TimeoutSeconds, cancellationToken);
+            if (!File.Exists(tmpResultPath))
+            {
+                var detail = string.IsNullOrWhiteSpace(runResult.StandardError)
+                    ? runResult.StandardOutput
+                    : runResult.StandardError;
+                throw new InvalidOperationException(
+                    $"Sfm.ShaderVerifier (--mode compute) produced no output (exit={runResult.ExitCode}): {detail}");
+            }
+
+            var resultJson = await File.ReadAllTextAsync(tmpResultPath, Encoding.UTF8, cancellationToken);
+            var report = JsonSerializer.Deserialize<ComputeVerificationReport>(resultJson, JsonOptions)
+                ?? throw new InvalidDataException("Failed to deserialize Sfm.ShaderVerifier compute JSON output.");
+
+            _logger.LogInformation(
+                "Compute check {Status}: {Shader} ({Kernels} kernels, {ElapsedMs} ms)",
+                report.Passed ? "PASS" : "FAIL",
+                report.Shader,
+                report.Kernels.Count,
                 report.ElapsedMs);
 
             return report;
@@ -270,6 +379,59 @@ internal sealed class UnityShaderCheckService(
         {
             FileOps.TryDeleteDirectory(tempDir);
         }
+    }
+
+    private static string ResolveVerifierDll()
+    {
+        var verifierDll = Path.Combine(AppContext.BaseDirectory, "shader-verifier", "Sfm.ShaderVerifier.dll");
+        if (!File.Exists(verifierDll))
+            throw new FileNotFoundException($"Sfm.ShaderVerifier.dll not found beside Sfm.Tools: '{verifierDll}'.", verifierDll);
+        return verifierDll;
+    }
+
+    private static async Task<BufferedCommandResult> RunVerifierAsync(
+        string verifierDll,
+        List<string> verifierArgs,
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 10, 600));
+        var winVerifierDll = await WslInterop.ToWindowsPathIfLinuxAsync(verifierDll, cancellationToken);
+        var dotnetArgs = new List<string>(verifierArgs.Count + 1) { winVerifierDll };
+        dotnetArgs.AddRange(verifierArgs);
+
+        try
+        {
+            return OperatingSystem.IsLinux()
+                ? await WslInterop.RunWindowsExeAsync(
+                    "dotnet.exe",
+                    dotnetArgs,
+                    timeout: timeout,
+                    validation: CommandResultValidation.None,
+                    cancellationToken: cancellationToken)
+                : await WslInterop.RunExeAsync(
+                    "dotnet",
+                    dotnetArgs,
+                    isWindowsExe: false,
+                    timeout: timeout,
+                    validation: CommandResultValidation.None,
+                    cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Sfm.ShaderVerifier timed out after {timeout.TotalSeconds:0}s.", ex);
+        }
+    }
+
+    private static async Task<string?> TranslateOptionalPathAsync(
+        string? rawPath,
+        string contractDir,
+        Dictionary<string, string> dirCache,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(rawPath))
+            return rawPath;
+        return await WslInterop.ToWindowsPathCachedAsync(ResolveRelativeTo(rawPath, contractDir), dirCache, cancellationToken);
     }
 
     private async Task<string?> ResolveOptionalProjectDirAsync(

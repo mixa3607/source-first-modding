@@ -1,0 +1,31 @@
+#pragma kernel CSTransformItems
+
+struct Item
+{
+    float3 pos;
+    uint flags;
+    float2 uv;
+    uint id;
+    float weight;
+};
+
+StructuredBuffer<Item> _InItems;
+RWStructuredBuffer<Item> _OutItems;
+float4x4 _Transform;
+uint _Count;
+
+[numthreads(64, 1, 1)]
+void CSTransformItems(uint3 dtid : SV_DispatchThreadID)
+{
+    if (dtid.x >= _Count)
+        return;
+
+    Item item = _InItems[dtid.x];
+    float4 tp = mul(_Transform, float4(item.pos, 1.0));
+    item.pos = tp.xyz;
+    item.flags = (item.flags ^ 0x5Au) + (dtid.x & 7u);
+    item.uv = item.uv * 0.75 + float2(0.125, 0.25);
+    item.id = item.id + dtid.x * 3u;
+    item.weight = item.weight * 0.5 + 0.25;
+    _OutItems[dtid.x] = item;
+}

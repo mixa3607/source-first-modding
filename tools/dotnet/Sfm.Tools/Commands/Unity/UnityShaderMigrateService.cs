@@ -48,6 +48,12 @@ internal sealed class UnityShaderMigrateService(
             return new UnityShaderMigrateResult(overridesDir, staleDir, options.DryRun, 0, [], [], [], []);
         }
 
+        var nameCounts = entries
+            .GroupBy(e => e.Sidecar.ShaderName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        string FormatId(ReconstructedShaderSidecar s) =>
+            nameCounts[s.ShaderName] > 1 && !string.IsNullOrWhiteSpace(s.Slug) ? s.Slug : s.ShaderName;
+
         var keptUnchanged = new List<string>();
         var updatedBindings = new List<string>();
         var stashedStale = new List<string>();
@@ -57,11 +63,12 @@ internal sealed class UnityShaderMigrateService(
         {
             var entry = inspection.Entry;
             var sidecar = entry.Sidecar;
+            var id = FormatId(sidecar);
 
             switch (inspection.Status)
             {
                 case ShaderOverrideStatus.MissingUpstream:
-                    deletedUpstream.Add(sidecar.ShaderName);
+                    deletedUpstream.Add(id);
                     if (!options.DryRun)
                         MoveToStale(entry, staleDir);
                     break;
@@ -72,19 +79,19 @@ internal sealed class UnityShaderMigrateService(
                         inspection.MissingDumpPath);
 
                 case ShaderOverrideStatus.Stale:
-                    stashedStale.Add(sidecar.ShaderName);
+                    stashedStale.Add(id);
                     if (!options.DryRun)
                         MoveToStale(entry, staleDir);
                     break;
 
                 case ShaderOverrideStatus.Valid:
-                    keptUnchanged.Add(sidecar.ShaderName);
+                    keptUnchanged.Add(id);
                     var dbRec = inspection.DbRecord!;
                     var guidChanged = !string.Equals(dbRec.Guid, sidecar.Guid, StringComparison.OrdinalIgnoreCase);
                     var pathChanged = !string.Equals(dbRec.AssetPath, sidecar.AssetPath, StringComparison.Ordinal);
                     if (guidChanged || pathChanged)
                     {
-                        updatedBindings.Add(sidecar.ShaderName);
+                        updatedBindings.Add(id);
                         if (!options.DryRun)
                         {
                             _store.WriteSidecar(

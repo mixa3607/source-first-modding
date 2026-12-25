@@ -18,7 +18,7 @@ Before copying multi-GB game trees into `original/files/`, perform a quick read-
   - **IL2CPP (`il2cpp`)**: `GameAssembly.dll` (x64 PE) and `<DataDir>/il2cpp_data/Metadata/global-metadata.dat` with unencrypted magic `AF 1B B1 FA`.
   - **Mono (`mono`)**: `MonoBleedingEdge/` and `<DataDir>/Managed/*.dll` (no `GameAssembly.dll`).
   - Flag x86 builds, encrypted IL2CPP metadata, or kernel anti-cheat/DRM early.
-- Confirm the source directory is clean and unmodded (no pre-existing `winhttp.dll`, `doorstop_config.ini`, `BepInEx/`, or `MelonLoader/`). Always **copy** into `original/files/` — never move or symlink a live Steam/install directory.
+- Confirm the source directory is clean and unmodded (no pre-existing `winhttp.dll`, `doorstop_config.ini`, `BepInEx/`, or `MelonLoader/`), and exclude downloader staging directories such as `.DepotDownloader/` before generating `original/manifest.json`. Always **copy** into `original/files/` — never move or symlink a live Steam/install directory.
 
 Choose the storage strategy with the operator (proposing a default based on source and size):
 
@@ -52,7 +52,7 @@ Perform a read-only inspection of `original/files/`:
    - `game.dataDir`: `<Name>_Data`.
    - `game.unityVersion`: exact Unity version of the build.
    - `game.langVersion`: C# language version supported by `game.unityVersion`.
-   - On `mono`, set `datasets.managedDir: original/files/<dataDir>/Managed`, `datasets.il2cppDatabase: null`, and `datasets.cpp2ilOutput: null`.
+   - On `mono`, set `datasets.managedDir: original/files/<dataDir>/Managed`, `datasets.gameAssembly: null`, `datasets.il2cppDatabase: null`, and `datasets.cpp2ilOutput: null`.
 2. Inspect `<DataDir>/ScriptingAssemblies.json` early to see whether the game uses `Assembly-CSharp.dll` or modular `.asmdef` user assemblies (pure-`.asmdef` games have no `Assembly-CSharp.dll`).
 3. Update [`game.yaml`](../../game.yaml) and verify resolution:
    ```bash

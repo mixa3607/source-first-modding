@@ -11,8 +11,9 @@ Usage: ./Tools/unity.sh <command>
 Commands:
   compile         Run Unity in batchmode and report C# compiler errors/warnings
   verify-shaders    Check all project shaders for Unity shader compiler errors
-  audit             Audit scenes, materials, AnimatorController masks, AnimationClips, and wiring
-  fix-dynamic-fonts Restore cleared Alpha8 atlases on dynamic TMP_FontAsset assets and material presets
+  audit               Audit scenes, materials, AnimationClips, AudioMixers, XR settings, and wiring
+  repair-audio-mixers Remove exposed AudioMixer parameters targeting missing audio effect plugins
+  fix-dynamic-fonts   Restore cleared Alpha8 atlases on dynamic TMP_FontAsset assets and material presets
   smoke-test        Run automated PlayMode smoke test across subsystems and scenes
   build           Build StandaloneWindows64 Mono player (Builds/StandaloneWindows64)
   build-il2cpp    Build StandaloneWindows64 IL2CPP player (Builds/StandaloneWindows64-IL2CPP)
@@ -157,7 +158,7 @@ case "$cmd" in
     warns="$(grep -cE 'warning CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true)"
     echo "compile_summary: errors=$errs warnings=$warns"
     if [[ "$errs" -gt 0 ]]; then
-      grep -E 'error CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" | head -n 40 || true
+      grep -m 40 -E 'error CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true
     fi
     exit "$unity_rc"
     ;;
@@ -169,6 +170,11 @@ case "$cmd" in
   audit)
     run_unity_batch "audit-project.log" 0 -nographics -quit -executeMethod SfmBuildTools.AuditProject
     grep "\[SfmAudit\]" "$WSL_LOG_DIR/audit-project.log" || true
+    exit "$unity_rc"
+    ;;
+  repair-audio-mixers)
+    run_unity_batch "repair-audio-mixers.log" 0 -nographics -quit -executeMethod SfmBuildTools.RepairAudioMixers
+    grep "\[SfmRepairAudioMixers\]" "$WSL_LOG_DIR/repair-audio-mixers.log" || true
     exit "$unity_rc"
     ;;
   fix-dynamic-fonts)
@@ -195,7 +201,8 @@ case "$cmd" in
     SFM_BUILD_DIR="$(wslpath -w "$target_wsl_build_dir")"
     export SFM_BUILD_DIR
     run_unity_batch "$build_log_name" 0 -nographics -quit -executeMethod "$build_method"
-    grep -E "\[SfmBuild\]|\[SfmSceneFix\]|Error building Player|BuildFailedException|Shader error" "$WSL_LOG_DIR/$build_log_name" | head -n 40 || true
+    grep -m 40 -E "\[SfmBuildHooks\]|\[SfmSceneFix\]|Error building Player|BuildFailedException|Shader error" "$WSL_LOG_DIR/$build_log_name" || true
+    grep "\[SfmBuild\]" "$WSL_LOG_DIR/$build_log_name" || true
     exit "$unity_rc"
     ;;
   open)

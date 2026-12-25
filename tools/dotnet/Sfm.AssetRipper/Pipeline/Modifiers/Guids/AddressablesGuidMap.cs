@@ -54,7 +54,7 @@ internal sealed class AddressablesGuidMap
 
     public bool TryClaimScene(string relUnityPath, HashSet<UnityGuid> claimedGuids, out UnityGuid guid)
     {
-        var normalized = NormalizePath(relUnityPath);
+        var normalized = AssetPathNaming.NormalizePath(relUnityPath);
         if (_byExactPath.TryGetValue(normalized, out guid) && claimedGuids.Add(guid))
             return true;
 
@@ -65,6 +65,15 @@ internal sealed class AddressablesGuidMap
     public bool TryClaimByOriginalPath(ExportCollection collection, HashSet<UnityGuid> claimedCatalogGuids, out UnityGuid guid)
     {
         if (TryFindByOriginalPath(collection, out guid) && claimedCatalogGuids.Add(guid))
+            return true;
+
+        guid = default;
+        return false;
+    }
+
+    public bool TryClaimByOriginalPath(IUnityObjectBase asset, HashSet<UnityGuid> claimedCatalogGuids, out UnityGuid guid)
+    {
+        if (TryFindAssetOriginalPath(asset, out guid) && claimedCatalogGuids.Add(guid))
             return true;
 
         guid = default;
@@ -95,7 +104,7 @@ internal sealed class AddressablesGuidMap
             return false;
         }
 
-        var normalized = NormalizePath(originalPath);
+        var normalized = AssetPathNaming.NormalizePath(originalPath);
         if (_byExactPath.TryGetValue(normalized, out guid) ||
             (!normalized.StartsWith("assets/", StringComparison.Ordinal) &&
              _byExactPath.TryGetValue($"assets/{normalized}", out guid)))
@@ -153,7 +162,7 @@ internal sealed class AddressablesGuidMap
             if (!catalog.KeysByEntryIndex.TryGetValue(idx, out var keys))
                 continue;
 
-            var normalizedPath = NormalizePath(baseId);
+            var normalizedPath = AssetPathNaming.NormalizePath(baseId);
             UnityGuid parsedGuid = default;
             var hasGuid = false;
             foreach (var key in keys)
@@ -176,12 +185,9 @@ internal sealed class AddressablesGuidMap
 
             byExactPath.TryAdd(normalizedPath, parsedGuid);
 
-            var sanitizedPath = NormalizePath(FileSystem.FixInvalidPathCharacters(normalizedPath));
+            var sanitizedPath = AssetPathNaming.NormalizePath(FileSystem.FixInvalidPathCharacters(normalizedPath));
             if (!sanitizedPath.Equals(normalizedPath, StringComparison.Ordinal))
                 byExactPath.TryAdd(sanitizedPath, parsedGuid);
         }
     }
-
-    private static string NormalizePath(string path) =>
-        path.Replace('\\', '/').Trim().Trim('/').ToLowerInvariant();
 }

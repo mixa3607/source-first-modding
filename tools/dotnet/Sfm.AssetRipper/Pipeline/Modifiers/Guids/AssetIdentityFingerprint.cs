@@ -21,12 +21,15 @@ namespace Sfm.AssetRipper.Pipeline.Modifiers.Guids;
 /// </summary>
 internal static class AssetIdentityFingerprint
 {
-    public static string Compute(ExportCollection collection)
+    public static string Compute(ExportCollection collection) =>
+        Compute(collection.Assets);
+
+    public static string Compute(IEnumerable<IUnityObjectBase> assets)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var walker = new DeterministicHashWalker(hash);
 
-        foreach (var asset in collection.Assets)
+        foreach (var asset in assets)
         {
             // Skip empty synthetic SpriteInformationObject wrappers attached to every Texture2D by SpriteProcessor.
             if (asset is SpriteInformationObject { Sprites.Count: 0 })

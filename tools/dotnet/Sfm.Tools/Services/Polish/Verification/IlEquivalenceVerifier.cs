@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE;
@@ -9,6 +11,7 @@ namespace Sfm.Tools.Services.Polish.Verification;
 internal sealed class IlEquivalenceVerifier
 {
     private const int MaxDiffs = 50;
+    private static readonly string BaselineCacheDir = Path.Combine(Path.GetTempPath(), "sfm-polish-baseline-cache");
 
     public IlVerificationResult Verify(
         CSharpCompilation beforeCompilation,
@@ -17,9 +20,11 @@ internal sealed class IlEquivalenceVerifier
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
         IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null)
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null,
+        bool scopeToTargetTypes = false)
     {
         var afterCompilation = beforeCompilation;
+        var parsedEdits = new List<(SyntaxTree OriginalTree, SyntaxTree ModifiedTree)>(edits.Count);
         foreach (var (originalTree, modifiedSource) in edits)
         {
             var modifiedTree = CSharpSyntaxTree.ParseText(
@@ -27,7 +32,19 @@ internal sealed class IlEquivalenceVerifier
                 parseOptions,
                 path: originalTree.FilePath,
                 encoding: originalTree.Encoding);
+            parsedEdits.Add((originalTree, modifiedTree));
             afterCompilation = afterCompilation.ReplaceSyntaxTree(originalTree, modifiedTree);
+        }
+
+        // Comments-only fast path: if every edited tree has identical non-trivia tokens and zero parse errors,
+        // the emitted IL is mathematically guaranteed to be identical to the baseline assembly.
+        if (authorizedParamRenames.Count == 0 &&
+            authorizedLiftedRenames.Count == 0 &&
+            (authorizedPrivateMemberRenames is null || authorizedPrivateMemberRenames.Count == 0) &&
+            AreAllEditsTriviaOnly(parsedEdits))
+        {
+            var baselineErrors = VerifyBaselineCompiles(beforeCompilation);
+            return new IlVerificationResult(baselineErrors.Count == 0, baselineErrors, [], 0, 0, 0);
         }
 
         return VerifyCompilations(
@@ -36,14 +53,47 @@ internal sealed class IlEquivalenceVerifier
             authorizedParamRenames,
             authorizedLiftedRenames,
             targetTypeFullNames,
-            authorizedPrivateMemberRenames);
+            authorizedPrivateMemberRenames,
+            scopeToTargetTypes);
     }
 
     public List<string> VerifyBaselineCompiles(CSharpCompilation beforeCompilation)
     {
         var compileErrors = new List<string>();
-        TryEmitAssembly(beforeCompilation, "before", compileErrors);
+        TryGetOrEmitBaselineAssembly(beforeCompilation, compileErrors);
         return compileErrors;
+    }
+
+    private static bool AreAllEditsTriviaOnly(IReadOnlyList<(SyntaxTree OriginalTree, SyntaxTree ModifiedTree)> edits)
+    {
+        foreach (var (originalTree, modifiedTree) in edits)
+        {
+            if (modifiedTree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+                return false;
+
+            using var origEnum = originalTree.GetRoot().DescendantTokens().GetEnumerator();
+            using var modEnum = modifiedTree.GetRoot().DescendantTokens().GetEnumerator();
+
+            while (true)
+            {
+                var hasOrig = origEnum.MoveNext();
+                var hasMod = modEnum.MoveNext();
+                if (hasOrig != hasMod)
+                    return false;
+                if (!hasOrig)
+                    break;
+
+                var origToken = origEnum.Current;
+                var modToken = modEnum.Current;
+                if (origToken.RawKind != modToken.RawKind ||
+                    !string.Equals(origToken.Text, modToken.Text, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static IlVerificationResult VerifyCompilations(
@@ -52,11 +102,12 @@ internal sealed class IlEquivalenceVerifier
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
         IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null)
+        IReadOnlyList<AuthorizedPrivateMemberRename>? authorizedPrivateMemberRenames = null,
+        bool scopeToTargetTypes = false)
     {
         var compileErrors = new List<string>();
 
-        var beforeBytes = TryEmitAssembly(beforeCompilation, "before", compileErrors);
+        var beforeBytes = TryGetOrEmitBaselineAssembly(beforeCompilation, compileErrors);
         if (beforeBytes is null)
             return new IlVerificationResult(false, compileErrors, [], 0, 0, 0);
 
@@ -77,13 +128,101 @@ internal sealed class IlEquivalenceVerifier
         var beforeModule = LoadModuleWithReferences(beforeBytes, searchDirs);
         var afterModule = LoadModuleWithReferences(afterBytes, searchDirs);
 
+        var effectivePrivateRenames = authorizedPrivateMemberRenames ?? [];
+        var effectiveScopeToTargets = scopeToTargetTypes &&
+                                      effectivePrivateRenames.Count == 0 &&
+                                      targetTypeFullNames.Count > 0;
+
         return CompareModules(
             beforeModule,
             afterModule,
             authorizedParamRenames,
             authorizedLiftedRenames,
             targetTypeFullNames,
-            authorizedPrivateMemberRenames ?? []);
+            effectivePrivateRenames,
+            effectiveScopeToTargets);
+    }
+
+    private static byte[]? TryGetOrEmitBaselineAssembly(CSharpCompilation compilation, List<string> compileErrors)
+    {
+        string? cachePath;
+        try
+        {
+            var key = ComputeBaselineCacheKey(compilation);
+            cachePath = Path.Combine(BaselineCacheDir, $"baseline-{key}.dll");
+            if (File.Exists(cachePath))
+                return File.ReadAllBytes(cachePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            cachePath = null;
+        }
+
+        var emitted = TryEmitAssembly(compilation, "before", compileErrors);
+        if (emitted is null || cachePath is null)
+            return emitted;
+
+        try
+        {
+            Directory.CreateDirectory(BaselineCacheDir);
+            var tempPath = $"{cachePath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllBytes(tempPath, emitted);
+            File.Move(tempPath, cachePath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cache write; compilation result is still valid.
+        }
+
+        return emitted;
+    }
+
+    private static string ComputeBaselineCacheKey(CSharpCompilation compilation)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        void Feed(string value)
+        {
+            var bytes = Encoding.UTF8.GetBytes(value);
+            hasher.AppendData(bytes);
+            hasher.AppendData([0]);
+        }
+
+        Feed("v1");
+        Feed(compilation.AssemblyName ?? "");
+        Feed(compilation.LanguageVersion.ToString());
+        Feed(compilation.Options.AllowUnsafe.ToString());
+        Feed(compilation.Options.OptimizationLevel.ToString());
+
+        foreach (var reference in compilation.References
+                     .OfType<PortableExecutableReference>()
+                     .Select(r => r.FilePath ?? "")
+                     .OrderBy(p => p, StringComparer.Ordinal))
+        {
+            Feed(reference);
+            if (!string.IsNullOrEmpty(reference) && File.Exists(reference))
+            {
+                var info = new FileInfo(reference);
+                Feed($"{info.Length}:{info.LastWriteTimeUtc.Ticks}");
+            }
+        }
+
+        foreach (var tree in compilation.SyntaxTrees.OrderBy(t => t.FilePath, StringComparer.Ordinal))
+        {
+            Feed(tree.FilePath);
+            if (tree.Options is CSharpParseOptions csharpOpts)
+            {
+                Feed(csharpOpts.LanguageVersion.ToString());
+                foreach (var sym in csharpOpts.PreprocessorSymbolNames.OrderBy(s => s, StringComparer.Ordinal))
+                    Feed(sym);
+            }
+
+            var contentHash = tree.GetText().GetContentHash();
+            hasher.AppendData(contentHash.AsSpan());
+            hasher.AppendData([0]);
+        }
+
+        return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant()[..32];
     }
 
     private static ModuleDefinition LoadModuleWithReferences(byte[] bytes, string[] searchDirs)
@@ -112,7 +251,8 @@ internal sealed class IlEquivalenceVerifier
         IReadOnlyList<AuthorizedParameterRename> authorizedParamRenames,
         IReadOnlyList<AuthorizedLiftedLocalRename> authorizedLiftedRenames,
         IReadOnlySet<string> targetTypeFullNames,
-        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames)
+        IReadOnlyList<AuthorizedPrivateMemberRename> authorizedPrivateMemberRenames,
+        bool scopeToTargetTypes)
     {
         var diffs = new List<IlDiffEntry>();
         var checkedTypes = 0;
@@ -144,7 +284,11 @@ internal sealed class IlEquivalenceVerifier
                 $"count={afterTypes.Count}, extra=[{string.Join(", ", onlyAfter)}]"));
         }
 
-        var orderedTypeNames = beforeTypes.Keys
+        var candidateTypeNames = scopeToTargetTypes
+            ? beforeTypes.Keys.Where(mapping.IsTargetOrNestedInTarget)
+            : beforeTypes.Keys;
+
+        var orderedTypeNames = candidateTypeNames
             .OrderByDescending(mapping.IsTargetOrNestedInTarget)
             .ThenBy(name => name, StringComparer.Ordinal)
             .ToList();

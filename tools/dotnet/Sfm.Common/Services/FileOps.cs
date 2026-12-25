@@ -104,7 +104,8 @@ public static class FileOps
         string rootDir,
         IReadOnlySet<string> extensions,
         bool skipDotDirs = true,
-        bool skipBuildDirs = false)
+        bool skipBuildDirs = false,
+        bool skipTildeDirs = false)
     {
         var files = new List<string>();
         var stack = new Stack<string>();
@@ -117,6 +118,8 @@ public static class FileOps
             {
                 var name = Path.GetFileName(subDir);
                 if (skipDotDirs && name.StartsWith('.'))
+                    continue;
+                if (skipTildeDirs && name.EndsWith('~'))
                     continue;
                 if (skipBuildDirs &&
                     (string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) ||

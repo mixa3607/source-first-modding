@@ -1,10 +1,12 @@
 shaderReconstruct:
+  kind: shader
   model: opencode-go/deepseek-v4.1-flash#low
   concurrency: 4
   verifyConcurrency: 2
   steps: 40
   timeoutMinutes: 15
   agentDir: tools/deno/shader-reconstruct/agents/shader-reconstruct
+  computeAgentDir: tools/deno/shader-reconstruct/agents/compute-reconstruct
   output: tools/deno/shader-reconstruct/runs
   unityDir: null
   decompiler: null
@@ -12,5 +14,7 @@ shaderReconstruct:
   writeToProject: false
   writeToOverrides: false
   overridesDir: null
+  computesOverridesDir: null
   namePrefixes: []
   shaders: []
+  computes: []

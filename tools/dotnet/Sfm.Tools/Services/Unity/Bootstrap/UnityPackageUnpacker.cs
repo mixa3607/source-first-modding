@@ -13,7 +13,8 @@ public sealed record UnpackUnityPackageResult(
     string IncludePrefix,
     int FilesWritten,
     int MetasWritten,
-    int DirsCreated);
+    int DirsCreated,
+    int SkippedShadowedFiles = 0);
 
 public sealed class UnityPackageUnpacker(
     UnityProjectFixesService fixes,
@@ -61,11 +62,63 @@ public sealed class UnityPackageUnpacker(
         matchedDirs.Sort((a, b) => string.CompareOrdinal(a.Pathname, b.Pathname));
         matchedFiles.Sort((a, b) => string.CompareOrdinal(a.Pathname, b.Pathname));
 
+        var existingResources = UnityProjectFixesService.CollectAssetRuntimeResources(resolvedTarget);
+        var filesToUnpack = new List<(string Pathname, PackageAssetBucket Bucket)>(matchedFiles.Count);
+        var skippedShadowed = new List<(string Pathname, string ExistingPath)>();
+        var normalizedPrefixWithSlash = $"{normalizedPrefix}/";
+
+        foreach (var item in matchedFiles)
+        {
+            if (existingResources.Count > 0 &&
+                item.Pathname.StartsWith("Assets/", StringComparison.Ordinal) &&
+                UnityResourcePathRules.TryExtractRuntimeResourceKey(item.Pathname, out var resKey) &&
+                existingResources.TryGetValue(resKey, out var existingPaths))
+            {
+                var itemExt = Path.GetExtension(item.Pathname);
+                var conflicting = existingPaths.FirstOrDefault(p =>
+                    !string.Equals(p, item.Pathname, StringComparison.OrdinalIgnoreCase) &&
+                    !p.StartsWith(normalizedPrefixWithSlash, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(Path.GetExtension(p), itemExt, StringComparison.OrdinalIgnoreCase));
+                if (conflicting is not null)
+                {
+                    skippedShadowed.Add((item.Pathname, conflicting));
+                    continue;
+                }
+            }
+
+            filesToUnpack.Add(item);
+        }
+
+        if (skippedShadowed.Count > 0)
+        {
+            foreach (var (pkgPath, existingPath) in skippedShadowed)
+            {
+                _logger.LogInformation(
+                    "Skipping shadowed package resource '{PackagePath}' (already provided by '{ExistingPath}').",
+                    pkgPath,
+                    existingPath);
+            }
+        }
+
+        var dirsToUnpack = new List<(string Pathname, PackageAssetBucket Bucket)>(matchedDirs.Count);
+        foreach (var item in matchedDirs)
+        {
+            if (item.Pathname.StartsWith("Assets/", StringComparison.Ordinal) &&
+                UnityResourcePathRules.IsRuntimeResourcesDirOrSubdir(item.Pathname))
+            {
+                var prefixWithSlash = item.Pathname + "/";
+                if (!filesToUnpack.Any(f => f.Pathname.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+            }
+
+            dirsToUnpack.Add(item);
+        }
+
         var dirsCreated = 0;
         var filesWritten = 0;
         var metasWritten = 0;
 
-        foreach (var (pathname, bucket) in matchedDirs)
+        foreach (var (pathname, bucket) in dirsToUnpack)
         {
             var dest = Path.Combine(resolvedTarget, pathname.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
@@ -83,7 +136,7 @@ public sealed class UnityPackageUnpacker(
                 metasWritten++;
         }
 
-        foreach (var (pathname, bucket) in matchedFiles)
+        foreach (var (pathname, bucket) in filesToUnpack)
         {
             var dest = Path.Combine(resolvedTarget, pathname.Replace('/', Path.DirectorySeparatorChar));
             if (!dryRun)
@@ -104,7 +157,13 @@ public sealed class UnityPackageUnpacker(
             if (bucket.Meta is not null) metasWritten++;
         }
 
-        return new UnpackUnityPackageResult(unitypackagePath, normalizedPrefix, filesWritten, metasWritten, dirsCreated);
+        return new UnpackUnityPackageResult(
+            unitypackagePath,
+            normalizedPrefix,
+            filesWritten,
+            metasWritten,
+            dirsCreated,
+            skippedShadowed.Count);
     }
 
     public List<UnpackUnityPackageResult> UnpackConfiguredResources(ResolvedUnityBootstrapConfig config)
@@ -146,12 +205,13 @@ public sealed class UnityPackageUnpacker(
 
             var res = UnpackUnityPackage(pkgFile, config.TargetDir, spec.IncludePrefix, config.DryRun);
             _logger.LogInformation(
-                "Unpacked '{Prefix}' from {RelPkg}: files={Files}, metas={Metas}, dirs={Dirs}",
+                "Unpacked '{Prefix}' from {RelPkg}: files={Files}, metas={Metas}, dirs={Dirs}, skippedShadowed={SkippedShadowed}",
                 spec.IncludePrefix,
                 PathSafety.GetRelativeUnixPath(cacheDir, pkgFile),
                 res.FilesWritten,
                 res.MetasWritten,
-                res.DirsCreated);
+                res.DirsCreated,
+                res.SkippedShadowedFiles);
             results.Add(res);
         }
 

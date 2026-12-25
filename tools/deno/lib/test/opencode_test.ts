@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { createIncrementalSummaryWriter } from "../opencode/batch.ts";
 import {
   buildSlotPermissions,
   credentialEnvNames,
@@ -187,4 +188,37 @@ Deno.test("renderTemplate supports Liquid conditionals without HTML escaping and
   });
   assert(perms.some((p) => p.action === "read" && p.resource === "slot-1/PreviousOverride.cs" && p.effect === "allow"));
   assert(!perms.some((p) => p.action === "edit" && p.resource === "slot-1/PreviousOverride.cs"));
+});
+
+Deno.test("createIncrementalSummaryWriter serializes atomic writes, warns on intermediate failure, and throws on final failure", async () => {
+  const root = await Deno.makeTempDir({ prefix: "deno-lib-summary-writer-" });
+  try {
+    const summaryPath = join(root, "summary.json");
+    const warnings: string[] = [];
+    const writer = createIncrementalSummaryWriter<{ count: number }>(summaryPath, {
+      warn: (message) => warnings.push(message),
+    });
+
+    await Promise.all([
+      writer.writeIntermediate(() => ({ count: 1 })),
+      writer.writeIntermediate(() => ({ count: 2 })),
+    ]);
+    assertEquals(JSON.parse(await Deno.readTextFile(summaryPath)), { count: 2 });
+    assertEquals(warnings, []);
+
+    const finalSnapshot = await writer.writeFinal(() => ({ count: 3 }));
+    assertEquals(finalSnapshot, { count: 3 });
+    assertEquals(JSON.parse(await Deno.readTextFile(summaryPath)), { count: 3 });
+
+    const missingPath = join(root, "missing-dir", "summary.json");
+    const failingWriter = createIncrementalSummaryWriter<{ count: number }>(missingPath, {
+      warn: (message) => warnings.push(message),
+    });
+    await failingWriter.writeIntermediate(() => ({ count: 1 }));
+    assertEquals(warnings.length, 1);
+    assert(warnings[0].includes("Failed to write intermediate summary.json"));
+    await assertRejects(() => failingWriter.writeFinal(() => ({ count: 2 })), Error);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
 });

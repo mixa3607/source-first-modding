@@ -21,7 +21,8 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
     public LoadedProject Load(
         string projectPath,
         IReadOnlyList<string>? overrideReferenceDlls = null,
-        Func<string, SyntaxTree, bool>? includeTree = null)
+        Func<string, SyntaxTree, bool>? includeTree = null,
+        IReadOnlyList<string>? additionalReferenceDlls = null)
     {
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -67,6 +68,17 @@ public sealed class ProjectLoader(ILogger<ProjectLoader> logger)
                     throw new FileNotFoundException($"Referenced assembly not found: {full}", full);
 
                 resolvedHints.Add(full);
+            }
+
+            if (additionalReferenceDlls is not null)
+            {
+                foreach (var dll in additionalReferenceDlls)
+                {
+                    if (string.Equals(Path.GetFileNameWithoutExtension(dll), assemblyName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    resolvedHints.Add(dll);
+                }
             }
 
             hintDllPaths = resolvedHints;

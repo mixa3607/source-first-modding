@@ -1,5 +1,8 @@
+using JetBrains.Annotations;
+
 namespace Sfm.Common.Services.Il2Cpp;
 
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public static class Il2CppSchema
 {
     public const long DefaultImageBase = 0x180000000L;

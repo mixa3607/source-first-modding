@@ -106,6 +106,16 @@ internal static class UnityAssetSchema
             dependencies_json TEXT NOT NULL
         );
 
+        CREATE TABLE compute_shaders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            guid TEXT,
+            asset_path TEXT UNIQUE NOT NULL,
+            kernels_json TEXT NOT NULL,
+            kernel_count INTEGER NOT NULL,
+            variant_count INTEGER NOT NULL
+        );
+
         CREATE TABLE settings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             category TEXT NOT NULL,
@@ -132,6 +142,7 @@ internal static class UnityAssetSchema
         CREATE INDEX idx_refs_target_guid ON asset_refs(target_guid);
         CREATE INDEX idx_resources_path ON resources(resource_path);
         CREATE INDEX idx_shaders_name ON shaders(name);
+        CREATE INDEX idx_compute_shaders_name ON compute_shaders(name);
         CREATE INDEX idx_settings_cat ON settings(category);
 
         CREATE VIEW v_gameobjects AS
@@ -204,5 +215,8 @@ internal static class UnityAssetSchema
 
         CREATE VIRTUAL TABLE fts_shaders USING fts5(name, properties_json, keywords_json, content='shaders', content_rowid='id');
         INSERT INTO fts_shaders(fts_shaders) VALUES ('rebuild');
+
+        CREATE VIRTUAL TABLE fts_compute_shaders USING fts5(name, kernels_json, content='compute_shaders', content_rowid='id');
+        INSERT INTO fts_compute_shaders(fts_compute_shaders) VALUES ('rebuild');
         """;
 }

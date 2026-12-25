@@ -6,6 +6,7 @@ using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
+using Sfm.Tools.Services.Unity.Shaders;
 using Sfm.Tools.Services.Unity.Yaml;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
@@ -23,7 +24,8 @@ public sealed record UnityAssetIndexSummary(
     int AssetRefs,
     int Resources,
     int Shaders,
-    int Settings);
+    int Settings,
+    int ComputeShaders = 0);
 
 public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logger)
 {
@@ -134,6 +136,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var assetRefs = 0;
         var resources = 0;
         var shaders = 0;
+        var computeShaders = 0;
         var settings = 0;
 
         SqliteIndexHelper.BuildAtomic(fullOutput, UnityAssetSchema.CreateTablesSql, (conn, tx) =>
@@ -142,7 +145,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             InsertScripts(conn, tx, scriptRows);
             InsertLayers(conn, tx, layerNames);
 
-            (containers, gameObjects, components, assetRefs) = IndexContainers(
+            (containers, gameObjects, components, assetRefs, computeShaders) = IndexContainers(
                 conn,
                 tx,
                 upRoot,
@@ -168,6 +171,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 ("count_asset_refs", assetRefs.ToString(CultureInfo.InvariantCulture)),
                 ("count_resources", resources.ToString(CultureInfo.InvariantCulture)),
                 ("count_shaders", shaders.ToString(CultureInfo.InvariantCulture)),
+                ("count_compute_shaders", computeShaders.ToString(CultureInfo.InvariantCulture)),
                 ("count_settings", settings.ToString(CultureInfo.InvariantCulture)),
             });
         });
@@ -182,12 +186,13 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             assetRefs,
             resources,
             shaders,
-            settings);
+            settings,
+            computeShaders);
 
         _logger.LogInformation(
-            "Built {OutputPath}: {Assets} assets, {Scripts} scripts, {Containers} containers, {GameObjects} gameobjects, {Components} components, {Refs} refs, {Shaders} shaders",
+            "Built {OutputPath}: {Assets} assets, {Scripts} scripts, {Containers} containers, {GameObjects} gameobjects, {Components} components, {Refs} refs, {Shaders} shaders, {ComputeShaders} compute shaders",
             summary.OutputPath, summary.Assets, summary.Scripts, summary.Containers,
-            summary.GameObjects, summary.Components, summary.AssetRefs, summary.Shaders);
+            summary.GameObjects, summary.Components, summary.AssetRefs, summary.Shaders, summary.ComputeShaders);
 
         return summary;
     }
@@ -267,7 +272,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                 ".ttf" or ".otf" => "font",
                 _ => top switch
                 {
-                    "ComputeShader" => "shader",
+                    "ComputeShader" => "compute_shader",
                     "Texture2D" or "Sprite" or "Cubemap" => "texture",
                     "AudioClip" => "audio",
                     "Font" => "font",
@@ -342,7 +347,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         return layers;
     }
 
-    private (int Containers, int GameObjects, int Components, int AssetRefs) IndexContainers(
+    private (int Containers, int GameObjects, int Components, int AssetRefs, int ComputeShaders) IndexContainers(
         SqliteConnection conn,
         SqliteTransaction tx,
         string upRoot,
@@ -364,11 +369,15 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             returningId: true);
         using var insertRef = new PreparedInsert(conn, tx, "asset_refs",
             [("container_id", SqliteType.Integer), ("component_id", SqliteType.Integer), ("field_name", SqliteType.Text), ("target_guid", SqliteType.Text), ("target_file_id", SqliteType.Integer), ("target_asset_id", SqliteType.Integer), ("target_path", SqliteType.Text), ("target_script_name", SqliteType.Text)]);
+        using var insertCompute = new PreparedInsert(conn, tx, "compute_shaders",
+            [("name", SqliteType.Text), ("guid", SqliteType.Text), ("asset_path", SqliteType.Text), ("kernels_json", SqliteType.Text), ("kernel_count", SqliteType.Integer), ("variant_count", SqliteType.Integer)]);
 
         var containerCount = 0;
         var goTotal = 0;
         var compTotal = 0;
         var refTotal = 0;
+        var computeTotal = 0;
+        var indexedComputePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var asset in assetRows)
         {
@@ -558,6 +567,23 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
                     doc.LineStart, doc.LineEnd, yamlBody);
                 compTotal++;
 
+                if ((doc.ClassId == 72 || ut == "ComputeShader") && indexedComputePaths.Add(asset.AssetPath))
+                {
+                    var fallbackName = Path.GetFileNameWithoutExtension(asset.AssetPath);
+                    var csSummary = UnityComputeAssetParser.TrySummarizeBody(doc.RawBody, fallbackName);
+                    var csName = csSummary?.Name ?? meta.Name ?? fallbackName;
+                    var kernelNames = csSummary?.KernelNames ?? [];
+                    var kernelsJson = JsonSerializer.Serialize(kernelNames, UnescapedJsonOptions);
+                    insertCompute.Execute(
+                        csName,
+                        asset.Guid,
+                        asset.AssetPath,
+                        kernelsJson,
+                        kernelNames.Count,
+                        csSummary?.VariantCount ?? 0);
+                    computeTotal++;
+                }
+
                 foreach (var (fieldPath, tguid, tfid) in meta.Refs)
                 {
                     long? taid = assetIdByGuid.TryGetValue(tguid, out var resolvedAid) ? resolvedAid : null;
@@ -569,7 +595,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             }
         }
 
-        return (containerCount, goTotal, compTotal, refTotal);
+        return (containerCount, goTotal, compTotal, refTotal, computeTotal);
     }
 
     private static string? ResolveScriptName(
@@ -755,7 +781,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
         var candidates = new List<string>();
         var shaderDir = Path.Combine(pcAssets, "Shader");
         if (Directory.Exists(shaderDir))
-            candidates.AddRange(Directory.EnumerateFiles(shaderDir, "*.json").OrderBy(p => p, StringComparer.Ordinal));
+            candidates.AddRange(Directory.EnumerateFiles(shaderDir, "*.json", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal));
 
         var resourcesDir = Path.Combine(pcAssets, "Resources");
         if (Directory.Exists(resourcesDir))
@@ -847,7 +873,7 @@ public sealed class UnityAssetIndexService(ILogger<UnityAssetIndexService> logge
             if (!Directory.Exists(cdir))
                 continue;
 
-            foreach (var jp in Directory.EnumerateFiles(cdir, "*.json").OrderBy(p => p, StringComparer.Ordinal))
+            foreach (var jp in Directory.EnumerateFiles(cdir, "*.json", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
                 insert.Execute(cat, Path.GetFileNameWithoutExtension(jp), PathSafety.GetRelativeUnixPath(dataDir, jp), File.ReadAllText(jp));
                 count++;

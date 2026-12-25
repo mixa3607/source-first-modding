@@ -24,7 +24,7 @@ When `profiles.localDir` is configured (required on Windows NTFS `/mnt/<drive>/.
 
 Each layer in `profile.yaml` either:
 
-- Defines an optional repository-relative `root` (required when any operation uses `copy`) and ordered `operations`, or
+- Defines an optional `root` (required when any operation uses `copy`) and ordered `operations` — `root` is repository-relative, or prefixed with `$unityProject` / `$unityProject/<subpath>` to resolve inside `unityProject.localDir` from `game.local.yaml` (e.g. `$unityProject/Builds/StandaloneWindows64`), or
 - References an external layer file with `from` (repository-relative path to a YAML file defining `name`, optional `root`, and `operations`).
 
 A layer entry in `profile.yaml` may set `disabled: true` to skip applying it, and may set `name` alongside `from` to override the external layer's name; `from` cannot be combined with `root` or `operations`. External layer files are always loaded and validated, even when `disabled: true`.

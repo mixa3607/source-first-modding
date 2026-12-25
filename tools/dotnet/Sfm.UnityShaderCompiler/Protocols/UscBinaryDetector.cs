@@ -22,7 +22,11 @@ public sealed record UscDetectedProtocol(
     bool HasCompileShaderName = false,
     bool Has64BitCompileFlags = false,
     bool HasCompileInjectedCodeAndToolchain = false,
-    bool UseV6BindingTuples = false);
+    bool UseV6BindingTuples = false,
+    bool HasPreprocessCompute = false,
+    bool HasComputeForceDxcFxc = false,
+    bool HasComputeDynamicKeywords = false,
+    bool HasComputeNotSuitedForDynamic = false);
 
 /// <summary>
 /// Auto-detects the exact wire protocol of a <c>UnityShaderCompiler.exe</c> binary directly
@@ -39,6 +43,10 @@ public static class UscBinaryDetector
     private static readonly byte[] MarkerPreprocessDefines = " defines="u8.ToArray();
     private static readonly byte[] MarkerCompileToolchain = " toolchain="u8.ToArray();
     private static readonly byte[] MarkerV6Bindings = "cbbind: %s %s"u8.ToArray();
+    private static readonly byte[] MarkerPreprocessCompute = "Cmd: preprocessCompute"u8.ToArray();
+    private static readonly byte[] MarkerComputeForceDxcFxc = " forceDXC="u8.ToArray();
+    private static readonly byte[] MarkerComputeDynamicKeywords = "computeKeywordsDynamic:"u8.ToArray();
+    private static readonly byte[] MarkerComputeNotSuitedForDynamic = "computeKeywordsNotSuitedForDynamic:"u8.ToArray();
     private static readonly byte[] MarkerNameLogToken = "\0 name=\0"u8.ToArray();
     private static readonly byte[] MarkerOpenGl = "\0opengl\0"u8.ToArray();
     private static readonly byte[] MarkerD3D9 = "\0d3d9\0"u8.ToArray();
@@ -62,12 +70,21 @@ public static class UscBinaryDetector
         if (span.IndexOf(MarkerAsciiMagicError) >= 0)
             return new UscDetectedProtocol(UscProtocolKind.AsciiV1, platformCount);
 
+        var hasPreprocessCompute = span.IndexOf(MarkerPreprocessCompute) >= 0;
+        var hasComputeForceDxcFxc = span.IndexOf(MarkerComputeForceDxcFxc) >= 0;
+        var hasComputeDynamicKeywords = span.IndexOf(MarkerComputeDynamicKeywords) >= 0;
+        var hasComputeNotSuitedForDynamic = span.IndexOf(MarkerComputeNotSuitedForDynamic) >= 0;
+
         if (span.IndexOf(MarkerReadUInt64) < 0)
         {
             return new UscDetectedProtocol(
                 UscProtocolKind.Binary32,
                 platformCount,
-                HasCachingPreprocessor: span.IndexOf(MarkerCachingPp) >= 0);
+                HasCachingPreprocessor: span.IndexOf(MarkerCachingPp) >= 0,
+                HasPreprocessCompute: hasPreprocessCompute,
+                HasComputeForceDxcFxc: hasComputeForceDxcFxc,
+                HasComputeDynamicKeywords: hasComputeDynamicKeywords,
+                HasComputeNotSuitedForDynamic: hasComputeNotSuitedForDynamic);
         }
 
         var nameTokenOffset = span.IndexOf(MarkerNameLogToken);
@@ -83,7 +100,11 @@ public static class UscBinaryDetector
             HasCompileShaderName: hasCompileShaderName,
             Has64BitCompileFlags: span.IndexOf(MarkerSnip64Flags) >= 0,
             HasCompileInjectedCodeAndToolchain: span.IndexOf(MarkerCompileToolchain) >= 0,
-            UseV6BindingTuples: span.IndexOf(MarkerV6Bindings) >= 0);
+            UseV6BindingTuples: span.IndexOf(MarkerV6Bindings) >= 0,
+            HasPreprocessCompute: hasPreprocessCompute,
+            HasComputeForceDxcFxc: hasComputeForceDxcFxc,
+            HasComputeDynamicKeywords: hasComputeDynamicKeywords,
+            HasComputeNotSuitedForDynamic: hasComputeNotSuitedForDynamic);
     }
 
     internal static IUscProtocol CreateProtocol(UscDetectedProtocol detected, UscSocketChannel channel)

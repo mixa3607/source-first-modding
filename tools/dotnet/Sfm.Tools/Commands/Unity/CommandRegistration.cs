@@ -12,8 +12,10 @@ internal static class CommandRegistration
             .AddTransient<CommandHandlers>()
             .AddSingleton<UnityRebindService>()
             .AddSingleton<UnityShaderExtractService>()
+            .AddSingleton<UnityComputeExtractService>()
             .AddSingleton<UnityShaderCheckService>()
             .AddSingleton<UnityShaderMigrateService>()
+            .AddSingleton<UnityComputeMigrateService>()
             .AddSingleton<UnityAddressablesDecodeService>()
             .AddSingleton<UnityBootstrapService>()
             .AddSingleton<UnityUpgradeService>()
@@ -28,10 +30,14 @@ internal static class CommandRegistration
         RegisterRebind(command, services);
         RegisterParseLog(command, services);
         RegisterExtractShaders(command, services);
+        RegisterExtractComputes(command, services);
         RegisterCheckShader(command, services);
+        RegisterCheckCompute(command, services);
         RegisterDecompileDxbc(command, services);
         RegisterMigrateShaders(command, services);
+        RegisterMigrateComputes(command, services);
         RegisterScanShaders(command, services);
+        RegisterScanComputes(command, services);
         RegisterDecodeAddressables(command, services);
     }
 
@@ -269,12 +275,21 @@ internal static class CommandRegistration
         });
         var shaderOpt = command.AddOption(new Option<string[]>("--shader")
         {
-            Description = "Filter shaders by exact Shader \"Name\" (repeatable; combined with --name-prefix via OR)",
+            Description = "Filter shaders by exact Shader \"Name\" (repeatable; combined with --name-prefix and --guid via OR)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var guidOpt = command.AddOption(new Option<string[]>("--guid")
+        {
+            Description = "Filter shaders by exact .shader.meta GUID (repeatable; combined with --shader and --name-prefix via OR)",
             AllowMultipleArgumentsPerToken = false,
         });
         var decompilerOpt = command.AddOption(new Option<FileInfo?>("--decompiler")
         {
             Description = "Optional path to 3Dmigoto cmd_Decompiler.exe (defaults to vendor/3dmigoto/install/cmd_Decompiler.exe if present)",
+        });
+        var noDecompileOpt = command.AddOption(new Option<bool>("--no-decompile")
+        {
+            Description = "Skip 3Dmigoto DXBC decompilation and HLSL annotation even if cmd_Decompiler.exe is installed",
         });
 
         command.SetAction<CommandHandlers>(services,
@@ -284,7 +299,65 @@ internal static class CommandRegistration
                 OutDir: opts.GetRequiredValue(outDirOpt).FullName,
                 NamePrefixes: opts.GetValue(namePrefixOpt) ?? [],
                 DecompilerPath: opts.GetValue(decompilerOpt)?.FullName,
-                ExactNames: opts.GetValue(shaderOpt) ?? []), ct));
+                ExactNames: opts.GetValue(shaderOpt) ?? [],
+                Guids: opts.GetValue(guidOpt) ?? [],
+                NoDecompile: opts.GetValue(noDecompileOpt)), ct));
+    }
+
+    private static void RegisterExtractComputes(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("extract-computes",
+            "Extract D3D11 cs_5_0 DXBC kernels, [numthreads], CB/SRV/UAV bindings, and 3Dmigoto annotated HLSL from AssetRipper ComputeShader .asset files");
+
+        var unityDbOpt = command.AddOption(new Option<FileInfo>("--unity-db")
+        {
+            Required = true,
+            Description = "Path to unity-assets.sqlite",
+        });
+        var exportedProjectOpt = command.AddOption(new Option<DirectoryInfo>("--exported-project")
+        {
+            Required = true,
+            Description = "Path to AssetRipper ExportedProject root (containing Assets/)",
+        });
+        var outDirOpt = command.AddOption(new Option<DirectoryInfo>("--out-dir")
+        {
+            Required = true,
+            Description = "Output directory for per-compute folders (meta.json, *.dxbc, *.3dmigoto.hlsl, *.annotated.hlsl)",
+        });
+        var nameOpt = command.AddOption(new Option<string[]>("--name")
+        {
+            Description = "Filter compute shaders by exact name (repeatable; combined with --name-prefix and --guid via OR)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var namePrefixOpt = command.AddOption(new Option<string[]>("--name-prefix")
+        {
+            Description = "Filter compute shaders by name prefix (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var guidOpt = command.AddOption(new Option<string[]>("--guid")
+        {
+            Description = "Filter compute shaders by exact .asset.meta GUID (repeatable)",
+            AllowMultipleArgumentsPerToken = false,
+        });
+        var decompilerOpt = command.AddOption(new Option<FileInfo?>("--decompiler")
+        {
+            Description = "Optional path to 3Dmigoto cmd_Decompiler.exe (defaults to vendor/3dmigoto/install/cmd_Decompiler.exe if present)",
+        });
+        var noDecompileOpt = command.AddOption(new Option<bool>("--no-decompile")
+        {
+            Description = "Skip 3Dmigoto DXBC decompilation and HLSL annotation even if cmd_Decompiler.exe is installed",
+        });
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.ExtractComputesAsync(new UnityComputeExtractOptions(
+                UnityDbPath: opts.GetRequiredValue(unityDbOpt).FullName,
+                ExportedProjectDir: opts.GetRequiredValue(exportedProjectOpt).FullName,
+                OutDir: opts.GetRequiredValue(outDirOpt).FullName,
+                ExactNames: opts.GetValue(nameOpt) ?? [],
+                NamePrefixes: opts.GetValue(namePrefixOpt) ?? [],
+                Guids: opts.GetValue(guidOpt) ?? [],
+                DecompilerPath: opts.GetValue(decompilerOpt)?.FullName,
+                NoDecompile: opts.GetValue(noDecompileOpt)), ct));
     }
 
     private static void RegisterCheckShader(Command parentCommand, IServiceCollection services)
@@ -318,6 +391,10 @@ internal static class CommandRegistration
         {
             Description = "Optional lightmap encoding override ('hdr', 'rgbm', or 'dldr'; auto-detected from ProjectSettings.asset / Unity version)",
         });
+        var graphicsTierOpt = command.AddOption(new Option<int?>("--graphics-tier")
+        {
+            Description = "Optional Unity graphics hardware tier override (1, 2, or 3; maps to UNITY_HARDWARE_TIER1/2/3)",
+        });
         var dumpDxbcDirOpt = command.AddOption(new Option<DirectoryInfo?>("--dump-dxbc-dir")
         {
             Description = "Optional directory to write compiled candidate DXBC blobs and binding JSONs for inspection",
@@ -339,6 +416,52 @@ internal static class CommandRegistration
                 ProjectDir: opts.GetValue(projectDirOpt),
                 ColorSpace: opts.GetValue(colorSpaceOpt),
                 LightmapEncoding: opts.GetValue(lightmapEncodingOpt),
+                DumpDxbcDir: opts.GetValue(dumpDxbcDirOpt)?.FullName,
+                GraphicsTier: opts.GetValue(graphicsTierOpt)), ct));
+    }
+
+    private static void RegisterCheckCompute(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("check-compute",
+            "Compile a candidate .compute shader with UnityShaderCompiler.exe, verify [numthreads] and bindings, and run D3D11 WARP UAV readback equivalence against original DXBC");
+
+        var contractOpt = command.AddOption(new Option<FileInfo>("--contract")
+        {
+            Required = true,
+            Description = "Path to compute verification contract JSON",
+        });
+        var computeOpt = command.AddOption(new Option<FileInfo>("--compute")
+        {
+            Required = true,
+            Description = "Path to candidate .compute file",
+        });
+        var unityDirOpt = command.AddOption(new Option<string?>("--unity-dir")
+        {
+            Description = "Unity Editor root directory (defaults to unityProject.unityExe in game.local.yaml)",
+        });
+        var projectDirOpt = command.AddOption(new Option<string?>("--project-dir")
+        {
+            Description = "Optional Unity project root for Packages/ include redirects",
+        });
+        var dumpDxbcDirOpt = command.AddOption(new Option<DirectoryInfo?>("--dump-dxbc-dir")
+        {
+            Description = "Optional directory to write compiled candidate DXBC blobs and binding JSONs for inspection",
+        });
+        var timeoutOpt = command.AddOption(new Option<int>("--timeout")
+        {
+            DefaultValueFactory = _ => 60,
+            Description = "Timeout in seconds for Sfm.ShaderVerifier (default: 60)",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts, ct) => handler.CheckComputeAsync(new UnityComputeCheckOptions(
+                ContractPath: opts.GetRequiredValue(contractOpt).FullName,
+                ComputePath: opts.GetRequiredValue(computeOpt).FullName,
+                UnityDir: opts.GetValue(unityDirOpt),
+                RepoRoot: opts.GetValue(repoRootOpt)?.FullName,
+                TimeoutSeconds: opts.GetValue(timeoutOpt),
+                ProjectDir: opts.GetValue(projectDirOpt),
                 DumpDxbcDir: opts.GetValue(dumpDxbcDirOpt)?.FullName), ct));
     }
 
@@ -397,6 +520,35 @@ internal static class CommandRegistration
                 RepoRootOrStartPath: opts.GetValue(repoRootOpt)?.FullName)));
     }
 
+    private static void RegisterMigrateComputes(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("migrate-computes",
+            "Verify committed compute shader overrides against current unity-assets.sqlite (keep unchanged, update bindings, stash changed/removed to stale-computes/)");
+
+        var overridesDirOpt = command.AddOption(new Option<DirectoryInfo?>("--overrides-dir")
+        {
+            Description = "Directory containing <slug>.compute + <slug>.json overrides (defaults to extracted/reconstructed-shaders/computes)",
+        });
+        var unityDbOpt = command.AddOption(new Option<FileInfo?>("--unity-db")
+        {
+            Description = "Path to unity-assets.sqlite (defaults to datasets.unityDatabase)",
+        });
+        var exportedProjectOpt = command.AddOption(new Option<DirectoryInfo?>("--exported-project")
+        {
+            Description = "Path to ExportedProject root (defaults to datasets.exportedProjectDir or <dbDir>/unity-project/ExportedProject)",
+        });
+        var dryRunOpt = AddDryRunOption(command, "Preview compute migration actions without moving or modifying files");
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.MigrateComputes(new UnityComputeMigrateOptions(
+                OverridesDir: opts.GetValue(overridesDirOpt)?.FullName,
+                UnityDbPath: opts.GetValue(unityDbOpt)?.FullName,
+                ExportedProjectDir: opts.GetValue(exportedProjectOpt)?.FullName,
+                DryRun: opts.GetValue(dryRunOpt),
+                RepoRootOrStartPath: opts.GetValue(repoRootOpt)?.FullName)));
+    }
+
     private static void RegisterScanShaders(Command parentCommand, IServiceCollection services)
     {
         var command = parentCommand.AddCommand("scan-shaders",
@@ -411,6 +563,25 @@ internal static class CommandRegistration
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.ScanShaders(
+                opts.GetRequiredValue(projectOpt),
+                opts.GetValue(overridesDirOpt),
+                opts.GetValue(repoRootOpt)));
+    }
+
+    private static void RegisterScanComputes(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand("scan-computes",
+            "Scan Assets/**/*.asset for !u!72 ComputeShader dummies and Assets/**/*.compute files in a Unity project");
+
+        var projectOpt = AddProjectOption(command);
+        var overridesDirOpt = command.AddOption(new Option<DirectoryInfo?>("--overrides-dir")
+        {
+            Description = "Optional computes overrides directory used to resolve sibling stale-computes/ directory",
+        });
+        var repoRootOpt = command.AddRepoRootOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) => handler.ScanComputes(
                 opts.GetRequiredValue(projectOpt),
                 opts.GetValue(overridesDirOpt),
                 opts.GetValue(repoRootOpt)));

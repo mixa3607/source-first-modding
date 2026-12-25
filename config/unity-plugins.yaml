@@ -2,8 +2,9 @@
 # (./tools/sfm-tools.sh unity fetch-plugins / ./vendor/unity-plugins/fetch.sh).
 # Supported source modes per plugin entry (may be combined):
 #   files:    raw single files verified by sha256
-#   archives: .zip / .nupkg archives verified by sha256 with selective extract mappings
+#   archives: .zip / .nupkg / .tgz / .tar.gz archives verified by sha256 with selective extract mappings
 #   git:      Git repositories pinned to an exact 40-char commit SHA with selective paths
+#   patches:  optional repo-relative unified diffs applied via `git apply` after staging
 #
 # Example:
 # unityPlugins:

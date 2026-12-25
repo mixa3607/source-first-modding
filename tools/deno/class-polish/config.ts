@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type GameIdentity, gameIdentitySchema, loadRepoToolConfigWithRoot, type Override } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
 import { relativePathSchema } from "../lib/paths.ts";
+import { pathPrefixSchema, validateAllAndPrefixSelection } from "../lib/prefix_filter.ts";
 
 const directory = import.meta.dirname!;
 
@@ -26,29 +27,24 @@ const sectionSchema = z
     maxIncomingNeighbors: z.number().int().min(0).max(100),
     all: z.boolean(),
     files: z.array(relativeCsPath),
+    includePrefixes: z.array(pathPrefixSchema).default([]),
+    excludePrefixes: z.array(pathPrefixSchema).default([]),
   })
   .superRefine((config, ctx) => {
-    if (config.all && config.files.length > 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["files"],
-        message: "Cannot combine all=true with an explicit files list",
-      });
-    }
-    if (!config.all && config.files.length === 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["files"],
-        message: "Set all=true or provide at least one relative .cs path in files",
-      });
-    }
-    if (new Set(config.files).size !== config.files.length) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["files"],
-        message: "files must be unique",
-      });
-    }
+    validateAllAndPrefixSelection(
+      {
+        all: config.all,
+        items: config.files,
+        includePrefixes: config.includePrefixes,
+        excludePrefixes: config.excludePrefixes,
+      },
+      ctx,
+      {
+        itemsKey: "files",
+        itemDescription: "relative .cs path",
+        requireAllForPrefixes: true,
+      },
+    );
   });
 
 const schema = z.object({
@@ -78,6 +74,8 @@ export interface ClassPolishConfig {
   maxIncomingNeighbors: number;
   all: boolean;
   files: string[];
+  includePrefixes: string[];
+  excludePrefixes: string[];
   env: Record<string, string>;
   providers: ProvidersMap;
 }
@@ -124,6 +122,8 @@ export async function loadConfig(
     maxIncomingNeighbors: classPolish.maxIncomingNeighbors,
     all: classPolish.all,
     files: classPolish.files,
+    includePrefixes: classPolish.includePrefixes,
+    excludePrefixes: classPolish.excludePrefixes,
     env: opencode.env,
     providers: opencode.providers,
   };

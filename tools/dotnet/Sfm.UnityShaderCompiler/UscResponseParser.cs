@@ -5,6 +5,19 @@ namespace Sfm.UnityShaderCompiler;
 
 public static class UscResponseParser
 {
+    private static readonly string[] Tier1PlatformKeywords =
+    [
+        "UNITY_PBS_USE_BRDF3",
+        "UNITY_HARDWARE_TIER1",
+    ];
+
+    private static readonly string[] Tier2PlatformKeywords =
+    [
+        "UNITY_PBS_USE_BRDF2",
+        "UNITY_SPECCUBE_BOX_PROJECTION",
+        "UNITY_HARDWARE_TIER2",
+    ];
+
     private static readonly string[] Tier3PlatformKeywords =
     [
         "UNITY_PBS_USE_BRDF1",
@@ -19,9 +32,17 @@ public static class UscResponseParser
     public static string[] BuildPlatformKeywords(
         bool gammaColorSpace,
         string? lightmapEncoding,
-        bool defaultRgbM)
+        bool defaultRgbM,
+        UscGraphicsTier tier = UscGraphicsTier.Tier3)
     {
-        var keywords = new List<string>(Tier3PlatformKeywords);
+        var baseTierKeywords = tier switch
+        {
+            UscGraphicsTier.Tier1 => Tier1PlatformKeywords,
+            UscGraphicsTier.Tier2 => Tier2PlatformKeywords,
+            _ => Tier3PlatformKeywords,
+        };
+
+        var keywords = new List<string>(baseTierKeywords);
         if (gammaColorSpace)
             keywords.Add("UNITY_COLORSPACE_GAMMA");
 
@@ -52,7 +73,7 @@ public static class UscResponseParser
     }
 
     /// <summary>
-    /// Parses Unity 2017–2022 reflection lines where binding slots are single integers.
+    /// Parses Unity 2017–6000.3 reflection lines where binding slots are single integers.
     /// </summary>
     public static void ParseBindingLine(
         string line,
@@ -66,21 +87,46 @@ public static class UscResponseParser
 
         if (head == "cbbind:" && parts.Length >= 3)
         {
-            AssignCbSlot(bindings, parts[1], int.Parse(parts[2], CultureInfo.InvariantCulture));
+            AssignCbSlot(bindings, parts[1], ParseSlot(parts[2]));
         }
         else if (head == "texbind:" && parts.Length >= 6)
         {
             bindings.Textures.Add(new ShaderTexSlot(
                 Name: parts[1],
-                TSlot: int.Parse(parts[2], CultureInfo.InvariantCulture),
-                SSlot: int.Parse(parts[3], CultureInfo.InvariantCulture)));
+                TSlot: ParseSlot(parts[2]),
+                SSlot: ParseSlot(parts[3])));
+        }
+        else if (head == "bufferbind:" && parts.Length >= 3)
+        {
+            var origIndex = parts.Length >= 4 ? ParseSlot(parts[3]) : -1;
+            bindings.Buffers.Add(new ShaderBufferSlot(
+                Name: parts[1],
+                Slot: ParseSlot(parts[2]),
+                OrigIndex: origIndex));
+        }
+        else if (head == "uavbind:" && parts.Length >= 3)
+        {
+            var origIndex = parts.Length >= 4 ? ParseSlot(parts[3]) : -1;
+            bindings.Uavs.Add(new ShaderUavSlot(
+                Name: parts[1],
+                Slot: ParseSlot(parts[2]),
+                OrigIndex: origIndex));
+        }
+        else if (head == "sampler:" && parts.Length >= 3)
+        {
+            bindings.Samplers.Add(new ShaderSamplerSlot(
+                InlineFlags: ParseSlot(parts[1]),
+                Slot: ParseSlot(parts[2])));
         }
     }
 
     /// <summary>
     /// Parses Unity 6000.7+ reflection lines where binding slots use 6-int binding tuples:
-    /// <c>cbbind: &lt;name&gt; {t0} {bindIndex} {set} {t3} {t4} {t5}</c>
-    /// <c>texbind: &lt;name&gt; {texTuple×6} {samplerTuple×6} {flags} {dim}</c>.
+    /// <c>cbbind: &lt;name&gt; {t0} {bindIndex} {set} {t3} {t4} {t5}</c>,
+    /// <c>texbind: &lt;name&gt; {texTuple×6} {samplerTuple×6} {flags} {dim}</c>,
+    /// <c>bufferbind: &lt;name&gt; {tuple×6} {origIndex} {flags}</c>,
+    /// <c>uavbind: &lt;name&gt; {tuple×6} {origIndex}</c>,
+    /// <c>sampler: &lt;inlineFlags&gt; {tuple×6}</c>.
     /// </summary>
     public static void ParseBindingLineV6(
         string line,
@@ -94,14 +140,34 @@ public static class UscResponseParser
 
         if (head == "cbbind:" && parts.Length >= 8)
         {
-            AssignCbSlot(bindings, parts[1], int.Parse(parts[3], CultureInfo.InvariantCulture));
+            AssignCbSlot(bindings, parts[1], ParseSlot(parts[3]));
         }
         else if (head == "texbind:" && parts.Length >= 16)
         {
             bindings.Textures.Add(new ShaderTexSlot(
                 Name: parts[1],
-                TSlot: int.Parse(parts[3], CultureInfo.InvariantCulture),
-                SSlot: int.Parse(parts[9], CultureInfo.InvariantCulture)));
+                TSlot: ParseSlot(parts[3]),
+                SSlot: ParseSlot(parts[9])));
+        }
+        else if (head == "bufferbind:" && parts.Length >= 10)
+        {
+            bindings.Buffers.Add(new ShaderBufferSlot(
+                Name: parts[1],
+                Slot: ParseSlot(parts[3]),
+                OrigIndex: ParseSlot(parts[8])));
+        }
+        else if (head == "uavbind:" && parts.Length >= 9)
+        {
+            bindings.Uavs.Add(new ShaderUavSlot(
+                Name: parts[1],
+                Slot: ParseSlot(parts[3]),
+                OrigIndex: ParseSlot(parts[8])));
+        }
+        else if (head == "sampler:" && parts.Length >= 8)
+        {
+            bindings.Samplers.Add(new ShaderSamplerSlot(
+                InlineFlags: ParseSlot(parts[1]),
+                Slot: ParseSlot(parts[3])));
         }
     }
 
@@ -115,6 +181,29 @@ public static class UscResponseParser
         var length = total > 0 && idx + total <= blob.Length ? total : blob.Length - idx;
         return blob.Slice(idx, length).ToArray();
     }
+
+    /// <summary>
+    /// Extracts the 3D thread group size <c>(gx, gy, gz)</c> from the trailing 13 bytes
+    /// <c>[u32 gx][u32 gy][u32 gz][u8 hasThreadGroupSize]</c> of a USC <c>computeData:</c> blob.
+    /// </summary>
+    public static uint[]? ExtractComputeThreadGroupSize(ReadOnlySpan<byte> blob)
+    {
+        if (blob.Length < 13 || blob[^1] == 0)
+            return null;
+
+        var gx = BinaryPrimitives.ReadUInt32LittleEndian(blob.Slice(blob.Length - 13, 4));
+        var gy = BinaryPrimitives.ReadUInt32LittleEndian(blob.Slice(blob.Length - 9, 4));
+        var gz = BinaryPrimitives.ReadUInt32LittleEndian(blob.Slice(blob.Length - 5, 4));
+        return gx > 0 && gy > 0 && gz > 0 ? [gx, gy, gz] : null;
+    }
+
+    /// <summary>
+    /// Extracts compute kernel constant buffers, textures, buffers, UAVs, and builtin inline samplers
+    /// from Unity's serialized <c>ComputeShaderKernel</c> binary header preceding <c>"DXBC"</c>
+    /// inside a USC <c>computeData:</c> blob across Unity 2017.4–6000.7.
+    /// </summary>
+    public static CompiledStageBindings ExtractComputeBindings(ReadOnlySpan<byte> rawBlob) =>
+        UscComputeBlobParser.ExtractComputeBindings(rawBlob);
 
     private static bool TryParseCommonCbOrConst(
         string[] parts,
@@ -153,6 +242,11 @@ public static class UscResponseParser
 
         return false;
     }
+
+    private static int ParseSlot(string token) =>
+        int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var signed)
+            ? signed
+            : unchecked((int)uint.Parse(token, NumberStyles.Integer, CultureInfo.InvariantCulture));
 
     private static void AssignCbSlot(CompiledStageBindings bindings, string name, int slot)
     {

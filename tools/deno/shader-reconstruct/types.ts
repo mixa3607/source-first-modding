@@ -99,6 +99,48 @@ export interface ShaderContractVariant {
   psDxbc: string;
   vsParams: Record<string, unknown>;
   psParams: Record<string, unknown>;
+  gsDxbc?: string | null;
+  gsParams?: Record<string, unknown> | null;
+  hsDxbc?: string | null;
+  hsParams?: Record<string, unknown> | null;
+  dsDxbc?: string | null;
+  dsParams?: Record<string, unknown> | null;
+}
+
+export interface ShaderStateValue {
+  val: number;
+  name?: string;
+}
+
+export interface ShaderContractBlendState {
+  srcBlend?: ShaderStateValue;
+  destBlend?: ShaderStateValue;
+  srcBlendAlpha?: ShaderStateValue;
+  destBlendAlpha?: ShaderStateValue;
+  blendOp?: ShaderStateValue;
+  blendOpAlpha?: ShaderStateValue;
+  colorMask?: ShaderStateValue;
+}
+
+export interface ShaderContractStencilState {
+  ref?: ShaderStateValue;
+  readMask?: ShaderStateValue;
+  writeMask?: ShaderStateValue;
+  comp?: ShaderStateValue;
+  pass?: ShaderStateValue;
+  fail?: ShaderStateValue;
+  zFail?: ShaderStateValue;
+}
+
+export interface ShaderContractPassState {
+  cull?: ShaderStateValue;
+  zWrite?: ShaderStateValue;
+  zTest?: ShaderStateValue;
+  blend?: ShaderContractBlendState;
+  offsetFactor?: ShaderStateValue;
+  offsetUnits?: ShaderStateValue;
+  alphaToMask?: ShaderStateValue;
+  stencil?: ShaderContractStencilState;
 }
 
 export type ShaderContractPass =
@@ -109,6 +151,7 @@ export type ShaderContractPass =
     type: "Normal";
     name: string;
     tags: Record<string, string>;
+    state?: ShaderContractPassState;
     customKeywords: string[];
     engineKeywords: string[];
     variants: ShaderContractVariant[];
@@ -120,11 +163,13 @@ export interface ShaderContract {
   architecture: string;
   customEditor: string;
   fallback: string;
+  subShaderTags?: Record<string, string>;
   properties: Array<{ name: string; type: number; def: number[] }>;
   passes: ShaderContractPass[];
 }
 
 export interface PreparedShaderBundle {
+  kind: "shader";
   shaderName: string;
   slug: string;
   architecture: string;
@@ -137,3 +182,123 @@ export interface PreparedShaderBundle {
   contractVariantCount: number;
   origHlslByKey: ReadonlyMap<string, string>;
 }
+
+// --- Compute Shader Extraction & Contract Types ---
+
+const computeBufferFieldSchema = z.object({
+  name: z.string(),
+  offset: z.number().int(),
+  reg: z.string().optional(),
+  compOffset: z.number().int().optional(),
+  rows: z.number().int(),
+  cols: z.number().int(),
+  arraySize: z.number().int(),
+  type: z.number().int().default(0),
+});
+
+const computeMatrixFieldSchema = z.object({
+  name: z.string(),
+  offset: z.number().int(),
+  reg: z.string().optional(),
+  rows: z.number().int(),
+  cols: z.number().int(),
+  arraySize: z.number().int(),
+});
+
+const computeConstantBufferSchema = z.object({
+  name: z.string(),
+  size: z.number().int(),
+  fields: z.array(computeBufferFieldSchema).default([]),
+  matrices: z.array(computeMatrixFieldSchema).default([]),
+});
+
+const computeCbBindingSchema = z.object({
+  name: z.string(),
+  cbSlot: z.number().int(),
+});
+
+const computeResourceBindingSchema = z.object({
+  name: z.string(),
+  bindPoint: z.number().int(),
+  samplerBindPoint: z.number().int(),
+  texDimension: z.number().int(),
+});
+
+const computeBuiltinSamplerSchema = z.object({
+  sampler: z.number().int(),
+  bindPoint: z.number().int(),
+  name: z.string(),
+});
+
+const computeKernelParamsSchema = z.object({
+  cbBindings: z.array(computeCbBindingSchema).default([]),
+  constantBuffers: z.array(computeConstantBufferSchema).default([]),
+  textures: z.array(computeResourceBindingSchema).default([]),
+  builtinSamplers: z.array(computeBuiltinSamplerSchema).default([]),
+  inBuffers: z.array(computeResourceBindingSchema).default([]),
+  outBuffers: z.array(computeResourceBindingSchema).default([]),
+});
+
+const computeVariantMetaSchema = z.object({
+  tag: z.string(),
+  keywords: z.array(z.string()).default([]),
+  threadGroupSize: z.array(z.number().int()),
+  requirements: z.number().default(0),
+  dxbcFile: z.string(),
+  hlslFile: z.string(),
+  dxbcBytes: z.number().int(),
+  params: computeKernelParamsSchema,
+});
+
+const computeKernelMetaSchema = z.object({
+  index: z.number().int(),
+  name: z.string(),
+  globalKeywords: z.array(z.string()).default([]),
+  localKeywords: z.array(z.string()).default([]),
+  dynamicKeywords: z.array(z.string()).default([]),
+  variants: z.array(computeVariantMetaSchema),
+});
+
+export const computeExtractMetaSchema = z.object({
+  name: z.string(),
+  slug: z.string(),
+  guid: z.string().nullable().optional(),
+  assetPath: z.string().nullable().optional(),
+  sourceSha256: z.string(),
+  kernels: z.array(computeKernelMetaSchema),
+});
+
+export type ComputeKernelParams = z.infer<typeof computeKernelParamsSchema>;
+export type ComputeExtractMeta = z.infer<typeof computeExtractMetaSchema>;
+
+export interface ComputeContractKernel {
+  name: string;
+  tag: string;
+  keywords: string[];
+  csDxbc: string;
+  csParams: Record<string, unknown>;
+  dispatch?: number[];
+}
+
+export interface ComputeContract {
+  name: string;
+  kernels: ComputeContractKernel[];
+}
+
+export interface PreparedComputeBundle {
+  kind: "compute";
+  shaderName: string;
+  slug: string;
+  architecture: "compute-shader";
+  sourceSha256: string;
+  guid: string | null;
+  assetPath: string | null;
+  scaffoldText: string;
+  contextMarkdown: string;
+  contract: ComputeContract;
+  contractVariantCount: number;
+  origHlslByKey: ReadonlyMap<string, string>;
+  kernelIndexByName: ReadonlyMap<string, number>;
+}
+
+export type PreparedBundle = PreparedShaderBundle | PreparedComputeBundle;

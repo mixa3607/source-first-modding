@@ -1,3 +1,4 @@
+using AssetRipper.Export.PrimaryContent;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Processing;
 
@@ -18,6 +19,10 @@ internal interface IRipperPipelineModifier
     }
 
     void ConfigureExporters(ProjectExporter projectExporter, RipperPipelineContext context)
+    {
+    }
+
+    void ConfigurePrimaryContentExporter(PrimaryContentExporter primaryExporter, RipperPipelineContext context)
     {
     }
 

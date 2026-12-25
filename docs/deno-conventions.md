@@ -71,4 +71,4 @@ Run all Deno checks (type-check, lint, format, tests, docs-check, type-aware Oxl
 ./tools/check.sh deno
 ```
 
-Resolve all reported warnings and errors before committing; avoid comment suppressions when a clean fix exists. When adding a new CLI package to the workspace, register its entry point in [`tools/deno/knip.json`](../tools/deno/knip.json) and include its directory in [`tools/deno/tsconfig.json`](../tools/deno/tsconfig.json).
+Resolve all reported warnings and errors before committing; avoid comment suppressions when a clean fix exists. When adding a new CLI package to the workspace, register its entry point in [`tools/deno/knip.json`](../tools/deno/knip.json) and include its directory in [`tools/deno/tsconfig.json`](../tools/deno/tsconfig.json). File-size ceilings and clone limits are enforced by `./tools/check.sh hygiene` against [`tools/hygiene-baseline.json`](../tools/hygiene-baseline.json); put shared helpers under [`tools/deno/lib/`](../tools/deno/lib/).

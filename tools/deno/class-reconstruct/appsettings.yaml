@@ -12,4 +12,7 @@ classReconstruct:
   timeoutMinutes: 45
   output: tools/deno/class-reconstruct/runs
   agentDir: null
+  all: false
   types: []
+  includePrefixes: []
+  excludePrefixes: []

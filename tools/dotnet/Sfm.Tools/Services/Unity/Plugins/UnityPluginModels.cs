@@ -42,6 +42,7 @@ public sealed class UnityPluginSpec
     public List<PluginFileEntry>? Files { get; set; }
     public List<PluginArchiveEntry>? Archives { get; set; }
     public PluginGitSource? Git { get; set; }
+    public List<string>? Patches { get; set; }
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]

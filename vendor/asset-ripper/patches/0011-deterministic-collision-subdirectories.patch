@@ -1,0 +1,467 @@
+diff --git a/Source/AssetRipper.Export.PrimaryContent/ExportCollectionBase.cs b/Source/AssetRipper.Export.PrimaryContent/ExportCollectionBase.cs
+index 027fb66..f4d0e93 100644
+--- a/Source/AssetRipper.Export.PrimaryContent/ExportCollectionBase.cs
++++ b/Source/AssetRipper.Export.PrimaryContent/ExportCollectionBase.cs
+@@ -4,10 +4,18 @@ namespace AssetRipper.Export.PrimaryContent;
+ 
+ public abstract class ExportCollectionBase
+ {
++	public virtual IUnityObjectBase? PrimaryAsset => null;
++	public string PrimaryExportExtension => ExportExtension;
++	public string? CollisionSubdirectory { get; set; }
++
+ 	public abstract bool Contains(IUnityObjectBase asset);
+ 	public abstract bool Export(string projectDirectory, FileSystem fileSystem);
+ 	protected void ExportAsset(IUnityObjectBase asset, string directory, string name, FileSystem fileSystem)
+ 	{
++		if (!string.IsNullOrEmpty(CollisionSubdirectory))
++		{
++			directory = fileSystem.Path.Join(directory, CollisionSubdirectory);
++		}
+ 		if (!fileSystem.Directory.Exists(directory))
+ 		{
+ 			fileSystem.Directory.Create(directory);
+diff --git a/Source/AssetRipper.Export.PrimaryContent/PrimaryContentExporter.cs b/Source/AssetRipper.Export.PrimaryContent/PrimaryContentExporter.cs
+index 742d666..a81647b 100644
+--- a/Source/AssetRipper.Export.PrimaryContent/PrimaryContentExporter.cs
++++ b/Source/AssetRipper.Export.PrimaryContent/PrimaryContentExporter.cs
+@@ -46,6 +46,8 @@ namespace AssetRipper.Export.PrimaryContent;
+ 
+ public sealed class PrimaryContentExporter
+ {
++	public event Action<List<ExportCollectionBase>>? EventCollectionsCreated;
++
+ 	private readonly ObjectHandlerStack<IContentExtractor> exporters = new();
+ 	private readonly GameData gameData;
+ 
+@@ -126,6 +128,7 @@ public sealed class PrimaryContentExporter
+ 	public void Export(GameBundle fileCollection, FullConfiguration settings, FileSystem fileSystem)
+ 	{
+ 		List<ExportCollectionBase> collections = CreateCollections(fileCollection);
++		EventCollectionsCreated?.Invoke(collections);
+ 
+ 		for (int i = 0; i < collections.Count; i++)
+ 		{
+diff --git a/Source/AssetRipper.Export.PrimaryContent/SingleExportCollection.cs b/Source/AssetRipper.Export.PrimaryContent/SingleExportCollection.cs
+index 83964da..565f014 100644
+--- a/Source/AssetRipper.Export.PrimaryContent/SingleExportCollection.cs
++++ b/Source/AssetRipper.Export.PrimaryContent/SingleExportCollection.cs
+@@ -13,6 +13,10 @@ public class SingleExportCollection<T> : ExportCollectionBase where T : IUnityOb
+ 	public override bool Export(string projectDirectory, FileSystem fileSystem)
+ 	{
+ 		string subPath = fileSystem.Path.Join(projectDirectory, FileSystem.FixInvalidPathCharacters(Asset.GetBestDirectory()));
++		if (!string.IsNullOrEmpty(CollisionSubdirectory))
++		{
++			subPath = fileSystem.Path.Join(subPath, CollisionSubdirectory);
++		}
+ 		string fileName = GetUniqueFileName(Asset, subPath, fileSystem);
+ 
+ 		fileSystem.Directory.Create(subPath);
+@@ -38,6 +42,7 @@ public class SingleExportCollection<T> : ExportCollectionBase where T : IUnityOb
+ 		return ContentExtractor.Export(Asset, filePath, fileSystem);
+ 	}
+ 
++	public override IUnityObjectBase PrimaryAsset => Asset;
+ 	public override IContentExtractor ContentExtractor { get; }
+ 	public override IEnumerable<IUnityObjectBase> Assets
+ 	{
+diff --git a/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
+index 18c6ec5..66b1547 100644
+--- a/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/AssetExportCollection.cs
+@@ -15,6 +15,10 @@ public class AssetExportCollection<T> : ExportCollection where T : IUnityObjectB
+ 	public override bool Export(IExportContainer container, string projectDirectory, FileSystem fileSystem)
+ 	{
+ 		string subPath = fileSystem.Path.Join(projectDirectory, FileSystem.FixInvalidPathCharacters(Asset.GetBestDirectory()));
++		if (!string.IsNullOrEmpty(CollisionSubdirectory))
++		{
++			subPath = fileSystem.Path.Join(subPath, CollisionSubdirectory);
++		}
+ 		string fileName = GetUniqueFileName(Asset, subPath, fileSystem);
+ 
+ 		fileSystem.Directory.Create(subPath);
+diff --git a/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
+index c683efc..c87600a 100644
+--- a/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/ExportCollection.cs
+@@ -33,6 +33,7 @@ public abstract class ExportCollection : IExportCollection
+ 	public virtual UnityGuid GUID => throw new NotSupportedException();
+ 	public virtual IUnityObjectBase? PrimaryAsset => null;
+ 	public virtual string? PrimaryExportExtension => null;
++	public string? CollisionSubdirectory { get; set; }
+ 	public virtual void SetGuid(UnityGuid guid) => throw new NotSupportedException();
+ 
+ 	protected static void ExportMeta(IExportContainer container, Meta meta, string filePath, FileSystem fileSystem)
+@@ -57,6 +58,10 @@ public abstract class ExportCollection : IExportCollection
+ 
+ 	protected void ExportAsset(IExportContainer container, IUnityObjectBase importer, IUnityObjectBase asset, string path, string name, FileSystem fileSystem)
+ 	{
++		if (!string.IsNullOrEmpty(CollisionSubdirectory))
++		{
++			path = fileSystem.Path.Join(path, CollisionSubdirectory);
++		}
+ 		if (!fileSystem.Directory.Exists(path))
+ 		{
+ 			fileSystem.Directory.Create(path);
+diff --git a/Source/AssetRipper.Export.UnityProjects/Scripts/EmptyScriptExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/Scripts/EmptyScriptExportCollection.cs
+index 05e3c7e..47db8cb 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Scripts/EmptyScriptExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Scripts/EmptyScriptExportCollection.cs
+@@ -29,6 +29,8 @@ public sealed class EmptyScriptExportCollection : ScriptExportCollectionBase
+ 		string assetsDirectoryPath = fileSystem.Path.Join(projectDirectory, AssetsKeyword);
+ 
+ 		Dictionary<string, AssemblyDefinitionDetails> assemblyDefinitionDetailsDictionary = new();
++		Dictionary<IMonoScript, string> collisionSubdirectories = ComputeCollisionSubdirectories(
++			UniqueScripts.Where(static kvp => !kvp.Key.IsInjected()));
+ 
+ 		foreach ((MonoScriptInfo info, IMonoScript script) in UniqueScripts)
+ 		{
+@@ -38,6 +40,10 @@ public sealed class EmptyScriptExportCollection : ScriptExportCollectionBase
+ 			}
+ 
+ 			GetExportSubPath(info, out string subFolderPath, out string fileName);
++			if (collisionSubdirectories.TryGetValue(script, out string? collisionSubdir))
++			{
++				subFolderPath = fileSystem.Path.Join(subFolderPath, collisionSubdir);
++			}
+ 			string folderPath = fileSystem.Path.Join(assetsDirectoryPath, subFolderPath);
+ 			string filePath = fileSystem.Path.Join(folderPath, fileName);
+ 			fileSystem.Directory.Create(folderPath);
+diff --git a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptDecompiler.cs b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptDecompiler.cs
+index adbf664..49773ed 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptDecompiler.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptDecompiler.cs
+@@ -7,6 +7,12 @@ using AssetRipper.Import.Structure.Assembly.Managers;
+ using ICSharpCode.Decompiler;
+ using ICSharpCode.Decompiler.CSharp;
+ using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
++using ICSharpCode.Decompiler.CSharp.Transforms;
++using ICSharpCode.Decompiler.Metadata;
++using ICSharpCode.Decompiler.TypeSystem;
++using System.Reflection.Metadata;
++using AssemblyDefinition = AsmResolver.DotNet.AssemblyDefinition;
++using TypeDefinition = System.Reflection.Metadata.TypeDefinition;
+ 
+ namespace AssetRipper.Export.UnityProjects.Scripts;
+ 
+@@ -25,7 +31,7 @@ internal class ScriptDecompiler
+ 		ScriptingBackend = scriptingBackend;
+ 	}
+ 
+-	public void DecompileWholeProject(AssemblyDefinition assembly, string outputFolder, FileSystem fileSystem)
++	private DecompilerSettings CreateSettings()
+ 	{
+ 		DecompilerSettings settings = new();
+ 
+@@ -42,11 +48,104 @@ internal class ScriptDecompiler
+ 			settings.UsingDeclarations = false;
+ 		}
+ 
+-		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem);
++		return settings;
++	}
++
++	public void DecompileWholeProject(AssemblyDefinition assembly, string outputFolder, FileSystem fileSystem, IReadOnlySet<string>? excludedRelativeFilePaths = null)
++	{
++		DecompilerSettings settings = CreateSettings();
++
++		HashSet<string>? excludedFullFilePaths = null;
++		if (excludedRelativeFilePaths is { Count: > 0 })
++		{
++			excludedFullFilePaths = new(StringComparer.OrdinalIgnoreCase);
++			foreach (string relPath in excludedRelativeFilePaths)
++			{
++				excludedFullFilePaths.Add(NormalizePathKey(fileSystem.Path.Join(outputFolder, relPath)));
++			}
++		}
++
++		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, excludedRelativeFilePaths, excludedFullFilePaths);
+ 
+ 		DecompileWholeProject(decompiler, assembly, outputFolder);
+ 	}
+ 
++	public void DecompileCollidingTypes(
++		AssemblyDefinition assembly,
++		string outputFolder,
++		FileSystem fileSystem,
++		IReadOnlyDictionary<(string Namespace, string ClassName), string> scriptTargetPaths,
++		IReadOnlySet<string> excludedRelativeFilePaths)
++	{
++		try
++		{
++			DecompilerSettings settings = CreateSettings();
++			MetadataFile module = assemblyResolver.Resolve(assembly);
++			MetadataReader metadata = module.Metadata;
++			DecompilerTypeSystem typeSystem = new(module, assemblyResolver, settings);
++
++			Dictionary<string, List<TypeDefinitionHandle>> nonScriptSiblingGroups = new(StringComparer.OrdinalIgnoreCase);
++
++			foreach (TypeDefinitionHandle handle in metadata.GetTopLevelTypeDefinitions())
++			{
++				TypeDefinition td = metadata.GetTypeDefinition(handle);
++				string ns = metadata.GetString(td.Namespace);
++				string name = metadata.GetString(td.Name);
++				if (name == "<Module>" || CSharpDecompiler.MemberIsHidden(module, handle, settings))
++				{
++					continue;
++				}
++
++				if (scriptTargetPaths.TryGetValue((ns, name), out string? targetFilePath))
++				{
++					DecompileHandlesToFile(typeSystem, settings, [handle], targetFilePath, fileSystem);
++					continue;
++				}
++
++				string relPath = NormalizePathKey(WholeProjectDecompiler.GetFileNameForType(ns, name, ".cs", useNestedDirectoriesForNamespaces: true));
++				if (excludedRelativeFilePaths.Contains(relPath))
++				{
++					if (!nonScriptSiblingGroups.TryGetValue(relPath, out List<TypeDefinitionHandle>? list))
++					{
++						list = new();
++						nonScriptSiblingGroups[relPath] = list;
++					}
++					list.Add(handle);
++				}
++			}
++
++			foreach ((string relPath, List<TypeDefinitionHandle> handles) in nonScriptSiblingGroups)
++			{
++				string targetFilePath = fileSystem.Path.Join(outputFolder, relPath);
++				DecompileHandlesToFile(typeSystem, settings, handles, targetFilePath, fileSystem);
++			}
++		}
++		catch (Exception exception)
++		{
++			Logger.Error(exception);
++		}
++	}
++
++	private static void DecompileHandlesToFile(
++		DecompilerTypeSystem typeSystem,
++		DecompilerSettings settings,
++		IEnumerable<TypeDefinitionHandle> handles,
++		string filePath,
++		FileSystem fileSystem)
++	{
++		CSharpDecompiler decompiler = new(typeSystem, settings);
++		decompiler.AstTransforms.Add(new EscapeInvalidIdentifiers());
++		decompiler.AstTransforms.Add(new RemoveCLSCompliantAttribute());
++
++		string code = decompiler.DecompileTypesAsString(handles);
++		string? dir = fileSystem.Path.GetDirectoryName(filePath);
++		if (!string.IsNullOrEmpty(dir))
++		{
++			fileSystem.Directory.Create(dir);
++		}
++		fileSystem.File.WriteAllText(filePath, code);
++	}
++
+ 	private void DecompileWholeProject(WholeProjectDecompiler decompiler, AssemblyDefinition assembly, string outputFolder)
+ 	{
+ 		try
+@@ -59,8 +158,36 @@ internal class ScriptDecompiler
+ 		}
+ 	}
+ 
+-	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
++	internal static string NormalizePathKey(string path) => path.Replace('\\', '/');
++
++	private sealed class CustomWholeProjectDecompiler(
++		DecompilerSettings settings,
++		ILSpyAssemblyResolver assemblyResolver,
++		FileSystem fileSystem,
++		IReadOnlySet<string>? excludedRelativeFilePaths,
++		IReadOnlySet<string>? excludedFullFilePaths) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
+ 	{
++		protected override bool IncludeTypeWhenDecompilingProject(MetadataFile module, TypeDefinitionHandle type)
++		{
++			if (!base.IncludeTypeWhenDecompilingProject(module, type))
++			{
++				return false;
++			}
++
++			if (excludedRelativeFilePaths is { Count: > 0 })
++			{
++				MetadataReader metadata = module.Metadata;
++				TypeDefinition td = metadata.GetTypeDefinition(type);
++				string relPath = GetFileNameForType(metadata.GetString(td.Namespace), metadata.GetString(td.Name), ".cs");
++				if (excludedRelativeFilePaths.Contains(NormalizePathKey(relPath)))
++				{
++					return false;
++				}
++			}
++
++			return true;
++		}
++
+ 		protected override TextWriter CreateFile(string path)
+ 		{
+ 			if (FileSystem.Path.GetFileName(path) is "UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs")
+@@ -69,6 +196,11 @@ internal class ScriptDecompiler
+ 				return TextWriter.Null;
+ 			}
+ 
++			if (excludedFullFilePaths is { Count: > 0 } && excludedFullFilePaths.Contains(NormalizePathKey(path)))
++			{
++				return TextWriter.Null;
++			}
++
+ 			return base.CreateFile(path);
+ 		}
+ 	}
+diff --git a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollection.cs b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollection.cs
+index f494ce2..baf3afd 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollection.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollection.cs
+@@ -8,6 +8,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_1050;
+ using AssetRipper.SourceGenerated.Classes.ClassID_115;
+ using AssetRipper.SourceGenerated.Extensions;
+ using AssetRipper.SourceGenerated.Subclasses.PlatformSettingsData_Plugin;
++using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
+ using System.Diagnostics;
+ 
+ namespace AssetRipper.Export.UnityProjects.Scripts;
+@@ -61,6 +62,36 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
+ 
+ 		string pluginsFolder = fileSystem.Path.Join(assetsDirectoryPath, "Plugins");
+ 
++		Dictionary<IMonoScript, string> collisionSubdirectories = ComputeCollisionSubdirectories(m_export);
++		Dictionary<string, HashSet<string>> excludedRelativePathsByAssembly = new(StringComparer.Ordinal);
++		Dictionary<string, Dictionary<(string Namespace, string ClassName), string>> collidingTargetsByAssembly = new(StringComparer.Ordinal);
++
++		foreach ((IMonoScript collidingScript, string collisionSubdir) in collisionSubdirectories)
++		{
++			string asmName = collidingScript.GetAssemblyNameFixed();
++			if (!excludedRelativePathsByAssembly.TryGetValue(asmName, out HashSet<string>? excludedPaths))
++			{
++				excludedPaths = new(StringComparer.OrdinalIgnoreCase);
++				excludedRelativePathsByAssembly[asmName] = excludedPaths;
++			}
++			string relDecompilerPath = ScriptDecompiler.NormalizePathKey(
++				WholeProjectDecompiler.GetFileNameForType(
++					collidingScript.Namespace.String,
++					collidingScript.ClassName_R.String,
++					".cs",
++					useNestedDirectoriesForNamespaces: true));
++			excludedPaths.Add(relDecompilerPath);
++
++			if (!collidingTargetsByAssembly.TryGetValue(asmName, out Dictionary<(string Namespace, string ClassName), string>? targetMap))
++			{
++				targetMap = new();
++				collidingTargetsByAssembly[asmName] = targetMap;
++			}
++			GetExportSubPath(collidingScript, out string collidingSubFolder, out string collidingFileName);
++			string targetFilePath = fileSystem.Path.Join(assetsDirectoryPath, collidingSubFolder, collisionSubdir, collidingFileName);
++			targetMap[(collidingScript.Namespace.String, collidingScript.ClassName_R.String)] = targetFilePath;
++		}
++
+ 		foreach (AssemblyDefinition assembly in AssetExporter.AssemblyManager.GetAssemblies())
+ 		{
+ 			string assemblyName = assembly.Name!;
+@@ -71,7 +102,13 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
+ 				Logger.Info(LogCategory.Export, $"Decompiling {assemblyName}");
+ 				string outputDirectory = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), assemblyName);
+ 				fileSystem.Directory.Create(outputDirectory);
+-				AssetExporter.Decompiler.DecompileWholeProject(assembly, outputDirectory, fileSystem);
++				excludedRelativePathsByAssembly.TryGetValue(assemblyName, out HashSet<string>? excludedPaths);
++				AssetExporter.Decompiler.DecompileWholeProject(assembly, outputDirectory, fileSystem, excludedPaths);
++
++				if (excludedPaths is not null && collidingTargetsByAssembly.TryGetValue(assemblyName, out Dictionary<(string Namespace, string ClassName), string>? targetMap))
++				{
++					AssetExporter.Decompiler.DecompileCollidingTypes(assembly, outputDirectory, fileSystem, targetMap, excludedPaths);
++				}
+ 
+ 				assemblyDefinitionDetailsDictionary.TryAdd(assemblyName, new AssemblyDefinitionDetails(assembly, outputDirectory));
+ 			}
+@@ -88,6 +125,10 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
+ 		foreach (IMonoScript asset in m_export)
+ 		{
+ 			GetExportSubPath(asset, out string subFolderPath, out string fileName);
++			if (collisionSubdirectories.TryGetValue(asset, out string? collisionSubdir))
++			{
++				subFolderPath = fileSystem.Path.Join(subFolderPath, collisionSubdir);
++			}
+ 			string folderPath = fileSystem.Path.Join(assetsDirectoryPath, subFolderPath);
+ 			string filePath = fileSystem.Path.Join(folderPath, fileName);
+ 			if (!fileSystem.File.Exists(filePath))
+diff --git a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollectionBase.cs b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollectionBase.cs
+index 3a4a884..ad43961 100644
+--- a/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollectionBase.cs
++++ b/Source/AssetRipper.Export.UnityProjects/Scripts/ScriptExportCollectionBase.cs
+@@ -97,4 +97,76 @@ public abstract class ScriptExportCollectionBase : ExportCollection
+ 		Meta meta = new Meta(ScriptHashing.CalculateScriptGuid(script), importer);
+ 		ExportMeta(container, meta, path, fileSystem);
+ 	}
++
++	protected static Dictionary<IMonoScript, string> ComputeCollisionSubdirectories(IEnumerable<IMonoScript> scripts)
++	{
++		return ComputeCollisionSubdirectories(scripts.Select(static script =>
++		{
++			GetExportSubPath(script, out string subFolderPath, out string fileName);
++			return (script, subFolderPath, fileName);
++		}));
++	}
++
++	private protected static Dictionary<IMonoScript, string> ComputeCollisionSubdirectories(IEnumerable<KeyValuePair<MonoScriptInfo, IMonoScript>> scripts)
++	{
++		return ComputeCollisionSubdirectories(scripts.Select(static kvp =>
++		{
++			GetExportSubPath(kvp.Key, out string subFolderPath, out string fileName);
++			return (kvp.Value, subFolderPath, fileName);
++		}));
++	}
++
++	private static Dictionary<IMonoScript, string> ComputeCollisionSubdirectories(IEnumerable<(IMonoScript Script, string SubFolderPath, string FileName)> entries)
++	{
++		Dictionary<string, List<(IMonoScript Script, string GuidHex)>> groups = new(StringComparer.OrdinalIgnoreCase);
++
++		foreach ((IMonoScript script, string subFolderPath, string fileName) in entries)
++		{
++			string key = $"{subFolderPath.Replace('\\', '/')}/{fileName}";
++			if (!groups.TryGetValue(key, out List<(IMonoScript Script, string GuidHex)>? list))
++			{
++				list = new();
++				groups[key] = list;
++			}
++			list.Add((script, ScriptHashing.CalculateScriptGuid(script).ToString().ToLowerInvariant()));
++		}
++
++		Dictionary<IMonoScript, string> result = new();
++		ReadOnlySpan<int> prefixLengths = [8, 12, 16, 32];
++
++		foreach (List<(IMonoScript Script, string GuidHex)> group in groups.Values)
++		{
++			if (group.Count < 2)
++			{
++				continue;
++			}
++
++			int chosenLength = 32;
++			foreach (int length in prefixLengths)
++			{
++				HashSet<string> seen = new(StringComparer.Ordinal);
++				bool allUnique = true;
++				foreach ((IMonoScript _, string guidHex) in group)
++				{
++					if (!seen.Add(guidHex[..length]))
++					{
++						allUnique = false;
++						break;
++					}
++				}
++				if (allUnique)
++				{
++					chosenLength = length;
++					break;
++				}
++			}
++
++			foreach ((IMonoScript script, string guidHex) in group)
++			{
++				result[script] = guidHex[..chosenLength];
++			}
++		}
++
++		return result;
++	}
+ }

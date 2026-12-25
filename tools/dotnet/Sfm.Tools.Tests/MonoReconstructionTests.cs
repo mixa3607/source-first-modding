@@ -219,6 +219,98 @@ public sealed class MonoReconstructionTests
     }
 
     [Fact]
+    public async Task MonoReconstructTriage_ResolvesTransitiveTypeForwardedReferencesFromManagedDir()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sfm-mono-triage-{Guid.NewGuid():N}");
+        var managedDir = Path.Combine(tempDir, "original", "files", "Demo_Data", "Managed");
+        var decompiledDir = Path.Combine(tempDir, "extracted", "decompiled-cs", "output", "cs-code", "InternalDebug");
+        Directory.CreateDirectory(managedDir);
+        Directory.CreateDirectory(decompiledDir);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "game.yaml"), """
+                game:
+                  name: Demo
+                  version: "1.0"
+                  exeName: Demo
+                  dataDir: Demo_Data
+                  unityVersion: 2022.3.26f1
+                  langVersion: "9.0"
+                  scriptingBackend: mono
+                datasets:
+                  managedDir: original/files/Demo_Data/Managed
+                  decompiledRoot: extracted/decompiled-cs/output/cs-code
+                """);
+
+            var bclRefs = RoslynReferenceLoader.ResolveBclReferenceAssemblies()
+                .Select(p => MetadataReference.CreateFromFile(p))
+                .Cast<MetadataReference>()
+                .ToList();
+
+            var ct = TestContext.Current.CancellationToken;
+            var coreDll = Path.Combine(managedDir, "UnityEngine.CoreModule.dll");
+            var coreComp = CSharpCompilation.Create(
+                "UnityEngine.CoreModule",
+                [CSharpSyntaxTree.ParseText("namespace UnityEngine { public static class Debug { public static void Log(object msg) {} } }", cancellationToken: ct)],
+                bclRefs,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var coreEmit = coreComp.Emit(coreDll, cancellationToken: ct);
+            Assert.True(coreEmit.Success, string.Join(Environment.NewLine, coreEmit.Diagnostics));
+
+            var facadeDll = Path.Combine(managedDir, "UnityEngine.dll");
+            var facadeComp = CSharpCompilation.Create(
+                "UnityEngine",
+                [CSharpSyntaxTree.ParseText("[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(UnityEngine.Debug))]", cancellationToken: ct)],
+                [.. bclRefs, MetadataReference.CreateFromFile(coreDll)],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var facadeEmit = facadeComp.Emit(facadeDll, cancellationToken: ct);
+            Assert.True(facadeEmit.Success, string.Join(Environment.NewLine, facadeEmit.Diagnostics));
+
+            // Raw ILSpy csproj only lists direct PE AssemblyRef (UnityEngine.dll), omitting UnityEngine.CoreModule.dll.
+            File.WriteAllText(Path.Combine(decompiledDir, "InternalDebug.csproj"), """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <AssemblyName>InternalDebug</AssemblyName>
+                    <TargetFramework>net20</TargetFramework>
+                    <OutputType>Library</OutputType>
+                    <LangVersion>9.0</LangVersion>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="UnityEngine">
+                      <HintPath>../../../../../original/files/Demo_Data/Managed/UnityEngine.dll</HintPath>
+                    </Reference>
+                  </ItemGroup>
+                </Project>
+                """);
+
+            File.WriteAllText(Path.Combine(decompiledDir, "Logger.cs"), """
+                using UnityEngine;
+
+                namespace InternalDebug
+                {
+                    public static class Logger
+                    {
+                        public static void Emit(string text) => Debug.Log(text);
+                    }
+                }
+                """);
+
+            var (exitCode, json) = await RunCliJson(
+                "reconstruct", "triage",
+                "--assembly", "InternalDebug",
+                "--repo-root", tempDir);
+            Assert.True(exitCode == 0, $"Expected exit 0, got {exitCode}: {json}");
+            Assert.Equal(0, json.GetProperty("summary").GetProperty("totalCompileErrors").GetInt32());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void FormatFieldDeclaration_EscapesStringAndCharConstants()
     {
         var module = new ModuleDefinition("ConstTest.dll", KnownCorLibs.SystemRuntime_v8_0_0_0);

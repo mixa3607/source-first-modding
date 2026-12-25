@@ -58,8 +58,8 @@ internal static class RuntimeEvalExecutor
 
         var response = new JsonObject
         {
-            ["returnValue"] = UnityObjectInspector.SerializeValue(rawResult, depth: 2),
-            ["returnType"] = rawResult is not null ? UnityObjectInspector.GetRuntimeTypeName(rawResult) : "null",
+            ["returnValue"] = UnityValueSerializer.SerializeValue(rawResult, depth: 2),
+            ["returnType"] = rawResult is not null ? UnityValueSerializer.GetRuntimeTypeName(rawResult) : "null",
             ["durationMs"] = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
             ["logs"] = logsArray,
         };

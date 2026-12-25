@@ -13,14 +13,17 @@ standalone Unity Git LFS repository:
   heavy binaries and `.asset` files while keeping `ProjectSettings` and
   `ScriptableObject` assets diffable in plain Git.
 - `Tools/unity.sh` and `Tools/.env.example` — WSL-to-Windows batchmode wrapper (`compile`,
-  `verify-shaders`, `audit`, `fix-dynamic-fonts`, `smoke-test`, `build`,
-  `build-il2cpp`, `open`, `status`, `stop`). Copy `Tools/.env.example` to gitignored
+  `verify-shaders`, `audit`, `repair-audio-mixers`, `fix-dynamic-fonts`, `smoke-test`,
+  `build`, `build-il2cpp`, `open`, `status`, `stop`). Copy `Tools/.env.example` to gitignored
   `Tools/.env` and set `UNITY_EXE` (or export `UNITY_EXE`) before running `./Tools/unity.sh` directly.
 - `Assets/Editor/Sfm/` — conditional editor assemblies (`Sfm.Editor`, plus
   optional `Addressables/` and `TMP/` sub-assemblies) for shader verification,
-  full-scene/material/clip audit, dynamic TMP font atlas repair, missing-script
-  cleanup, unbaked `ReflectionProbe` build fix, Mono/IL2CPP player builds (with
-  automatic Addressables content build when `com.unity.addressables` is present),
+  full-scene/material/clip audit, AudioMixer missing-plugin parameter audit/repair
+  (`SfmAudioMixerAudit`), XR build-settings validation (`SfmXrAudit`),
+  pre/post-build hooks (`SfmBuildHooks`, including `UnitySubsystems` sync),
+  dynamic TMP font atlas repair, missing-script cleanup, unbaked
+  `ReflectionProbe` build fix, Mono/IL2CPP player builds (with automatic
+  Addressables content build when `com.unity.addressables` is present),
   Addressables/Localization manifest import, and PlayMode smoke-test runner.
   Isolated under `Sfm/` so its `.asmdef` never captures AssetRipper patches or
   custom editor scripts placed directly in `Assets/Editor/`.
@@ -54,8 +57,8 @@ git lfs install
 git clone <unity-repo-url> D:\Projects\MyGame-unity-project
 ```
 
-All Editor commands (`compile`, `verify-shaders`, `audit`, `smoke-test`,
-`build`, `build-il2cpp`, `open`) live inside that repository under
+All Editor commands (`compile`, `verify-shaders`, `audit`, `repair-audio-mixers`,
+`smoke-test`, `build`, `build-il2cpp`, `open`) live inside that repository under
 `Tools/unity.sh` (configure `UNITY_EXE` in gitignored `Tools/.env` from
 `Tools/.env.example`) and Unity's `SFM/` menu.
 
@@ -80,5 +83,6 @@ AssetRipper exports non-Addressables assets into flat type folders (`Mesh/`, `Te
 - **Always move `file` and `file.meta` together.** Unity tracks asset references by `.meta` GUID (including Addressables entries and `EditorBuildSettings`).
 - Delete now-empty legacy folder `.meta` files; let `./Tools/unity.sh compile` generate `.meta` files for new folders.
 - Do not change C# namespaces when moving `.cs` files into feature subfolders.
+- **Git LFS `.gitattributes` for moved `ScriptableObject` assets**: `template/.gitattributes` routes generic `*.asset` files to Git LFS and overrides `Assets/MonoBehaviour/**/*.asset`, `Assets/Game/Data/**/*.asset`, and `Assets/Resources/**/*.asset` back to plain Git text. When moving plain-text YAML `ScriptableObject` `*.asset` files into other directories, add matching `!filter !diff !merge text eol=lf` rules in `.gitattributes` to keep them tracked as plain Git text (`sfm-tools unity upgrade` also smudges LFS-stored YAML `*.asset` files automatically during 3-way merges).
 
 Verify moves with `./Tools/unity.sh compile`, `verify-shaders`, `audit`, and `smoke-test` before committing.

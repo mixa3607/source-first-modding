@@ -1,6 +1,6 @@
 import { join } from "@std/path";
 import type { McpConnection } from "../mcp.ts";
-import { createExclusiveDir, removeIfExists, writeNewText } from "../paths.ts";
+import { createExclusiveDir, removeIfExists, writeNewText, writeTextAtomic } from "../paths.ts";
 import {
   assertOpenCodeBinary,
   parseModelRef,
@@ -47,6 +47,41 @@ export interface ProviderAbortHandle {
   readonly reason: string | undefined;
   readonly abortedByProvider: boolean;
   onFatalProviderError: (reason: string) => void;
+}
+
+export interface IncrementalSummaryWriter<TSummary> {
+  writeIntermediate(buildSnapshot: () => TSummary): Promise<void>;
+  writeFinal(buildSnapshot: () => TSummary): Promise<TSummary>;
+}
+
+export function createIncrementalSummaryWriter<TSummary>(
+  summaryPath: string,
+  logger?: { warn(message: string): unknown },
+): IncrementalSummaryWriter<TSummary> {
+  let writeChain: Promise<void> = Promise.resolve();
+
+  const enqueueWrite = (buildSnapshot: () => TSummary): Promise<TSummary> => {
+    const snapshot = buildSnapshot();
+    const payload = JSON.stringify(snapshot, null, 2) + "\n";
+    const writeOp = writeChain.then(() => writeTextAtomic(summaryPath, payload));
+    writeChain = writeOp.catch(() => {});
+    return writeOp.then(() => snapshot);
+  };
+
+  return {
+    async writeIntermediate(buildSnapshot: () => TSummary): Promise<void> {
+      try {
+        await enqueueWrite(buildSnapshot);
+      } catch (error) {
+        const message = `Failed to write intermediate summary.json: ${String(error)}`;
+        if (logger) logger.warn(message);
+        else console.error(message);
+      }
+    },
+    writeFinal(buildSnapshot: () => TSummary): Promise<TSummary> {
+      return enqueueWrite(buildSnapshot);
+    },
+  };
 }
 
 export function makeBatchId(startedAt = new Date().toISOString()): string {

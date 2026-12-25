@@ -1,8 +1,18 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using Sfm.Common.Models;
+using Sfm.ShaderVerifier.Validation;
 using Sfm.UnityShaderCompiler;
+using Vortice.Direct3D;
 
 namespace Sfm.ShaderVerifier.Warp;
+
+public enum ProbeMode
+{
+    Default,
+    ZeroFallback,
+    NegativeFallback,
+}
 
 public static class ProbeUniforms
 {
@@ -11,7 +21,9 @@ public static class ProbeUniforms
     public static Dictionary<string, float[]> BuildLogicalUniforms(
         int frame,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints,
-        bool zeroFallback)
+        ProbeMode probeMode,
+        IReadOnlyDictionary<string, float[]>? texelSizes = null,
+        IReadOnlyDictionary<string, float[]>? computeHints = null)
     {
         var env = new Dictionary<string, float[]>(StringComparer.Ordinal);
         var f = frame * 0.25f;
@@ -79,17 +91,28 @@ public static class ProbeUniforms
 
         foreach (var h in propHints.Values)
         {
-            if (h.Type == 3 && h.Def.Length >= 3)
+            var def = h.Def;
+            if (h.Type == 3 && def.Length >= 3)
             {
-                var lo = Math.Min(h.Def[1], h.Def[2]);
-                var hi = Math.Max(h.Def[1], h.Def[2]);
+                var lo = Math.Min(def[1], def[2]);
+                var hi = Math.Max(def[1], def[2]);
                 // Huge ranges like Range(0, 1000000) for time/seed uniforms cause float32 ULP > 0.1 inside sin().
                 if (hi - lo > 1000.0)
                     hi = lo + 100.0;
-                var frac = zeroFallback ? 0.0 : RangeFractions[frame % RangeFractions.Length];
-                var v = (float)(lo + ((hi - lo) * frac));
-                if (!zeroFallback && Math.Abs(v) < 1e-4f)
-                    v = 0.05f;
+
+                float v;
+                if (probeMode == ProbeMode.NegativeFallback)
+                {
+                    v = Math.Min((float)lo, -1.5f) - (0.25f * frame);
+                }
+                else
+                {
+                    var frac = probeMode == ProbeMode.ZeroFallback ? 0.0 : RangeFractions[frame % RangeFractions.Length];
+                    v = (float)(lo + ((hi - lo) * frac));
+                    if (probeMode == ProbeMode.Default && Math.Abs(v) < 1e-4f)
+                        v = 0.05f;
+                }
+
                 env[h.Name] = [v, v, v, v];
             }
             else if (h.Type is 0 or 1)
@@ -104,14 +127,40 @@ public static class ProbeUniforms
             }
             else if (h.Type == 2)
             {
-                var baseV = h.Def.Length > 0 && Math.Abs(h.Def[0]) > 1e-4 ? (float)h.Def[0] : 0.65f;
-                var v = baseV * (0.8f + (0.15f * frame));
+                float v;
+                if (probeMode == ProbeMode.NegativeFallback)
+                {
+                    v = -2.0f - (0.5f * frame);
+                }
+                else if (probeMode == ProbeMode.ZeroFallback)
+                {
+                    v = 0.0f;
+                }
+                else
+                {
+                    var baseV = def.Length > 0 && Math.Abs(def[0]) > 1e-4 ? (float)def[0] : 0.65f;
+                    v = baseV * (0.8f + (0.15f * frame));
+                }
+
                 env[h.Name] = [v, v, v, v];
             }
             else if (h.Type == 5)
             {
-                var baseInt = h.Def.Length > 0 ? (int)Math.Round(h.Def[0]) : 1;
-                var v = (float)(zeroFallback ? 0 : Math.Clamp(baseInt + (frame % 2), 0, 4));
+                float v;
+                if (probeMode == ProbeMode.NegativeFallback)
+                {
+                    v = -2 - frame;
+                }
+                else if (probeMode == ProbeMode.ZeroFallback)
+                {
+                    v = 0.0f;
+                }
+                else
+                {
+                    var baseInt = def.Length > 0 ? (int)Math.Round(def[0]) : 1;
+                    v = Math.Clamp(baseInt + (frame % 2), 0, 4);
+                }
+
                 env[h.Name] = [v, v, v, v];
             }
             else if (h.Type == 4)
@@ -121,29 +170,85 @@ public static class ProbeUniforms
             }
         }
 
+        if (computeHints is not null)
+        {
+            foreach (var kv in computeHints)
+                env[kv.Key] = kv.Value;
+        }
+
+        if (texelSizes is not null)
+        {
+            foreach (var kv in texelSizes)
+                env[kv.Key] = kv.Value;
+        }
+
         return env;
+    }
+
+    public static Dictionary<string, float[]> BuildComputeDimensionHints(
+        int tex2dSize = 64,
+        int tex3dSize = 16,
+        int bufferCount = 256)
+    {
+        var hints = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        float[] wVec = [tex2dSize, tex2dSize, tex2dSize, tex2dSize];
+        float[] hVec = [tex2dSize, tex2dSize, tex2dSize, tex2dSize];
+        float[] dVec = [tex3dSize, tex3dSize, tex3dSize, tex3dSize];
+        float[] cVec = [bufferCount, bufferCount, bufferCount, bufferCount];
+        float[] sizeVec = [tex2dSize, tex2dSize, 1.0f / tex2dSize, 1.0f / tex2dSize];
+        float[] volVec = [tex3dSize, tex3dSize, tex3dSize, 1.0f / tex3dSize];
+        float[] scaleOffsetRes = [1.0f, 0.0f, tex2dSize, tex2dSize];
+        float[] dimsAndLerp = [tex2dSize, tex2dSize, 1.0f / tex2dSize, 0.5f];
+
+        foreach (var k in new[] { "_Width", "_TexWidth", "_TextureWidth", "_ImageWidth", "Width" })
+            hints[k] = wVec;
+        foreach (var k in new[] { "_Height", "_TexHeight", "_TextureHeight", "_ImageHeight", "Height" })
+            hints[k] = hVec;
+        foreach (var k in new[] { "_Depth", "_TexDepth", "_VolumeDepth", "Depth" })
+            hints[k] = dVec;
+        foreach (var k in new[] { "_Count", "_BufferSize", "_NumElements", "_ElementCount", "_Length", "_TotalCount", "_VertexCount", "_ParticleCount", "Count" })
+            hints[k] = cVec;
+        foreach (var k in new[] { "_Size", "_Resolution", "_Dimensions", "_TexSize", "_TextureSize", "_ScreenSize" })
+            hints[k] = sizeVec;
+        foreach (var k in new[] { "_VolumeSize", "_VolumeDimensions" })
+            hints[k] = volVec;
+
+        hints["_ScaleOffsetRes"] = scaleOffsetRes;
+        hints["_DimensionsAndLerp"] = dimsAndLerp;
+        hints["_Params"] = [Math.Min(32, tex2dSize), Math.Min(32, tex2dSize), Math.Min(16, tex3dSize), 1.0f];
+        hints["_RcpSize"] = [1.0f / tex2dSize, 1.0f / tex2dSize, tex2dSize, tex2dSize];
+        return hints;
     }
 
     public static float[] GetUniformValues(
         string name,
         int minLen,
         IReadOnlyDictionary<string, float[]> env,
-        bool zeroFallback)
+        ProbeMode probeMode)
     {
-        if (env.TryGetValue(name, out var found) && found.Length >= minLen)
-            return found;
+        if (env.TryGetValue(name, out var found))
+        {
+            if (found.Length >= minLen)
+                return found;
+
+            var padded = new float[minLen];
+            for (var i = 0; i < minLen; i++)
+                padded[i] = found[i % found.Length];
+            return padded;
+        }
+
         if (name.EndsWith("_ST", StringComparison.Ordinal))
             return [1.0f, 1.0f, 0.0f, 0.0f];
         if (name.EndsWith("_TexelSize", StringComparison.Ordinal))
             return [1.0f / 64f, 1.0f / 64f, 64.0f, 64.0f];
-        if (zeroFallback &&
-            minLen <= 4 &&
-            !name.StartsWith("unity_", StringComparison.OrdinalIgnoreCase) &&
-            !name.StartsWith("glstate_", StringComparison.OrdinalIgnoreCase) &&
-            !name.Contains("Light", StringComparison.OrdinalIgnoreCase))
-        {
+
+        var isProtectedUniform =
+            name.StartsWith("unity_", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("glstate_", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Light", StringComparison.OrdinalIgnoreCase);
+
+        if (probeMode == ProbeMode.ZeroFallback && minLen <= 4 && !isProtectedUniform)
             return new float[Math.Max(4, minLen)];
-        }
 
         var h = 2166136261u;
         foreach (var c in name)
@@ -153,6 +258,18 @@ public static class ProbeUniforms
         }
 
         var arr = new float[Math.Max(4, minLen)];
+        if (probeMode == ProbeMode.NegativeFallback && minLen <= 4 && !isProtectedUniform)
+        {
+            for (var i = 0; i < arr.Length; i++)
+            {
+                h ^= (uint)(i + 1);
+                h *= 16777619u;
+                arr[i] = -2.5f + ((h & 0xFFFF) / 65535.0f * 1.0f); // [-2.5, -1.5]
+            }
+
+            return arr;
+        }
+
         for (var i = 0; i < arr.Length; i++)
         {
             h ^= (uint)(i + 1);
@@ -163,16 +280,131 @@ public static class ProbeUniforms
         return arr;
     }
 
-    public static bool UsesTransformMatrix(CompiledStageBindings vsB)
+    public static byte[] BuildConstantBufferBytes(
+        ShaderCbLayout cb,
+        StageReflectionInfo stageRefl,
+        IReadOnlyDictionary<string, float[]> env,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints,
+        ProbeMode probeMode)
     {
-        foreach (var cb in vsB.ConstantBuffers.Values)
+        var size = Math.Max(16, (Math.Max(cb.Size, 16) + 15) / 16 * 16);
+        foreach (var v in cb.Vars)
         {
-            foreach (var v in cb.Vars)
+            var end = v.Offset + ComputeVarByteSpan(v);
+            if (end > size)
+                size = (end + 15) / 16 * 16;
+        }
+
+        var raw = new byte[size];
+        var frameFactor = env.TryGetValue("_Time", out var timeVec) && timeVec.Length > 1
+            ? timeVec[1] - 1.5f
+            : 0.0f;
+        foreach (var v in cb.Vars)
+        {
+            var rows = Math.Max(1, v.Rows);
+            var cols = Math.Max(1, v.Cols);
+            var arrayCount = Math.Max(1, v.ArraySize);
+            var elemScalars = rows * cols;
+            var totalScalars = elemScalars * arrayCount;
+            var isMatrixLike = v.IsMatrix || (rows >= 3 && cols >= 3);
+            var vals = isMatrixLike && !env.ContainsKey(v.Name)
+                ? SynthesizeMatrixValues(v.Name, rows, cols, arrayCount, frameFactor)
+                : GetUniformValues(
+                    v.Name,
+                    v.IsMatrix ? Math.Max(16, totalScalars) : Math.Max(4, totalScalars),
+                    env,
+                    probeMode);
+
+            var varType = ResolveVarType(v.Name, stageRefl, propHints);
+            WriteVarToBuffer(raw, v, rows, cols, arrayCount, vals, varType);
+        }
+
+        return raw;
+    }
+
+    internal static float[] SynthesizeMatrixValues(
+        string name,
+        int rows,
+        int cols,
+        int arrayCount,
+        float frameFactor = 0.0f)
+    {
+        var effRows = Math.Max(1, rows);
+        var effCols = Math.Max(1, cols);
+        var effCount = Math.Max(1, arrayCount);
+        var elemScalars = effRows * effCols;
+        var result = new float[elemScalars * effCount];
+
+        var baseHash = 2166136261u;
+        foreach (var c in name)
+        {
+            baseHash ^= c;
+            baseHash *= 16777619u;
+        }
+
+        for (var a = 0; a < effCount; a++)
+        {
+            var h = baseHash ^ (uint)((a + 1) * 0x9E3779B9u);
+            var s0 = 0.88f + (HashUnit(ref h) * 0.10f) + (0.02f * frameFactor);
+            var s1 = 0.88f + (HashUnit(ref h) * 0.10f) - (0.02f * frameFactor);
+            var s2 = 0.88f + (HashUnit(ref h) * 0.10f);
+            var r01 = ((HashUnit(ref h) * 2f) - 1f) * 0.05f;
+            var r02 = ((HashUnit(ref h) * 2f) - 1f) * 0.05f;
+            var r12 = ((HashUnit(ref h) * 2f) - 1f) * 0.05f;
+            var tx = (((HashUnit(ref h) * 2f) - 1f) * 0.05f) + (0.015f * frameFactor);
+            var ty = (((HashUnit(ref h) * 2f) - 1f) * 0.05f) - (0.015f * frameFactor);
+            var tz = ((HashUnit(ref h) * 2f) - 1f) * 0.05f;
+
+            // Column-major 4x4 affine transform matching Unity's mObj convention:
+            // row 0..2 = columns 0..2 with w=0, row 3 = translation column (tx, ty, tz, 1).
+            float[] m4 =
+            [
+                s0,   r01, -r02, 0.0f,
+               -r01,  s1,   r12, 0.0f,
+                r02, -r12,  s2,  0.0f,
+                tx,   ty,   tz,  1.0f,
+            ];
+
+            var dstBase = a * elemScalars;
+            for (var r = 0; r < effRows; r++)
             {
-                if (v.Name is "unity_ObjectToWorld" or "unity_MatrixVP" or "UNITY_MATRIX_MVP" or
-                    "glstate_matrix_mvp" or "unity_MatrixV" or "glstate_matrix_modelview0" or "UNITY_MATRIX_MV")
+                for (var c = 0; c < effCols; c++)
                 {
-                    return true;
+                    var val = r < 4 && c < 4
+                        ? m4[(r * 4) + c]
+                        : r == c ? 1.0f : 0.0f;
+                    result[dstBase + (r * effCols) + c] = val;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static float HashUnit(ref uint h)
+    {
+        h ^= h >> 13;
+        h *= 16777619u;
+        h ^= h >> 15;
+        return (h & 0xFFFFu) / 65535.0f;
+    }
+
+    public static bool UsesTransformMatrix(params CompiledStageBindings?[] stages)
+    {
+        foreach (var stage in stages)
+        {
+            if (stage is null)
+                continue;
+
+            foreach (var cb in stage.ConstantBuffers.Values)
+            {
+                foreach (var v in cb.Vars)
+                {
+                    if (v.Name is "unity_ObjectToWorld" or "unity_MatrixVP" or "UNITY_MATRIX_MVP" or
+                        "glstate_matrix_mvp" or "unity_MatrixV" or "glstate_matrix_modelview0" or "UNITY_MATRIX_MV")
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -189,6 +421,101 @@ public static class ProbeUniforms
 
     public static float[] InvertColMajor(float[] m) =>
         Matrix4x4.Invert(FromFlat(m), out var inv) ? ToFlat(inv) : ToFlat(Matrix4x4.Identity);
+
+    private static int ComputeVarByteSpan(ShaderVarBinding v)
+    {
+        var rows = Math.Max(1, v.Rows);
+        var cols = Math.Max(1, v.Cols);
+        var arrayCount = Math.Max(1, v.ArraySize);
+        if (v.IsMatrix)
+            return arrayCount * rows * 16;
+
+        return v.ArraySize > 0
+            ? ((arrayCount - 1) * 16) + (rows * cols * 4)
+            : rows * cols * 4;
+    }
+
+    private static ShaderVariableType ResolveVarType(
+        string name,
+        StageReflectionInfo stageRefl,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints)
+    {
+        if (stageRefl.VariableTypes.TryGetValue(name, out var reflected))
+            return reflected;
+
+        return propHints.TryGetValue(name, out var prop) && prop.Type == 5
+            ? ShaderVariableType.Int
+            : ShaderVariableType.Float;
+    }
+
+    private static void WriteVarToBuffer(
+        byte[] raw,
+        ShaderVarBinding v,
+        int rows,
+        int cols,
+        int arrayCount,
+        float[] vals,
+        ShaderVariableType varType)
+    {
+        var valIdx = 0;
+        if (v.IsMatrix)
+        {
+            var matStride = rows * 16;
+            for (var a = 0; a < arrayCount; a++)
+            {
+                var matBase = v.Offset + (a * matStride);
+                for (var r = 0; r < rows; r++)
+                {
+                    var rowBase = matBase + (r * 16);
+                    for (var c = 0; c < cols; c++)
+                    {
+                        WriteScalar(raw, rowBase + (c * 4), vals[valIdx % vals.Length], varType);
+                        valIdx++;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        var elemScalars = rows * cols;
+        for (var a = 0; a < arrayCount; a++)
+        {
+            var elemBase = v.ArraySize > 0 ? v.Offset + (a * 16) : v.Offset;
+            for (var i = 0; i < elemScalars; i++)
+            {
+                WriteScalar(raw, elemBase + (i * 4), vals[valIdx % vals.Length], varType);
+                valIdx++;
+            }
+        }
+    }
+
+    private static void WriteScalar(byte[] raw, int off, float value, ShaderVariableType varType)
+    {
+        if (off < 0 || off + 4 > raw.Length)
+            return;
+
+        switch (varType)
+        {
+            case ShaderVariableType.Int:
+                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), ToBoundedInt(value));
+                break;
+            case ShaderVariableType.UInt:
+                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(off, 4), (uint)Math.Max(0, ToBoundedInt(value)));
+                break;
+            case ShaderVariableType.Bool:
+                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), value > 0.5f ? 1 : 0);
+                break;
+            default:
+                BinaryPrimitives.WriteSingleLittleEndian(raw.AsSpan(off, 4), value);
+                break;
+        }
+    }
+
+    private static int ToBoundedInt(float value) =>
+        value is >= 0f and <= 1f && Math.Abs(value - MathF.Round(value)) > 1e-3f
+            ? (int)Math.Clamp(MathF.Round(value * 3f), 0f, 3f)
+            : (int)Math.Clamp(MathF.Round(value), -4096f, 4096f);
 
     private static Matrix4x4 FromFlat(float[] m) =>
         new(

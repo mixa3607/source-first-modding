@@ -274,6 +274,44 @@ public sealed class ProfileSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task UnityProjectRootPlaceholderResolvesFromLocalDirAndRejectsTraversal()
+    {
+        var unityDir = Directory.CreateTempSubdirectory("sfm-unity-local-").FullName;
+        try
+        {
+            var buildDir = Path.Combine(unityDir, "Builds/StandaloneWindows64");
+            Directory.CreateDirectory(buildDir);
+            File.WriteAllText(Path.Combine(buildDir, "TestGame.exe"), "rebuilt-exe");
+
+            File.WriteAllText(Path.Combine(_repo, "game.local.yaml"), $"unityProject:\n  localDir: {unityDir}\n");
+            Configure("""
+                      layers:
+                        - name: rebuilt
+                          root: $unityProject/Builds/StandaloneWindows64
+                          operations:
+                            - {mode: copy, path: /}
+                      """);
+
+            Assert.Equal(0, await Prepare());
+            Assert.Equal("rebuilt-exe", File.ReadAllText(Path.Combine(Output, "TestGame.exe")));
+
+            // Escaping unityProject.localDir via '..' must be refused.
+            Configure("""
+                      layers:
+                        - name: escaped
+                          root: $unityProject/../outside
+                          operations:
+                            - {mode: copy, path: /}
+                      """);
+            Assert.NotEqual(0, await Prepare());
+        }
+        finally
+        {
+            Directory.Delete(unityDir, true);
+        }
+    }
+
+    [Fact]
     public async Task CopySyncToleratesSingleNtfsTickMtimeDriftAndDetectsLargerChanges()
     {
         Configure("""

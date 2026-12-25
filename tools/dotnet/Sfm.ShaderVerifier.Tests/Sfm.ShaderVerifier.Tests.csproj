@@ -13,4 +13,7 @@
     <ProjectReference Include="..\Sfm.UnityShaderCompiler\Sfm.UnityShaderCompiler.csproj" />
     <PackageReference Include="xunit.v3" Version="4.0.3" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures\Corpus\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

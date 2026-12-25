@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using JetBrains.Annotations;
 using Sfm.Common.Services;
 
@@ -22,7 +23,7 @@ public sealed class UnityProjectFixesService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static string DeterministicGuid(string seed) =>
+    internal static string DeterministicGuid(string seed) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)).AsSpan(0, 16));
 
     public bool WriteFolderMetaIfMissing(string projectRoot, string dirPath, ISet<string>? reservedGuids = null)
@@ -98,6 +99,78 @@ public sealed class UnityProjectFixesService
               assetBundleVariant: 
             """ + "\n");
 
+    public void EnsureAssetMetas(string projectRoot)
+    {
+        var assetsDir = Path.Combine(projectRoot, "Assets");
+        if (!Directory.Exists(assetsDir))
+            return;
+
+        foreach (var dir in Directory.EnumerateDirectories(assetsDir, "*", SearchOption.AllDirectories))
+            WriteFolderMetaIfMissing(projectRoot, dir);
+
+        foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+        {
+            if (file.EndsWith(".cs", StringComparison.Ordinal))
+                WriteCsMetaIfMissing(projectRoot, file);
+            else if (file.EndsWith(".asmdef", StringComparison.Ordinal))
+                WriteAsmdefMetaIfMissing(projectRoot, file);
+        }
+    }
+
+    public (int Copied, int Skipped) OverlayScripts(
+        string srcDir,
+        string destRoot,
+        string projectRoot,
+        IReadOnlyList<Regex> excludeMatchers,
+        bool dryRun)
+    {
+        var copied = 0;
+        var skipped = 0;
+
+        foreach (var srcFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
+        {
+            var rel = PathSafety.GetRelativeUnixPath(srcDir, srcFile);
+            if (UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
+            {
+                skipped++;
+                continue;
+            }
+
+            var destFile = Path.Combine(destRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (!dryRun)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
+                FileOps.CopyFileIfChanged(srcFile, destFile);
+                if (rel.EndsWith(".cs", StringComparison.Ordinal))
+                    WriteCsMetaIfMissing(projectRoot, destFile);
+            }
+
+            copied++;
+        }
+
+        return (copied, skipped);
+    }
+
+    public static void EnsureUnityScriptExecutable(string targetDir, bool dryRun)
+    {
+        var unitySh = Path.Combine(targetDir, "Tools", "unity.sh");
+        if (dryRun || !OperatingSystem.IsLinux() || !File.Exists(unitySh))
+            return;
+
+        try
+        {
+            File.SetUnixFileMode(
+                unitySh,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        catch (IOException)
+        {
+            // NTFS/drvfs mounts may ignore POSIX mode bits.
+        }
+    }
+
     public bool RemovePluginAndMeta(string targetDir, string relDll, bool dryRun)
     {
         var fullDll = Path.Combine(targetDir, relDll.Replace('/', Path.DirectorySeparatorChar));
@@ -161,13 +234,13 @@ public sealed class UnityProjectFixesService
         return new ManifestPatchResult(packages.Count, updated);
     }
 
-    public List<ShadowedResourceWarning> FindShadowedResources(string projectDir)
+    internal static Dictionary<string, List<string>> CollectAssetRuntimeResources(string projectDir)
     {
+        var assetResources = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var assetsDir = Path.Combine(projectDir, "Assets");
         if (!Directory.Exists(assetsDir))
-            return [];
+            return assetResources;
 
-        var assetResources = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, relPath) in EnumerateRuntimeResources(projectDir, assetsDir, skipTestsDir: false))
         {
             if (!assetResources.TryGetValue(key, out var list))
@@ -179,6 +252,12 @@ public sealed class UnityProjectFixesService
             list.Add(relPath);
         }
 
+        return assetResources;
+    }
+
+    public List<ShadowedResourceWarning> FindShadowedResources(string projectDir)
+    {
+        var assetResources = CollectAssetRuntimeResources(projectDir);
         if (assetResources.Count == 0)
             return [];
 
@@ -225,7 +304,7 @@ public sealed class UnityProjectFixesService
             foreach (var sub in Directory.EnumerateDirectories(dir))
             {
                 var name = Path.GetFileName(sub);
-                if (IsIgnoredUnityFolder(name)
+                if (UnityResourcePathRules.HasIgnoredUnitySegment(name)
                     || string.Equals(name, "Editor", StringComparison.OrdinalIgnoreCase)
                     || (skipTestsDir && string.Equals(name, "Tests", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -236,10 +315,9 @@ public sealed class UnityProjectFixesService
                 {
                     foreach (var file in EnumerateResourceFiles(sub))
                     {
-                        var relUnderRes = PathSafety.GetRelativeUnixPath(sub, file);
-                        var ext = Path.GetExtension(relUnderRes);
-                        var key = string.IsNullOrEmpty(ext) ? relUnderRes : relUnderRes[..^ext.Length];
-                        yield return (key, PathSafety.GetRelativeUnixPath(projectRoot, file));
+                        var relFromScan = PathSafety.GetRelativeUnixPath(scanRoot, file);
+                        if (UnityResourcePathRules.TryExtractRuntimeResourceKey(relFromScan, out var key))
+                            yield return (key, PathSafety.GetRelativeUnixPath(projectRoot, file));
                     }
 
                     continue;
@@ -258,29 +336,15 @@ public sealed class UnityProjectFixesService
         {
             var dir = pending.Pop();
             foreach (var file in Directory.EnumerateFiles(dir))
-            {
-                var name = Path.GetFileName(file);
-                if (name.StartsWith('.')
-                    || name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
                 yield return file;
-            }
 
             foreach (var sub in Directory.EnumerateDirectories(dir))
             {
-                if (!IsIgnoredUnityFolder(Path.GetFileName(sub)))
+                if (!UnityResourcePathRules.HasIgnoredUnitySegment(Path.GetFileName(sub)))
                     pending.Push(sub);
             }
         }
     }
-
-    private static bool IsIgnoredUnityFolder(string name) =>
-        string.IsNullOrEmpty(name) || name.StartsWith('.') || name.EndsWith('~');
 
     private static void WriteMetaIfMissing(string assetPath, string seedPrefix, string projectRoot, Func<string, string> buildMeta)
     {

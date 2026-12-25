@@ -44,6 +44,16 @@ Rules:
      `ShadowCaster` passes cleanly. In `struct Input`, name UV fields `uv_<TexPropName>` (e.g. `float2 uv_Base_Color;`
      or `float2 uv_texcoord;`), NEVER `uv0` (Unity's surface preprocessor expands `uv<X>` into `<X>_ST`, causing
      `unexpected integer constant`).
+   - If `context.md` or the original symbol table shows `unity_NHxRoughness` (BRDF3 / Tier1 PBS without
+     `unity_SpecCube1` blending or box projection), inspect `UnityPBSLighting.cginc` and `UnityStandardBRDF.cginc` via
+     `read_shader_include` and use `#pragma target 2.5` or `#define UNITY_PBS_USE_BRDF3 1` / custom `Lighting*` calling
+     `BRDF3_Unity_PBS` instead of forcing Tier3 BRDF1.
+   - In Surface Shaders whose `surf()` uses `IN.screenPos` with `clip(...)`, Unity 2022 populates `IN.screenPos` in
+     `UNITY_PASS_META` whereas older Unity versions left it zero-initialized; if Pass 3 (`META`) diverges on
+     `screenPos`, guard the `screenPos`-dependent `clip(...)` with `#ifdef UNITY_PASS_META` to match the original Meta
+     pass DXBC.
+   - `#pragma target` directives (`#pragma target 4.5` / `5.0` for `Texture2DArray.Gather`, `sample` interpolation,
+     `StructuredBuffer`, UAVs, GS/HS/DS; `#pragma target 2.5` for BRDF3) are faithfully compiled by `check_shader`.
    - Check 3Dmigoto's math carefully (`trunc` vs `floor`, `saturate`, `UnpackNormal`, `UnityObjectToClipPos`,
      `ComputeGrabScreenPos`, `UNITY_TRANSFER_FOG`/`UNITY_APPLY_FOG`, `UnityGet2DClipping`, packed swizzles like `w2.xzz`
      representing scalar `.x`). When 3Dmigoto shows `asint(cbX[Y].z)` or `asuint(cbX[Y].z)` on a material uniform,

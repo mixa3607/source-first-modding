@@ -60,6 +60,28 @@ Deno.test("scanProjectShaders via Sfm.Tools discovers dummy shaders with meta GU
     });
     assertExists(byName);
     assertEquals(byName.assetPath, "Assets/Resources/Real.shader");
+
+    // Duplicate ShaderLab names must NOT match by name alone (T-19).
+    const ambiguous = findProjectShaderTarget(
+      [
+        {
+          shaderName: "Custom/Dup",
+          assetPath: "Assets/Shader/Custom_Dup.shader",
+          fullPath: "/tmp/Custom_Dup.shader",
+          guid: "11111111111111111111111111111111",
+          isDummy: true,
+        },
+        {
+          shaderName: "Custom/Dup",
+          assetPath: "Assets/Shader/Custom_Dup_0.shader",
+          fullPath: "/tmp/Custom_Dup_0.shader",
+          guid: "22222222222222222222222222222222",
+          isDummy: true,
+        },
+      ],
+      { guid: null, assetPath: null, shaderName: "Custom/Dup" },
+    );
+    assertEquals(ambiguous, null);
   } finally {
     await Deno.remove(tmp, { recursive: true });
   }

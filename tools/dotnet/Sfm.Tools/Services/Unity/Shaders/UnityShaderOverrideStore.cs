@@ -56,7 +56,8 @@ public sealed record ProjectShaderScanResult(
     string ProjectDir,
     string? StaleDir,
     List<ProjectShaderInfo> Shaders,
-    List<string> DummyShaderNames);
+    List<string> DummyShaderNames,
+    List<RemainingDummyShader>? DummyShaders = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderOverlayResult(
@@ -129,30 +130,97 @@ internal sealed class UnityShaderOverrideStore
         string unityDbPath,
         string primaryRoot)
     {
-        var dbByName = UnityShaderIndexRepository.QueryShaderRecords(unityDbPath)
-            .ToDictionary(r => r.Name, StringComparer.Ordinal);
+        var dbByName = new Dictionary<string, List<UnityShaderDbRecord>>(StringComparer.Ordinal);
+        foreach (var rec in UnityShaderIndexRepository.QueryShaderRecords(unityDbPath, primaryRoot))
+        {
+            if (!dbByName.TryGetValue(rec.Name, out var list))
+            {
+                list = [];
+                dbByName[rec.Name] = list;
+            }
+
+            list.Add(rec);
+        }
+
+        var shaCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string? TryGetSha(string fullJsonPath)
+        {
+            if (!File.Exists(fullJsonPath))
+                return null;
+            if (!shaCache.TryGetValue(fullJsonPath, out var sha))
+            {
+                sha = UnityShaderHash.ComputeSourceSha256FromFile(fullJsonPath);
+                shaCache[fullJsonPath] = sha;
+            }
+
+            return sha;
+        }
 
         var results = new List<ShaderOverrideInspection>(entries.Count);
         foreach (var entry in entries)
         {
-            if (!dbByName.TryGetValue(entry.Sidecar.ShaderName, out var dbRec))
+            if (!dbByName.TryGetValue(entry.Sidecar.ShaderName, out var candidates) || candidates.Count == 0)
             {
                 results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.MissingUpstream, null));
                 continue;
             }
 
-            var fullJsonPath = Path.Combine(primaryRoot, dbRec.JsonPath);
-            if (!File.Exists(fullJsonPath))
+            // Priority 1: exact SourceSha256 match across all candidates with an existing dump
+            UnityShaderDbRecord? shaMatch = null;
+            foreach (var cand in candidates)
             {
-                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.MissingDump, dbRec, fullJsonPath));
+                var fullJson = Path.Combine(primaryRoot, cand.JsonPath);
+                var sha = TryGetSha(fullJson);
+                if (sha is not null && string.Equals(sha, entry.Sidecar.SourceSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    shaMatch = cand;
+                    break;
+                }
+            }
+
+            if (shaMatch is not null)
+            {
+                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.Valid, shaMatch));
                 continue;
             }
 
-            var currentSha = UnityShaderHash.ComputeSourceSha256FromFile(fullJsonPath);
+            // Priority 2: Guid -> Priority 3: AssetPath -> Priority 4: sole candidate
+            UnityShaderDbRecord? matched = null;
+            if (!string.IsNullOrWhiteSpace(entry.Sidecar.Guid))
+            {
+                matched = candidates.FirstOrDefault(c =>
+                    string.Equals(c.Guid, entry.Sidecar.Guid, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (matched is null && !string.IsNullOrWhiteSpace(entry.Sidecar.AssetPath))
+            {
+                var norm = entry.Sidecar.AssetPath.Replace('\\', '/');
+                matched = candidates.FirstOrDefault(c =>
+                    string.Equals(c.AssetPath, norm, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (matched is null && candidates.Count == 1)
+                matched = candidates[0];
+
+            if (matched is null)
+            {
+                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.Stale, null));
+                continue;
+            }
+
+            var fullJsonPath = Path.Combine(primaryRoot, matched.JsonPath);
+            var currentSha = TryGetSha(fullJsonPath);
+            if (currentSha is null)
+            {
+                results.Add(new ShaderOverrideInspection(entry, ShaderOverrideStatus.MissingDump, matched, fullJsonPath));
+                continue;
+            }
+
             var status = string.Equals(currentSha, entry.Sidecar.SourceSha256, StringComparison.OrdinalIgnoreCase)
                 ? ShaderOverrideStatus.Valid
                 : ShaderOverrideStatus.Stale;
-            results.Add(new ShaderOverrideInspection(entry, status, dbRec));
+            results.Add(new ShaderOverrideInspection(entry, status, matched));
         }
 
         return results;
@@ -164,10 +232,11 @@ internal sealed class UnityShaderOverrideStore
         var assetsDir = Path.Combine(fullProjectDir, "Assets");
         var staleDir = string.IsNullOrWhiteSpace(overridesDir) ? null : ResolveStaleDir(overridesDir);
         if (!Directory.Exists(assetsDir))
-            return new ProjectShaderScanResult(fullProjectDir, staleDir, [], []);
+            return new ProjectShaderScanResult(fullProjectDir, staleDir, [], [], []);
 
         var shaders = new List<ProjectShaderInfo>();
         var dummyNames = new HashSet<string>(StringComparer.Ordinal);
+        var dummyShaders = new List<RemainingDummyShader>();
 
         foreach (var file in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
                      .OrderBy(p => p, StringComparer.Ordinal))
@@ -179,14 +248,18 @@ internal sealed class UnityShaderOverrideStore
 
             shaders.Add(new ProjectShaderInfo(shaderName, rel, file, guid, isDummy));
             if (isDummy)
+            {
                 dummyNames.Add(shaderName);
+                dummyShaders.Add(new RemainingDummyShader(shaderName, rel, guid));
+            }
         }
 
         return new ProjectShaderScanResult(
             fullProjectDir,
             staleDir,
             shaders,
-            dummyNames.OrderBy(n => n, StringComparer.Ordinal).ToList());
+            dummyNames.OrderBy(n => n, StringComparer.Ordinal).ToList(),
+            dummyShaders);
     }
 
     public ShaderOverlayResult OverlayIntoProject(
@@ -215,7 +288,7 @@ internal sealed class UnityShaderOverrideStore
 
         var byGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var byAssetPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var byName = new Dictionary<string, string>(StringComparer.Ordinal);
+        var byName = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 
         foreach (var file in Directory.EnumerateFiles(assetsDir, "*.shader", SearchOption.AllDirectories)
                      .OrderBy(p => p, StringComparer.Ordinal))
@@ -227,8 +300,20 @@ internal sealed class UnityShaderOverrideStore
                 byGuid.TryAdd(guid, file);
 
             if (UnityAssetIndexer.TryInspectShader(file, out var shaderName, out _))
-                byName.TryAdd(shaderName, file);
+            {
+                if (!byName.TryGetValue(shaderName, out var list))
+                {
+                    list = [];
+                    byName[shaderName] = list;
+                }
+
+                list.Add(file);
+            }
         }
+
+        var nameCounts = entries
+            .GroupBy(e => e.Sidecar.ShaderName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
 
         var overlaid = new List<string>();
         var unmatched = new List<string>();
@@ -238,7 +323,10 @@ internal sealed class UnityShaderOverrideStore
             var target = ResolveTargetShaderFile(entry.Sidecar, byGuid, byAssetPath, byName);
             if (target is null || !PathSafety.IsWithinRoot(assetsDir, target))
             {
-                unmatched.Add(entry.Sidecar.ShaderName);
+                var label = nameCounts[entry.Sidecar.ShaderName] > 1
+                    ? entry.Sidecar.Slug
+                    : entry.Sidecar.ShaderName;
+                unmatched.Add(label);
                 continue;
             }
 
@@ -263,10 +351,14 @@ internal sealed class UnityShaderOverrideStore
         string unityDbPath,
         string primaryRoot)
     {
+        var nameCounts = entries
+            .GroupBy(e => e.Sidecar.ShaderName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var problems = new List<string>();
         foreach (var inspection in InspectOverrides(entries, unityDbPath, primaryRoot))
         {
-            var name = inspection.Entry.Sidecar.ShaderName;
+            var sidecar = inspection.Entry.Sidecar;
+            var name = nameCounts[sidecar.ShaderName] > 1 ? sidecar.Slug : sidecar.ShaderName;
             switch (inspection.Status)
             {
                 case ShaderOverrideStatus.MissingUpstream:
@@ -293,7 +385,7 @@ internal sealed class UnityShaderOverrideStore
         ReconstructedShaderSidecar sidecar,
         IReadOnlyDictionary<string, string> byGuid,
         IReadOnlyDictionary<string, string> byAssetPath,
-        IReadOnlyDictionary<string, string> byName)
+        IReadOnlyDictionary<string, List<string>> byName)
     {
         if (!string.IsNullOrWhiteSpace(sidecar.Guid) && byGuid.TryGetValue(sidecar.Guid, out var byGuidHit))
             return byGuidHit;
@@ -305,6 +397,9 @@ internal sealed class UnityShaderOverrideStore
                 return byPathHit;
         }
 
-        return byName.TryGetValue(sidecar.ShaderName, out var byNameHit) ? byNameHit : null;
+        // Forbid ambiguous name-only fallback when multiple project shaders share ShaderName.
+        return byName.TryGetValue(sidecar.ShaderName, out var byNameHits) && byNameHits.Count == 1
+            ? byNameHits[0]
+            : null;
     }
 }

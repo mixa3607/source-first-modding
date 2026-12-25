@@ -22,11 +22,21 @@ export interface PolishActiveTaskSpec {
   polishedOutputPath: string;
 }
 
+export interface LastVerifiedPlan {
+  planText: string;
+  result: ApplyResult;
+}
+
+export interface PolishSlotUnbindResult {
+  attempts: VerificationAttempt[];
+  lastVerified: LastVerifiedPlan | null;
+}
+
 export interface PolishMcpSlotHandle {
   index: number;
   connection: McpConnection;
   bindTask: (task: PolishActiveTaskSpec) => void;
-  unbindTask: () => VerificationAttempt[];
+  unbindTask: () => PolishSlotUnbindResult;
 }
 
 export function startPolishMcpServer(options: {
@@ -46,16 +56,19 @@ export function startPolishMcpServer(options: {
     const authorization = `Bearer ${token}`;
     let activeTask: PolishActiveTaskSpec | null = null;
     let attempts: VerificationAttempt[] = [];
+    let lastVerified: LastVerifiedPlan | null = null;
 
     function bindTask(task: PolishActiveTaskSpec): void {
       activeTask = task;
       attempts = [];
+      lastVerified = null;
     }
 
-    function unbindTask(): VerificationAttempt[] {
+    function unbindTask(): PolishSlotUnbindResult {
       activeTask = null;
-      const snapshot = attempts;
+      const snapshot = { attempts, lastVerified };
       attempts = [];
+      lastVerified = null;
       return snapshot;
     }
 
@@ -65,6 +78,7 @@ export function startPolishMcpServer(options: {
       if (!bound) throw new Error(`No active polish task is bound to slot ${index}`);
 
       const boundAttempts = attempts;
+      const planBefore = await Deno.readTextFile(bound.planPath).catch(() => null);
       const result = await activeChecks.track(
         options.verifySemaphore.run(
           () =>
@@ -82,6 +96,9 @@ export function startPolishMcpServer(options: {
       );
 
       if (activeTask === bound) {
+        const planAfter = planBefore !== null ? await Deno.readTextFile(bound.planPath).catch(() => null) : null;
+        lastVerified = planBefore !== null && planAfter === planBefore ? { planText: planBefore, result } : null;
+
         boundAttempts.push({
           attempt: boundAttempts.length + 1,
           timestamp: new Date().toISOString(),

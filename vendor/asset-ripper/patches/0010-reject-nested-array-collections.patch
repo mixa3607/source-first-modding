@@ -1,0 +1,35 @@
+diff --git a/Source/AssetRipper.SerializationLogic/Extensions/TypeDescriptorExtensions.cs b/Source/AssetRipper.SerializationLogic/Extensions/TypeDescriptorExtensions.cs
+index 6c0a19f02..111111111 100644
+--- a/Source/AssetRipper.SerializationLogic/Extensions/TypeDescriptorExtensions.cs
++++ b/Source/AssetRipper.SerializationLogic/Extensions/TypeDescriptorExtensions.cs
+@@ -19,7 +19,13 @@ internal static class TypeDescriptorExtensions
+ 
+ 	public static bool IsAssignableTo(this ITypeDescriptor typeRef, string ns, string name, RuntimeContext? runtimeContext)
+ 	{
+-		if (typeRef.ToTypeSignature(runtimeContext) is GenericInstanceTypeSignature genericInstanceTypeSignature)
++		TypeSignature typeSig = typeRef.ToTypeSignature(runtimeContext);
++		if (typeSig is SzArrayTypeSignature or ArrayTypeSignature)
++		{
++			return ns == "System" && name is "Array" or "Object";
++		}
++
++		if (typeSig is GenericInstanceTypeSignature genericInstanceTypeSignature)
+ 		{
+ 			return genericInstanceTypeSignature.GenericType.IsAssignableTo(ns, name, runtimeContext);
+ 		}
+diff --git a/Source/AssetRipper.SerializationLogic/FieldSerializer.Logic.cs b/Source/AssetRipper.SerializationLogic/FieldSerializer.Logic.cs
+index 4b6c92d80..222222222 100644
+--- a/Source/AssetRipper.SerializationLogic/FieldSerializer.Logic.cs
++++ b/Source/AssetRipper.SerializationLogic/FieldSerializer.Logic.cs
+@@ -201,6 +201,11 @@ public readonly partial struct FieldSerializer(UnityVersion version, RuntimeCont
+ 
+ 	private bool IsReferenceTypeSerializable(TypeSignature fieldType)
+ 	{
++		if (fieldType is SzArrayTypeSignature or ArrayTypeSignature)
++		{
++			return false;
++		}
++
+ 		if (fieldType is CorLibTypeSignature { ElementType: ElementType.String } corLibTypeSignature)
+ 		{
+ 			return IsSerializablePrimitive(corLibTypeSignature);

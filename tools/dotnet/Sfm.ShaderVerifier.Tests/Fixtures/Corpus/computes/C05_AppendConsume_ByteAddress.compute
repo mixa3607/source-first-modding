@@ -1,0 +1,21 @@
+#pragma kernel CSAppendAndRaw
+
+ConsumeStructuredBuffer<float4> _ConsumeBuf;
+AppendStructuredBuffer<float4> _AppendBuf;
+RWByteAddressBuffer _RawOut;
+
+[numthreads(64, 1, 1)]
+void CSAppendAndRaw(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 256u)
+        return;
+
+    float4 item = _ConsumeBuf.Consume();
+    if (item.x > 0.0)
+    {
+        _AppendBuf.Append(item * 0.75 + float4(0.1, 0.2, 0.3, 0.4));
+    }
+
+    float4 packed = float4((float)id.x * 0.01 + 0.1, (float)(id.x & 7u) * 0.1 + 0.2, 0.5, 1.0);
+    _RawOut.Store4(id.x * 16u, asuint(packed));
+}

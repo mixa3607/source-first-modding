@@ -1,14 +1,12 @@
 using System.Diagnostics;
 using System.Text;
-using CliWrap;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
-using Sfm.Tools.Services.Lfs;
 using Sfm.Tools.Services.Unity.Bootstrap;
 using Sfm.Tools.Services.Unity.Project;
-using Sfm.Tools.Services.Unity.Yaml;
+using Sfm.Tools.Services.Unity.Upgrade;
 
 namespace Sfm.Tools.Commands.Unity;
 
@@ -58,26 +56,11 @@ internal sealed record UnityUpgradeSummary(
         bool dryRun,
         long durationMs) =>
         new(
-            TargetDir: targetDir,
-            WorkBranch: workBranch,
-            FromRef: fromRef,
-            ToRef: toRef,
-            BaseCommit: baseCommit,
-            TargetCommit: targetCommit,
-            DryRun: dryRun,
-            NoUpstreamChanges: true,
-            MergeHeadWritten: false,
-            UnchangedAssets: 0,
-            FastForwarded: 0,
-            Added: 0,
-            Deleted: 0,
-            Merged3Way: 0,
-            MergedFiles: [],
-            ProtectedShaders: [],
-            DeletedUpstreamModifiedLocally: [],
-            SkippedDeletedLocally: [],
-            Conflicts: [],
-            DurationMs: durationMs);
+            targetDir, workBranch, fromRef, toRef, baseCommit, targetCommit, dryRun,
+            NoUpstreamChanges: true, MergeHeadWritten: false,
+            UnchangedAssets: 0, FastForwarded: 0, Added: 0, Deleted: 0, Merged3Way: 0,
+            MergedFiles: [], ProtectedShaders: [], DeletedUpstreamModifiedLocally: [],
+            SkippedDeletedLocally: [], Conflicts: [], DurationMs: durationMs);
 }
 
 internal sealed class UnityUpgradeService(
@@ -143,7 +126,7 @@ internal sealed class UnityUpgradeService(
         }
 
         var workHeadCommit = await git.RevParseCommitAsync("HEAD", cancellationToken);
-        var resolvedToRef = await TryDescribeUpstreamTagAsync(git, targetCommit, cancellationToken) ?? requestedToRef;
+        var resolvedToRef = await UnityUpgradeGitHelper.TryDescribeUpstreamTagAsync(git, targetCommit, cancellationToken) ?? requestedToRef;
 
         string resolvedFromRef;
         string baseCommit;
@@ -158,8 +141,8 @@ internal sealed class UnityUpgradeService(
             baseCommit = await git.MergeBaseAsync(workHeadCommit, targetCommit, cancellationToken)
                 ?? throw new InvalidOperationException(
                     $"Could not find a common merge-base between '{workBranch}' and '{resolvedToRef}'. Pass --from <ref> explicitly.");
-            resolvedFromRef = await TryDescribeUpstreamTagAsync(git, baseCommit, cancellationToken)
-                ?? ShortSha(baseCommit, 12);
+            resolvedFromRef = await UnityUpgradeGitHelper.TryDescribeUpstreamTagAsync(git, baseCommit, cancellationToken)
+                ?? UnityUpgradeGitHelper.ShortSha(baseCommit, 12);
         }
 
         if (string.Equals(baseCommit, targetCommit, StringComparison.Ordinal))
@@ -170,16 +153,77 @@ internal sealed class UnityUpgradeService(
 
         var ignoreCase = string.Equals(await git.TryGetConfigAsync("core.ignorecase", cancellationToken), "true", StringComparison.OrdinalIgnoreCase);
         var pathComparer = ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var lfsObjectsDir = await UnityUpgradeGitHelper.ResolveLfsObjectsDirAsync(git, targetDir, cancellationToken);
+        var lfsCtx = new LfsResolutionContext(git, targetDir, lfsObjectsDir);
 
-        var baseTree = await LsTreeAsync(git, baseCommit, pathComparer, cancellationToken);
-        var nextTree = await LsTreeAsync(git, targetCommit, pathComparer, cancellationToken);
-        var mainTree = await LsTreeAsync(git, workHeadCommit, pathComparer, cancellationToken);
+        var baseTree = await UnityUpgradeGitHelper.LsTreeAsync(git, baseCommit, pathComparer, cancellationToken);
+        var nextTree = await UnityUpgradeGitHelper.LsTreeAsync(git, targetCommit, pathComparer, cancellationToken);
+        var mainTree = await UnityUpgradeGitHelper.LsTreeAsync(git, workHeadCommit, pathComparer, cancellationToken);
 
-        var baseGuids = await BuildGuidIndexAsync(git, baseCommit, pathComparer, cancellationToken);
-        var nextGuids = await BuildGuidIndexAsync(git, targetCommit, pathComparer, cancellationToken);
-        var mainGuids = await BuildGuidIndexAsync(git, workHeadCommit, pathComparer, cancellationToken);
+        var baseGuids = await UnityUpgradeGitHelper.BuildGuidIndexAsync(git, baseCommit, baseTree, pathComparer, cancellationToken);
+        var nextGuids = await UnityUpgradeGitHelper.BuildGuidIndexAsync(git, targetCommit, nextTree, pathComparer, cancellationToken);
+        var mainGuids = await UnityUpgradeGitHelper.BuildGuidIndexAsync(git, workHeadCommit, mainTree, pathComparer, cancellationToken);
 
-        var state = new ProjectionState(pathComparer);
+        var state = new UpgradeProjectionState(pathComparer);
+        await ProjectGuidTrackedAssetsAsync(lfsCtx, state, baseTree, nextTree, mainTree, baseGuids, nextGuids, mainGuids, cancellationToken);
+        await ProjectNonGuidPathsAsync(lfsCtx, state, baseTree, nextTree, mainTree, baseGuids, nextGuids, cancellationToken);
+
+        foreach (var writtenPath in state.FastForwardBlobs.Keys
+                     .Concat(state.FilteredFastForwardWrites.Keys)
+                     .Concat(state.CleanMergedWrites.Keys)
+                     .Concat(state.ConflictDiskWrites.Keys)
+                     .Concat(state.ConflictStages.Keys))
+        {
+            state.PathsToRemove.Remove(writtenPath);
+        }
+
+        if (!dryRun)
+        {
+            await UnityUpgradeWorkingTreeApplier.ApplyAsync(lfsCtx, _fixes, state, nextTree, nextGuids, mainGuids, cancellationToken);
+
+            var mergeMsg = $"Upgrade Unity project ({resolvedFromRef} -> {resolvedToRef})";
+            await File.WriteAllTextAsync(mergeHeadPath, $"{targetCommit}\n", FileOps.Utf8NoBom, cancellationToken);
+            await File.WriteAllTextAsync(mergeMsgPath, $"{mergeMsg}\n", FileOps.Utf8NoBom, cancellationToken);
+
+            _logger.LogInformation(
+                "Staged GUID-mapped upgrade ({FromRef} -> {ToRef}) on '{WorkBranch}' with MERGE_HEAD={TargetCommit} (conflicts={Conflicts}).",
+                resolvedFromRef, resolvedToRef, workBranch, UnityUpgradeGitHelper.ShortSha(targetCommit), state.Conflicts.Count);
+        }
+
+        return new UnityUpgradeSummary(
+            TargetDir: targetDir,
+            WorkBranch: workBranch,
+            FromRef: resolvedFromRef,
+            ToRef: resolvedToRef,
+            BaseCommit: baseCommit,
+            TargetCommit: targetCommit,
+            DryRun: dryRun,
+            NoUpstreamChanges: false,
+            MergeHeadWritten: !dryRun,
+            UnchangedAssets: state.UnchangedAssets,
+            FastForwarded: state.FastForwardedCount,
+            Added: state.AddedCount,
+            Deleted: state.DeletedCount,
+            Merged3Way: state.Merged3WayCount,
+            MergedFiles: state.MergedFiles,
+            ProtectedShaders: state.ProtectedShaders,
+            DeletedUpstreamModifiedLocally: state.DeletedModifiedLocally,
+            SkippedDeletedLocally: state.SkippedDeletedLocally,
+            Conflicts: state.Conflicts.Select(static c => new UpgradeConflict(c.Path, c.Kind, c.Message)).ToList(),
+            DurationMs: sw.ElapsedMilliseconds);
+    }
+
+    private static async Task ProjectGuidTrackedAssetsAsync(
+        LfsResolutionContext lfsCtx,
+        UpgradeProjectionState state,
+        IReadOnlyDictionary<string, TreeBlob> baseTree,
+        IReadOnlyDictionary<string, TreeBlob> nextTree,
+        IReadOnlyDictionary<string, TreeBlob> mainTree,
+        GuidIndex baseGuids,
+        GuidIndex nextGuids,
+        GuidIndex mainGuids,
+        CancellationToken cancellationToken)
+    {
         var allGuids = new HashSet<string>(baseGuids.AssetPathByFileGuid.Keys, StringComparer.Ordinal);
         allGuids.UnionWith(nextGuids.AssetPathByFileGuid.Keys);
 
@@ -210,7 +254,7 @@ internal sealed class UnityUpgradeService(
             if (!mainGuids.TryGetUnit(guid, mainTree, out var mainU))
                 continue;
 
-            if (string.Equals(mainU.AssetBlob?.Oid, baseU.AssetBlob?.Oid, StringComparison.Ordinal) &&
+            if (await UnityUpgradeGitHelper.BlobsHaveSamePayloadAsync(lfsCtx, mainU.AssetBlob, baseU.AssetBlob, cancellationToken) &&
                 string.Equals(mainU.MetaBlob.Oid, baseU.MetaBlob.Oid, StringComparison.Ordinal))
             {
                 state.PathsToRemove.Add(mainU.AssetPath);
@@ -228,7 +272,7 @@ internal sealed class UnityUpgradeService(
         {
             var assetChanged = !string.Equals(baseU.AssetBlob?.Oid, nextU.AssetBlob?.Oid, StringComparison.Ordinal);
             var metaChanged = !string.Equals(baseU.MetaBlob.Oid, nextU.MetaBlob.Oid, StringComparison.Ordinal);
-            var pathChanged = !pathComparer.Equals(baseU.AssetPath, nextU.AssetPath);
+            var pathChanged = !state.PathComparer.Equals(baseU.AssetPath, nextU.AssetPath);
 
             if (!assetChanged && !metaChanged && !pathChanged)
             {
@@ -243,11 +287,11 @@ internal sealed class UnityUpgradeService(
             }
 
             var destAssetPath = mainU.AssetPath;
-            if (pathChanged && pathComparer.Equals(mainU.AssetPath, baseU.AssetPath))
+            if (pathChanged && state.PathComparer.Equals(mainU.AssetPath, baseU.AssetPath))
             {
                 if (mainTree.ContainsKey(nextU.AssetPath) && !state.PathsToRemove.Contains(nextU.AssetPath))
                 {
-                    state.Conflicts.Add(new UpgradeConflict(
+                    state.Conflicts.Add((
                         nextU.AssetPath,
                         "pathCollision",
                         $"Upstream moved '{baseU.AssetPath}' -> '{nextU.AssetPath}' (guid {guid}), but working branch already has another file there."));
@@ -259,18 +303,18 @@ internal sealed class UnityUpgradeService(
                 state.PathsToRemove.Add(mainU.MetaPath);
             }
 
-            var movedDest = !pathComparer.Equals(destAssetPath, mainU.AssetPath);
+            var movedDest = !state.PathComparer.Equals(destAssetPath, mainU.AssetPath);
             if (nextU.AssetBlob is { } nextAssetBlob)
             {
                 await ProjectBlob3WayAsync(
-                    git, state, destAssetPath, baseU.AssetBlob, nextAssetBlob, mainU.AssetBlob,
+                    lfsCtx, state, destAssetPath, baseU.AssetBlob, nextAssetBlob, mainU.AssetBlob,
                     movedDest, trackCounts: true, isMeta: false,
                     protectShader: destAssetPath.EndsWith(".shader", StringComparison.OrdinalIgnoreCase),
                     cancellationToken);
             }
 
             await ProjectBlob3WayAsync(
-                git, state, $"{destAssetPath}.meta", baseU.MetaBlob, nextU.MetaBlob, mainU.MetaBlob,
+                lfsCtx, state, $"{destAssetPath}.meta", baseU.MetaBlob, nextU.MetaBlob, mainU.MetaBlob,
                 movedDest, trackCounts: false, isMeta: true, protectShader: false, cancellationToken);
         }
 
@@ -282,9 +326,8 @@ internal sealed class UnityUpgradeService(
 
             if (mainTree.TryGetValue(nextU.AssetPath, out var existingMain) && !state.PathsToRemove.Contains(nextU.AssetPath))
             {
-                state.ConflictDiskWrites[nextU.AssetPath] = await git.RunBinaryAsync(["cat-file", "blob", existingMain.Oid], cancellationToken: cancellationToken);
                 state.ConflictStages[nextU.AssetPath] = new ConflictIndexStages(null, existingMain, nextU.AssetBlob ?? nextU.MetaBlob);
-                state.Conflicts.Add(new UpgradeConflict(
+                state.Conflicts.Add((
                     nextU.AssetPath,
                     "pathCollision",
                     $"Upstream added '{nextU.AssetPath}' (guid {guid}), but working branch already has a different file at that path."));
@@ -296,8 +339,19 @@ internal sealed class UnityUpgradeService(
             state.FastForwardBlobs[nextU.MetaPath] = nextU.MetaBlob;
             state.AddedCount++;
         }
+    }
 
-        var nonGuidPaths = new HashSet<string>(pathComparer);
+    private static async Task ProjectNonGuidPathsAsync(
+        LfsResolutionContext lfsCtx,
+        UpgradeProjectionState state,
+        IReadOnlyDictionary<string, TreeBlob> baseTree,
+        IReadOnlyDictionary<string, TreeBlob> nextTree,
+        IReadOnlyDictionary<string, TreeBlob> mainTree,
+        GuidIndex baseGuids,
+        GuidIndex nextGuids,
+        CancellationToken cancellationToken)
+    {
+        var nonGuidPaths = new HashSet<string>(state.PathComparer);
         foreach (var path in baseTree.Keys)
         {
             if (!baseGuids.OwnedTreePaths.Contains(path))
@@ -328,7 +382,7 @@ internal sealed class UnityUpgradeService(
                 }
 
                 await ProjectBlob3WayAsync(
-                    git, state, path, baseBlob, nextBlob, mainBlob,
+                    lfsCtx, state, path, baseBlob, nextBlob, mainBlob,
                     movedDest: false, trackCounts: true, isMeta: false, protectShader: false, cancellationToken);
             }
             else if (hasNext)
@@ -338,16 +392,15 @@ internal sealed class UnityUpgradeService(
                     state.FastForwardBlobs[path] = nextBlob;
                     state.AddedCount++;
                 }
-                else if (!string.Equals(mainBlob.Oid, nextBlob.Oid, StringComparison.Ordinal))
+                else if (!await UnityUpgradeGitHelper.BlobsHaveSamePayloadAsync(lfsCtx, mainBlob, nextBlob, cancellationToken))
                 {
-                    state.ConflictDiskWrites[path] = await git.RunBinaryAsync(["cat-file", "blob", mainBlob.Oid], cancellationToken: cancellationToken);
                     state.ConflictStages[path] = new ConflictIndexStages(null, mainBlob, nextBlob);
-                    state.Conflicts.Add(new UpgradeConflict(path, "addAddConflict", $"Both working branch and upstream added '{path}' with different contents."));
+                    state.Conflicts.Add((path, "addAddConflict", $"Both working branch and upstream added '{path}' with different contents."));
                 }
             }
             else if (hasMain)
             {
-                if (string.Equals(mainBlob.Oid, baseBlob.Oid, StringComparison.Ordinal))
+                if (await UnityUpgradeGitHelper.BlobsHaveSamePayloadAsync(lfsCtx, mainBlob, baseBlob, cancellationToken))
                 {
                     state.PathsToRemove.Add(path);
                     state.DeletedCount++;
@@ -358,44 +411,6 @@ internal sealed class UnityUpgradeService(
                 }
             }
         }
-
-        foreach (var writtenPath in state.FastForwardBlobs.Keys.Concat(state.CleanMergedWrites.Keys).Concat(state.ConflictDiskWrites.Keys))
-            state.PathsToRemove.Remove(writtenPath);
-
-        if (!dryRun)
-        {
-            await ApplyWorkingTreeUpdatesAsync(git, targetDir, state, nextTree, nextGuids, mainGuids, cancellationToken);
-
-            var mergeMsg = $"Upgrade Unity project ({resolvedFromRef} -> {resolvedToRef})";
-            await File.WriteAllTextAsync(mergeHeadPath, $"{targetCommit}\n", FileOps.Utf8NoBom, cancellationToken);
-            await File.WriteAllTextAsync(mergeMsgPath, $"{mergeMsg}\n", FileOps.Utf8NoBom, cancellationToken);
-
-            _logger.LogInformation(
-                "Staged GUID-mapped upgrade ({FromRef} -> {ToRef}) on '{WorkBranch}' with MERGE_HEAD={TargetCommit} (conflicts={Conflicts}).",
-                resolvedFromRef, resolvedToRef, workBranch, ShortSha(targetCommit), state.Conflicts.Count);
-        }
-
-        return new UnityUpgradeSummary(
-            TargetDir: targetDir,
-            WorkBranch: workBranch,
-            FromRef: resolvedFromRef,
-            ToRef: resolvedToRef,
-            BaseCommit: baseCommit,
-            TargetCommit: targetCommit,
-            DryRun: dryRun,
-            NoUpstreamChanges: false,
-            MergeHeadWritten: !dryRun,
-            UnchangedAssets: state.UnchangedAssets,
-            FastForwarded: state.FastForwardedCount,
-            Added: state.AddedCount,
-            Deleted: state.DeletedCount,
-            Merged3Way: state.Merged3WayCount,
-            MergedFiles: state.MergedFiles,
-            ProtectedShaders: state.ProtectedShaders,
-            DeletedUpstreamModifiedLocally: state.DeletedModifiedLocally,
-            SkippedDeletedLocally: state.SkippedDeletedLocally,
-            Conflicts: state.Conflicts,
-            DurationMs: sw.ElapsedMilliseconds);
     }
 
     private async Task<string> ResolveTargetDirAsync(UnityUpgradeOptions options, CancellationToken cancellationToken)
@@ -434,8 +449,8 @@ internal sealed class UnityUpgradeService(
     }
 
     private static async Task ProjectBlob3WayAsync(
-        GitRepoClient git,
-        ProjectionState state,
+        LfsResolutionContext lfsCtx,
+        UpgradeProjectionState state,
         string destPath,
         TreeBlob? baseBlob,
         TreeBlob nextBlob,
@@ -462,7 +477,7 @@ internal sealed class UnityUpgradeService(
         }
 
         if (protectShader && mainBlob is { } shaderMain &&
-            await ShouldProtectRecoveredShaderAsync(git, shaderMain.Oid, nextBlob.Oid, cancellationToken))
+            await ShouldProtectRecoveredShaderAsync(lfsCtx, shaderMain.Oid, nextBlob.Oid, cancellationToken))
         {
             if (movedDest)
                 state.FastForwardBlobs[destPath] = shaderMain;
@@ -481,23 +496,49 @@ internal sealed class UnityUpgradeService(
         if (mainBlob is not { } oursBlob || baseBlob is not { } ancBlob)
             return;
 
-        var oursBytes = await git.RunBinaryAsync(["cat-file", "blob", oursBlob.Oid], cancellationToken: cancellationToken);
-        var baseBytes = await git.RunBinaryAsync(["cat-file", "blob", ancBlob.Oid], cancellationToken: cancellationToken);
-        var nextBytes = await git.RunBinaryAsync(["cat-file", "blob", nextBlob.Oid], cancellationToken: cancellationToken);
+        var oursPayload = await UnityUpgradeGitHelper.TryResolveBlobPayloadAsync(lfsCtx, oursBlob.Oid, cancellationToken);
+        var basePayload = await UnityUpgradeGitHelper.TryResolveBlobPayloadAsync(lfsCtx, ancBlob.Oid, cancellationToken);
+        var nextPayload = await UnityUpgradeGitHelper.TryResolveBlobPayloadAsync(lfsCtx, nextBlob.Oid, cancellationToken);
 
-        if (LooksBinary(oursBytes) || LooksBinary(baseBytes) || LooksBinary(nextBytes))
+        if (oursPayload.Resolved && basePayload.Resolved && nextPayload.Resolved)
+        {
+            if (basePayload.Bytes.AsSpan().SequenceEqual(nextPayload.Bytes) ||
+                oursPayload.Bytes.AsSpan().SequenceEqual(nextPayload.Bytes))
+            {
+                if (movedDest)
+                    state.FastForwardBlobs[destPath] = oursBlob;
+                return;
+            }
+
+            if (oursPayload.Bytes.AsSpan().SequenceEqual(basePayload.Bytes))
+            {
+                if (oursPayload.WasLfsPointer || nextPayload.WasLfsPointer)
+                    state.FilteredFastForwardWrites[destPath] = nextPayload.Bytes;
+                else
+                    state.FastForwardBlobs[destPath] = nextBlob;
+                if (trackCounts)
+                    state.FastForwardedCount++;
+                return;
+            }
+        }
+
+        if (!oursPayload.Resolved || !basePayload.Resolved || !nextPayload.Resolved ||
+            UnityUpgradeGitHelper.LooksBinaryPayload(oursPayload.Bytes) ||
+            UnityUpgradeGitHelper.LooksBinaryPayload(basePayload.Bytes) ||
+            UnityUpgradeGitHelper.LooksBinaryPayload(nextPayload.Bytes))
         {
             if (movedDest)
                 state.FastForwardBlobs[destPath] = oursBlob;
             state.ConflictStages[destPath] = new ConflictIndexStages(ancBlob, oursBlob, nextBlob);
-            state.Conflicts.Add(new UpgradeConflict(
+            state.Conflicts.Add((
                 destPath,
                 "binaryConflict",
                 "Binary or LFS asset modified in both working branch and upstream; kept working branch version."));
             return;
         }
 
-        var merged = await GitMergeFile.MergeBytesAsync(oursBytes, baseBytes, nextBytes, destPath, cancellationToken);
+        var merged = await GitMergeFile.MergeBytesAsync(
+            oursPayload.Bytes, basePayload.Bytes, nextPayload.Bytes, destPath, cancellationToken);
         if (merged.Clean)
         {
             state.CleanMergedWrites[destPath] = merged.Content;
@@ -508,342 +549,38 @@ internal sealed class UnityUpgradeService(
         else
         {
             state.ConflictDiskWrites[destPath] = merged.Content;
-            state.ConflictStages[destPath] = new ConflictIndexStages(ancBlob, oursBlob, nextBlob);
-            state.Conflicts.Add(new UpgradeConflict(
+            var mixedLfsText = oursPayload.WasLfsPointer != nextPayload.WasLfsPointer ||
+                               basePayload.WasLfsPointer != oursPayload.WasLfsPointer;
+            state.ConflictStages[destPath] = new ConflictIndexStages(
+                ancBlob,
+                oursBlob,
+                nextBlob,
+                BaseSmudged: mixedLfsText && basePayload.WasLfsPointer ? basePayload.Bytes : null,
+                OursSmudged: mixedLfsText && oursPayload.WasLfsPointer ? oursPayload.Bytes : null,
+                TheirsSmudged: mixedLfsText && nextPayload.WasLfsPointer ? nextPayload.Bytes : null);
+            state.Conflicts.Add((
                 destPath,
                 isMeta ? "metaConflict" : "contentConflict",
                 isMeta ? "3-way merge conflict in .meta file." : "3-way text merge conflict."));
         }
     }
 
-    private async Task ApplyWorkingTreeUpdatesAsync(
-        GitRepoClient git,
-        string targetDir,
-        ProjectionState state,
-        IReadOnlyDictionary<string, TreeBlob> nextTree,
-        GuidIndex nextGuids,
-        GuidIndex mainGuids,
-        CancellationToken cancellationToken)
-    {
-        if (state.PathsToRemove.Count > 0)
-        {
-            foreach (var relPath in state.PathsToRemove)
-            {
-                var fullPath = Path.Combine(targetDir, relPath.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(fullPath))
-                    File.Delete(fullPath);
-            }
-
-            await ForceRemoveFromIndexAsync(git, state.PathsToRemove, cancellationToken);
-        }
-
-        var finalFastForwards = new Dictionary<string, TreeBlob>(state.FastForwardBlobs, state.PathComparer);
-        var usedFolderGuids = new HashSet<string>(mainGuids.FolderGuidByPath.Values, StringComparer.Ordinal);
-        var touchedParentFolders = new HashSet<string>(state.PathComparer);
-
-        foreach (var relPath in state.FastForwardBlobs.Keys.Concat(state.CleanMergedWrites.Keys).Concat(state.ConflictDiskWrites.Keys))
-        {
-            foreach (var folderRel in EnumerateAssetAncestorDirs(relPath))
-            {
-                touchedParentFolders.Add(folderRel);
-                var folderMetaRel = $"{folderRel}.meta";
-                if (!mainGuids.FolderGuidByPath.ContainsKey(folderRel) &&
-                    !finalFastForwards.ContainsKey(folderMetaRel) &&
-                    nextTree.TryGetValue(folderMetaRel, out var nextFolderMetaBlob) &&
-                    nextGuids.FolderGuidByPath.TryGetValue(folderRel, out var nextFolderGuid) &&
-                    usedFolderGuids.Add(nextFolderGuid))
-                {
-                    finalFastForwards[folderMetaRel] = nextFolderMetaBlob;
-                }
-            }
-        }
-
-        if (finalFastForwards.Count > 0)
-        {
-            var indexInfo = new StringBuilder(finalFastForwards.Count * 96);
-            var checkoutPaths = new StringBuilder(finalFastForwards.Count * 48);
-
-            foreach (var (relPath, blob) in finalFastForwards.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-            {
-                indexInfo.Append(blob.Mode).Append(" blob ").Append(blob.Oid).Append('\t').Append(relPath).Append('\n');
-                checkoutPaths.Append(relPath).Append('\0');
-            }
-
-            await git.RunAsync(["update-index", "--index-info"], standardInput: indexInfo.ToString(), cancellationToken: cancellationToken);
-            await git.RunAsync(["checkout-index", "-f", "-u", "-z", "--stdin"], standardInput: checkoutPaths.ToString(), cancellationToken: cancellationToken);
-        }
-
-        foreach (var (relPath, bytes) in state.CleanMergedWrites.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-        {
-            var fullDest = Path.Combine(targetDir, relPath.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
-            await File.WriteAllBytesAsync(fullDest, bytes, cancellationToken);
-        }
-
-        foreach (var (relPath, bytes) in state.ConflictDiskWrites.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-        {
-            var fullDest = Path.Combine(targetDir, relPath.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
-            await File.WriteAllBytesAsync(fullDest, bytes, cancellationToken);
-        }
-
-        var pathsToStageZero = new HashSet<string>(state.CleanMergedWrites.Keys, state.PathComparer);
-        foreach (var folderRel in touchedParentFolders.OrderBy(static d => d.Length))
-        {
-            var fullFolder = Path.Combine(targetDir, folderRel.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(fullFolder);
-            if (_fixes.WriteFolderMetaIfMissing(targetDir, fullFolder, usedFolderGuids))
-                pathsToStageZero.Add($"{folderRel}.meta");
-        }
-
-        if (pathsToStageZero.Count > 0)
-        {
-            var addStdin = string.Join('\0', pathsToStageZero.OrderBy(static p => p, StringComparer.Ordinal)) + "\0";
-            await git.RunAsync(["update-index", "--add", "--replace", "-z", "--stdin"], standardInput: addStdin, cancellationToken: cancellationToken);
-        }
-
-        if (state.ConflictStages.Count > 0)
-        {
-            var stageInfo = new StringBuilder(state.ConflictStages.Count * 180);
-            foreach (var (relPath, stages) in state.ConflictStages.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-            {
-                stageInfo.Append("0 0000000000000000000000000000000000000000 0\t").Append(relPath).Append('\n');
-                if (stages.Base is { } b)
-                    stageInfo.Append(b.Mode).Append(' ').Append(b.Oid).Append(" 1\t").Append(relPath).Append('\n');
-                if (stages.Ours is { } o)
-                    stageInfo.Append(o.Mode).Append(' ').Append(o.Oid).Append(" 2\t").Append(relPath).Append('\n');
-                if (stages.Theirs is { } t)
-                    stageInfo.Append(t.Mode).Append(' ').Append(t.Oid).Append(" 3\t").Append(relPath).Append('\n');
-            }
-
-            await git.RunAsync(["update-index", "--index-info"], standardInput: stageInfo.ToString(), cancellationToken: cancellationToken);
-        }
-
-        if (state.PathsToRemove.Count > 0)
-            await PruneEmptyAssetFoldersAndMetasAsync(git, targetDir, state.PathsToRemove, cancellationToken);
-    }
-
-    private static async Task PruneEmptyAssetFoldersAndMetasAsync(
-        GitRepoClient git,
-        string targetDir,
-        IReadOnlySet<string> removedPaths,
-        CancellationToken cancellationToken)
-    {
-        var candidateDirs = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rel in removedPaths)
-        {
-            foreach (var dirRel in EnumerateAssetAncestorDirs(rel))
-                candidateDirs.Add(dirRel);
-        }
-
-        var removedMetas = new List<string>();
-        foreach (var dirRel in candidateDirs.OrderByDescending(static d => d.Length))
-        {
-            var fullDir = Path.Combine(targetDir, dirRel.Replace('/', Path.DirectorySeparatorChar));
-            if (Directory.Exists(fullDir) && !Directory.EnumerateFileSystemEntries(fullDir).Any())
-            {
-                Directory.Delete(fullDir);
-                var metaFull = $"{fullDir}.meta";
-                if (File.Exists(metaFull))
-                {
-                    File.Delete(metaFull);
-                    removedMetas.Add($"{dirRel}.meta");
-                }
-            }
-        }
-
-        if (removedMetas.Count > 0)
-            await ForceRemoveFromIndexAsync(git, removedMetas, cancellationToken);
-    }
-
-    private static IEnumerable<string> EnumerateAssetAncestorDirs(string relPath)
-    {
-        if (!relPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ||
-            relPath.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-        {
-            yield break;
-        }
-
-        var slash = relPath.LastIndexOf('/');
-        while (slash > "Assets".Length)
-        {
-            var dirRel = relPath[..slash];
-            yield return dirRel;
-            slash = dirRel.LastIndexOf('/');
-        }
-    }
-
-    private static Task ForceRemoveFromIndexAsync(GitRepoClient git, IEnumerable<string> paths, CancellationToken cancellationToken) =>
-        git.RunAsync(
-            ["update-index", "--force-remove", "-z", "--stdin"],
-            standardInput: string.Join('\0', paths) + "\0",
-            cancellationToken: cancellationToken);
-
-    private static async Task<string?> TryDescribeUpstreamTagAsync(
-        GitRepoClient git,
-        string commit,
-        CancellationToken cancellationToken)
-    {
-        var res = await git.ExecuteAsync(
-            ["tag", "--points-at", commit, "sfm/upstream-v*"],
-            validation: CommandResultValidation.None,
-            cancellationToken: cancellationToken);
-        if (res.ExitCode != 0)
-            return null;
-
-        return res.StandardOutput
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .OrderBy(static t => t, StringComparer.Ordinal)
-            .FirstOrDefault();
-    }
-
     private static async Task<bool> ShouldProtectRecoveredShaderAsync(
-        GitRepoClient git,
+        LfsResolutionContext lfsCtx,
         string mainBlobOid,
         string nextBlobOid,
         CancellationToken cancellationToken)
     {
-        var nextBytes = await git.RunBinaryAsync(["cat-file", "blob", nextBlobOid], cancellationToken: cancellationToken);
-        var mainBytes = await git.RunBinaryAsync(["cat-file", "blob", mainBlobOid], cancellationToken: cancellationToken);
-        if (LooksBinary(nextBytes) || LooksBinary(mainBytes))
-            return false;
-
-        return UnityAssetIndexer.IsDummyShaderSource(Encoding.UTF8.GetString(nextBytes)) &&
-               !UnityAssetIndexer.IsDummyShaderSource(Encoding.UTF8.GetString(mainBytes));
-    }
-
-    private static bool LooksBinary(ReadOnlySpan<byte> bytes) =>
-        LfsArchiveService.IsLfsPointer(bytes) || bytes[..Math.Min(bytes.Length, 8192)].IndexOf((byte)0) >= 0;
-
-    private static async Task<Dictionary<string, TreeBlob>> LsTreeAsync(
-        GitRepoClient git,
-        string commit,
-        StringComparer pathComparer,
-        CancellationToken cancellationToken)
-    {
-        var output = await git.RunAsync(["ls-tree", "-r", "-z", commit], cancellationToken: cancellationToken);
-        var map = new Dictionary<string, TreeBlob>(pathComparer);
-        foreach (var entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        var nextPayload = await UnityUpgradeGitHelper.TryResolveBlobPayloadAsync(lfsCtx, nextBlobOid, cancellationToken);
+        var mainPayload = await UnityUpgradeGitHelper.TryResolveBlobPayloadAsync(lfsCtx, mainBlobOid, cancellationToken);
+        if (!nextPayload.Resolved || !mainPayload.Resolved ||
+            UnityUpgradeGitHelper.LooksBinaryPayload(nextPayload.Bytes) ||
+            UnityUpgradeGitHelper.LooksBinaryPayload(mainPayload.Bytes))
         {
-            var tab = entry.IndexOf('\t');
-            if (tab <= 0) continue;
-
-            var header = entry[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (header.Length >= 3 && string.Equals(header[1], "blob", StringComparison.Ordinal))
-                map[entry[(tab + 1)..]] = new TreeBlob(header[0], header[2]);
-        }
-
-        return map;
-    }
-
-    private static async Task<GuidIndex> BuildGuidIndexAsync(
-        GitRepoClient git,
-        string commit,
-        StringComparer pathComparer,
-        CancellationToken cancellationToken)
-    {
-        var index = new GuidIndex(pathComparer);
-        var res = await git.ExecuteAsync(
-            ["grep", "-I", "-E", "^(guid:|folderAsset:)", commit, "--", ":(glob)Assets/**/*.meta", ":(glob)Assets/*.meta"],
-            validation: CommandResultValidation.None,
-            cancellationToken: cancellationToken);
-
-        if (res.ExitCode is not (0 or 1))
-            throw new InvalidOperationException($"git grep failed on {commit}: {res.StandardError.Trim()}");
-
-        var prefixLen = commit.Length + 1;
-        var rawGuids = new Dictionary<string, string>(pathComparer);
-        var folders = new HashSet<string>(pathComparer);
-
-        foreach (var line in res.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (line.Length <= prefixLen) continue;
-            var rest = line[prefixLen..];
-
-            var metaGuidSep = rest.IndexOf(".meta:guid:", StringComparison.Ordinal);
-            if (metaGuidSep > 0)
-            {
-                var guid = rest[(metaGuidSep + ".meta:guid:".Length)..].Trim().ToLowerInvariant();
-                if (UnityMetaFileHelper.IsValidGuid(guid))
-                    rawGuids[rest[..metaGuidSep]] = guid;
-                continue;
-            }
-
-            var metaFolderSep = rest.IndexOf(".meta:folderAsset:", StringComparison.Ordinal);
-            if (metaFolderSep > 0)
-            {
-                var val = rest[(metaFolderSep + ".meta:folderAsset:".Length)..].Trim();
-                if (val.Equals("yes", StringComparison.OrdinalIgnoreCase) || val.Equals("true", StringComparison.OrdinalIgnoreCase))
-                    folders.Add(rest[..metaFolderSep]);
-            }
-        }
-
-        foreach (var (assetPath, guid) in rawGuids.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-        {
-            var metaPath = $"{assetPath}.meta";
-            if (folders.Contains(assetPath))
-            {
-                index.OwnedTreePaths.Add(metaPath);
-                index.FolderGuidByPath[assetPath] = guid;
-            }
-            else if (index.AssetPathByFileGuid.TryAdd(guid, assetPath))
-            {
-                index.OwnedTreePaths.Add(metaPath);
-                index.OwnedTreePaths.Add(assetPath);
-            }
-        }
-
-        return index;
-    }
-
-    private static string ShortSha(string sha, int len = 8) =>
-        sha.Length <= len ? sha : sha[..len];
-
-    internal readonly record struct TreeBlob(string Mode, string Oid);
-
-    private readonly record struct ConflictIndexStages(TreeBlob? Base, TreeBlob? Ours, TreeBlob? Theirs);
-
-    internal readonly record struct AssetUnit(string AssetPath, TreeBlob? AssetBlob, string MetaPath, TreeBlob MetaBlob);
-
-    private sealed class ProjectionState(StringComparer pathComparer)
-    {
-        public StringComparer PathComparer { get; } = pathComparer;
-        public HashSet<string> PathsToRemove { get; } = new(pathComparer);
-        public Dictionary<string, TreeBlob> FastForwardBlobs { get; } = new(pathComparer);
-        public Dictionary<string, byte[]> CleanMergedWrites { get; } = new(pathComparer);
-        public Dictionary<string, byte[]> ConflictDiskWrites { get; } = new(pathComparer);
-        public Dictionary<string, ConflictIndexStages> ConflictStages { get; } = new(pathComparer);
-        public List<string> MergedFiles { get; } = [];
-        public List<string> ProtectedShaders { get; } = [];
-        public List<string> DeletedModifiedLocally { get; } = [];
-        public List<string> SkippedDeletedLocally { get; } = [];
-        public List<UpgradeConflict> Conflicts { get; } = [];
-        public int UnchangedAssets { get; set; }
-        public int FastForwardedCount { get; set; }
-        public int AddedCount { get; set; }
-        public int DeletedCount { get; set; }
-        public int Merged3WayCount { get; set; }
-    }
-
-    internal sealed class GuidIndex(StringComparer pathComparer)
-    {
-        public Dictionary<string, string> AssetPathByFileGuid { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, string> FolderGuidByPath { get; } = new(pathComparer);
-        public HashSet<string> OwnedTreePaths { get; } = new(pathComparer);
-
-        public bool TryGetUnit(string guid, IReadOnlyDictionary<string, TreeBlob> tree, out AssetUnit unit)
-        {
-            if (AssetPathByFileGuid.TryGetValue(guid, out var assetPath))
-            {
-                var metaPath = $"{assetPath}.meta";
-                var metaBlob = tree[metaPath];
-                TreeBlob? assetBlob = tree.TryGetValue(assetPath, out var ab) ? ab : null;
-                unit = new AssetUnit(assetPath, assetBlob, metaPath, metaBlob);
-                return true;
-            }
-
-            unit = default;
             return false;
         }
+
+        return UnityAssetIndexer.IsDummyShaderSource(Encoding.UTF8.GetString(nextPayload.Bytes)) &&
+               !UnityAssetIndexer.IsDummyShaderSource(Encoding.UTF8.GetString(mainPayload.Bytes));
     }
 }

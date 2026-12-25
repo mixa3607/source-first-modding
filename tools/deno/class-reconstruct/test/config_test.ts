@@ -1,9 +1,16 @@
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { DatabaseSync } from "node:sqlite";
 import { loadAgentFiles, type ProvidersMap } from "../../lib/opencode/config.ts";
+import { filterByPrefixes, matchesTypePrefix, normalizeTypePrefix } from "../../lib/prefix_filter.ts";
+import {
+  discoverReconstructTypes,
+  discoverTypesFromIl2CppDatabase,
+  discoverTypesFromMonoDatabase,
+} from "../../lib/reconstruct/discovery.ts";
 import { buildReconstructServerConfig, reconstructSlotAgentName } from "../agent.ts";
-import { resolveStaleOverridePath } from "../batch.ts";
 import { defaultAgentDir, loadConfig, resolveTaskSteps, stepBudgetSchema } from "../config.ts";
+import { resolveStaleOverridePath } from "../task.ts";
 
 const toolDirectory = join(import.meta.dirname!, "..");
 const agentDirectory = join(toolDirectory, "agents/reconstruct-il2cpp");
@@ -260,4 +267,296 @@ Deno.test("resolveStaleOverridePath maps sourcePath relative to sourceRoot under
     "/repo/extracted/decompiled-cs/output/cs-code/Assembly-CSharp/Game/Foo/Bar.cs",
   );
   assertEquals(stalePath, "/repo/extracted/reconstructed-cs/stale/Assembly-CSharp/Game/Foo/Bar.cs");
+});
+
+Deno.test("loadConfig validates all vs types and namespace/type prefix filters", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "class-reconstruct-prefixes-" });
+  try {
+    const profile = join(directory, "mono-base.yaml");
+    await Deno.writeTextFile(
+      profile,
+      [
+        "game:",
+        "  scriptingBackend: mono",
+        "datasets:",
+        "  managedDir: original/files/Demo_Data/Managed",
+        "opencode:",
+        "  env:",
+        "    NOUS_API_KEY: test-key-123456",
+        "  providers:",
+        "    nous:",
+        "      env: [NOUS_API_KEY]",
+        '      package: "@opencode/ai/providers/openai-compatible"',
+        "      settings:",
+        "        baseURL: https://inference-api.nousresearch.com/v1",
+        '        apiKey: "{env:NOUS_API_KEY}"',
+        "      models:",
+        "        deepseek/deepseek-v4.1-flash-1017:",
+        "          capabilities:",
+        "            reasoning:",
+        "              supported: true",
+        "              effort: [low, medium, high]",
+        "classReconstruct:",
+        `  model: ${model}`,
+        "",
+      ].join("\n"),
+    );
+
+    const allWithPrefixes = await loadConfig([profile], [
+      ["classReconstruct.all", true],
+      ["classReconstruct.includePrefixes", ["HumanAPI.", "HFF.VR"]],
+      ["classReconstruct.excludePrefixes", ["HumanAPI.Generated."]],
+    ]);
+    assertEquals(allWithPrefixes.all, true);
+    assertEquals(allWithPrefixes.types, []);
+    assertEquals(allWithPrefixes.includePrefixes, ["HumanAPI", "HFF.VR"]);
+    assertEquals(allWithPrefixes.excludePrefixes, ["HumanAPI.Generated"]);
+
+    const typesWithExclude = await loadConfig([profile], [
+      ["classReconstruct.types", ["HumanAPI.PowerOutlet", "InControl.InputDevice"]],
+      ["classReconstruct.excludePrefixes", ["InControl."]],
+    ]);
+    assertEquals(typesWithExclude.all, false);
+    assertEquals(typesWithExclude.excludePrefixes, ["InControl"]);
+
+    await assertRejects(
+      () => loadConfig([profile], []),
+      Error,
+      "Set all=true or provide at least one fully-qualified type in types",
+    );
+    await assertRejects(
+      () =>
+        loadConfig([profile], [
+          ["classReconstruct.all", true],
+          ["classReconstruct.types", ["HumanAPI.PowerOutlet"]],
+        ]),
+      Error,
+      "Cannot combine all=true with an explicit types list",
+    );
+    await assertRejects(
+      () =>
+        loadConfig([profile], [
+          ["classReconstruct.all", true],
+          ["classReconstruct.includePrefixes", ["HumanAPI", "HumanAPI."]],
+        ]),
+      Error,
+      "includePrefixes must be unique",
+    );
+    await assertRejects(
+      () =>
+        loadConfig([profile], [
+          ["classReconstruct.all", true],
+          ["classReconstruct.excludePrefixes", ["InControl.", "InControl"]],
+        ]),
+      Error,
+      "excludePrefixes must be unique",
+    );
+    for (const invalid of ["", "   ", ".", ".HumanAPI", "HumanAPI..Sub", "HumanAPI/Sub", "../Escape", "123Invalid"]) {
+      await assertRejects(
+        () =>
+          loadConfig([profile], [
+            ["classReconstruct.all", true],
+            ["classReconstruct.includePrefixes", [invalid]],
+          ]),
+        Error,
+        "namespace or type prefix",
+      );
+    }
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("filterReconstructTypes and matchesTypePrefix handle namespace and generic boundaries", () => {
+  assertEquals(normalizeTypePrefix("HumanAPI."), "HumanAPI");
+  assert(matchesTypePrefix("HumanAPI.PowerOutlet", "HumanAPI"));
+  assert(matchesTypePrefix("HumanAPI.LightLevel.Sun", "HumanAPI."));
+  assert(matchesTypePrefix("HumanAPI.PowerOutlet", "HumanAPI.PowerOutlet"));
+  assert(matchesTypePrefix("WorkshopTypeRepository<T>", "WorkshopTypeRepository"));
+  assert(matchesTypePrefix("ES3Internal.ES3SerializableDictionary<TKey, TVal>", "ES3Internal"));
+  assert(!matchesTypePrefix("HumanAPIV2.PowerOutlet", "HumanAPI"));
+  assert(!matchesTypePrefix("HumanAPI.PowerOutletBase", "HumanAPI.PowerOutlet"));
+
+  const types = [
+    "Achievement",
+    "HumanAPI.Generated.Stub",
+    "HumanAPI.PowerOutlet",
+    "HumanAPIV2.Sensor",
+    "InControl.InputDevice",
+  ];
+  const filterReconstructTypes = (
+    items: readonly string[],
+    includePrefixes: readonly string[],
+    excludePrefixes: readonly string[],
+  ) => filterByPrefixes(items, includePrefixes, excludePrefixes, matchesTypePrefix, normalizeTypePrefix);
+
+  assertEquals(filterReconstructTypes(types, ["HumanAPI."], ["HumanAPI.Generated"]), [
+    "HumanAPI.PowerOutlet",
+  ]);
+  assertEquals(filterReconstructTypes(types, [], ["InControl", "HumanAPIV2"]), [
+    "Achievement",
+    "HumanAPI.Generated.Stub",
+    "HumanAPI.PowerOutlet",
+  ]);
+});
+
+Deno.test("backend-aware discovery resolves generic arities and filters generated files, enums, interfaces, and methodless PODs", async () => {
+  const tempDir = await Deno.makeTempDir({ prefix: "class-reconstruct-backend-discover-" });
+  try {
+    const sourceRoot = join(tempDir, "Assembly-CSharp");
+    await Deno.mkdir(join(sourceRoot, "ES3Internal"), { recursive: true });
+    await Deno.mkdir(join(sourceRoot, "Game"), { recursive: true });
+    await Deno.mkdir(join(sourceRoot, "Properties"), { recursive: true });
+    await Deno.mkdir(join(sourceRoot, "Cpp2ILInjected"), { recursive: true });
+
+    await Deno.writeTextFile(
+      join(sourceRoot, "WorkshopTypeRepository.cs"),
+      "public class WorkshopTypeRepository<T> {}\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "ES3Internal", "ES3SerializableDictionary.cs"),
+      "namespace ES3Internal { public class ES3SerializableDictionary<TKey, TVal> {} }\n",
+    );
+    await Deno.writeTextFile(join(sourceRoot, "Game", "Player.cs"), "namespace Game { public class Player {} }\n");
+    await Deno.writeTextFile(
+      join(sourceRoot, "Game", "NestedHolder.cs"),
+      "namespace Game { public class NestedHolder {} }\n",
+    );
+    await Deno.writeTextFile(join(sourceRoot, "Game", "MyEnum.cs"), "namespace Game { public enum MyEnum {} }\n");
+    await Deno.writeTextFile(
+      join(sourceRoot, "Game", "IMyService.cs"),
+      "namespace Game { public interface IMyService {} }\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "Game", "MyDelegate.cs"),
+      "namespace Game { public delegate void MyDelegate(); }\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "Game", "PlainPod.cs"),
+      "namespace Game { public struct PlainPod { public int X; } }\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs"),
+      "class UnitySourceGeneratedAssemblyMonoScriptTypes_v1 {}\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "SfmReconstructionAttribute.cs"),
+      "namespace Sfm { class ReconstructionAttribute {} }\n",
+    );
+    await Deno.writeTextFile(
+      join(sourceRoot, "Cpp2ILInjected", "Cpp2ILHelpers.cs"),
+      "namespace Cpp2ILInjected { class Cpp2ILHelpers {} }\n",
+    );
+    await Deno.writeTextFile(join(sourceRoot, "Properties", "AssemblyInfo.cs"), "// assembly info\n");
+
+    // 1. IL2CPP database discovery
+    const il2cppDbPath = join(tempDir, "il2cpp.sqlite");
+    {
+      using db = new DatabaseSync(il2cppDbPath);
+      db.exec(`
+        CREATE TABLE types (id INTEGER PRIMARY KEY, image TEXT, namespace TEXT, name TEXT, kind TEXT, enclosing_type_id INTEGER, declaration TEXT);
+        CREATE TABLE methods (type_id INTEGER, va_hex TEXT, name TEXT, declaration TEXT);
+        CREATE TABLE script_methods (id INTEGER PRIMARY KEY, va_hex TEXT, name TEXT);
+
+        INSERT INTO types VALUES (1, 'Assembly-CSharp.dll', 'Game', 'Player', 'class', NULL, 'public class Player');
+        INSERT INTO methods VALUES (1, '0x180001000', 'Update', 'void Update()');
+
+        -- Type whose only native method lives on a nested type
+        INSERT INTO types VALUES (2, 'Assembly-CSharp.dll', 'Game', 'NestedHolder', 'class', NULL, 'public class NestedHolder');
+        INSERT INTO types VALUES (3, 'Assembly-CSharp.dll', 'Game', 'NestedHolder.Inner', 'class', 2, 'public class Inner');
+        INSERT INTO methods VALUES (3, '0x180002000', 'Run', 'void Run()');
+
+        -- Open generic with methods only in script_methods instantiations
+        INSERT INTO types VALUES (4, 'Assembly-CSharp.dll', 'ES3Internal', 'ES3SerializableDictionary<TKey, TVal>', 'class', NULL, 'public class ES3SerializableDictionary<TKey, TVal>');
+        INSERT INTO methods VALUES (4, NULL, 'OnBeforeSerialize', 'void OnBeforeSerialize()');
+        INSERT INTO script_methods VALUES (1, '0x180003000', 'ES3Internal.ES3SerializableDictionary<System.String, System.Int32>$$OnBeforeSerialize');
+
+        -- Skipped kinds and methodless PODs
+        INSERT INTO types VALUES (5, 'Assembly-CSharp.dll', 'Game', 'MyEnum', 'enum', NULL, 'public enum MyEnum');
+        INSERT INTO types VALUES (6, 'Assembly-CSharp.dll', 'Game', 'IMyService', 'interface', NULL, 'public interface IMyService');
+        INSERT INTO methods VALUES (6, '0x180004000', 'Execute', 'void Execute()');
+        INSERT INTO types VALUES (7, 'Assembly-CSharp.dll', 'Game', 'MyDelegate', 'delegate', NULL, 'public delegate MyDelegate');
+        INSERT INTO methods VALUES (7, '0x180005000', 'Invoke', 'void Invoke()');
+        INSERT INTO types VALUES (8, 'Assembly-CSharp.dll', 'Game', 'PlainPod', 'struct', NULL, 'public struct PlainPod');
+
+        -- Generated / compiler types / missing source / other assembly
+        INSERT INTO types VALUES (9, 'Assembly-CSharp.dll', '', 'UnitySourceGeneratedAssemblyMonoScriptTypes_v1', 'class', NULL, 'internal class UnitySourceGeneratedAssemblyMonoScriptTypes_v1');
+        INSERT INTO methods VALUES (9, '0x180006000', 'Get', 'void Get()');
+        INSERT INTO types VALUES (10, 'Assembly-CSharp.dll', 'Cpp2ILInjected', 'Cpp2ILHelpers', 'class', NULL, 'internal class Cpp2ILHelpers');
+        INSERT INTO methods VALUES (10, '0x180007000', 'Init', 'void Init()');
+        INSERT INTO types VALUES (11, 'Assembly-CSharp.dll', '', '<PrivateImplementationDetails>', 'class', NULL, 'internal class <PrivateImplementationDetails>');
+        INSERT INTO methods VALUES (11, '0x180008000', 'Compute', 'void Compute()');
+        INSERT INTO types VALUES (12, 'Assembly-CSharp.dll', 'Game', 'MissingSource', 'class', NULL, 'public class MissingSource');
+        INSERT INTO methods VALUES (12, '0x180009000', 'Run', 'void Run()');
+        INSERT INTO types VALUES (13, 'Other.dll', 'Game', 'Player', 'class', NULL, 'public class Player');
+        INSERT INTO methods VALUES (13, '0x18000A000', 'Update', 'void Update()');
+      `);
+    }
+
+    assertEquals(await discoverTypesFromIl2CppDatabase(il2cppDbPath, "Assembly-CSharp", sourceRoot), [
+      "ES3Internal.ES3SerializableDictionary<TKey, TVal>",
+      "Game.NestedHolder",
+      "Game.Player",
+    ]);
+
+    assertEquals(
+      await discoverReconstructTypes({
+        assembly: "Assembly-CSharp",
+        layout: {
+          repoRoot: tempDir,
+          scriptingBackend: "il2cpp",
+          gameAssembly: null,
+          il2cppDatabase: il2cppDbPath,
+          cpp2ilOutput: null,
+          managedDir: null,
+          unityDatabase: null,
+          decompiledRoot: tempDir,
+          sourceRoot,
+          kuna: null,
+        },
+      }),
+      [
+        "ES3Internal.ES3SerializableDictionary<TKey, TVal>",
+        "Game.NestedHolder",
+        "Game.Player",
+      ],
+    );
+
+    // 2. Mono metadata database discovery
+    const monoDbPath = join(tempDir, "mono-index.sqlite");
+    {
+      using db = new DatabaseSync(monoDbPath);
+      db.exec(`
+        CREATE TABLE types (id INTEGER PRIMARY KEY, image TEXT, namespace TEXT, name TEXT, kind TEXT, enclosing_type_id INTEGER, declaration TEXT);
+        CREATE TABLE methods (type_id INTEGER, token_hex TEXT, name TEXT, declaration TEXT);
+
+        INSERT INTO types VALUES (1, 'Assembly-CSharp.dll', '', 'WorkshopTypeRepository<T>', 'class', NULL, 'public class WorkshopTypeRepository<T>');
+        INSERT INTO methods VALUES (1, '0x06000001', 'AddItem', 'void AddItem(T item)');
+
+        INSERT INTO types VALUES (2, 'Assembly-CSharp.dll', 'Game', 'Player', 'class', NULL, 'public class Player');
+        INSERT INTO methods VALUES (2, '0x06000002', 'Update', 'void Update()');
+
+        INSERT INTO types VALUES (3, 'Assembly-CSharp.dll', 'Game', 'MyEnum', 'enum', NULL, 'public enum MyEnum');
+        INSERT INTO types VALUES (4, 'Assembly-CSharp.dll', 'Game', 'IMyService', 'interface', NULL, 'public interface IMyService');
+        INSERT INTO methods VALUES (4, '0x06000003', 'Execute', 'void Execute()');
+        INSERT INTO types VALUES (5, 'Assembly-CSharp.dll', 'Game', 'MyDelegate', 'delegate', NULL, 'public delegate MyDelegate');
+        INSERT INTO methods VALUES (5, '0x06000004', 'Invoke', 'void Invoke()');
+        INSERT INTO types VALUES (6, 'Assembly-CSharp.dll', 'Game', 'PlainPod', 'struct', NULL, 'public struct PlainPod');
+
+        INSERT INTO types VALUES (7, 'Assembly-CSharp.dll', '', 'UnitySourceGeneratedAssemblyMonoScriptTypes_v1', 'class', NULL, 'internal class UnitySourceGeneratedAssemblyMonoScriptTypes_v1');
+        INSERT INTO methods VALUES (7, '0x06000005', 'Get', 'void Get()');
+        INSERT INTO types VALUES (8, 'Assembly-CSharp.dll', 'Sfm', 'ReconstructionAttribute', 'class', NULL, 'internal sealed class ReconstructionAttribute');
+        INSERT INTO methods VALUES (8, '0x06000006', '.ctor', 'void .ctor()');
+        INSERT INTO types VALUES (9, 'Assembly-CSharp.dll', '', '<PrivateImplementationDetails>', 'class', NULL, 'internal class <PrivateImplementationDetails>');
+        INSERT INTO methods VALUES (9, '0x06000007', 'Compute', 'void Compute()');
+      `);
+    }
+
+    assertEquals(await discoverTypesFromMonoDatabase(monoDbPath, "Assembly-CSharp", sourceRoot), [
+      "Game.Player",
+      "WorkshopTypeRepository<T>",
+    ]);
+  } finally {
+    await Deno.remove(tempDir, { recursive: true });
+  }
 });

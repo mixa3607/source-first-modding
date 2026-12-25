@@ -110,8 +110,12 @@ internal sealed class UnityRebindService(
             : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
         var shaderGuidMap = shaderPlan.GuidMap;
 
+        var resourcesDir = Path.Combine(assetsDir, "Resources");
         var computePlan = doComputes
-            ? _assetIndexer.BuildDummyComputeGuidMap(dummyComputeDirs, computeByStem)
+            ? _assetIndexer.BuildDummyComputeGuidMap(
+                dummyComputeDirs,
+                computeByStem,
+                resourcesDir: Directory.Exists(resourcesDir) ? resourcesDir : null)
             : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
         var computeGuidMap = computePlan.GuidMap;
 
@@ -286,6 +290,7 @@ internal sealed class UnityRebindService(
         }
         else
         {
+            AddIfExists(Path.Combine(projectDir, "Packages"));
             AddIfExists(Path.Combine(projectDir, "Library", "PackageCache"));
             if (!string.IsNullOrWhiteSpace(options.UnityDataDir))
             {

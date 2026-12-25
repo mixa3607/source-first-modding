@@ -2,16 +2,19 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using BepInEx;
+using BepInEx.Logging;
 using UnityEngine;
 
 namespace Sfm.Mods.RuntimeMcp;
 
-internal sealed class ScreenshotCaptureManager
+internal sealed class ScreenshotCaptureManager(ManualLogSource log)
 {
     private const double TimeoutSeconds = 5.0;
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] PngIendTrailer = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
 
+    private readonly ManualLogSource _log = log;
+    private readonly object _sync = new();
     private readonly List<PendingCapture> _pending = [];
 
     public void StartCapture(
@@ -46,24 +49,55 @@ internal sealed class ScreenshotCaptureManager
 
         var tempPath = Path.Combine(screenshotsDir, $".tmp-{Guid.NewGuid():N}.png");
         ScreenCapture.CaptureScreenshot(tempPath, clampedSuperSize);
-        _pending.Add(new PendingCapture(tempPath, finalPath, returnImage, Stopwatch.StartNew(), complete));
+        var capture = new PendingCapture(tempPath, finalPath, returnImage, Stopwatch.StartNew(), complete);
+        lock (_sync)
+        {
+            _pending.Add(capture);
+        }
     }
 
     public void Tick()
     {
-        for (var i = _pending.Count - 1; i >= 0; i--)
+        PendingCapture[] snapshot;
+        lock (_sync)
         {
-            var item = _pending[i];
-            if (TryReadCompletedPng(item.TempPath, out var pngBytes, out var width, out var height))
+            if (_pending.Count == 0)
+                return;
+            snapshot = _pending.ToArray();
+        }
+
+        for (var i = snapshot.Length - 1; i >= 0; i--)
+        {
+            var item = snapshot[i];
+            bool ready;
+            byte[] pngBytes;
+            int width;
+            int height;
+            try
             {
-                _pending.RemoveAt(i);
-                CompleteCapture(item, pngBytes, width, height);
+                ready = TryReadCompletedPng(item.TempPath, out pngBytes, out width, out height);
+            }
+            catch (Exception ex)
+            {
+                if (TryRemovePending(item))
+                {
+                    TryDeleteFile(item.TempPath);
+                    _log.LogError($"Runtime MCP screenshot poll error for '{item.FinalPath}': {ex}");
+                    item.Complete(McpToolOutcome.Failure($"Failed to read screenshot '{item.FinalPath}': {ex.GetType().Name}: {ex.Message}"));
+                }
+
                 continue;
             }
 
-            if (item.Timer.Elapsed.TotalSeconds >= TimeoutSeconds)
+            if (ready)
             {
-                _pending.RemoveAt(i);
+                if (TryRemovePending(item))
+                    CompleteCapture(item, pngBytes, width, height);
+                continue;
+            }
+
+            if (item.Timer.Elapsed.TotalSeconds >= TimeoutSeconds && TryRemovePending(item))
+            {
                 TryDeleteFile(item.TempPath);
                 item.Complete(McpToolOutcome.Failure(
                     $"Timed out after {TimeoutSeconds:0.#}s waiting for Unity ScreenCapture to write PNG (ensure the game window is not minimized or headless-nographics)."));
@@ -73,16 +107,31 @@ internal sealed class ScreenshotCaptureManager
 
     public void CancelAll()
     {
-        foreach (var item in _pending)
+        PendingCapture[] cancelled;
+        lock (_sync)
+        {
+            if (_pending.Count == 0)
+                return;
+            cancelled = _pending.ToArray();
+            _pending.Clear();
+        }
+
+        foreach (var item in cancelled)
         {
             TryDeleteFile(item.TempPath);
             item.Complete(McpToolOutcome.Failure("Runtime MCP server stopped while waiting for screenshot capture."));
         }
-
-        _pending.Clear();
     }
 
-    private static void CompleteCapture(PendingCapture item, byte[] pngBytes, int width, int height)
+    private bool TryRemovePending(PendingCapture item)
+    {
+        lock (_sync)
+        {
+            return _pending.Remove(item);
+        }
+    }
+
+    private void CompleteCapture(PendingCapture item, byte[] pngBytes, int width, int height)
     {
         try
         {
@@ -120,6 +169,7 @@ internal sealed class ScreenshotCaptureManager
         }
         catch (Exception ex)
         {
+            _log.LogError($"Runtime MCP screenshot finalization failed for '{item.FinalPath}': {ex}");
             TryDeleteFile(item.TempPath);
             item.Complete(McpToolOutcome.Failure($"Failed to finalize screenshot '{item.FinalPath}': {ex.Message}"));
         }
@@ -174,16 +224,20 @@ internal sealed class ScreenshotCaptureManager
         }
     }
 
-    private static void TryDeleteFile(string path)
+    private void TryDeleteFile(string path)
     {
         try
         {
             if (File.Exists(path))
                 File.Delete(path);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best-effort temp cleanup.
+            // Best-effort temp cleanup when Unity still holds a handle.
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning($"Runtime MCP failed to delete temporary screenshot '{path}': {ex}");
         }
     }
 

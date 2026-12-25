@@ -14,29 +14,98 @@ internal sealed partial class UnityShaderHlslAnnotator
     [GeneratedRegex(@"\bcb(\d+)\[[^\]+]*\+(\d+)\]")]
     private static partial Regex CbDynamicRegex();
 
-    [GeneratedRegex(@"\bt(\d+)\.(?:Sample|Load|Gather)")]
+    [GeneratedRegex(@"\bt(\d+)\.(?:Sample|Load|Gather|GetDimensions)")]
     private static partial Regex TextureSampleRegex();
+
+    [GeneratedRegex(@"\bt(\d+)\[")]
+    private static partial Regex BufferIndexRegex();
+
+    [GeneratedRegex(@"\bu(\d+)(?:\[|\.(?:Load|Store|IncrementCounter|DecrementCounter|Append|Consume|GetDimensions))")]
+    private static partial Regex UavAccessRegex();
+
+    [GeneratedRegex(@"\b(?:store|ld)_uav_typed\s+u(\d+)\b")]
+    private static partial Regex UavTypedOpRegex();
+
+    [GeneratedRegex(@"\batomic_\w+\s+u(\d+)\b")]
+    private static partial Regex UavAtomicRegex();
+
+    [GeneratedRegex(@"\bs(\d+)_s\b")]
+    private static partial Regex SamplerRegex();
 
     public string AnnotateHlsl(string hlsl, ShaderSubProgramParams parameters) =>
         AnnotateHlsl(hlsl, ToStageParams(parameters));
 
     public string AnnotateHlsl(string hlsl, ShaderStageParams parameters)
     {
-        var (cbMap, texMap, cbNames) = BuildSymbolTables(parameters);
+        var tables = BuildSymbolTables(parameters);
 
-        var lines = new List<string> { "// === Unity Symbol Table (from ShaderSubProgram metadata) ===" };
-        foreach (var slot in texMap.Keys.OrderBy(k => k))
-            lines.Add($"//   t{slot} / s{slot}_s = {texMap[slot]}");
+        var header = new List<string> { "// === Unity Symbol Table (from ShaderSubProgram metadata) ===" };
+        foreach (var slot in tables.TexMap.Keys.OrderBy(k => k))
+            header.Add($"//   t{slot} / s{slot}_s = {tables.TexMap[slot]}");
 
-        foreach (var slot in cbNames.Keys.OrderBy(k => k))
+        foreach (var slot in tables.BufMap.Keys.OrderBy(k => k))
+            header.Add($"//   t{slot} (buffer) = {tables.BufMap[slot]}");
+
+        foreach (var slot in tables.UavMap.Keys.OrderBy(k => k))
+            header.Add($"//   u{slot} (uav) = {tables.UavMap[slot]}");
+
+        foreach (var slot in tables.SamplerMap.Keys.OrderBy(k => k))
+            header.Add($"//   s{slot}_s (sampler) = {tables.SamplerMap[slot]}");
+
+        AppendCbHeader(header, tables.CbNames, tables.CbMap);
+        header.Add("// ==========================================================");
+
+        return AnnotateLines(hlsl, header, tables);
+    }
+
+    public string AnnotateComputeHlsl(string hlsl, ComputeKernelParams parameters, uint[] threadGroupSize)
+    {
+        var stageParams = parameters.ToStageParams();
+        var tables = BuildSymbolTables(stageParams);
+
+        foreach (var bs in parameters.BuiltinSamplers)
+            tables.SamplerMap[bs.BindPoint] = $"{bs.Name} (builtin)";
+
+        var tx = threadGroupSize.Length > 0 ? threadGroupSize[0] : 1u;
+        var ty = threadGroupSize.Length > 1 ? threadGroupSize[1] : 1u;
+        var tz = threadGroupSize.Length > 2 ? threadGroupSize[2] : 1u;
+
+        var header = new List<string>
         {
-            lines.Add($"//   cb{slot} = {cbNames[slot]}");
-            foreach (var reg in cbMap.Keys.Where(k => k.Slot == slot).Select(k => k.Reg).OrderBy(r => r))
-                lines.Add($"//     cb{slot}[{reg}] = {string.Join(", ", cbMap[(slot, reg)])}");
+            "// === Unity Compute Symbol Table (from ComputeShader .asset metadata) ===",
+            $"//   [numthreads({tx}, {ty}, {tz})]",
+            "//   System values: vThreadID=SV_DispatchThreadID, vThreadIDInGroup=SV_GroupThreadID, vThreadGroupID=SV_GroupID, vThreadIDInGroupFlattened=SV_GroupIndex",
+        };
+
+        foreach (var tex in parameters.Textures.OrderBy(t => t.BindPoint))
+        {
+            var dimLabel = UnityComputeAssetParser.DescribeTexDimension(tex.TexDimension, isUav: false);
+            header.Add($"//   t{tex.BindPoint} = {tex.Name} ({dimLabel})");
         }
 
-        lines.Add("// ==========================================================");
+        foreach (var buf in parameters.InBuffers.OrderBy(b => b.BindPoint))
+        {
+            var dimLabel = UnityComputeAssetParser.DescribeTexDimension(buf.TexDimension, isUav: false);
+            header.Add($"//   t{buf.BindPoint} (buffer) = {buf.Name} ({dimLabel})");
+        }
 
+        foreach (var uav in parameters.OutBuffers.OrderBy(u => u.BindPoint))
+        {
+            var dimLabel = UnityComputeAssetParser.DescribeTexDimension(uav.TexDimension, isUav: true);
+            header.Add($"//   u{uav.BindPoint} (uav) = {uav.Name} ({dimLabel})");
+        }
+
+        foreach (var slot in tables.SamplerMap.Keys.OrderBy(k => k))
+            header.Add($"//   s{slot}_s (sampler) = {tables.SamplerMap[slot]}");
+
+        AppendCbHeader(header, tables.CbNames, tables.CbMap);
+        header.Add("// ========================================================================");
+
+        return AnnotateLines(hlsl, header, tables);
+    }
+
+    private static string AnnotateLines(string hlsl, List<string> lines, SymbolTables tables)
+    {
         var normalized = hlsl.Replace("\r\n", "\n");
         var sourceLines = normalized.Split('\n');
         var lineCount = sourceLines.Length;
@@ -58,15 +127,54 @@ internal sealed partial class UnityShaderHlslAnnotator
             foreach (Match m in TextureSampleRegex().Matches(line))
             {
                 var ts = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                if (texMap.TryGetValue(ts, out var texName))
+                if (tables.TexMap.TryGetValue(ts, out var texName))
                     AddNote($"t{ts}={texName}");
+                else if (tables.BufMap.TryGetValue(ts, out var bufName))
+                    AddNote($"t{ts}={bufName}");
+            }
+
+            foreach (Match m in BufferIndexRegex().Matches(line))
+            {
+                var ts = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (tables.BufMap.TryGetValue(ts, out var bufName))
+                    AddNote($"t{ts}={bufName}");
+                else if (tables.TexMap.TryGetValue(ts, out var texName))
+                    AddNote($"t{ts}={texName}");
+            }
+
+            foreach (Match m in UavAccessRegex().Matches(line))
+            {
+                var us = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (tables.UavMap.TryGetValue(us, out var uavName))
+                    AddNote($"u{us}={uavName}");
+            }
+
+            foreach (Match m in UavTypedOpRegex().Matches(line))
+            {
+                var us = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (tables.UavMap.TryGetValue(us, out var uavName))
+                    AddNote($"u{us}={uavName}");
+            }
+
+            foreach (Match m in UavAtomicRegex().Matches(line))
+            {
+                var us = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (tables.UavMap.TryGetValue(us, out var uavName))
+                    AddNote($"u{us}={uavName}");
+            }
+
+            foreach (Match m in SamplerRegex().Matches(line))
+            {
+                var ss = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                if (tables.SamplerMap.TryGetValue(ss, out var samplerName))
+                    AddNote($"s{ss}_s={samplerName}");
             }
 
             foreach (Match m in CbStaticRegex().Matches(line))
             {
                 var slot = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
                 var reg = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-                if (cbMap.TryGetValue((slot, reg), out var entries))
+                if (tables.CbMap.TryGetValue((slot, reg), out var entries))
                     AddNote($"cb{slot}[{reg}]={string.Join(',', entries)}");
             }
 
@@ -74,7 +182,7 @@ internal sealed partial class UnityShaderHlslAnnotator
             {
                 var slot = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
                 var baseReg = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-                if (cbMap.TryGetValue((slot, baseReg), out var entries))
+                if (tables.CbMap.TryGetValue((slot, baseReg), out var entries))
                     AddNote($"cb{slot}[+{baseReg}]={string.Join(',', entries)}");
             }
 
@@ -82,6 +190,19 @@ internal sealed partial class UnityShaderHlslAnnotator
         }
 
         return string.Join('\n', lines) + "\n";
+    }
+
+    private static void AppendCbHeader(
+        List<string> header,
+        Dictionary<int, string> cbNames,
+        Dictionary<(int Slot, int Reg), List<string>> cbMap)
+    {
+        foreach (var slot in cbNames.Keys.OrderBy(k => k))
+        {
+            header.Add($"//   cb{slot} = {cbNames[slot]}");
+            foreach (var reg in cbMap.Keys.Where(k => k.Slot == slot).Select(k => k.Reg).OrderBy(r => r))
+                header.Add($"//     cb{slot}[{reg}] = {string.Join(", ", cbMap[(slot, reg)])}");
+        }
     }
 
     private static ShaderStageParams ToStageParams(ShaderSubProgramParams p) =>
@@ -92,10 +213,11 @@ internal sealed partial class UnityShaderHlslAnnotator
                 cb.Size,
                 cb.Fields.Select(f => new Sfm.Common.Models.ShaderBufferField(f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg)).ToList(),
                 cb.Matrices.Select(m => new Sfm.Common.Models.ShaderBufferField(m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg)).ToList())).ToList(),
-            Textures: p.Textures.Select(t => new Sfm.Common.Models.ShaderTextureBinding(t.Name, t.TSlot, t.SSlot)).ToList());
+            Textures: p.Textures.Select(t => new Sfm.Common.Models.ShaderTextureBinding(t.Name, t.TSlot, t.SSlot)).ToList(),
+            Buffers: p.Buffers.Select(b => new Sfm.Common.Models.ShaderSlotBinding(b.Name, b.Slot)).ToList(),
+            Uavs: p.Uavs.Select(u => new Sfm.Common.Models.ShaderSlotBinding(u.Name, u.Slot)).ToList());
 
-    private static (Dictionary<(int Slot, int Reg), List<string>> CbMap, Dictionary<int, string> TexMap,
-        Dictionary<int, string> CbNames) BuildSymbolTables(ShaderStageParams parameters)
+    private static SymbolTables BuildSymbolTables(ShaderStageParams parameters)
     {
         var cbByName = new Dictionary<string, Sfm.Common.Models.ShaderConstantBuffer>(StringComparer.Ordinal);
         foreach (var cb in parameters.ConstantBuffers ?? [])
@@ -159,9 +281,30 @@ internal sealed partial class UnityShaderHlslAnnotator
         }
 
         var texMap = new Dictionary<int, string>();
+        var samplerMap = new Dictionary<int, string>();
         foreach (var tex in parameters.Textures ?? [])
+        {
             texMap[tex.TSlot] = tex.Name;
+            if (tex.SSlot >= 0)
+                samplerMap[tex.SSlot] = $"sampler{tex.Name}";
+        }
 
-        return (cbMap, texMap, cbNames);
+        var bufMap = new Dictionary<int, string>();
+        foreach (var buf in parameters.Buffers ?? [])
+            bufMap[buf.Slot] = buf.Name;
+
+        var uavMap = new Dictionary<int, string>();
+        foreach (var uav in parameters.Uavs ?? [])
+            uavMap[uav.Slot] = uav.Name;
+
+        return new SymbolTables(cbMap, texMap, bufMap, uavMap, samplerMap, cbNames);
     }
+
+    private sealed record SymbolTables(
+        Dictionary<(int Slot, int Reg), List<string>> CbMap,
+        Dictionary<int, string> TexMap,
+        Dictionary<int, string> BufMap,
+        Dictionary<int, string> UavMap,
+        Dictionary<int, string> SamplerMap,
+        Dictionary<int, string> CbNames);
 }

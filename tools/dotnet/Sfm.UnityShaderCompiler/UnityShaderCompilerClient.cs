@@ -17,6 +17,9 @@ public sealed class UnityShaderCompilerClient : IDisposable
     private readonly UscSocketChannel? _channel;
     private readonly IUscProtocol _protocol;
     private readonly string _logPath;
+    private readonly bool _gammaColorSpace;
+    private readonly string? _lightmapEncoding;
+    private readonly UscGraphicsTier _graphicsTier;
     private readonly string[] _platformKeywords;
     private bool _disposed;
 
@@ -33,8 +36,19 @@ public sealed class UnityShaderCompilerClient : IDisposable
     [UsedImplicitly]
     public string ProtocolName => _protocol.ProtocolName;
 
-    public UnityShaderCompilerClient(string unityDir, bool gammaColorSpace = false, string? lightmapEncoding = null)
+    [UsedImplicitly]
+    public UscGraphicsTier GraphicsTier => _graphicsTier;
+
+    public UnityShaderCompilerClient(
+        string unityDir,
+        bool gammaColorSpace = false,
+        string? lightmapEncoding = null,
+        UscGraphicsTier graphicsTier = UscGraphicsTier.Tier3)
     {
+        _gammaColorSpace = gammaColorSpace;
+        _lightmapEncoding = lightmapEncoding;
+        _graphicsTier = graphicsTier;
+
         DataDir = Directory.Exists(Path.Combine(unityDir, "Editor", "Data"))
             ? Path.Combine(unityDir, "Editor", "Data")
             : unityDir;
@@ -93,9 +107,10 @@ public sealed class UnityShaderCompilerClient : IDisposable
             _channel = new UscSocketChannel(_socket);
             _protocol = UscBinaryDetector.CreateProtocol(DetectedProtocol, _channel);
             _platformKeywords = UscResponseParser.BuildPlatformKeywords(
-                gammaColorSpace,
-                lightmapEncoding,
-                _protocol.DefaultLightmapRgbM);
+                _gammaColorSpace,
+                _lightmapEncoding,
+                _protocol.DefaultLightmapRgbM,
+                _graphicsTier);
             _protocol.Handshake();
         }
         catch
@@ -124,25 +139,127 @@ public sealed class UnityShaderCompilerClient : IDisposable
         return _protocol.Preprocess(source, baseDir, relFile, buildPlatform);
     }
 
+    [UsedImplicitly]
     public UscCompileResult CompileSnippet(
         string snippetBody,
         UscShaderStage stage,
         IReadOnlyList<string> keywords,
         string? includeBaseDir = null,
         string? relFilePath = null,
-        UscPlatform platform = UscPlatform.D3D11)
+        UscPlatform platform = UscPlatform.D3D11,
+        ulong requirements = 0,
+        UscSourceLanguage sourceLanguage = UscSourceLanguage.Cg,
+        ulong compileFlags = 0,
+        UscGraphicsTier? graphicsTier = null,
+        int startLine = 0,
+        UscToolchain toolchain = UscToolchain.Default)
     {
         var baseDir = (includeBaseDir ?? CgIncludes).Replace('\\', '/');
         var relFile = (relFilePath ?? CgIncludes).Replace('\\', '/');
+        var effectiveTier = graphicsTier ?? _graphicsTier;
+        var platformKeywords = ResolvePlatformKeywords(effectiveTier);
         return _protocol.CompileSnippet(
             snippetBody,
             stage,
-            _platformKeywords,
+            platformKeywords,
             keywords,
             baseDir,
             relFile,
-            platform);
+            platform,
+            requirements,
+            sourceLanguage,
+            compileFlags,
+            effectiveTier,
+            startLine,
+            toolchain);
     }
+
+    [UsedImplicitly]
+    public UscCompileResult CompileSnippet(
+        UscSnippet snippet,
+        UscShaderStage stage,
+        IReadOnlyList<string> keywords,
+        string? includeBaseDir = null,
+        string? relFilePath = null,
+        UscPlatform platform = UscPlatform.D3D11,
+        UscGraphicsTier? graphicsTier = null,
+        UscToolchain toolchain = UscToolchain.Default)
+    {
+        var baseDir = (includeBaseDir ?? CgIncludes).Replace('\\', '/');
+        var relFile = (relFilePath ?? CgIncludes).Replace('\\', '/');
+        var effectiveTier = graphicsTier ?? _graphicsTier;
+        var platformKeywords = ResolvePlatformKeywords(effectiveTier);
+        var effectiveRequirements = snippet.ResolveRequirements(platformKeywords, keywords);
+        return _protocol.CompileSnippet(
+            snippet.Text,
+            stage,
+            platformKeywords,
+            keywords,
+            baseDir,
+            relFile,
+            platform,
+            effectiveRequirements,
+            snippet.SourceLanguage,
+            snippet.CompileFlags,
+            effectiveTier,
+            snippet.StartLine,
+            toolchain);
+    }
+
+    [UsedImplicitly]
+    public UscPreprocessComputeResult PreprocessCompute(
+        string source,
+        string? fileName = null,
+        UscPlatform buildPlatform = UscPlatform.D3D11,
+        UscGraphicsTier? graphicsTier = null)
+    {
+        var resolvedFile = (fileName ?? Path.Combine(CgIncludes, "shader.compute")).Replace('\\', '/');
+        var platformKeywords = ResolvePlatformKeywords(graphicsTier ?? _graphicsTier);
+        return _protocol.PreprocessCompute(source, resolvedFile, platformKeywords, buildPlatform);
+    }
+
+    [UsedImplicitly]
+    public UscCompileComputeResult CompileComputeKernel(
+        string source,
+        string kernelName,
+        IReadOnlyList<string> keywords,
+        string? fileName = null,
+        IReadOnlyDictionary<string, string>? kernelMacros = null,
+        UscPlatform platform = UscPlatform.D3D11,
+        UscPlatform buildPlatform = UscPlatform.D3D11,
+        ulong compileFlags = 0,
+        ulong requirements = 0,
+        uint forceDxc = 0,
+        uint forceFxc = 0,
+        UscGraphicsTier? graphicsTier = null,
+        UscToolchain toolchain = UscToolchain.Default)
+    {
+        var resolvedFile = (fileName ?? Path.Combine(CgIncludes, "shader.compute")).Replace('\\', '/');
+        var platformKeywords = ResolvePlatformKeywords(graphicsTier ?? _graphicsTier);
+        return _protocol.CompileComputeKernel(
+            source,
+            resolvedFile,
+            kernelName,
+            platformKeywords,
+            keywords,
+            kernelMacros,
+            platform,
+            buildPlatform,
+            compileFlags,
+            requirements,
+            forceDxc,
+            forceFxc,
+            toolchain);
+    }
+
+    private string[] ResolvePlatformKeywords(UscGraphicsTier tier) =>
+        tier == _graphicsTier
+            ? _platformKeywords
+            : UscResponseParser.BuildPlatformKeywords(
+                _gammaColorSpace,
+                _lightmapEncoding,
+                _protocol.DefaultLightmapRgbM,
+                tier);
 
     public void Dispose()
     {

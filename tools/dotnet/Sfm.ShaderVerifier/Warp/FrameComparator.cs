@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Models;
 
 namespace Sfm.ShaderVerifier.Warp;
@@ -31,6 +32,23 @@ public sealed class FrameComparisonAccumulator
         _targets = targets;
         Result = new WarpEvalResult { TargetCount = targets };
     }
+
+    public void RecordPipelineStats(
+        ulong origPrimitives,
+        ulong newPrimitives,
+        ulong origPsInvocations,
+        ulong newPsInvocations)
+    {
+        Result.RasterizedPrimitivesOrig += origPrimitives;
+        Result.RasterizedPrimitivesNew += newPrimitives;
+        Result.PsInvocationsOrig += origPsInvocations;
+        Result.PsInvocationsNew += newPsInvocations;
+    }
+
+    public void SetProbeMode(string mode) => Result.ProbeMode = mode;
+
+    public void SetUavDiffs(List<ComputeUavDiffReport>? diffs) =>
+        Result.UavDiffs = diffs is { Count: > 0 } ? diffs : null;
 
     public void Accumulate(float[][] origRts, float[] origDepth, float[][] newRts, float[] newDepth)
     {
@@ -128,19 +146,54 @@ public sealed class FrameComparisonAccumulator
         Result.MatchRatio1e3 = _activeSlotCount > 0 ? (double)_matched1e3 / _activeSlotCount : 0.0;
         Result.WorstSample = _maxErr > 1e-3 ? _worstSample : null;
 
-        var intentionallyDegenerate = Result.ActivePixelsOrig == 0 &&
-                                      Result.ActivePixelsNew == 0 &&
-                                      !origVsUsesTransformMatrix;
-        var coverageOk = (Result.ActivePixelsOrig > 0 && Result.ActivePixelsNew > 0) || intentionallyDegenerate;
+        var psInvocationsComparable =
+            Result.PsInvocationsOrig > 0 &&
+            Result.PsInvocationsNew > 0 &&
+            Math.Abs((double)Result.PsInvocationsOrig - Result.PsInvocationsNew) /
+                Math.Max(Result.PsInvocationsOrig, Result.PsInvocationsNew) < 0.05;
+
+        var validAllDiscard =
+            Result.ActivePixelsOrig == 0 &&
+            Result.ActivePixelsNew == 0 &&
+            Result.DiscardMismatches == 0 &&
+            psInvocationsComparable;
+
+        var intentionallyDegenerate =
+            Result.ActivePixelsOrig == 0 &&
+            Result.ActivePixelsNew == 0 &&
+            !origVsUsesTransformMatrix;
+
+        var coverageOk =
+            (Result.ActivePixelsOrig > 0 && Result.ActivePixelsNew > 0) ||
+            validAllDiscard ||
+            intentionallyDegenerate;
+
+        if (validAllDiscard)
+            Result.ProbeMode = "all-discard-verified";
+
+        var uavOk = Result.UavDiffs is null || Result.UavDiffs.All(u => u.Ok);
+
         var activeUnion = (Result.ActivePixelsOrig + Result.ActivePixelsNew + Result.DiscardMismatches) / 2;
         var discardRate = activeUnion > 0 ? (double)Result.DiscardMismatches / activeUnion : 0.0;
         Result.Ok = coverageOk &&
+                    uavOk &&
                     Result.NanMismatches == 0 &&
                     discardRate < 0.005 &&
                     Result.Mae < 1e-3 &&
                     Result.DepthMae < 1e-3;
+
         if (!coverageOk)
-            Result.Error = $"Zero rendered pixels (orig={Result.ActivePixelsOrig}, new={Result.ActivePixelsNew})";
+        {
+            Result.Error = (Result.PsInvocationsOrig > 0) != (Result.PsInvocationsNew > 0)
+                ? $"Zero rendered pixels (PS invocations mismatch: orig={Result.PsInvocationsOrig}, new={Result.PsInvocationsNew})"
+                : $"Zero rendered pixels (orig={Result.ActivePixelsOrig}, new={Result.ActivePixelsNew})";
+        }
+        else if (!uavOk)
+        {
+            var failedNames = string.Join(", ", Result.UavDiffs!.Where(u => !u.Ok).Select(u => u.Name));
+            Result.Error = $"PS UAV mismatch: {failedNames}";
+        }
+
         return Result;
     }
 

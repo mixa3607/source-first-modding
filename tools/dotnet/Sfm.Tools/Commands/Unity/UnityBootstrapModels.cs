@@ -31,7 +31,9 @@ internal sealed record BootstrapRebindPhaseResult(
     List<string> PluginsRemoved,
     List<ShadowedResourceWarning> ShadowedResources,
     ShaderOverlayResult? ShaderOverlay = null,
-    List<RemainingDummyShader>? RemainingDummyShaders = null);
+    List<RemainingDummyShader>? RemainingDummyShaders = null,
+    ComputeOverlayResult? ComputeOverlay = null,
+    List<RemainingDummyCompute>? RemainingDummyComputes = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapCompileLogReport(

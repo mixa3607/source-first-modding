@@ -290,8 +290,23 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
         return (runResult.ExitCode, JsonDocument.Parse(json));
     }
 
-    private static async Task<string> ToWinPathAsync(string path, CancellationToken ct) =>
-        OperatingSystem.IsLinux() && !WslInterop.IsWindowsPath(path)
-            ? await WslInterop.ToWindowsPathAsync(Path.GetFullPath(path), ct)
-            : path;
+    private static async Task<string> ToWinPathAsync(string path, CancellationToken ct)
+    {
+        if (OperatingSystem.IsLinux() && !WslInterop.IsWindowsPath(path))
+            return await WslInterop.ToWindowsPathAsync(Path.GetFullPath(path), ct);
+
+        if (OperatingSystem.IsWindows())
+        {
+            var slashPath = path.Replace('\\', '/');
+            if (slashPath.Length > 6 &&
+                slashPath.StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase) &&
+                char.IsAsciiLetter(slashPath[5]) &&
+                slashPath[6] == '/')
+            {
+                return $"{char.ToUpperInvariant(slashPath[5])}:\\{slashPath[7..].Replace('/', '\\')}";
+            }
+        }
+
+        return path;
+    }
 }

@@ -24,15 +24,21 @@ deno task run \
   --set classPolish.concurrency=2
 ```
 
-Polish every non-generated file in the target assembly:
+Polish every non-generated file in the target assembly (optionally narrowed by segment-boundary relative path prefixes):
 
 ```sh
 cd tools/deno/class-polish
 deno task run \
   --set classPolish.all=true \
+  --set 'classPolish.includePrefixes=[GameCore]' \
+  --set 'classPolish.excludePrefixes=[GameCore/Generated]' \
   --set classPolish.concurrency=24 \
   --set classPolish.verifyConcurrency=4
 ```
+
+`includePrefixes` and `excludePrefixes` apply only when `classPolish.all=true` (cannot be combined with explicit
+`files`), match on path-segment boundaries (so `GameCore` matches `GameCore/Level.cs` and `GameCore/Sub/Foo.cs` but not
+`GameCoreV2/Level.cs`), and apply `excludePrefixes` after `includePrefixes`.
 
 Uses the standard `--tool class-polish` config layers ([`config.md`](../../dotnet/Sfm.Tools/docs/config.md),
 [`deno-conventions.md`](../../../docs/deno-conventions.md)), with defaults in [`appsettings.yaml`](appsettings.yaml).

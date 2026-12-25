@@ -26,7 +26,34 @@ public interface IUscProtocol
         IReadOnlyList<string> userKeywords,
         string includeBaseDir,
         string relFilePath,
-        UscPlatform platform);
+        UscPlatform platform,
+        ulong requirements = 0,
+        UscSourceLanguage sourceLanguage = UscSourceLanguage.Cg,
+        ulong compileFlags = 0,
+        UscGraphicsTier graphicsTier = UscGraphicsTier.Tier3,
+        int startLine = 0,
+        UscToolchain toolchain = UscToolchain.Default);
+
+    UscPreprocessComputeResult PreprocessCompute(
+        string source,
+        string fileName,
+        IReadOnlyList<string> platformKeywords,
+        UscPlatform buildPlatform = UscPlatform.D3D11);
+
+    UscCompileComputeResult CompileComputeKernel(
+        string source,
+        string fileName,
+        string kernelName,
+        IReadOnlyList<string> platformKeywords,
+        IReadOnlyList<string> userKeywords,
+        IReadOnlyDictionary<string, string>? kernelMacros = null,
+        UscPlatform platform = UscPlatform.D3D11,
+        UscPlatform buildPlatform = UscPlatform.D3D11,
+        ulong compileFlags = 0,
+        ulong requirements = 0,
+        uint forceDxc = 0,
+        uint forceFxc = 0,
+        UscToolchain toolchain = UscToolchain.Default);
 
     void Shutdown();
 }

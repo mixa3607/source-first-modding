@@ -19,6 +19,9 @@ public static class SfmBuildTools
     [MenuItem("SFM/Clean Missing Scripts")]
     public static void CleanMissingScripts() => SfmProjectAudit.CleanMissingScripts();
 
+    [MenuItem("SFM/Repair AudioMixers")]
+    public static void RepairAudioMixers() => SfmProjectAudit.RepairAudioMixers();
+
     [MenuItem("SFM/Fix Dynamic TMP Fonts")]
     public static void FixDynamicFonts()
     {
@@ -66,13 +69,13 @@ public static class SfmBuildTools
         Directory.CreateDirectory(outDir);
         var outExe = Path.Combine(outDir, ResolveExecutableName());
 
-        var prevBackend = PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
+        var prevBackend = GetStandaloneScriptingBackend();
         BuildReport report = null;
         var addressablesFailed = false;
         try
         {
             if (prevBackend != backend)
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
+                SetStandaloneScriptingBackend(backend);
 
             if (!TryBuildAddressablesContent())
             {
@@ -94,9 +97,9 @@ public static class SfmBuildTools
         }
         finally
         {
-            if (PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone) != prevBackend)
+            if (GetStandaloneScriptingBackend() != prevBackend)
             {
-                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, prevBackend);
+                SetStandaloneScriptingBackend(prevBackend);
                 AssetDatabase.SaveAssets();
             }
         }
@@ -113,6 +116,24 @@ public static class SfmBuildTools
 
         if (Application.isBatchMode)
             EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    private static ScriptingImplementation GetStandaloneScriptingBackend()
+    {
+#if UNITY_2021_2_OR_NEWER
+        return PlayerSettings.GetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone);
+#else
+        return PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone);
+#endif
+    }
+
+    private static void SetStandaloneScriptingBackend(ScriptingImplementation backend)
+    {
+#if UNITY_2021_2_OR_NEWER
+        PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone, backend);
+#else
+        PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, backend);
+#endif
     }
 
     private static bool TryBuildAddressablesContent() =>

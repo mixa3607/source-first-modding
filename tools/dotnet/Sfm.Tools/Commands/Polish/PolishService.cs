@@ -156,7 +156,7 @@ internal sealed class PolishService(
                 ? []
                 : [new AppliedPolishPlanEntry(planPath, fullTarget, project.TreesByFullPath[fullTarget], applied)];
 
-        var verification = _batchVerifier.VerifyGroup(project, group);
+        var verification = _batchVerifier.VerifyGroup(project, group, scopeToTargetTypes: true);
 
         result.RecordVerification(verification);
 

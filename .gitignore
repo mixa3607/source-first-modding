@@ -3,6 +3,7 @@
 /config/*.local.yaml
 /.agents/plugins/*/tools.json.*.tmp
 /tools/deno/.audit/
+/tools/dotnet/.check-mono-*.slnx
 /extracted/.prev-*/
 /extracted/reconstructed-cs/stale/
 

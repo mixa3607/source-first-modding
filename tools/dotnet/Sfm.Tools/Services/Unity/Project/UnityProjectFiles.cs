@@ -31,7 +31,8 @@ internal sealed class UnityProjectFiles
     }
 
     public IEnumerable<string> EnumerateSourceAssets(string rootDir) =>
-        FileOps.EnumerateFilesDeterministic(rootDir, SourceAssetExtensionSet, skipDotDirs: true, skipBuildDirs: true);
+        FileOps.EnumerateFilesDeterministic(
+            rootDir, SourceAssetExtensionSet, skipDotDirs: true, skipBuildDirs: true, skipTildeDirs: true);
 
     public YamlBatchStats ProcessYamlFiles(
         IReadOnlyList<string> rootDirs,
@@ -48,7 +49,7 @@ internal sealed class UnityProjectFiles
                 continue;
 
             foreach (var fullPath in FileOps.EnumerateFilesDeterministic(
-                         rootDir, extensions, skipDotDirs: true, skipBuildDirs: false))
+                         rootDir, extensions, skipDotDirs: true, skipBuildDirs: false, skipTildeDirs: true))
             {
                 var isAsset = Path.GetExtension(fullPath).Equals(".asset", StringComparison.OrdinalIgnoreCase);
                 Func<string, bool>? skipPredicate = isAsset ? IsSkippableNonScriptAssetHeader : null;

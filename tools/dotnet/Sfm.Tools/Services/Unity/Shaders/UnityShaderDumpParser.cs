@@ -37,16 +37,36 @@ internal sealed class UnityShaderDumpParser
                     UnityShaderBlobParser.GetSubPrograms(vsProg), keywordLookup);
                 var psSubProgs = UnityShaderVariantSelector.ResolveKeywords(
                     UnityShaderBlobParser.GetSubPrograms(psProg), keywordLookup);
-                var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords([vsSubProgs, psSubProgs]);
+
+                var stageEntries = new List<(string Stage, JsonElement Prog, List<ResolvedShaderSubProgram> SubProgs)>
+                {
+                    ("vs", vsProg, vsSubProgs),
+                    ("ps", psProg, psSubProgs),
+                };
+
+                foreach (var (optStage, optPropName) in new[]
+                         {
+                             ("hs", "m_ProgHull"),
+                             ("ds", "m_ProgDomain"),
+                             ("gs", "m_ProgGeometry"),
+                         })
+                {
+                    if (passEl.TryGetProperty(optPropName, out var optProg) && optProg.ValueKind == JsonValueKind.Object)
+                    {
+                        var optSubProgs = UnityShaderVariantSelector.ResolveKeywords(
+                            UnityShaderBlobParser.GetSubPrograms(optProg), keywordLookup);
+                        if (optSubProgs.Count > 0)
+                            stageEntries.Add((optStage, optProg, optSubProgs));
+                    }
+                }
+
+                var coOccurring = UnityShaderVariantSelector.AnalyzeCoOccurringKeywords(
+                    stageEntries.Select(e => (IReadOnlyList<ResolvedShaderSubProgram>)e.SubProgs).ToList());
                 var variants = new List<ShaderVariantMeta>();
                 var vpCount = vsSubProgs.Count;
                 var fpCount = psSubProgs.Count;
 
-                foreach (var (stage, prog, subProgs) in new[]
-                         {
-                             ("vs", vsProg, vsSubProgs),
-                             ("ps", psProg, psSubProgs),
-                         })
+                foreach (var (stage, prog, subProgs) in stageEntries)
                 {
                     JsonElement? commonParams = prog.TryGetProperty("m_CommonParameters", out var cp) ? cp : null;
                     var picked = UnityShaderVariantSelector.PickVariants(subProgs, passIndex);
@@ -157,8 +177,25 @@ internal sealed class UnityShaderDumpParser
         return new ShaderDumpParseResult(meta, dxbcVariants, variantsCount, parseErrors, vsWithCbs);
     }
 
-    public string MakeSlug(string shaderName) =>
-        shaderName.Replace("/", "__", StringComparison.Ordinal).Replace(" ", "_", StringComparison.Ordinal);
+    public string MakeSlug(
+        string shaderName,
+        bool disambiguate = false,
+        string? guid = null,
+        string? sourceSha256 = null)
+    {
+        var baseSlug = shaderName
+            .Replace("/", "__", StringComparison.Ordinal)
+            .Replace(" ", "_", StringComparison.Ordinal);
+        if (!disambiguate)
+            return baseSlug;
+
+        var suffix = !string.IsNullOrWhiteSpace(guid) && guid.Length >= 8
+            ? guid[..8].ToLowerInvariant()
+            : !string.IsNullOrWhiteSpace(sourceSha256) && sourceSha256.Length >= 8
+                ? sourceSha256[..8].ToLowerInvariant()
+                : "dup";
+        return $"{baseSlug}__{suffix}";
+    }
 
     private static List<ShaderPropertyMeta> ExtractProperties(JsonElement parsedForm)
     {

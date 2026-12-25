@@ -158,11 +158,18 @@ function formatStencil(pass: ShaderPassMeta, indent: string): string[] {
   const rMask = pass.stencilReadMask;
   const wMask = pass.stencilWriteMask;
   const op = pass.stencilOp ?? {};
-  const hasRMask = isDynamic(rMask) !== null || (numVal(rMask, 255) !== 255 && numVal(rMask, 255) !== 0);
-  const hasWMask = isDynamic(wMask) !== null || (numVal(wMask, 255) !== 255 && numVal(wMask, 255) !== 0);
+  const compVal = Math.round(numVal(op.m_Comp, 8));
+  // Unity serializes ReadMask=0 / WriteMask=0 / Comp=0 on unset stencil blocks.
+  // Only suppress 0 masks when Comp is also the literal unset sentinel (0).
+  const compUnset = isDynamic(op.m_Comp) === null && compVal === 0;
+  const rMaskVal = Math.round(numVal(rMask, 255));
+  const wMaskVal = Math.round(numVal(wMask, 255));
+  const hasRMask = isDynamic(rMask) !== null || (rMaskVal !== 255 && !(compUnset && rMaskVal === 0));
+  const hasWMask = isDynamic(wMask) !== null || (wMaskVal !== 255 && !(compUnset && wMaskVal === 0));
+  const hasComp = isDynamic(op.m_Comp) !== null || (compVal !== 8 && !compUnset);
   const hasAny = isDynamic(ref) || numVal(ref, 0) !== 0 ||
     hasRMask || hasWMask ||
-    isDynamic(op.m_Comp) || numVal(op.m_Comp, 0) !== 0 ||
+    hasComp ||
     isDynamic(op.m_Pass) || numVal(op.m_Pass, 0) !== 0 ||
     isDynamic(op.m_Fail) || numVal(op.m_Fail, 0) !== 0 ||
     isDynamic(op.m_ZFail) || numVal(op.m_ZFail, 0) !== 0;
@@ -171,14 +178,14 @@ function formatStencil(pass: ShaderPassMeta, indent: string): string[] {
   const lines = [`${indent}Stencil`, `${indent}{`];
   lines.push(`${indent}    Ref ${isDynamic(ref) ?? String(Math.round(numVal(ref, 0)))}`);
   if (hasRMask) {
-    lines.push(`${indent}    ReadMask ${isDynamic(rMask) ?? String(Math.round(numVal(rMask, 255)))}`);
+    lines.push(`${indent}    ReadMask ${isDynamic(rMask) ?? String(rMaskVal)}`);
   }
   if (hasWMask) {
-    lines.push(`${indent}    WriteMask ${isDynamic(wMask) ?? String(Math.round(numVal(wMask, 255)))}`);
+    lines.push(`${indent}    WriteMask ${isDynamic(wMask) ?? String(wMaskVal)}`);
   }
-  if (isDynamic(op.m_Comp) || numVal(op.m_Comp, 0) !== 0) {
+  if (hasComp) {
     lines.push(
-      `${indent}    Comp ${isDynamic(op.m_Comp) ?? (STENCIL_COMP[Math.round(numVal(op.m_Comp, 8))] ?? "Always")}`,
+      `${indent}    Comp ${isDynamic(op.m_Comp) ?? (STENCIL_COMP[compVal] ?? "Always")}`,
     );
   }
   if (isDynamic(op.m_Pass) || numVal(op.m_Pass, 0) !== 0) {
@@ -212,7 +219,7 @@ export function formatRenderState(pass: ShaderPassMeta, indent: string): string[
   if (ztDyn) lines.push(`${indent}ZTest ${ztDyn}`);
   else {
     const zt = Math.round(numVal(pass.zTest, 4));
-    if (zt !== 4 && zt !== 0) lines.push(`${indent}ZTest ${ZTEST_MAP[zt] ?? "LEqual"}`);
+    if (zt !== 4) lines.push(`${indent}ZTest ${ZTEST_MAP[zt] ?? "LEqual"}`);
   }
 
   const rt0 = pass.rtBlend0 ?? {};

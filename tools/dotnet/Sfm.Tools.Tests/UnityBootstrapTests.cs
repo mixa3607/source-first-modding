@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sfm.Tools.Services.Unity.Bootstrap;
+using Sfm.Tools.Services.Unity.Yaml;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -147,6 +148,372 @@ public sealed class UnityBootstrapTests : IDisposable
         File.WriteAllText(existingMetaPath, customMeta);
         fixes.WriteCsMetaIfMissing(run1, Path.Combine(run1, "Assets", "Editor", "Sfm", "SfmBuildTools.cs"));
         Assert.Equal(customMeta, File.ReadAllText(existingMetaPath));
+    }
+
+    [Fact]
+    public void UnpackUnityPackage_SkipsShadowedResourcesCaseInsensitivelyAndOmitsEmptyResourcesDirs()
+    {
+        var unpacker = new UnityPackageUnpacker(new UnityProjectFixesService(), NullLogger<UnityPackageUnpacker>.Instance);
+        var pkgPath = Path.Combine(_temp, "TMP Essential Resources.unitypackage");
+
+        WriteSyntheticUnityPackage(pkgPath, [
+            ("aaaa0001/pathname", "Assets/TextMesh Pro"),
+            ("aaaa0001/asset.meta", "fileFormatVersion: 2\nguid: aaaa0001aaaa0001aaaa0001aaaa0001\nfolderAsset: yes\n"),
+            ("aaaa0002/pathname", "Assets/TextMesh Pro/Resources"),
+            ("aaaa0002/asset.meta", "fileFormatVersion: 2\nguid: aaaa0002aaaa0002aaaa0002aaaa0002\nfolderAsset: yes\n"),
+            ("aaaa0003/pathname", "Assets/TextMesh Pro/Resources/Fonts & Materials"),
+            ("aaaa0003/asset.meta", "fileFormatVersion: 2\nguid: aaaa0003aaaa0003aaaa0003aaaa0003\nfolderAsset: yes\n"),
+            ("aaaa0004/pathname", "Assets/TextMesh Pro/Resources/TMP Settings.asset"),
+            ("aaaa0004/asset", "pkg-tmp-settings"),
+            ("aaaa0004/asset.meta", "fileFormatVersion: 2\nguid: aaaa0004aaaa0004aaaa0004aaaa0004\n"),
+            ("aaaa0005/pathname", "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset"),
+            ("aaaa0005/asset", "pkg-liberation-sdf"),
+            ("aaaa0005/asset.meta", "fileFormatVersion: 2\nguid: aaaa0005aaaa0005aaaa0005aaaa0005\n"),
+            ("aaaa0006/pathname", "Assets/TextMesh Pro/Shaders"),
+            ("aaaa0006/asset.meta", "fileFormatVersion: 2\nguid: aaaa0006aaaa0006aaaa0006aaaa0006\nfolderAsset: yes\n"),
+            ("aaaa0007/pathname", "Assets/TextMesh Pro/Shaders/TMP_SDF.shader"),
+            ("aaaa0007/asset", "Shader \"TextMeshPro/Distance Field\" {}\n"),
+            ("aaaa0007/asset.meta", "fileFormatVersion: 2\nguid: aaaa0007aaaa0007aaaa0007aaaa0007\n"),
+        ]);
+
+        // Case 1: Project already has game-exported TMP assets under Assets/Resources/ (with lowercase subfolder).
+        var shadowedTarget = Path.Combine(_temp, "tmp-shadowed");
+        Directory.CreateDirectory(Path.Combine(shadowedTarget, "Assets", "Resources", "fonts & materials"));
+        File.WriteAllText(Path.Combine(shadowedTarget, "Assets", "Resources", "TMP Settings.asset"), "game-tmp-settings");
+        File.WriteAllText(Path.Combine(shadowedTarget, "Assets", "Resources", "fonts & materials", "LiberationSans SDF.asset"), "game-liberation-sdf");
+
+        var shadowedRes = unpacker.UnpackUnityPackage(pkgPath, shadowedTarget, "Assets/TextMesh Pro", dryRun: false);
+        Assert.Equal(2, shadowedRes.SkippedShadowedFiles);
+        Assert.Equal(1, shadowedRes.FilesWritten);
+        Assert.True(File.Exists(Path.Combine(shadowedTarget, "Assets", "TextMesh Pro", "Shaders", "TMP_SDF.shader")));
+        Assert.False(Directory.Exists(Path.Combine(shadowedTarget, "Assets", "TextMesh Pro", "Resources")));
+        Assert.False(File.Exists(Path.Combine(shadowedTarget, "Assets", "TextMesh Pro", "Resources.meta")));
+
+        // Case 2: Clean project without game-exported Resources/ unpacks everything and stays idempotent on re-run.
+        var cleanTarget = Path.Combine(_temp, "tmp-clean");
+        Directory.CreateDirectory(Path.Combine(cleanTarget, "Assets"));
+
+        var cleanRes = unpacker.UnpackUnityPackage(pkgPath, cleanTarget, "Assets/TextMesh Pro", dryRun: false);
+        Assert.Equal(0, cleanRes.SkippedShadowedFiles);
+        Assert.Equal(3, cleanRes.FilesWritten);
+        Assert.True(File.Exists(Path.Combine(cleanTarget, "Assets", "TextMesh Pro", "Resources", "TMP Settings.asset")));
+        Assert.True(File.Exists(Path.Combine(cleanTarget, "Assets", "TextMesh Pro", "Shaders", "TMP_SDF.shader")));
+
+        var rerunRes = unpacker.UnpackUnityPackage(pkgPath, cleanTarget, "Assets/TextMesh Pro", dryRun: false);
+        Assert.Equal(0, rerunRes.SkippedShadowedFiles);
+        Assert.Equal(3, rerunRes.FilesWritten);
+    }
+
+    [Fact]
+    public void EnsureXrEditorBuildSettings_UpgradesGeneralSettingsCreatesOpenXrPackageSettingsPatchesEditorBuildSettingsAndIsIdempotent()
+    {
+        var xrSettings = new UnityXrSettingsService(new UnityProjectFixesService());
+        var projectDir = Path.Combine(_temp, "xr-project");
+
+        void Write(string relPath, string content)
+        {
+            var full = Path.Combine(projectDir, relPath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+
+        const string perBuildTargetScriptGuid = "d2dc886499c26824283350fa532d087d";
+        const string openXrPkgScriptGuid = "9f0ebc320a151d3408ea1e9fce54d40e";
+        const string generalAssetGuid = "92a8846984b8dd02c79c3daa836ae05d";
+        const string managerAssetGuid = "f573d5e2ce13894dcf38344368a5e487";
+        const string openXrAssetGuid = "4703f713b6e5e65d1e3110cf93da2e22";
+
+        Write("Library/PackageCache/com.unity.xr.management@4.4.0/Editor/XRGeneralSettingsPerBuildTarget.cs",
+            "namespace UnityEditor.XR.Management { public class XRGeneralSettingsPerBuildTarget {} }\n");
+        Write("Library/PackageCache/com.unity.xr.management@4.4.0/Editor/XRGeneralSettingsPerBuildTarget.cs.meta",
+            $"fileFormatVersion: 2\nguid: {perBuildTargetScriptGuid}\n");
+        Write("Library/PackageCache/com.unity.xr.openxr@1.12.1/Editor/OpenXRPackageSettings.cs",
+            "namespace UnityEditor.XR.OpenXR { internal class OpenXRPackageSettings {} }\n");
+        Write("Library/PackageCache/com.unity.xr.openxr@1.12.1/Editor/OpenXRPackageSettings.cs.meta",
+            $"fileFormatVersion: 2\nguid: {openXrPkgScriptGuid}\n");
+
+        // Deliberately use non-hardcoded asset filenames to verify structural detection.
+        Write("Assets/MonoBehaviour/CustomXrGeneral.asset", $$"""
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_ObjectHideFlags: 0
+              m_Script: {fileID: 11500000, guid: d236b7d11115f2143951f1e14045df39, type: 3}
+              m_Name: CustomXrGeneral
+              m_EditorClassIdentifier: 
+              m_LoaderManagerInstance: {fileID: 11400000, guid: {{managerAssetGuid}}, type: 2}
+              m_InitManagerOnStart: 1
+            """ + "\n");
+        Write("Assets/MonoBehaviour/CustomXrGeneral.asset.meta", $"fileFormatVersion: 2\nguid: {generalAssetGuid}\n");
+
+        Write("Assets/MonoBehaviour/CustomOpenXr.asset", """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_ObjectHideFlags: 0
+              m_Script: {fileID: 11500000, guid: 0a1623943882f9f2394b1b55372d8706, type: 3}
+              m_Name: CustomOpenXr
+              m_EditorClassIdentifier: 
+              features:
+              - {fileID: 11400000, guid: 7c1a81d53ec56f8b72027a906f2876cb, type: 2}
+              m_renderMode: 0
+              m_depthSubmissionMode: 0
+            """ + "\n");
+        Write("Assets/MonoBehaviour/CustomOpenXr.asset.meta", $"fileFormatVersion: 2\nguid: {openXrAssetGuid}\n");
+
+        const string initialBuildSettings = """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!1045 &1
+            EditorBuildSettings:
+              serializedVersion: 2
+              m_ObjectHideFlags: 0
+              m_Scenes: []
+              m_configObjects: {}
+            """;
+        Write("ProjectSettings/EditorBuildSettings.asset", initialBuildSettings + "\n");
+
+        var dry = xrSettings.EnsureXrEditorBuildSettings(projectDir, dryRun: true);
+        Assert.Equal(1, dry.GeneralSettingsUpgraded);
+        Assert.Equal(1, dry.OpenXrPackageSettingsCreated);
+        Assert.Equal(2, dry.EditorBuildSettingsEntriesAdded);
+        Assert.False(File.Exists(Path.Combine(projectDir, "Assets", "XR", "Settings", "OpenXR Package Settings.asset")));
+
+        var applied = xrSettings.EnsureXrEditorBuildSettings(projectDir, dryRun: false);
+        Assert.Equal(1, applied.GeneralSettingsUpgraded);
+        Assert.Equal(1, applied.OpenXrPackageSettingsCreated);
+        Assert.Equal(2, applied.EditorBuildSettingsEntriesAdded);
+
+        var upgradedGeneral = File.ReadAllText(Path.Combine(projectDir, "Assets", "MonoBehaviour", "CustomXrGeneral.asset"));
+        Assert.Contains($"guid: {perBuildTargetScriptGuid}", upgradedGeneral);
+        Assert.Contains("Keys: 01000000", upgradedGeneral);
+        Assert.Contains($"guid: {managerAssetGuid}", upgradedGeneral);
+
+        var openXrPkgAsset = Path.Combine(projectDir, "Assets", "XR", "Settings", "OpenXR Package Settings.asset");
+        Assert.True(File.Exists(openXrPkgAsset));
+        Assert.Contains($"guid: {openXrPkgScriptGuid}", File.ReadAllText(openXrPkgAsset));
+        Assert.Contains($"guid: {openXrAssetGuid}", File.ReadAllText(openXrPkgAsset));
+
+        var patchedBuildSettings = File.ReadAllText(Path.Combine(projectDir, "ProjectSettings", "EditorBuildSettings.asset"));
+        Assert.Contains($"com.unity.xr.management.loader_settings: {{fileID: 11400000, guid: {generalAssetGuid}, type: 2}}", patchedBuildSettings);
+        Assert.Contains("com.unity.xr.openxr.settings4: {fileID: 11400000, guid: ", patchedBuildSettings);
+
+        // Idempotent on second run.
+        var second = xrSettings.EnsureXrEditorBuildSettings(projectDir, dryRun: false);
+        Assert.Equal(new XrEditorSettingsFixResult(0, 0, 0), second);
+
+        // Non-XR project must remain untouched.
+        var nonXrDir = Path.Combine(_temp, "non-xr-project");
+        Directory.CreateDirectory(Path.Combine(nonXrDir, "Assets"));
+        Directory.CreateDirectory(Path.Combine(nonXrDir, "ProjectSettings"));
+        var nonXrBuildSettings = Path.Combine(nonXrDir, "ProjectSettings", "EditorBuildSettings.asset");
+        File.WriteAllText(nonXrBuildSettings, initialBuildSettings + "\n");
+        var nonXrRes = xrSettings.EnsureXrEditorBuildSettings(nonXrDir, dryRun: false);
+        Assert.Equal(new XrEditorSettingsFixResult(0, 0, 0), nonXrRes);
+        Assert.Equal(initialBuildSettings + "\n", File.ReadAllText(nonXrBuildSettings));
+    }
+
+    [Fact]
+    public void EnsureXrEditorBuildSettings_WorksBeforePackageCacheExistsPreservesSubAssetsQuotesNameAndWarnsOnNullManager()
+    {
+        var xrSettings = new UnityXrSettingsService(new UnityProjectFixesService());
+        var projectDir = Path.Combine(_temp, "xr-prepare-no-cache");
+
+        void Write(string relPath, string content)
+        {
+            var full = Path.Combine(projectDir, relPath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+
+        const string generalAssetGuid = "92a8846984b8dd02c79c3daa836ae05d";
+        const string managerAssetGuid = "f573d5e2ce13894dcf38344368a5e487";
+        const string openXrAssetGuid = "4703f713b6e5e65d1e3110cf93da2e22";
+
+        // Fresh project during Phase 1 prepare: Packages/manifest.json declares XR packages, NO Library/PackageCache/.
+        Write("Packages/manifest.json", """
+            {
+              "dependencies": {
+                "com.unity.xr.management": "4.4.0",
+                "com.unity.xr.openxr": "1.12.1"
+              }
+            }
+            """);
+
+        // Multi-document XRGeneralSettings with an existing &11400001 sub-asset and YAML-special characters in m_Name.
+        Write("Assets/MonoBehaviour/XRGeneralSettings.asset", $$"""
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_ObjectHideFlags: 0
+              m_Script: {fileID: 11500000, guid: d236b7d11115f2143951f1e14045df39, type: 3}
+              m_Name: "XR: General [PC]"
+              m_EditorClassIdentifier: 
+              m_LoaderManagerInstance: {fileID: 11400000, guid: {{managerAssetGuid}}, type: 2}
+              m_InitManagerOnStart: 1
+            --- !u!114 &11400001
+            MonoBehaviour:
+              m_ObjectHideFlags: 0
+              m_Name: ExistingSubAsset
+              m_CustomFlag: 42
+            """ + "\n");
+        Write("Assets/MonoBehaviour/XRGeneralSettings.asset.meta", $"fileFormatVersion: 2\nguid: {generalAssetGuid}\n");
+
+        // Large OpenXRSettings.asset (> 4 KB of feature entries before m_depthSubmissionMode).
+        var featuresBuilder = new StringBuilder();
+        for (var i = 0; i < 80; i++)
+            featuresBuilder.Append($"  - {{fileID: 11400000, guid: {i:x32}, type: 2}}\n");
+        Write("Assets/MonoBehaviour/LargeOpenXr.asset", $$"""
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_ObjectHideFlags: 0
+              m_Script: {fileID: 11500000, guid: 0a1623943882f9f2394b1b55372d8706, type: 3}
+              m_Name: LargeOpenXr
+              m_EditorClassIdentifier: 
+              features:
+            {{featuresBuilder}}  m_renderMode: 0
+              m_depthSubmissionMode: 0
+            """ + "\n");
+        Write("Assets/MonoBehaviour/LargeOpenXr.asset.meta", $"fileFormatVersion: 2\nguid: {openXrAssetGuid}\n");
+
+        Write("ProjectSettings/EditorBuildSettings.asset", """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!1045 &1
+            EditorBuildSettings:
+              serializedVersion: 2
+              m_ObjectHideFlags: 0
+              m_Scenes: []
+              m_configObjects: {}
+            """ + "\n");
+
+        var res = xrSettings.EnsureXrEditorBuildSettings(projectDir, dryRun: false);
+        Assert.Equal(1, res.GeneralSettingsUpgraded);
+        Assert.Equal(1, res.OpenXrPackageSettingsCreated);
+        Assert.Equal(2, res.EditorBuildSettingsEntriesAdded);
+        Assert.Null(res.Warnings);
+
+        var upgradedText = File.ReadAllText(Path.Combine(projectDir, "Assets", "MonoBehaviour", "XRGeneralSettings.asset"));
+        Assert.Contains("guid: d2dc886499c26824283350fa532d087d", upgradedText);
+        Assert.Contains("--- !u!114 &11400002", upgradedText); // avoided collision with existing &11400001
+        Assert.Contains("- {fileID: 11400002}", upgradedText);
+        Assert.Contains("m_Name: ExistingSubAsset", upgradedText); // preserved non-main sub-asset
+        Assert.Contains("m_Name: \"XR: General [PC]\"", upgradedText); // YAML-quoted special name
+
+        // Must parse back cleanly as Unity YAML!
+        Assert.True(UnityYamlFile.TryLoad(
+            Path.Combine(projectDir, "Assets", "MonoBehaviour", "XRGeneralSettings.asset"), out var parsedYaml));
+        Assert.Equal(3, parsedYaml!.Documents.Count);
+
+        var openXrPkgText = File.ReadAllText(Path.Combine(projectDir, "Assets", "XR", "Settings", "OpenXR Package Settings.asset"));
+        Assert.Contains("guid: 9f0ebc320a151d3408ea1e9fce54d40e", openXrPkgText);
+        Assert.Contains($"guid: {openXrAssetGuid}", openXrPkgText);
+
+        // Now verify warning when an existing XRGeneralSettingsPerBuildTarget has null m_LoaderManagerInstance
+        // while an exported XRManagerSettings exists.
+        var brokenDir = Path.Combine(_temp, "xr-broken-null-manager");
+        void WriteBroken(string relPath, string content)
+        {
+            var full = Path.Combine(brokenDir, relPath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+
+        WriteBroken("Packages/manifest.json", """{"dependencies":{"com.unity.xr.management":"4.4.0"}}""");
+        WriteBroken("Assets/XR/XRGeneralSettingsPerBuildTarget.asset", """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400001
+            MonoBehaviour:
+              m_Script: {fileID: 11500000, guid: d236b7d11115f2143951f1e14045df39, type: 3}
+              m_Name: Standalone
+              m_LoaderManagerInstance: {fileID: 0}
+              m_InitManagerOnStart: 1
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_Script: {fileID: 11500000, guid: d2dc886499c26824283350fa532d087d, type: 3}
+              m_Name: XRGeneralSettingsPerBuildTarget
+              Keys: 01000000
+              Values:
+              - {fileID: 11400001}
+            """ + "\n");
+        WriteBroken("Assets/XR/XRGeneralSettingsPerBuildTarget.asset.meta", "fileFormatVersion: 2\nguid: 11112222333344445555666677778888\n");
+        WriteBroken("Assets/MonoBehaviour/Standalone Providers.asset", """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &11400000
+            MonoBehaviour:
+              m_Name: Standalone Providers
+              m_RequiresSettingsUpdate: 0
+              m_AutomaticLoading: 0
+              m_AutomaticRunning: 0
+              m_Loaders:
+              - {fileID: 11400000, guid: d4661e78295104ffa562a3eb522e961d, type: 2}
+            """ + "\n");
+        WriteBroken("Assets/MonoBehaviour/Standalone Providers.asset.meta", $"fileFormatVersion: 2\nguid: {managerAssetGuid}\n");
+        WriteBroken("ProjectSettings/EditorBuildSettings.asset", """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!1045 &1
+            EditorBuildSettings:
+              serializedVersion: 2
+              m_ObjectHideFlags: 0
+              m_Scenes: []
+              m_configObjects: {}
+            """ + "\n");
+
+        var brokenRes = xrSettings.EnsureXrEditorBuildSettings(brokenDir, dryRun: false);
+        Assert.NotNull(brokenRes.Warnings);
+        var warning = Assert.Single(brokenRes.Warnings);
+        Assert.Contains("m_LoaderManagerInstance={fileID: 0}", warning, StringComparison.Ordinal);
+        Assert.Contains("Standalone Providers.asset", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UnpackUnityPackage_SameStemSiblingsStayIdempotentAndDifferentExtensionsDoNotShadow()
+    {
+        var unpacker = new UnityPackageUnpacker(new UnityProjectFixesService(), NullLogger<UnityPackageUnpacker>.Instance);
+        var pkgPath = Path.Combine(_temp, "TMP Sibling Resources.unitypackage");
+
+        WriteSyntheticUnityPackage(pkgPath, [
+            ("aaaa0001/pathname", "Assets/TextMesh Pro/Resources/Sprite Assets/EmojiOne.asset"),
+            ("aaaa0001/asset", "emoji-asset-bytes"),
+            ("aaaa0001/asset.meta", "fileFormatVersion: 2\nguid: aaaa0001aaaa0001aaaa0001aaaa0001\n"),
+            ("aaaa0002/pathname", "Assets/TextMesh Pro/Resources/Sprite Assets/EmojiOne.png"),
+            ("aaaa0002/asset", "emoji-png-bytes"),
+            ("aaaa0002/asset.meta", "fileFormatVersion: 2\nguid: aaaa0002aaaa0002aaaa0002aaaa0002\n"),
+            ("aaaa0003/pathname", "Assets/TextMesh Pro/Resources/Fonts/Arial.asset"),
+            ("aaaa0003/asset", "arial-sdf-asset"),
+            ("aaaa0003/asset.meta", "fileFormatVersion: 2\nguid: aaaa0003aaaa0003aaaa0003aaaa0003\n"),
+            ("aaaa0004/pathname", "Assets/TextMesh Pro/Resources/Fonts/Arial.ttf"),
+            ("aaaa0004/asset", "pkg-arial-ttf"),
+            ("aaaa0004/asset.meta", "fileFormatVersion: 2\nguid: aaaa0004aaaa0004aaaa0004aaaa0004\n"),
+        ]);
+
+        var targetDir = Path.Combine(_temp, "tmp-sibling-target");
+        Directory.CreateDirectory(Path.Combine(targetDir, "Assets", "Resources", "Fonts"));
+        // Pre-existing Fonts/Arial.ttf must shadow package Arial.ttf, NOT package Arial.asset!
+        File.WriteAllText(Path.Combine(targetDir, "Assets", "Resources", "Fonts", "Arial.ttf"), "game-arial-ttf");
+
+        var first = unpacker.UnpackUnityPackage(pkgPath, targetDir, "Assets/TextMesh Pro", dryRun: false);
+        Assert.Equal(1, first.SkippedShadowedFiles); // Only Arial.ttf skipped
+        Assert.Equal(3, first.FilesWritten); // EmojiOne.asset, EmojiOne.png, Arial.asset
+        Assert.True(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Sprite Assets", "EmojiOne.asset")));
+        Assert.True(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Sprite Assets", "EmojiOne.png")));
+        Assert.True(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Fonts", "Arial.asset")));
+        Assert.False(File.Exists(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Fonts", "Arial.ttf")));
+
+        // Re-running bootstrap on the same package with same-stem siblings (EmojiOne.asset + EmojiOne.png) must remain 100% idempotent!
+        var second = unpacker.UnpackUnityPackage(pkgPath, targetDir, "Assets/TextMesh Pro", dryRun: false);
+        Assert.Equal(1, second.SkippedShadowedFiles);
+        Assert.Equal(3, second.FilesWritten);
+        Assert.Equal("emoji-asset-bytes", File.ReadAllText(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Sprite Assets", "EmojiOne.asset")));
+        Assert.Equal("emoji-png-bytes", File.ReadAllText(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Sprite Assets", "EmojiOne.png")));
     }
 
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)

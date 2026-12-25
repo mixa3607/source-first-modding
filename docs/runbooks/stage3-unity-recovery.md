@@ -91,7 +91,8 @@ Run Original and Rebuilt **sequentially** (never simultaneously) at identical wi
 1. Capture client-area PNG screenshots of the main screens and key modals on both builds (back up/restore shared `PlayerPrefs` layout keys if needed; confirm `0` leftover processes).
 2. Compare screenshots visually and compute per-pixel diff heatmaps + MAE (see [`docs/tested-stack.md`](../tested-stack.md) for recurring AssetRipper UI sprite/rendering pitfalls).
 3. Compare player logs for shader warmup parity and `0` runtime/shutdown exceptions.
-4. Fix confirmed discrepancies, rebuild, re-verify visual and log parity, and commit.
+4. Check `AudioMixer` exposed parameters: exposed entries on missing native DSP plugins shift subsequent parameter indices in player builds (verify `./Tools/unity.sh audit`, run `./Tools/unity.sh repair-audio-mixers` to strip missing-plugin entries when applicable, and check `AudioMixer.GetFloat` against all C#-referenced parameter names).
+5. Fix confirmed discrepancies, rebuild, re-verify visual and log parity, and commit.
 
 ## 6. Optional project organization & Stage 3a exit check
 

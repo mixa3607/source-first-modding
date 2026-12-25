@@ -6,10 +6,11 @@ using Microsoft.Extensions.Logging;
 namespace Sfm.AssetRipper.Pipeline.Modifiers;
 
 /// <summary>
-/// Converts unbaked <c>Baked</c> <see cref="IReflectionProbe"/> components
-/// (where <c>m_BakedTexture</c> is null) to <c>Realtime</c> /
-/// <see cref="ReflectionProbeRefreshMode.OnAwake"/> at export time so scenes render reflections
-/// cleanly in both Editor PlayMode and Player builds without an <c>IProcessSceneWithReport</c> hook.
+/// Preserves baked cubemaps on <c>Baked</c> <see cref="IReflectionProbe"/> components by converting
+/// them to <c>Custom</c> mode with <c>m_CustomBakedTexture</c> (since <c>m_BakedTexture</c> is
+/// Release-only and omitted from Editor YAML), and converts unbaked <c>Baked</c> probes (where
+/// <c>m_BakedTexture</c> is null) to <c>Realtime</c> /
+/// <see cref="ReflectionProbeRefreshMode.OnAwake"/>.
 /// </summary>
 internal sealed class ReflectionProbeModifier(ILogger<ReflectionProbeModifier> logger) : IRipperPipelineModifier
 {
@@ -32,29 +33,48 @@ internal sealed class ReflectionProbeModifier(ILogger<ReflectionProbeModifier> l
     {
         private const int ReflectionProbeModeBaked = 0;
         private const int ReflectionProbeModeRealtime = 1;
+        private const int ReflectionProbeModeCustom = 2;
 
         private readonly ILogger _logger = logger;
 
         public void Process(GameData gameData)
         {
-            var fixedCount = 0;
+            var preservedBakedCount = 0;
+            var convertedRealtimeCount = 0;
 
             foreach (var probe in gameData.GameBundle.FetchAssets().OfType<IReflectionProbe>())
             {
-                if (probe.Mode != ReflectionProbeModeBaked || probe.BakedTextureP is not null)
+                if (probe.Mode != ReflectionProbeModeBaked)
                     continue;
 
-                probe.Mode = ReflectionProbeModeRealtime;
-                probe.RefreshModeE = ReflectionProbeRefreshMode.OnAwake;
-                probe.TimeSlicingModeE = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
-                fixedCount++;
+                if (probe.BakedTextureP is { } bakedTexture)
+                {
+                    probe.Mode = ReflectionProbeModeCustom;
+                    probe.CustomBakedTextureP = bakedTexture;
+                    probe.BakedTextureP = null;
+                    preservedBakedCount++;
+                }
+                else
+                {
+                    probe.Mode = ReflectionProbeModeRealtime;
+                    probe.RefreshModeE = ReflectionProbeRefreshMode.OnAwake;
+                    probe.TimeSlicingModeE = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
+                    convertedRealtimeCount++;
+                }
             }
 
-            if (fixedCount > 0)
+            if (preservedBakedCount > 0)
+            {
+                _logger.LogInformation(
+                    "Preserved baked cubemaps on {Count} Baked ReflectionProbe component(s) via Custom mode",
+                    preservedBakedCount);
+            }
+
+            if (convertedRealtimeCount > 0)
             {
                 _logger.LogInformation(
                     "Converted {Count} unbaked Baked ReflectionProbe component(s) to Realtime/OnAwake",
-                    fixedCount);
+                    convertedRealtimeCount);
             }
         }
     }

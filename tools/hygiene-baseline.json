@@ -1,0 +1,32 @@
+{
+  "maxLines": 600,
+  "cloneMinLines": 15,
+  "cloneMinTokens": 100,
+  "fileLineCaps": {
+    "tools/deno/shader-reconstruct/reconstruct.ts": 852,
+    "tools/deno/shader-reconstruct/sfm_shader.ts": 620,
+    "tools/dotnet/Sfm.Il2Cpp/Services/C99HeaderEmitter.cs": 780,
+    "tools/dotnet/Sfm.Il2Cpp/Services/Il2CppSqliteWriter.cs": 713,
+    "tools/dotnet/Sfm.Il2Cpp/Services/KunaBundleCollector.cs": 718,
+    "tools/dotnet/Sfm.ShaderVerifier/Validation/DxbcReflectionInspector.cs": 629,
+    "tools/dotnet/Sfm.ShaderVerifier/Warp/SyntheticBuffers.cs": 884,
+    "tools/dotnet/Sfm.ShaderVerifier/Warp/UavReadbackComparator.cs": 668,
+    "tools/dotnet/Sfm.ShaderVerifier/Warp/WarpEvaluator.cs": 966,
+    "tools/dotnet/Sfm.Tools/Commands/Unity/CommandRegistration.cs": 628,
+    "tools/dotnet/Sfm.Tools/Services/Polish/Verification/IlEquivalenceVerifier.cs": 624,
+    "tools/dotnet/Sfm.Tools/Services/Reconstruction/Analysis/ArtifactScanner.cs": 747,
+    "tools/dotnet/Sfm.Tools/Services/Reconstruction/Verification/SemanticFactVerifier.cs": 601,
+    "tools/dotnet/Sfm.Tools/Services/Unity/Index/UnityAssetIndexService.cs": 981,
+    "tools/dotnet/Sfm.UnityShaderCompiler/Protocols/UscProtocol.cs": 799
+  },
+  "clonePairCaps": {
+    "tools/deno/shader-reconstruct/mcp_server.ts::tools/deno/shader-reconstruct/mcp_server.ts": 1,
+    "tools/dotnet/Sfm.Il2Cpp/Services/C99HeaderEmitter.cs::tools/dotnet/Sfm.Il2Cpp/Services/C99HeaderEmitter.cs": 2,
+    "tools/dotnet/Sfm.Il2Cpp/Services/Il2CppTypeNamer.cs::tools/dotnet/Sfm.Il2Cpp/Services/Il2CppTypeNamer.cs": 1,
+    "tools/dotnet/Sfm.ShaderVerifier/Warp/ComputeWarpEvaluator.cs::tools/dotnet/Sfm.ShaderVerifier/Warp/WarpEvaluator.cs": 1,
+    "tools/dotnet/Sfm.Tools/Commands/Unity/UnityComputeMigrateService.cs::tools/dotnet/Sfm.Tools/Commands/Unity/UnityShaderMigrateService.cs": 1,
+    "tools/dotnet/Sfm.Tools/Commands/Unity/UnityShaderCheckService.cs::tools/dotnet/Sfm.Tools/Commands/Unity/UnityShaderCheckService.cs": 1,
+    "tools/dotnet/Sfm.Tools/Services/Unity/Shaders/UnityComputeOverrideStore.cs::tools/dotnet/Sfm.Tools/Services/Unity/Shaders/UnityShaderOverrideStore.cs": 1,
+    "tools/dotnet/Sfm.UnityShaderCompiler/Protocols/UscProtocol.cs::tools/dotnet/Sfm.UnityShaderCompiler/Protocols/UscProtocol.cs": 2
+  }
+}

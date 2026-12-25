@@ -5,6 +5,8 @@ using CliWrap;
 using CliWrap.Buffered;
 using K4os.Compression.LZ4;
 using Microsoft.Data.Sqlite;
+using Sfm.Common.Models;
+using CommonModels = Sfm.Common.Models;
 using Sfm.Tools.Services.Unity.Shaders;
 using Xunit;
 
@@ -18,6 +20,53 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
     {
         if (Directory.Exists(_temp))
             Directory.Delete(_temp, recursive: true);
+    }
+
+    [Fact]
+    public void UnityShaderHashIgnoresVolatileEditorDataHashAndGpuProgramId()
+    {
+        using var docA = JsonDocument.Parse("""
+        {
+          "m_CompressedBlob": "AAAA",
+          "m_ParsedForm": {
+            "m_SubShaders": [{
+              "m_Passes": [{
+                "m_EditorDataHash": [{ "m_Bytes__0": 60, "m_Bytes__1": 164 }],
+                "m_State": { "m_GpuProgramID": 59264, "m_ZTest": { "m_Value": 0 } }
+              }]
+            }]
+          }
+        }
+        """);
+        using var docB = JsonDocument.Parse("""
+        {
+          "m_CompressedBlob": "AAAA",
+          "m_ParsedForm": {
+            "m_SubShaders": [{
+              "m_Passes": [{
+                "m_EditorDataHash": [{ "m_Bytes__0": 156, "m_Bytes__1": 33 }],
+                "m_State": { "m_GpuProgramID": 99999, "m_ZTest": { "m_Value": 0 } }
+              }]
+            }]
+          }
+        }
+        """);
+        using var docChanged = JsonDocument.Parse("""
+        {
+          "m_CompressedBlob": "AAAA",
+          "m_ParsedForm": {
+            "m_SubShaders": [{
+              "m_Passes": [{
+                "m_EditorDataHash": [{ "m_Bytes__0": 156, "m_Bytes__1": 33 }],
+                "m_State": { "m_GpuProgramID": 99999, "m_ZTest": { "m_Value": 4 } }
+              }]
+            }]
+          }
+        }
+        """);
+
+        Assert.Equal(UnityShaderHash.ComputeSourceSha256(docA.RootElement), UnityShaderHash.ComputeSourceSha256(docB.RootElement));
+        Assert.NotEqual(UnityShaderHash.ComputeSourceSha256(docA.RootElement), UnityShaderHash.ComputeSourceSha256(docChanged.RootElement));
     }
 
     [Fact]
@@ -252,7 +301,13 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             await con.OpenAsync(ct);
             await using var cmd = con.CreateCommand();
             cmd.CommandText = """
-                CREATE TABLE shaders (name TEXT NOT NULL, json_path TEXT NOT NULL, fallback_name TEXT NOT NULL);
+                CREATE TABLE shaders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    json_path TEXT NOT NULL,
+                    fallback_name TEXT NOT NULL,
+                    properties_json TEXT NOT NULL DEFAULT '[]'
+                );
                 INSERT INTO shaders (name, json_path, fallback_name) VALUES ($name, $path, $fallback);
                 """;
             cmd.Parameters.AddWithValue("$name", shaderName);
@@ -261,7 +316,7 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
-        // Run from _temp (outside repo root) so optional decompiler is absent and gracefully skipped.
+        // Run with --no-decompile so tests stay isolated from host vendor/3dmigoto.
         var res = await Cli.Wrap("dotnet")
             .WithWorkingDirectory(_temp)
             .WithArguments([
@@ -270,6 +325,7 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
                 "--primary-root", primaryRoot,
                 "--out-dir", outDir,
                 "--name-prefix", "Custom/",
+                "--no-decompile",
             ])
             .WithValidation(CommandResultValidation.None)
             .ExecuteBufferedAsync(ct);
@@ -280,6 +336,8 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         Assert.Equal(2, summaryDoc.RootElement.GetProperty("dxbcExtracted").GetInt32());
         Assert.Equal(0, summaryDoc.RootElement.GetProperty("parseErrors").GetInt32());
         Assert.Equal(1, summaryDoc.RootElement.GetProperty("vsWithConstantBuffers").GetInt32());
+        Assert.Equal(JsonValueKind.Null, summaryDoc.RootElement.GetProperty("decompilerUsed").ValueKind);
+        Assert.Equal(0, summaryDoc.RootElement.GetProperty("decompiledFailed").GetInt32());
 
         var metaPath = Path.Combine(outDir, shaderName.Replace("/", "__", StringComparison.Ordinal), "meta.json");
         Assert.True(File.Exists(metaPath));
@@ -482,6 +540,169 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         var annotated = annotator.AnnotateHlsl(rawHlsl, parsed);
         Assert.Contains("_Tint", annotated, StringComparison.Ordinal);
         Assert.Contains("_MainTex", annotated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnnotateHlslAnnotatesStructuredBuffersUavsSamplersAndComputeHeader()
+    {
+        var annotator = new UnityShaderHlslAnnotator();
+        var stageParams = new ShaderStageParams(
+            CbBindings: [new CommonModels.ShaderCbBinding("$Globals", 0)],
+            ConstantBuffers:
+            [
+                new CommonModels.ShaderConstantBuffer(
+                    "$Globals",
+                    16,
+                    [new CommonModels.ShaderBufferField("_Scale", 0, 1, 4, 0)],
+                    []),
+            ],
+            Textures: [new CommonModels.ShaderTextureBinding("_Albedo", 2, 0)],
+            Buffers:
+            [
+                new CommonModels.ShaderSlotBinding("_PositionBuffer", 0),
+                new CommonModels.ShaderSlotBinding("_ColorBuffer", 1),
+            ],
+            Uavs: [new CommonModels.ShaderSlotBinding("_OutBuffer", 0)]);
+
+        const string hlsl = """
+            r1.x = t0[r0.x].val[0/4];
+            o5.x = t1[r0.x].val[0/4];
+            r2 = t2.Sample(s0_s, r0.xy);
+            u0[r0.x].val[0/4] = r1.x;
+            atomic_iadd u0, r0.x, r1.x
+            store_uav_typed u0.xyzw, r0.xy, r2
+            """;
+
+        var annotated = annotator.AnnotateHlsl(hlsl, stageParams);
+        Assert.Contains("t0 (buffer) = _PositionBuffer", annotated, StringComparison.Ordinal);
+        Assert.Contains("t1 (buffer) = _ColorBuffer", annotated, StringComparison.Ordinal);
+        Assert.Contains("u0 (uav) = _OutBuffer", annotated, StringComparison.Ordinal);
+        Assert.Contains("s0_s (sampler) = sampler_Albedo", annotated, StringComparison.Ordinal);
+        Assert.Contains("t0=_PositionBuffer", annotated, StringComparison.Ordinal);
+        Assert.Contains("t1=_ColorBuffer", annotated, StringComparison.Ordinal);
+        Assert.Contains("s0_s=sampler_Albedo", annotated, StringComparison.Ordinal);
+        Assert.Contains("u0=_OutBuffer", annotated, StringComparison.Ordinal);
+
+        var computeParams = new ComputeKernelParams();
+        computeParams.Textures.Add(new ComputeResourceBinding("_Source", 0, -1, 2));
+        computeParams.BuiltinSamplers.Add(new ComputeBuiltinSampler(85, 0, "sampler_LinearClamp"));
+        computeParams.OutBuffers.Add(new ComputeResourceBinding("_HistogramBuffer", 0, -1, -1));
+
+        var annotatedCs = annotator.AnnotateComputeHlsl(
+            "r0 = t0.SampleLevel(s0_s, vThreadID.xy, 0);\natomic_iadd u0, r0.x, l(1)\n",
+            computeParams,
+            [16u, 16u, 1u]);
+        Assert.Contains("[numthreads(16, 16, 1)]", annotatedCs, StringComparison.Ordinal);
+        Assert.Contains("vThreadID=SV_DispatchThreadID", annotatedCs, StringComparison.Ordinal);
+        Assert.Contains("s0_s (sampler) = sampler_LinearClamp (builtin)", annotatedCs, StringComparison.Ordinal);
+        Assert.Contains("u0=_HistogramBuffer", annotatedCs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void VerificationReportsRoundTripAllCollectionsAndErrorsThroughSystemTextJson()
+    {
+        var writeOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var readOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+
+        var graphicsReport = new ShaderVerificationReport(
+            Shader: "Custom/Test",
+            Passed: false,
+            ElapsedMs: 123,
+            GlobalErrors: ["Global preprocess warning"],
+            Variants:
+            [
+                new VariantVerificationReport
+                {
+                    Pass = 0,
+                    Tag = "base",
+                    Keywords = ["FOG_EXP2"],
+                    Passed = false,
+                    VsCompileOk = false,
+                    PsCompileOk = true,
+                    VsDxbcBytes = 0,
+                    PsDxbcBytes = 512,
+                    OrigVsDxbcBytes = 256,
+                    OrigPsDxbcBytes = 512,
+                    GsCompileOk = true,
+                    GsDxbcBytes = 128,
+                    OrigGsDxbcBytes = 128,
+                    LinkageIssues = ["TEXCOORD1 missing"],
+                    MissingBindings = ["VS missing buffer '_PositionBuffer'"],
+                    WarpOk = false,
+                    WarpChannelMae = [0.01, 0.02, 0.03, 0.04],
+                    WarpProbeMode = "negative",
+                    WarpPsInvocationsOrig = 4096,
+                    WarpPsInvocationsNew = 4096,
+                    BindingHints = ["orig-only buffers: _PositionBuffer"],
+                    Errors = ["VS compile failed: L42: undeclared identifier 'foo'"],
+                },
+            ]);
+
+        var graphicsJson = JsonSerializer.Serialize(graphicsReport, writeOpts);
+        var graphicsRoundTrip = JsonSerializer.Deserialize<ShaderVerificationReport>(graphicsJson, readOpts);
+        Assert.NotNull(graphicsRoundTrip);
+        Assert.Equal(["Global preprocess warning"], graphicsRoundTrip.GlobalErrors);
+        Assert.Single(graphicsRoundTrip.Variants);
+        Assert.Equal(["VS compile failed: L42: undeclared identifier 'foo'"], graphicsRoundTrip.Variants[0].Errors);
+        Assert.NotNull(graphicsRoundTrip.Variants[0].WarpChannelMae);
+        Assert.Equal([0.01, 0.02, 0.03, 0.04], graphicsRoundTrip.Variants[0].WarpChannelMae!);
+        Assert.Equal(["TEXCOORD1 missing"], graphicsRoundTrip.Variants[0].LinkageIssues);
+        Assert.Equal(["VS missing buffer '_PositionBuffer'"], graphicsRoundTrip.Variants[0].MissingBindings);
+        Assert.Equal(true, graphicsRoundTrip.Variants[0].GsCompileOk);
+
+        var computeReport = new ComputeVerificationReport(
+            Shader: "ExposureHistogram",
+            Passed: false,
+            ElapsedMs: 45,
+            GlobalErrors: ["Kernel KMissing not found"],
+            Kernels:
+            [
+                new ComputeKernelVerificationReport
+                {
+                    Kernel = "KEyeHistogram",
+                    Tag = "base",
+                    Keywords = [],
+                    Passed = false,
+                    CsCompileOk = true,
+                    CsDxbcBytes = 900,
+                    OrigCsDxbcBytes = 920,
+                    ThreadGroupSizeOrig = [16u, 16u, 1u],
+                    ThreadGroupSizeNew = [16u, 16u, 1u],
+                    WarpOk = false,
+                    UavDiffs =
+                    [
+                        new ComputeUavDiffReport
+                        {
+                            Name = "_HistogramBuffer",
+                            OrigSlot = 0,
+                            NewSlot = 0,
+                            Kind = "RWStructuredBuffer",
+                            Ok = false,
+                            TotalElements = 128,
+                            ModifiedOrig = 64,
+                            ModifiedNew = 60,
+                            BitwiseMismatches = 4,
+                            Mae = 0.0,
+                            MaxAbsErr = 0.0,
+                            MatchRatio1e3 = 0.96875,
+                            WorstSample = "_HistogramBuffer[12] orig=5 new=3",
+                        },
+                    ],
+                    Errors = ["UAV '_HistogramBuffer' has 4 bitwise mismatch(es)"],
+                },
+            ]);
+
+        var computeJson = JsonSerializer.Serialize(computeReport, writeOpts);
+        var computeRoundTrip = JsonSerializer.Deserialize<ComputeVerificationReport>(computeJson, readOpts);
+        Assert.NotNull(computeRoundTrip);
+        Assert.Equal(["Kernel KMissing not found"], computeRoundTrip.GlobalErrors);
+        Assert.Single(computeRoundTrip.Kernels);
+        Assert.Equal(["UAV '_HistogramBuffer' has 4 bitwise mismatch(es)"], computeRoundTrip.Kernels[0].Errors);
+        Assert.NotNull(computeRoundTrip.Kernels[0].ThreadGroupSizeOrig);
+        Assert.Equal([16u, 16u, 1u], computeRoundTrip.Kernels[0].ThreadGroupSizeOrig!);
+        Assert.NotNull(computeRoundTrip.Kernels[0].UavDiffs);
+        Assert.Single(computeRoundTrip.Kernels[0].UavDiffs!);
+        Assert.Equal(4, computeRoundTrip.Kernels[0].UavDiffs![0].BitwiseMismatches);
     }
 
     private static void WriteAlignedString(Stream s, string value)

@@ -17,9 +17,12 @@ internal sealed class CommandHandlers(
     UnityCompileLogParser compileLogParser,
     UnityRebindService rebindService,
     UnityShaderExtractService shaderExtractService,
+    UnityComputeExtractService computeExtractService,
     UnityShaderCheckService shaderCheckService,
     UnityShaderMigrateService shaderMigrateService,
+    UnityComputeMigrateService computeMigrateService,
     UnityShaderOverrideStore shaderOverrideStore,
+    UnityComputeOverrideStore computeOverrideStore,
     UnityAddressablesDecodeService addressablesDecodeService,
     UnityBootstrapService bootstrapService,
     UnityUpgradeService upgradeService,
@@ -33,9 +36,12 @@ internal sealed class CommandHandlers(
     private readonly UnityCompileLogParser _compileLogParser = compileLogParser;
     private readonly UnityRebindService _rebindService = rebindService;
     private readonly UnityShaderExtractService _shaderExtractService = shaderExtractService;
+    private readonly UnityComputeExtractService _computeExtractService = computeExtractService;
     private readonly UnityShaderCheckService _shaderCheckService = shaderCheckService;
     private readonly UnityShaderMigrateService _shaderMigrateService = shaderMigrateService;
+    private readonly UnityComputeMigrateService _computeMigrateService = computeMigrateService;
     private readonly UnityShaderOverrideStore _shaderOverrideStore = shaderOverrideStore;
+    private readonly UnityComputeOverrideStore _computeOverrideStore = computeOverrideStore;
     private readonly UnityAddressablesDecodeService _addressablesDecodeService = addressablesDecodeService;
     private readonly UnityBootstrapService _bootstrapService = bootstrapService;
     private readonly UnityUpgradeService _upgradeService = upgradeService;
@@ -164,6 +170,17 @@ internal sealed class CommandHandlers(
             () => _shaderExtractService.ExtractAsync(options, cancellationToken),
             result => result.ParseErrors == 0 && result.DecompiledFailed == 0 ? 0 : 1);
 
+    public Task<int> ExtractComputesAsync(
+        UnityComputeExtractOptions options,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity compute shader extraction",
+            () => _computeExtractService.ExtractAsync(options, cancellationToken),
+            result => result.DecompiledFailed == 0 ? 0 : 1);
+
     public Task<int> CheckShaderAsync(
         UnityShaderCheckOptions options,
         CancellationToken cancellationToken) =>
@@ -173,6 +190,17 @@ internal sealed class CommandHandlers(
             _serializer,
             "Unity shader verification",
             () => _shaderCheckService.CheckAsync(options, cancellationToken),
+            result => result.Passed ? 0 : 1);
+
+    public Task<int> CheckComputeAsync(
+        UnityComputeCheckOptions options,
+        CancellationToken cancellationToken) =>
+        CommandExecution.RunJsonAsync(
+            _logger,
+            _files,
+            _serializer,
+            "Unity compute shader verification",
+            () => _shaderCheckService.CheckComputeAsync(options, cancellationToken),
             result => result.Passed ? 0 : 1);
 
     public Task<int> DecompileDxbcAsync(
@@ -224,6 +252,47 @@ internal sealed class CommandHandlers(
                 }
 
                 return _shaderOverrideStore.ScanProjectShaders(projectDir.FullName, resolvedOverrides);
+            });
+
+    public int MigrateComputes(UnityComputeMigrateOptions options) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Unity compute override migration",
+            () => _computeMigrateService.Migrate(options));
+
+    public int ScanComputes(DirectoryInfo projectDir, DirectoryInfo? overridesDir, DirectoryInfo? repoRoot) =>
+        CommandExecution.RunJson(
+            _logger,
+            _files,
+            _serializer,
+            "Unity project compute shader scan",
+            () =>
+            {
+                var resolvedComputesDir = overridesDir?.FullName;
+                if (string.IsNullOrWhiteSpace(resolvedComputesDir))
+                {
+                    try
+                    {
+                        var config = _configService.Load(repoRoot?.FullName);
+                        if (config.TryBind<string>("datasets.reconstructedShadersRoot", out var configured) &&
+                            !string.IsNullOrWhiteSpace(configured))
+                        {
+                            resolvedComputesDir = UnityComputeOverrideStore.ResolveComputesDirFromShaderOverrides(
+                                config.ResolvePath(configured));
+                        }
+                        else
+                        {
+                            resolvedComputesDir = Path.Combine(config.RepoRoot, "extracted", "reconstructed-shaders", "computes");
+                        }
+                    }
+                    catch (ConfigUsageException)
+                    {
+                    }
+                }
+
+                return _computeOverrideStore.ScanProjectComputes(projectDir.FullName, resolvedComputesDir);
             });
 
     public int DecodeAddressables(UnityAddressablesDecodeOptions options) =>

@@ -11,6 +11,7 @@ import {
 } from "../lib/config.ts";
 import { openCodeSectionSchema, type ProvidersMap } from "../lib/opencode/config.ts";
 import { findRepoRoot } from "../lib/paths.ts";
+import { typePrefixSchema, validateAllAndPrefixSelection } from "../lib/prefix_filter.ts";
 import {
   buildGameLayout,
   type GameLayout,
@@ -51,21 +52,37 @@ export function defaultAgentDir(repoRoot: string, backend: ScriptingBackend): st
   return join(repoRoot, "tools", "deno", "class-reconstruct", "agents", name);
 }
 
-const sectionSchema = z.strictObject({
-  model: z.string().trim().min(1),
-  assembly: z.string().trim().min(1),
-  concurrency: z.number().int().min(1).max(64),
-  steps: z.number().int().min(1).max(1000).nullable(),
-  stepBudget: stepBudgetSchema,
-  maxStalledChecks: z.number().int().min(0).max(100),
-  timeoutMinutes: z.number().int().min(1).max(1440),
-  output: z.string().trim().min(1),
-  agentDir: optionalNonEmptyString,
-  types: z.array(fullTypeName).min(1),
-}).refine((config) => new Set(config.types).size === config.types.length, {
-  message: "types must be unique",
-  path: ["types"],
-});
+const sectionSchema = z
+  .strictObject({
+    model: z.string().trim().min(1),
+    assembly: z.string().trim().min(1),
+    concurrency: z.number().int().min(1).max(64),
+    steps: z.number().int().min(1).max(1000).nullable(),
+    stepBudget: stepBudgetSchema,
+    maxStalledChecks: z.number().int().min(0).max(100),
+    timeoutMinutes: z.number().int().min(1).max(1440),
+    output: z.string().trim().min(1),
+    agentDir: optionalNonEmptyString,
+    all: z.boolean().default(false),
+    types: z.array(fullTypeName).default([]),
+    includePrefixes: z.array(typePrefixSchema).default([]),
+    excludePrefixes: z.array(typePrefixSchema).default([]),
+  })
+  .superRefine((config, ctx) => {
+    validateAllAndPrefixSelection(
+      {
+        all: config.all,
+        items: config.types,
+        includePrefixes: config.includePrefixes,
+        excludePrefixes: config.excludePrefixes,
+      },
+      ctx,
+      {
+        itemsKey: "types",
+        itemDescription: "fully-qualified type",
+      },
+    );
+  });
 
 const schema = z.object({
   game: gameIdentitySchema,
@@ -96,7 +113,10 @@ export interface ClassReconstructConfig {
   workRoot: string;
   env: Record<string, string>;
   providers: ProvidersMap;
+  all: boolean;
   types: string[];
+  includePrefixes: string[];
+  excludePrefixes: string[];
   layout: GameLayout;
 }
 
@@ -152,7 +172,10 @@ export async function loadConfig(
     workRoot: mcpReconstruct.workRoot,
     env: opencode.env,
     providers: opencode.providers,
+    all: classReconstruct.all,
     types: classReconstruct.types,
+    includePrefixes: classReconstruct.includePrefixes,
+    excludePrefixes: classReconstruct.excludePrefixes,
     layout,
   };
 }

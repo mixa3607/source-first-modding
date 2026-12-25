@@ -9,46 +9,23 @@ using UnityEngine.Rendering;
 
 public static class SfmProjectAudit
 {
-    public static void VerifyShaders()
-    {
-        int total = 0, errorShaders = 0, totalErrors = 0, totalWarnings = 0;
-
-        foreach (var guid in AssetDatabase.FindAssets("t:Shader", new[] { "Assets" }))
-        {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
-            if (shader == null) continue;
-            total++;
-
-            int errs = 0;
-            foreach (var msg in ShaderUtil.GetShaderMessages(shader))
-            {
-                if (msg.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
-                {
-                    errs++;
-                    totalErrors++;
-                    Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}) line {msg.line}: {msg.message} ({msg.messageDetails})");
-                }
-                else totalWarnings++;
-            }
-
-            if (errs > 0) errorShaders++;
-        }
-
-        Debug.Log($"[SfmVerifyShaders] Checked {total} shaders: errorShaders={errorShaders}, totalErrors={totalErrors}, totalWarnings={totalWarnings}");
-        if (Application.isBatchMode && errorShaders > 0)
-            EditorApplication.Exit(1);
-    }
+    public static void VerifyShaders() => SfmShaderAudit.VerifyShaders();
 
     public static void AuditProject()
     {
-        int hardErrors = AuditMaterials() + AuditAnimationClips() + AuditScenes();
+        int hardErrors = AuditMaterials()
+            + AuditAnimationClips()
+            + AuditScenes()
+            + SfmAudioMixerAudit.AuditAudioMixers()
+            + SfmXrAudit.AuditXrSettings();
         AuditShadowedResources();
         AuditRenderPipelineAssets();
         AuditInputSystemSettings();
         if (Application.isBatchMode)
             EditorApplication.Exit(hardErrors > 0 ? 1 : 0);
     }
+
+    public static void RepairAudioMixers() => SfmAudioMixerAudit.RepairAudioMixers();
 
     public static void CleanMissingScripts()
     {
@@ -92,6 +69,23 @@ public static class SfmProjectAudit
         Debug.Log($"[SfmClean] Done: scenesRemoved={removedFromScenes}, prefabsRemoved={removedFromPrefabs}");
         if (Application.isBatchMode)
             EditorApplication.Exit(0);
+    }
+
+    internal static List<string> FindAssetPathsByType(string typeName)
+    {
+        return AssetDatabase.FindAssets($"t:{typeName}", new[] { "Assets" })
+            .Select(AssetDatabase.GUIDToAssetPath)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    internal static string GetRelativeUnixPath(string root, string fullPath)
+    {
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rel = fullPath.Length > prefix.Length ? fullPath.Substring(prefix.Length + 1) : fullPath;
+        return rel.Replace('\\', '/');
     }
 
     private static bool IsBrokenShader(Shader shader) =>
@@ -292,12 +286,7 @@ public static class SfmProjectAudit
 
     private static void AuditInputSystemSettings()
     {
-        var inputAssets = AssetDatabase.FindAssets("t:InputSettings", new[] { "Assets" })
-            .Select(AssetDatabase.GUIDToAssetPath)
-            .Where(p => !string.IsNullOrEmpty(p))
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(p => p, StringComparer.Ordinal)
-            .ToList();
+        var inputAssets = FindAssetPathsByType("InputSettings");
         if (inputAssets.Count == 0) return;
 
         bool hasConfig = EditorBuildSettings.TryGetConfigObject("com.unity.input.settings", out UnityEngine.Object registered) && registered != null;
@@ -357,12 +346,5 @@ public static class SfmProjectAudit
                 pending.Push(sub);
             }
         }
-    }
-
-    private static string GetRelativeUnixPath(string root, string fullPath)
-    {
-        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var rel = fullPath.Length > prefix.Length ? fullPath.Substring(prefix.Length + 1) : fullPath;
-        return rel.Replace('\\', '/');
     }
 }

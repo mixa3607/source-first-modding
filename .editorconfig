@@ -29,6 +29,9 @@ generated_code = true
 [research/**]
 generated_code = true
 
+[tools/dotnet/*/Fixtures/**]
+generated_code = true
+
 [mods/*/sources/**]
 generated_code = true
 

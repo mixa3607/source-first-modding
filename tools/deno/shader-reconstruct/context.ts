@@ -6,10 +6,16 @@ import { compactLineDiff } from "./diff.ts";
 import { formatCustomKeywordPragmas, formatProperty, formatRenderState, formatTags } from "./scaffold.ts";
 import {
   type PreparedShaderBundle,
+  type SerializedFloatValue,
   type ShaderContract,
+  type ShaderContractBlendState,
   type ShaderContractPass,
+  type ShaderContractPassState,
+  type ShaderContractStencilState,
   type ShaderContractVariant,
   shaderExtractMetaSchema,
+  type ShaderPassMeta,
+  type ShaderStateValue,
   type ShaderVariantMeta,
 } from "./types.ts";
 
@@ -103,6 +109,81 @@ function indexExtractedVariantsByTag(list: ShaderVariantMeta[]): Map<string, Sha
   return byTag;
 }
 
+function toContractStateValue(
+  v: SerializedFloatValue | null | undefined,
+  defaultVal: number,
+): ShaderStateValue | undefined {
+  if (!v) return undefined;
+  const val = v.m_Value ?? defaultVal;
+  if (v.m_Name && v.m_Name !== "<noninit>") {
+    return { val, name: v.m_Name };
+  }
+  return { val };
+}
+
+export function buildPassContractState(pass: ShaderPassMeta): ShaderContractPassState | undefined {
+  const state: ShaderContractPassState = {};
+
+  const cull = toContractStateValue(pass.cull, 2);
+  if (cull) state.cull = cull;
+
+  const zWrite = toContractStateValue(pass.zWrite, 1);
+  if (zWrite) state.zWrite = zWrite;
+
+  const zTest = toContractStateValue(pass.zTest, 4);
+  if (zTest) state.zTest = zTest;
+
+  if (pass.rtBlend0) {
+    const rt0 = pass.rtBlend0;
+    const blend: ShaderContractBlendState = {};
+    const srcBlend = toContractStateValue(rt0.m_SourceBlend, 1);
+    const destBlend = toContractStateValue(rt0.m_DestinationBlend, 0);
+    const srcBlendAlpha = toContractStateValue(rt0.m_SourceBlendAlpha, 1);
+    const destBlendAlpha = toContractStateValue(rt0.m_DestinationBlendAlpha, 0);
+    const blendOp = toContractStateValue(rt0.m_BlendOp, 0);
+    const blendOpAlpha = toContractStateValue(rt0.m_BlendOpAlpha, 0);
+    const colorMask = toContractStateValue(rt0.m_ColMask, 15);
+    if (srcBlend) blend.srcBlend = srcBlend;
+    if (destBlend) blend.destBlend = destBlend;
+    if (srcBlendAlpha) blend.srcBlendAlpha = srcBlendAlpha;
+    if (destBlendAlpha) blend.destBlendAlpha = destBlendAlpha;
+    if (blendOp) blend.blendOp = blendOp;
+    if (blendOpAlpha) blend.blendOpAlpha = blendOpAlpha;
+    if (colorMask) blend.colorMask = colorMask;
+    if (Object.keys(blend).length > 0) state.blend = blend;
+  }
+
+  const offsetFactor = toContractStateValue(pass.offsetFactor, 0);
+  if (offsetFactor) state.offsetFactor = offsetFactor;
+
+  const offsetUnits = toContractStateValue(pass.offsetUnits, 0);
+  if (offsetUnits) state.offsetUnits = offsetUnits;
+
+  const alphaToMask = toContractStateValue(pass.alphaToMask, 0);
+  if (alphaToMask) state.alphaToMask = alphaToMask;
+
+  if (pass.stencilRef || pass.stencilReadMask || pass.stencilWriteMask || pass.stencilOp) {
+    const stencil: ShaderContractStencilState = {};
+    const ref = toContractStateValue(pass.stencilRef, 0);
+    const readMask = toContractStateValue(pass.stencilReadMask, 255);
+    const writeMask = toContractStateValue(pass.stencilWriteMask, 255);
+    const comp = toContractStateValue(pass.stencilOp?.m_Comp, 8);
+    const passOp = toContractStateValue(pass.stencilOp?.m_Pass, 0);
+    const failOp = toContractStateValue(pass.stencilOp?.m_Fail, 0);
+    const zFailOp = toContractStateValue(pass.stencilOp?.m_ZFail, 0);
+    if (ref) stencil.ref = ref;
+    if (readMask) stencil.readMask = readMask;
+    if (writeMask) stencil.writeMask = writeMask;
+    if (comp) stencil.comp = comp;
+    if (passOp) stencil.pass = passOp;
+    if (failOp) stencil.fail = failOp;
+    if (zFailOp) stencil.zFail = zFailOp;
+    if (Object.keys(stencil).length > 0) state.stencil = stencil;
+  }
+
+  return Object.keys(state).length > 0 ? state : undefined;
+}
+
 async function readAnnotatedHlslOrNull(path: string): Promise<string | null> {
   try {
     return await Deno.readTextFile(path);
@@ -167,19 +248,49 @@ export async function prepareShaderBundle(options: {
 
     const vsPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "vs"));
     const psPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "ps"));
+    const gsPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "gs"));
+    const hsPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "hs"));
+    const dsPicked = indexExtractedVariantsByTag(pass.variants.filter((v) => v.stage === "ds"));
 
     const variantPairs: ShaderContractVariant[] = [];
-    const allTags = new Set([...vsPicked.keys(), ...psPicked.keys()]);
+    const allTags = new Set([
+      ...vsPicked.keys(),
+      ...psPicked.keys(),
+      ...gsPicked.keys(),
+      ...hsPicked.keys(),
+      ...dsPicked.keys(),
+    ]);
     for (const tag of allTags) {
       const vs: ShaderVariantMeta | undefined = vsPicked.get(tag) ?? vsPicked.get("base") ??
         vsPicked.values().next().value;
       const ps: ShaderVariantMeta | undefined = psPicked.get(tag) ?? psPicked.get("base") ??
         psPicked.values().next().value;
       if (!vs || !ps) continue;
-      const kws = [...new Set([...vs.globalKeywords, ...vs.localKeywords, ...ps.globalKeywords, ...ps.localKeywords])]
-        .sort();
+      const gs = gsPicked.size > 0
+        ? (gsPicked.get(tag) ?? gsPicked.get("base") ?? gsPicked.values().next().value)
+        : undefined;
+      const hs = hsPicked.size > 0
+        ? (hsPicked.get(tag) ?? hsPicked.get("base") ?? hsPicked.values().next().value)
+        : undefined;
+      const ds = dsPicked.size > 0
+        ? (dsPicked.get(tag) ?? dsPicked.get("base") ?? dsPicked.values().next().value)
+        : undefined;
+      const kws = [
+        ...new Set([
+          ...vs.globalKeywords,
+          ...vs.localKeywords,
+          ...ps.globalKeywords,
+          ...ps.localKeywords,
+          ...(gs ? [...gs.globalKeywords, ...gs.localKeywords] : []),
+          ...(hs ? [...hs.globalKeywords, ...hs.localKeywords] : []),
+          ...(ds ? [...ds.globalKeywords, ...ds.localKeywords] : []),
+        ]),
+      ].sort();
       if (vs.hlslFile) origHlslByKey.set(`${pass.index}:vs:${tag}`, join(options.extractedShaderDir, vs.hlslFile));
       if (ps.hlslFile) origHlslByKey.set(`${pass.index}:ps:${tag}`, join(options.extractedShaderDir, ps.hlslFile));
+      if (gs?.hlslFile) origHlslByKey.set(`${pass.index}:gs:${tag}`, join(options.extractedShaderDir, gs.hlslFile));
+      if (hs?.hlslFile) origHlslByKey.set(`${pass.index}:hs:${tag}`, join(options.extractedShaderDir, hs.hlslFile));
+      if (ds?.hlslFile) origHlslByKey.set(`${pass.index}:ds:${tag}`, join(options.extractedShaderDir, ds.hlslFile));
       variantPairs.push({
         tag,
         keywords: kws,
@@ -187,6 +298,9 @@ export async function prepareShaderBundle(options: {
         psDxbc: join(options.extractedShaderDir, ps.dxbcFile),
         vsParams: vs.params,
         psParams: ps.params,
+        ...(gs ? { gsDxbc: join(options.extractedShaderDir, gs.dxbcFile), gsParams: gs.params } : {}),
+        ...(hs ? { hsDxbc: join(options.extractedShaderDir, hs.dxbcFile), hsParams: hs.params } : {}),
+        ...(ds ? { dsDxbc: join(options.extractedShaderDir, ds.dxbcFile), dsParams: ds.params } : {}),
       });
     }
     totalVariantPairs += variantPairs.length;
@@ -207,11 +321,13 @@ export async function prepareShaderBundle(options: {
     scaffold.push("            ENDCG");
     scaffold.push("        }");
 
+    const passState = buildPassContractState(pass);
     contractPasses.push({
       index: pass.index,
       type: "Normal",
       name: pass.name,
       tags: pass.tags ?? {},
+      ...(passState ? { state: passState } : {}),
       customKeywords: customKws,
       engineKeywords: engineKws,
       variants: variantPairs,
@@ -225,7 +341,15 @@ export async function prepareShaderBundle(options: {
       }`,
     ];
 
-    for (const [stageLabel, picked] of [["VS", vsPicked], ["PS", psPicked]] as const) {
+    for (
+      const [stageLabel, picked] of [
+        ["VS", vsPicked],
+        ["HS", hsPicked],
+        ["DS", dsPicked],
+        ["GS", gsPicked],
+        ["PS", psPicked],
+      ] as const
+    ) {
       const baseV: ShaderVariantMeta | undefined = picked.get("base") ?? picked.values().next().value;
       if (!baseV || !baseV.hlslFile) continue;
       const baseHlsl = await readAnnotatedHlslOrNull(join(options.extractedShaderDir, baseV.hlslFile));
@@ -332,11 +456,13 @@ export async function prepareShaderBundle(options: {
     architecture: arch.kind,
     customEditor,
     fallback,
+    ...(meta.subShaderTags && Object.keys(meta.subShaderTags).length > 0 ? { subShaderTags: meta.subShaderTags } : {}),
     properties: meta.props.map((p) => ({ name: p.name, type: p.type, def: p.def })),
     passes: contractPasses,
   };
 
   return {
+    kind: "shader",
     shaderName: meta.name,
     slug: options.slug,
     architecture: arch.kind,

@@ -16,7 +16,9 @@ internal sealed record UnityShaderExtractOptions(
     string OutDir,
     IReadOnlyList<string> NamePrefixes,
     string? DecompilerPath,
-    IReadOnlyList<string>? ExactNames = null);
+    IReadOnlyList<string>? ExactNames = null,
+    IReadOnlyList<string>? Guids = null,
+    bool NoDecompile = false);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityShaderExtractSummary(
@@ -73,15 +75,18 @@ internal sealed class UnityShaderExtractService(
         var outDir = Path.GetFullPath(options.OutDir);
         Directory.CreateDirectory(outDir);
 
-        var decompilerPath = UnityToolPaths.ResolveDecompilerPath(
-            _configService,
-            options.DecompilerPath,
-            Path.GetDirectoryName(dbPath),
-            throwIfExplicitMissing: true);
-        var shaderRows = QueryShaders(dbPath, options.NamePrefixes, options.ExactNames ?? []);
+        var decompilerPath = options.NoDecompile
+            ? null
+            : UnityToolPaths.ResolveDecompilerPath(
+                _configService,
+                options.DecompilerPath,
+                Path.GetDirectoryName(dbPath),
+                throwIfExplicitMissing: true);
+        var shaderRows = QueryShaders(dbPath, primaryRoot, options.NamePrefixes, options.ExactNames ?? [], options.Guids ?? []);
 
         var dxbcTasks = new List<(string DxbcPath, ShaderSubProgramParams Params)>();
         var summaries = new List<UnityShaderExtractSummary>();
+        var usedSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parseErrors = 0;
         var vsWithCbs = 0;
 
@@ -99,7 +104,21 @@ internal sealed class UnityShaderExtractService(
             parseErrors += parsed.ParseErrors;
             vsWithCbs += parsed.VsWithConstantBuffers;
 
-            var slug = _dumpParser.MakeSlug(row.Name);
+            var slug = _dumpParser.MakeSlug(
+                row.Name,
+                disambiguate: row.IsDuplicateName,
+                guid: row.Guid,
+                sourceSha256: sourceSha256);
+            if (!usedSlugs.Add(slug))
+            {
+                var shaSuffix = sourceSha256.Length >= 8 ? sourceSha256[..8].ToLowerInvariant() : "dup";
+                var candidate = $"{_dumpParser.MakeSlug(row.Name)}__{shaSuffix}";
+                var counter = 2;
+                while (!usedSlugs.Add(candidate))
+                    candidate = $"{_dumpParser.MakeSlug(row.Name)}__{shaSuffix}_{counter++}";
+                slug = candidate;
+            }
+
             var shaderDir = Path.Combine(outDir, slug);
             Directory.CreateDirectory(shaderDir);
 
@@ -174,22 +193,28 @@ internal sealed class UnityShaderExtractService(
 
     private static List<UnityShaderDbRecord> QueryShaders(
         string dbPath,
+        string primaryRoot,
         IReadOnlyList<string> namePrefixes,
-        IReadOnlyList<string> exactNames)
+        IReadOnlyList<string> exactNames,
+        IReadOnlyList<string> guids)
     {
         var exactSet = exactNames.Count > 0
             ? new HashSet<string>(exactNames, StringComparer.Ordinal)
             : null;
-        var hasFilters = namePrefixes.Count > 0 || exactSet is not null;
+        var guidSet = guids.Count > 0
+            ? new HashSet<string>(guids, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var hasFilters = namePrefixes.Count > 0 || exactSet is not null || guidSet is not null;
 
         var rows = new List<UnityShaderDbRecord>();
-        foreach (var rec in UnityShaderIndexRepository.QueryShaderRecords(dbPath))
+        foreach (var rec in UnityShaderIndexRepository.QueryShaderRecords(dbPath, primaryRoot))
         {
             if (hasFilters)
             {
                 var matchedExact = exactSet is not null && exactSet.Contains(rec.Name);
                 var matchedPrefix = namePrefixes.Any(prefix => rec.Name.StartsWith(prefix, StringComparison.Ordinal));
-                if (!matchedExact && !matchedPrefix)
+                var matchedGuid = guidSet is not null && !string.IsNullOrWhiteSpace(rec.Guid) && guidSet.Contains(rec.Guid);
+                if (!matchedExact && !matchedPrefix && !matchedGuid)
                     continue;
             }
             else if (rec.Name.StartsWith("Hidden/", StringComparison.Ordinal))

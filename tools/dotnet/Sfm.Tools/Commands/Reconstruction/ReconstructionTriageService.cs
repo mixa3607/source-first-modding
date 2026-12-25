@@ -1,5 +1,7 @@
+using System.Xml.Linq;
 using Sfm.Common.Services.Config;
 using Sfm.Tools.Services.Il2Cpp;
+using Sfm.Tools.Services.Reconstruction;
 using Sfm.Tools.Services.Reconstruction.Triage;
 using Sfm.Tools.Services.Roslyn;
 
@@ -26,7 +28,9 @@ internal sealed class ReconstructionTriageService(
         var config = _configResolver.LoadConfig(repoRoot);
         var backend = _configResolver.ResolveScriptingBackend(config);
         var projectPath = ResolveProjectPath(config, assembly, projectPathOverride);
-        var loaded = _projectLoader.Load(projectPath);
+        var refDirs = ResolveReferenceDirs(config, backend, projectPath, !string.IsNullOrWhiteSpace(projectPathOverride));
+        var additionalReferenceDlls = EnumerateAdditionalReferenceDlls(refDirs, assembly);
+        var loaded = _projectLoader.Load(projectPath, additionalReferenceDlls: additionalReferenceDlls);
 
         var recoveryByMetadataType = LoadRecoveryReport(config, assembly, recoveryReportOverride);
 
@@ -38,6 +42,86 @@ internal sealed class ReconstructionTriageService(
             IncludeClean: includeClean,
             IncludeNonReconstructable: includeNonReconstructable,
             Top: top));
+    }
+
+    private static IReadOnlyList<string> ResolveReferenceDirs(
+        ResolvedConfig config,
+        string backend,
+        string projectPath,
+        bool hasExplicitProject)
+    {
+        var hintDirs = TryResolveHintParentDirs(projectPath);
+        var configuredDir = TryResolveConfiguredReferenceDir(config, backend);
+
+        if (hasExplicitProject)
+            return hintDirs.Count > 0 ? hintDirs : configuredDir is not null ? [configuredDir] : [];
+
+        return configuredDir is not null ? [configuredDir] : hintDirs;
+    }
+
+    private static IReadOnlyList<string>? EnumerateAdditionalReferenceDlls(
+        IReadOnlyList<string> refDirs,
+        string assembly)
+    {
+        if (refDirs.Count == 0)
+            return null;
+
+        if (refDirs.Count == 1)
+            return CsprojRetargeter.EnumerateReferenceDlls(refDirs[0], assembly);
+
+        var merged = new List<string>();
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in refDirs)
+        {
+            foreach (var dll in CsprojRetargeter.EnumerateReferenceDlls(dir, assembly))
+            {
+                if (seenNames.Add(Path.GetFileNameWithoutExtension(dll)))
+                    merged.Add(dll);
+            }
+        }
+
+        return merged;
+    }
+
+    private static string? TryResolveConfiguredReferenceDir(ResolvedConfig config, string backend)
+    {
+        var key = backend == "mono" ? "datasets.managedDir" : "datasets.cpp2ilOutput";
+        if (!config.TryBind<string>(key, out var raw) || string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        var full = config.ResolvePath(raw);
+        return Directory.Exists(full) ? full : null;
+    }
+
+    private static List<string> TryResolveHintParentDirs(string projectPath)
+    {
+        var dirs = new List<string>();
+        if (!File.Exists(projectPath))
+            return dirs;
+
+        var projectDir = Path.GetDirectoryName(projectPath);
+        if (string.IsNullOrEmpty(projectDir))
+            return dirs;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var doc = XDocument.Load(projectPath);
+        foreach (var hintEl in doc.Descendants().Where(e =>
+                     string.Equals(e.Name.LocalName, "HintPath", StringComparison.OrdinalIgnoreCase)))
+        {
+            var rawHint = hintEl.Value.Trim().Replace('\\', Path.DirectorySeparatorChar);
+            if (string.IsNullOrEmpty(rawHint))
+                continue;
+
+            var full = Path.GetFullPath(Path.Combine(projectDir, rawHint));
+            if (File.Exists(full))
+            {
+                var dir = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir) && seen.Add(dir))
+                    dirs.Add(dir);
+            }
+        }
+
+        return dirs;
     }
 
     private string ResolveProjectPath(

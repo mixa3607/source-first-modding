@@ -1,0 +1,35 @@
+#pragma kernel KScale
+#pragma kernel KBias
+#pragma multi_compile _ MODE_B
+
+StructuredBuffer<float4> _Src;
+RWStructuredBuffer<float4> _Dst;
+uint _Count;
+
+[numthreads(64, 1, 1)]
+void KScale(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+
+    float4 v = _Src[id.x];
+#ifdef MODE_B
+    _Dst[id.x] = v * float4(1.75, 0.5, 1.25, 1.0);
+#else
+    _Dst[id.x] = v * float4(0.5, 1.5, 0.75, 1.0);
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void KBias(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+
+    float4 v = _Src[id.x];
+#ifdef MODE_B
+    _Dst[id.x] = v + float4(0.25, -0.15, 0.4, 0.05);
+#else
+    _Dst[id.x] = v + float4(-0.1, 0.3, 0.1, 0.0);
+#endif
+}

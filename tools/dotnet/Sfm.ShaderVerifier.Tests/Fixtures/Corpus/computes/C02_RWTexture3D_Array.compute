@@ -1,0 +1,21 @@
+#pragma kernel CSWriteVolumeAndArray
+
+Texture3D<float4> _SrcVol;
+RWTexture3D<float4> _DstVol;
+RWTexture2DArray<float4> _DstArr;
+
+[numthreads(4, 4, 4)]
+void CSWriteVolumeAndArray(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 16u || id.y >= 16u || id.z >= 16u)
+        return;
+
+    float4 v = _SrcVol.Load(int4(id, 0));
+    float4 outVal = v * 0.75 + float4(id.x * 0.02, id.y * 0.02, id.z * 0.02, 0.25);
+    _DstVol[id] = outVal;
+
+    if (id.z < 4u)
+    {
+        _DstArr[uint3(id.xy, id.z)] = outVal * 0.5 + float4(0.1, 0.2, 0.3, 0.4);
+    }
+}

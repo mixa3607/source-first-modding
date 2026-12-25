@@ -23,6 +23,7 @@ internal static partial class UnityAssetBodyCompactor
         "LightingDataAsset",
         "LightProbes",
         "Avatar",
+        "ComputeShader",
     };
 
     public static readonly HashSet<string> Es3TruncatedSubblocks = new(StringComparer.Ordinal)

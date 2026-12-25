@@ -64,7 +64,24 @@ public static class BindingValidator
         if (stageParams.Textures is not null)
         {
             foreach (var tex in stageParams.Textures)
-                bindings.Textures.Add(new ShaderTexSlot(tex.Name, tex.TSlot, tex.SSlot));
+            {
+                bindings.Textures.Add(new ShaderTexSlot(
+                    tex.Name,
+                    tex.BindPoint ?? tex.TSlot,
+                    tex.SamplerBindPoint ?? tex.SSlot));
+            }
+        }
+
+        if (stageParams.Buffers is not null)
+        {
+            foreach (var buf in stageParams.Buffers)
+                bindings.Buffers.Add(new ShaderBufferSlot(buf.Name, buf.BindPoint ?? buf.Slot));
+        }
+
+        if (stageParams.Uavs is not null)
+        {
+            foreach (var uav in stageParams.Uavs)
+                bindings.Uavs.Add(new ShaderUavSlot(uav.Name, uav.BindPoint ?? uav.Slot));
         }
 
         return bindings;
@@ -75,17 +92,42 @@ public static class BindingValidator
         CompiledStageBindings origPs,
         CompiledStageBindings newVs,
         CompiledStageBindings newPs,
+        IReadOnlyDictionary<string, ShaderContractProperty> propHints) =>
+        CheckMaterialBindingLiveness(
+            [("VS", origVs, newVs), ("PS", origPs, newPs)],
+            propHints);
+
+    public static List<string> CheckMaterialBindingLiveness(
+        IReadOnlyList<(string Stage, CompiledStageBindings Orig, CompiledStageBindings New)> stages,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints)
     {
         var issues = new List<string>();
         var newTextures = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var t in newVs.Textures)
-            newTextures.Add(t.Name);
-        foreach (var t in newPs.Textures)
-            newTextures.Add(t.Name);
+        var newBuffers = new HashSet<string>(StringComparer.Ordinal);
+        var newUavs = new HashSet<string>(StringComparer.Ordinal);
+        var newVars = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (_, _, recompiled) in stages)
+        {
+            foreach (var t in recompiled.Textures)
+                newTextures.Add(t.Name);
+            foreach (var b in recompiled.Buffers)
+                newBuffers.Add(b.Name);
+            foreach (var u in recompiled.Uavs)
+                newUavs.Add(u.Name);
+            foreach (var cb in recompiled.ConstantBuffers.Values)
+            {
+                foreach (var v in cb.Vars)
+                    newVars.Add(v.Name);
+            }
+        }
 
         var reportedTextures = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (stage, orig) in new[] { ("VS", origVs), ("PS", origPs) })
+        var reportedBuffers = new HashSet<string>(StringComparer.Ordinal);
+        var reportedUavs = new HashSet<string>(StringComparer.Ordinal);
+        var reportedVars = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (stage, orig, _) in stages)
         {
             foreach (var t in orig.Textures)
             {
@@ -94,12 +136,23 @@ public static class BindingValidator
                 if (!newTextures.Contains(t.Name) && reportedTextures.Add(t.Name))
                     issues.Add($"{stage} missing texture '{t.Name}' (present in original DXBC)");
             }
-        }
 
-        var newVars = CollectVarNames(newVs, newPs);
-        var reportedVars = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (stage, orig) in new[] { ("VS", origVs), ("PS", origPs) })
-        {
+            foreach (var b in orig.Buffers)
+            {
+                if (b.Name.StartsWith("unity_", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!newBuffers.Contains(b.Name) && reportedBuffers.Add(b.Name))
+                    issues.Add($"{stage} missing buffer '{b.Name}' (present in original DXBC)");
+            }
+
+            foreach (var u in orig.Uavs)
+            {
+                if (u.Name.StartsWith("unity_", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!newUavs.Contains(u.Name) && reportedUavs.Add(u.Name))
+                    issues.Add($"{stage} missing UAV '{u.Name}' (present in original DXBC)");
+            }
+
             foreach (var cb in orig.ConstantBuffers.Values)
             {
                 foreach (var v in cb.Vars)
@@ -113,28 +166,36 @@ public static class BindingValidator
         return issues;
     }
 
+    public static List<string> CheckComputeBindingLiveness(
+        CompiledStageBindings origCs,
+        CompiledStageBindings newCs) =>
+        CheckMaterialBindingLiveness(
+            [("CS", origCs, newCs)],
+            new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal));
+
     public static List<string> CollectBindingHints(
         CompiledStageBindings origVs,
         CompiledStageBindings newVs,
         CompiledStageBindings origPs,
-        CompiledStageBindings newPs)
+        CompiledStageBindings newPs) =>
+        CollectBindingHints([("VS", origVs, newVs), ("PS", origPs, newPs)]);
+
+    public static List<string> CollectBindingHints(
+        IReadOnlyList<(string Stage, CompiledStageBindings Orig, CompiledStageBindings New)> stages)
     {
         var hints = new List<string>();
-        AppendStageDiff("VS", origVs, newVs, hints);
-        AppendStageDiff("PS", origPs, newPs, hints);
+        foreach (var (stage, orig, recompiled) in stages)
+            AppendStageDiff(stage, orig, recompiled, hints);
         return hints;
     }
 
-    private static HashSet<string> CollectVarNames(params CompiledStageBindings[] stages)
+    private static HashSet<string> CollectVarNames(CompiledStageBindings stage)
     {
         var set = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stage in stages)
+        foreach (var cb in stage.ConstantBuffers.Values)
         {
-            foreach (var cb in stage.ConstantBuffers.Values)
-            {
-                foreach (var v in cb.Vars)
-                    set.Add(v.Name);
-            }
+            foreach (var v in cb.Vars)
+                set.Add(v.Name);
         }
 
         return set;
@@ -148,13 +209,21 @@ public static class BindingValidator
     {
         var origTextures = orig.Textures.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var newTextures = recompiled.Textures.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
-
         AppendDiffSet(hints, $"{stage} orig-only textures", origTextures, newTextures);
         AppendDiffSet(hints, $"{stage} new-only textures", newTextures, origTextures);
 
+        var origBuffers = orig.Buffers.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        var newBuffers = recompiled.Buffers.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        AppendDiffSet(hints, $"{stage} orig-only buffers", origBuffers, newBuffers);
+        AppendDiffSet(hints, $"{stage} new-only buffers", newBuffers, origBuffers);
+
+        var origUavs = orig.Uavs.Select(u => u.Name).ToHashSet(StringComparer.Ordinal);
+        var newUavs = recompiled.Uavs.Select(u => u.Name).ToHashSet(StringComparer.Ordinal);
+        AppendDiffSet(hints, $"{stage} orig-only uavs", origUavs, newUavs);
+        AppendDiffSet(hints, $"{stage} new-only uavs", newUavs, origUavs);
+
         var origVars = CollectVarNames(orig);
         var newVars = CollectVarNames(recompiled);
-
         AppendDiffSet(hints, $"{stage} orig-only uniforms", origVars, newVars);
         AppendDiffSet(hints, $"{stage} new-only uniforms", newVars, origVars);
     }

@@ -1,8 +1,11 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { classifyArchitecture } from "../classifier.ts";
+import { generateComputeScaffold } from "../compute_scaffold.ts";
+import { buildPassContractState } from "../context.ts";
 import { compactLineDiff } from "../diff.ts";
 import { formatProperty } from "../scaffold.ts";
-import type { ShaderExtractMeta } from "../types.ts";
+import { formatCheckReport, formatComputeCheckReport } from "../sfm_shader.ts";
+import type { ComputeExtractMeta, ShaderExtractMeta, ShaderPassMeta } from "../types.ts";
 
 Deno.test("formatProperty preserves flags, attributes, and ranges", () => {
   assertEquals(
@@ -166,4 +169,228 @@ Deno.test("compactLineDiff isolates added lines and detects identical HLSL", () 
   const diff = compactLineDiff(base, variant);
   assertStringIncludes(diff, "+   r0 *= _Fog;");
   assertEquals(compactLineDiff(base, base), "(identical to base)");
+});
+
+Deno.test("classifyArchitecture detects unity_NHxRoughness BRDF3 signal", () => {
+  const arch = classifyArchitecture({
+    name: "Custom/Brdf3",
+    fallback: "",
+    props: [],
+    passes: [
+      {
+        index: 0,
+        name: "FORWARD",
+        type: 0,
+        tags: { LIGHTMODE: "FORWARDBASE" },
+        keywords: [],
+        coOccurringKeywords: [],
+        vpCount: 1,
+        fpCount: 1,
+        variants: [
+          {
+            stage: "ps",
+            tag: "base",
+            blobIndex: 0,
+            globalKeywords: [],
+            localKeywords: [],
+            customKeywords: [],
+            dxbcFile: "p0_ps_base.dxbc",
+            hlslFile: "p0_ps_base.annotated.hlsl",
+            dxbcBytes: 100,
+            params: {
+              textures: [{ name: "unity_NHxRoughness", tSlot: 0, sSlot: 0 }],
+            },
+          },
+        ],
+      },
+      {
+        index: 1,
+        name: "DEFERRED",
+        type: 0,
+        tags: { LIGHTMODE: "DEFERRED" },
+        keywords: [],
+        coOccurringKeywords: [],
+        vpCount: 1,
+        fpCount: 1,
+        variants: [],
+      },
+    ],
+  });
+  assertEquals(arch.kind, "surface-shader-candidate");
+  assertStringIncludes(arch.notes.join("\n"), "unity_NHxRoughness");
+  assertStringIncludes(arch.notes.join("\n"), "BRDF3");
+});
+
+Deno.test("formatCheckReport distinguishes COMPILE FAIL, caps error lists, and guards silent empty errors", () => {
+  const manyErrors = Array.from({ length: 30 }, (_, i) => `L${i + 1}: syntax error`);
+  const text = formatCheckReport({
+    shader: "Custom/Test",
+    passed: false,
+    elapsedMs: 10,
+    globalErrors: [],
+    variants: [
+      {
+        pass: 0,
+        tag: "base",
+        keywords: [],
+        passed: false,
+        vsCompileOk: false,
+        psCompileOk: true,
+        vsDxbcBytes: 0,
+        psDxbcBytes: 100,
+        errors: manyErrors,
+      },
+      {
+        pass: 1,
+        tag: "base",
+        keywords: [],
+        passed: false,
+        vsCompileOk: true,
+        psCompileOk: false,
+        vsDxbcBytes: 100,
+        psDxbcBytes: 0,
+        errors: [],
+      },
+    ],
+  });
+  assertStringIncludes(text, "[COMPILE FAIL] p0 base");
+  assertStringIncludes(text, "(+5 more errors)");
+  assertStringIncludes(text, "[INTERNAL] stage compile failed without error text");
+});
+
+Deno.test("generateComputeScaffold and formatComputeCheckReport handle kernels, CBUFFERs, and builtin samplers", () => {
+  const meta: ComputeExtractMeta = {
+    name: "ExposureHistogram",
+    slug: "ExposureHistogram",
+    guid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    assetPath: "Assets/ComputeShader/ExposureHistogram.asset",
+    sourceSha256: "abc",
+    kernels: [
+      {
+        index: 0,
+        name: "KEyeHistogram",
+        globalKeywords: [],
+        localKeywords: [],
+        dynamicKeywords: [],
+        variants: [
+          {
+            tag: "base",
+            keywords: [],
+            threadGroupSize: [16, 16, 1],
+            requirements: 16385,
+            dxbcFile: "k0_KEyeHistogram_base.dxbc",
+            hlslFile: "k0_KEyeHistogram_base.annotated.hlsl",
+            dxbcBytes: 400,
+            params: {
+              cbBindings: [{ name: "Params", cbSlot: 0 }],
+              constantBuffers: [
+                {
+                  name: "Params",
+                  size: 16,
+                  fields: [{ name: "_ScaleOffsetRes", offset: 0, rows: 1, cols: 4, arraySize: 0, type: 0 }],
+                  matrices: [],
+                },
+              ],
+              textures: [{ name: "_Source", bindPoint: 0, samplerBindPoint: -1, texDimension: 2 }],
+              builtinSamplers: [{ sampler: 85, bindPoint: 0, name: "sampler_LinearClamp" }],
+              inBuffers: [],
+              outBuffers: [{ name: "_HistogramBuffer", bindPoint: 0, samplerBindPoint: -1, texDimension: -1 }],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const scaffold = generateComputeScaffold(meta);
+  assertStringIncludes(scaffold, "#pragma kernel KEyeHistogram");
+  assertStringIncludes(scaffold, "CBUFFER_START(Params)");
+  assertStringIncludes(scaffold, "float4 _ScaleOffsetRes;");
+  assertStringIncludes(scaffold, "SamplerState sampler_LinearClamp;");
+  assertStringIncludes(scaffold, "RWStructuredBuffer<uint> _HistogramBuffer;");
+  assertStringIncludes(scaffold, "[numthreads(16, 16, 1)]");
+
+  const reportText = formatComputeCheckReport({
+    shader: "ExposureHistogram",
+    passed: false,
+    elapsedMs: 12,
+    globalErrors: [],
+    kernels: [
+      {
+        kernel: "KEyeHistogram",
+        tag: "base",
+        keywords: [],
+        passed: false,
+        csCompileOk: false,
+        csDxbcBytes: 0,
+        origCsDxbcBytes: 400,
+        errors: [],
+      },
+    ],
+  });
+  assertStringIncludes(reportText, "[COMPILE FAIL] KEyeHistogram (base)");
+  assertStringIncludes(reportText, "[INTERNAL] compute compile failed without error text");
+});
+
+Deno.test("buildPassContractState converts literal and dynamic m_State values faithfully", () => {
+  const pass: ShaderPassMeta = {
+    index: 0,
+    name: "Default",
+    cull: { m_Name: "<noninit>", m_Value: 0 },
+    zWrite: { m_Name: "_ZWrite", m_Value: 0 },
+    zTest: { m_Name: "<noninit>", m_Value: 0 },
+    rtBlend0: {
+      m_SourceBlend: { m_Name: "<noninit>", m_Value: 5 },
+      m_DestinationBlend: { m_Name: "<noninit>", m_Value: 10 },
+      m_SourceBlendAlpha: { m_Name: "<noninit>", m_Value: 5 },
+      m_DestinationBlendAlpha: { m_Name: "<noninit>", m_Value: 10 },
+      m_BlendOp: { m_Name: "<noninit>", m_Value: 0 },
+      m_BlendOpAlpha: { m_Name: "<noninit>", m_Value: 0 },
+      m_ColMask: { m_Name: "_ColorMask", m_Value: 15 },
+    },
+    offsetFactor: { m_Name: "<noninit>", m_Value: -1 },
+    offsetUnits: { m_Name: "<noninit>", m_Value: -1 },
+    alphaToMask: { m_Name: "<noninit>", m_Value: 0 },
+    stencilRef: { m_Name: "_Stencil", m_Value: 0 },
+    stencilReadMask: { m_Name: "<noninit>", m_Value: 255 },
+    stencilWriteMask: { m_Name: "<noninit>", m_Value: 255 },
+    stencilOp: {
+      m_Comp: { m_Name: "_StencilComp", m_Value: 8 },
+      m_Pass: { m_Name: "<noninit>", m_Value: 2 },
+      m_Fail: { m_Name: "<noninit>", m_Value: 0 },
+      m_ZFail: { m_Name: "<noninit>", m_Value: 0 },
+    },
+    keywords: [],
+    coOccurringKeywords: [],
+    vpCount: 0,
+    fpCount: 0,
+    variants: [],
+  };
+
+  assertEquals(buildPassContractState(pass), {
+    cull: { val: 0 },
+    zWrite: { val: 0, name: "_ZWrite" },
+    zTest: { val: 0 },
+    blend: {
+      srcBlend: { val: 5 },
+      destBlend: { val: 10 },
+      srcBlendAlpha: { val: 5 },
+      destBlendAlpha: { val: 10 },
+      blendOp: { val: 0 },
+      blendOpAlpha: { val: 0 },
+      colorMask: { val: 15, name: "_ColorMask" },
+    },
+    offsetFactor: { val: -1 },
+    offsetUnits: { val: -1 },
+    alphaToMask: { val: 0 },
+    stencil: {
+      ref: { val: 0, name: "_Stencil" },
+      readMask: { val: 255 },
+      writeMask: { val: 255 },
+      comp: { val: 8, name: "_StencilComp" },
+      pass: { val: 2 },
+      fail: { val: 0 },
+      zFail: { val: 0 },
+    },
+  });
 });

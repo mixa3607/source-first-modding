@@ -38,6 +38,11 @@ Uses the standard `--tool class-reconstruct` config layers ([`config.md`](../../
   ```
 - Replace the configured type list with `--set 'classReconstruct.types=[Namespace.Type]'` or edit individual entries
   with `--set 'classReconstruct.types[0]=Namespace.Type'`.
+- Or discover all decompiled types under the target assembly with `--set classReconstruct.all=true` (mutually exclusive
+  with explicit `types`). Use dot-separated namespace/type prefixes in `includePrefixes` and `excludePrefixes` (e.g.
+  `--set 'classReconstruct.includePrefixes=[GameCore]' --set 'classReconstruct.excludePrefixes=[GameCore.Generated]'`)
+  to narrow either `all=true` discovery or an explicit `types` list; prefixes match on `.` boundaries and
+  `excludePrefixes` applies after `includePrefixes`.
 - By default (`steps: null`), each task's step budget scales with its decompiled file size via `stepBudget`
   (`clamp(min, ceil(base + sizeKiB * perKb), max)`); set `classReconstruct.steps=<N>` for a fixed override.
   `maxStalledChecks` (default `6`, `0` disables) aborts a task after consecutive non-improving `check_candidate` calls
@@ -61,7 +66,8 @@ and `2` on invalid arguments or startup validation failure (before creating outp
    only the selected provider configured and per-slot MCP bearer credentials.
 4. Copies `Candidate.cs`, writes redacted `stdout.jsonl` and `stderr.log`, and runs `check()` (skipped when the batch
    was aborted or the worker failed to start; still executed after a worker timeout).
-5. Writes `summary.json` without credentials, tokens, or `env`.
+5. Flushes `summary.json` atomically after each completed task (and on batch completion) without credentials, tokens, or
+   `env`.
 
 ## Isolation
 

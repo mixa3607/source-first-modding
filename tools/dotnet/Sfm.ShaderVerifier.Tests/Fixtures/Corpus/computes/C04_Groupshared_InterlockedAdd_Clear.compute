@@ -1,0 +1,40 @@
+#pragma kernel KReduce
+#pragma kernel KClear
+
+StructuredBuffer<uint> _InputVals;
+RWStructuredBuffer<uint> _ResultBuf;
+
+groupshared uint gsData[64];
+
+[numthreads(64, 1, 1)]
+void KReduce(uint3 dtid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
+{
+    uint val = _InputVals[dtid.x & 255u] & 255u;
+    gsData[gtid.x] = val;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (gtid.x < stride)
+        {
+            gsData[gtid.x] += gsData[gtid.x + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (gtid.x == 0u)
+    {
+        uint prev;
+        InterlockedAdd(_ResultBuf[0], gsData[0], prev);
+        _ResultBuf[gid.x + 1u] = gsData[0];
+    }
+}
+
+[numthreads(64, 1, 1)]
+void KClear(uint3 dtid : SV_DispatchThreadID)
+{
+    if (dtid.x < 256u)
+    {
+        _ResultBuf[dtid.x] = 0u;
+    }
+}

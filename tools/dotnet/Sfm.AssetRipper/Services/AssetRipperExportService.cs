@@ -97,9 +97,7 @@ internal sealed class AssetRipperExportService
             };
             var context = new RipperPipelineContext(settings, resolvedOptions)
             {
-                Addressables = resolvedUnity is not null
-                    ? AddressablesGuidMap.LoadFromInputs(resolvedInputs, _logger)
-                    : null,
+                Addressables = AddressablesGuidMap.LoadFromInputs(resolvedInputs, _logger),
             };
             enabledModifiers.AddRange(_services.GetServices<IRipperPipelineModifier>().Where(m => m.IsEnabled(context)));
             if (enabledModifiers.Count > 0)
@@ -120,17 +118,6 @@ internal sealed class AssetRipperExportService
             _logger.LogInformation("Loading and processing {Count} input path(s)...", resolvedInputs.Length);
             var gameData = exportHandler.LoadAndProcess(resolvedInputs, LocalFileSystem.Instance);
 
-            if (resolvedPrimary is not null)
-            {
-                _logger.LogInformation("Exporting primary content to {Path}...", resolvedPrimary);
-                Directory.CreateDirectory(resolvedPrimary);
-                settings.ExportRootPath = resolvedPrimary;
-                var primaryFileSystem = new CaseInsensitiveExportFileSystem(resolvedPrimary, _logger);
-                var primaryExporter = PrimaryContentExporter.CreateDefault(gameData, settings);
-                primaryExporter.Export(gameData.GameBundle, settings, primaryFileSystem);
-                LogResolvedCaseCollisions(primaryFileSystem, resolvedPrimary);
-            }
-
             if (resolvedUnity is not null)
             {
                 _logger.LogInformation("Exporting Unity project to {Path}...", resolvedUnity);
@@ -138,6 +125,19 @@ internal sealed class AssetRipperExportService
                 var unityFileSystem = new CaseInsensitiveExportFileSystem(resolvedUnity, _logger);
                 exportHandler.Export(gameData, resolvedUnity, unityFileSystem);
                 LogResolvedCaseCollisions(unityFileSystem, resolvedUnity);
+            }
+
+            if (resolvedPrimary is not null)
+            {
+                _logger.LogInformation("Exporting primary content to {Path}...", resolvedPrimary);
+                Directory.CreateDirectory(resolvedPrimary);
+                settings.ExportRootPath = resolvedPrimary;
+                var primaryFileSystem = new CaseInsensitiveExportFileSystem(resolvedPrimary, _logger);
+                var primaryExporter = PrimaryContentExporter.CreateDefault(gameData, settings);
+                foreach (var modifier in enabledModifiers)
+                    modifier.ConfigurePrimaryContentExporter(primaryExporter, context);
+                primaryExporter.Export(gameData.GameBundle, settings, primaryFileSystem);
+                LogResolvedCaseCollisions(primaryFileSystem, resolvedPrimary);
             }
 
             sw.Stop();

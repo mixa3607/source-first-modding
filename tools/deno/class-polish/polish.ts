@@ -2,6 +2,7 @@ import type { Logger } from "@std/log";
 import { basename, dirname, join, resolve } from "@std/path";
 import { runWithSlots, Semaphore } from "../lib/concurrency.ts";
 import {
+  createIncrementalSummaryWriter,
   createOpenCodeBatchWorkspace,
   createProviderAbortController,
   emptyWorkerSummary,
@@ -10,15 +11,13 @@ import {
   prepareOpenCodeBatch,
   type ProviderAbortHandle,
   toWorkerSummary,
-  type WorkerSummary,
   writeWorkerLogs,
 } from "../lib/opencode/batch.ts";
-import { loadAgentFiles, redactSecrets, renderTemplate } from "../lib/opencode/config.ts";
+import { loadAgentFiles, redactSecrets } from "../lib/opencode/config.ts";
 import {
   type OpenCodeServerHandle,
   runWorkerSafe,
   startOpenCodeServer,
-  type WorkerMetrics,
   type WorkerOutcome,
 } from "../lib/opencode/process.ts";
 import {
@@ -29,68 +28,28 @@ import {
   sanitizeName,
   writeNewText,
 } from "../lib/paths.ts";
-import { buildPolishServerConfig, type PolishSlotConfigSpec } from "./agent.ts";
+import {
+  filterByPrefixes,
+  formatPrefixFilterSummary,
+  matchesPathPrefix,
+  normalizePathPrefix,
+} from "../lib/prefix_filter.ts";
+import { buildPolishServerConfig, type PolishSlotConfigSpec, renderPolishPrompt } from "./agent.ts";
 import type { ClassPolishConfig } from "./config.ts";
-import { type PolishMcpSlotHandle, startPolishMcpServer, type VerificationAttempt } from "./mcp_server.ts";
+import {
+  type LastVerifiedPlan,
+  type PolishMcpSlotHandle,
+  startPolishMcpServer,
+  type VerificationAttempt,
+} from "./mcp_server.ts";
 import { applyAndVerifyPlan, type ApplyResult, type InspectResult, inspectTarget, scanProject } from "./sfm_polish.ts";
-
-export type PolishTaskStatus = "passed" | "verify-failed" | "infra-failed" | "not-run";
-
-export interface PolishTaskResult {
-  index: number;
-  relativePath: string;
-  primaryType: string;
-  directory: string;
-  status: PolishTaskStatus;
-  finishedAt: string;
-  durationMs: number;
-  uninformativeCandidates: number;
-  neighborCount: number;
-  incomingNeighborCount: number;
-  appliedRenames: number;
-  appliedComments: number;
-  rejectedAttempts: number;
-  attempts: VerificationAttempt[];
-  checkedInstructions: number;
-  error?: string;
-  worker: WorkerSummary;
-  finalVerify?: {
-    passed: boolean;
-    validationErrors: string[];
-    compileErrors: string[];
-    ilDiffs: ApplyResult["ilDiffs"];
-  };
-}
-
-export interface PolishBatchSummary {
-  schemaVersion: 1;
-  batchId: string;
-  assembly: string;
-  batchDirectory: string;
-  status: "passed" | "failed" | "aborted";
-  startedAt: string;
-  finishedAt: string;
-  durationMs: number;
-  model: string;
-  concurrency: number;
-  verifyConcurrency: number;
-  steps: number;
-  counts: {
-    passed: number;
-    verifyFailed: number;
-    infraFailed: number;
-    notRun: number;
-  };
-  totals: {
-    uninformativeCandidates: number;
-    appliedRenames: number;
-    appliedComments: number;
-    rejectedAttempts: number;
-    tokens: WorkerMetrics["tokens"];
-    cost: number;
-  };
-  tasks: PolishTaskResult[];
-}
+import {
+  buildNotRunResult,
+  buildPolishSummary,
+  classifyPolishTask,
+  type PolishBatchSummary,
+  type PolishTaskResult,
+} from "./summary.ts";
 
 const emptyPlanJson = JSON.stringify({ renames: [], comments: [] }, null, 2) + "\n";
 
@@ -153,14 +112,35 @@ export async function runPolishBatch(
       signal,
       config.renameObfuscatedPrivateMembers,
     );
-    relativeFiles = scan.entries.map((entry) => entry.relativePath).sort();
-    logger.info(`Discovered ${relativeFiles.length} file(s) (${scan.filesWithUninformative} with uninformative names)`);
+    const discoveredFiles = scan.entries.map((entry) => entry.relativePath).sort();
+    logger.info(
+      `Discovered ${discoveredFiles.length} file(s) (${scan.filesWithUninformative} with uninformative names)`,
+    );
+    relativeFiles = filterByPrefixes(
+      discoveredFiles,
+      config.includePrefixes,
+      config.excludePrefixes,
+      matchesPathPrefix,
+      normalizePathPrefix,
+    );
+    if (config.includePrefixes.length > 0 || config.excludePrefixes.length > 0) {
+      logger.info(
+        `Filtered ${discoveredFiles.length} file(s) to ${relativeFiles.length} matching file(s) ` +
+          `(includePrefixes=${JSON.stringify(config.includePrefixes)}, ` +
+          `excludePrefixes=${JSON.stringify(config.excludePrefixes)})`,
+      );
+    }
+    if (relativeFiles.length === 0) {
+      const filterSuffix = formatPrefixFilterSummary(config.includePrefixes, config.excludePrefixes);
+      throw new Error(
+        `No target C# files matched in ${assembly}${filterSuffix} (discovered ${discoveredFiles.length} file(s))`,
+      );
+    }
   } else {
     relativeFiles = config.files;
-  }
-
-  if (relativeFiles.length === 0) {
-    throw new Error("No target C# files to polish");
+    if (relativeFiles.length === 0) {
+      throw new Error(`No target C# files to polish in ${assembly}`);
+    }
   }
 
   const padWidth = Math.max(2, String(relativeFiles.length).length);
@@ -279,7 +259,7 @@ export async function runPolishBatch(
     logger.warn(`Aborting remaining polish tasks: ${reason}`);
   });
 
-  const results: PolishTaskResult[] = [];
+  const results: (PolishTaskResult | undefined)[] = [];
   const taskCtx: PolishTaskContext = {
     config,
     hostEnv,
@@ -293,6 +273,22 @@ export async function runPolishBatch(
     allSecrets,
     redactionSecrets: [...allSecrets, openCodeServer.password],
   };
+
+  const summaryWriter = createIncrementalSummaryWriter<PolishBatchSummary>(
+    join(batchDirectory, "summary.json"),
+    logger,
+  );
+  const buildSnapshot = (aborted: boolean): PolishBatchSummary =>
+    buildPolishSummary({
+      config,
+      assembly,
+      batchId,
+      batchDirectory,
+      startedMs,
+      startedAt,
+      aborted,
+      results: results.filter((r): r is PolishTaskResult => r !== undefined),
+    });
 
   let completedCount = 0;
   logger.info(
@@ -315,20 +311,13 @@ export async function runPolishBatch(
           `steps=${taskResult.worker.steps}, ${(taskResult.durationMs / 1000).toFixed(1)}s)`,
       );
     }
+    if (taskResult.status !== "not-run" && !providerAbort.signal.aborted) {
+      await summaryWriter.writeIntermediate(() => buildSnapshot(false));
+    }
   });
 
-  const summary = buildPolishSummary({
-    config,
-    assembly,
-    batchId,
-    batchDirectory,
-    startedMs,
-    startedAt,
-    aborted: Boolean(signal?.aborted) || providerAbort.abortedByProvider,
-    results,
-  });
-  await writeNewText(join(batchDirectory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  return summary;
+  const finalAborted = Boolean(signal?.aborted) || providerAbort.abortedByProvider;
+  return await summaryWriter.writeFinal(() => buildSnapshot(finalAborted));
 }
 
 async function runPolishTask(
@@ -404,6 +393,7 @@ async function runPolishTask(
 
   let outcome: WorkerOutcome;
   let attempts: VerificationAttempt[];
+  let lastVerified: LastVerifiedPlan | null = null;
   try {
     outcome = await runWorkerSafe({
       opencode: config.opencode,
@@ -421,7 +411,9 @@ async function runPolishTask(
       onFatalProviderError: providerAbort.onFatalProviderError,
     });
   } finally {
-    attempts = mcpSlot.unbindTask();
+    const unbound = mcpSlot.unbindTask();
+    attempts = unbound.attempts;
+    lastVerified = unbound.lastVerified;
   }
 
   let infraError: string | undefined;
@@ -431,6 +423,7 @@ async function runPolishTask(
   };
 
   const savedPlanPath = join(outputDir, "plan.json");
+  let planText: string | null = null;
   let planSaved = false;
   const logWrite = await writeWorkerLogs(outputDir, outcome);
   if (logWrite.error) {
@@ -439,7 +432,7 @@ async function runPolishTask(
   try {
     await writeNewText(join(outputDir, "prompt.md"), prompt);
 
-    const planText = await Deno.readTextFile(slot.planPath);
+    planText = await Deno.readTextFile(slot.planPath);
     await writeNewText(savedPlanPath, planText);
     planSaved = true;
   } catch (error) {
@@ -447,27 +440,46 @@ async function runPolishTask(
   }
 
   // Authoritative final apply + IL verification against the saved snapshot.
-  // Only verify clean worker completions: timed-out or crashed runs are always classified
-  // as infra-failed (an untouched empty plan would otherwise falsely appear to pass IL verification).
+  // Reuse the slot's last MCP verification when the saved plan text is byte-for-byte identical,
+  // avoiding a redundant Roslyn compile + IL diff pass.
   let finalResult: ApplyResult | undefined;
   const shouldVerify = planSaved && outcome.started && !outcome.aborted && !outcome.timedOut &&
     !outcome.fatalProviderError && outcome.exitCode === 0 && !isAborted();
   if (shouldVerify) {
     const finalPolishedPath = join(outputDir, "Polished.cs");
     try {
-      finalResult = await verifySemaphore.run(
-        () =>
-          applyAndVerifyPlan({
-            repoRoot: config.repoRoot,
-            projectPath: config.project,
-            targetPath: task.targetPath,
-            planPath: savedPlanPath,
-            outputPath: finalPolishedPath,
-            renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
-            signal,
-          }),
-        signal,
-      );
+      let reused = false;
+      if (lastVerified !== null && planText !== null && lastVerified.planText === planText) {
+        if (lastVerified.result.passed) {
+          try {
+            await Deno.copyFile(slot.polishedTempPath, finalPolishedPath);
+            finalResult = { ...lastVerified.result, outputFile: finalPolishedPath };
+            reused = true;
+          } catch {
+            reused = false;
+          }
+        } else {
+          finalResult = { ...lastVerified.result, outputFile: null };
+          reused = true;
+        }
+      }
+
+      if (!reused) {
+        finalResult = await verifySemaphore.run(
+          () =>
+            applyAndVerifyPlan({
+              repoRoot: config.repoRoot,
+              projectPath: config.project,
+              targetPath: task.targetPath,
+              planPath: savedPlanPath,
+              outputPath: finalPolishedPath,
+              renameObfuscatedPrivateMembers: config.renameObfuscatedPrivateMembers,
+              signal,
+            }),
+          signal,
+        );
+      }
+
       await writeNewText(join(outputDir, "verify.json"), JSON.stringify(finalResult, null, 2) + "\n");
     } catch (error) {
       if (!isAborted()) {
@@ -529,76 +541,6 @@ async function runPolishTask(
   };
 }
 
-function buildPolishSummary(options: {
-  config: ClassPolishConfig;
-  assembly: string;
-  batchId: string;
-  batchDirectory: string;
-  startedMs: number;
-  startedAt: string;
-  aborted: boolean;
-  results: PolishTaskResult[];
-}): PolishBatchSummary {
-  const { config, results } = options;
-  const finishedMs = Date.now();
-  const counts = {
-    passed: results.filter((r) => r.status === "passed").length,
-    verifyFailed: results.filter((r) => r.status === "verify-failed").length,
-    infraFailed: results.filter((r) => r.status === "infra-failed").length,
-    notRun: results.filter((r) => r.status === "not-run").length,
-  };
-
-  return {
-    schemaVersion: 1,
-    batchId: options.batchId,
-    assembly: options.assembly,
-    batchDirectory: options.batchDirectory,
-    status: options.aborted ? "aborted" : counts.passed === results.length ? "passed" : "failed",
-    startedAt: options.startedAt,
-    finishedAt: new Date(finishedMs).toISOString(),
-    durationMs: finishedMs - options.startedMs,
-    model: config.model,
-    concurrency: config.concurrency,
-    verifyConcurrency: config.verifyConcurrency,
-    steps: config.steps,
-    counts,
-    totals: {
-      uninformativeCandidates: results.reduce((s, r) => s + r.uninformativeCandidates, 0),
-      appliedRenames: results.reduce((s, r) => s + r.appliedRenames, 0),
-      appliedComments: results.reduce((s, r) => s + r.appliedComments, 0),
-      rejectedAttempts: results.reduce((s, r) => s + r.rejectedAttempts, 0),
-      tokens: {
-        input: results.reduce((s, r) => s + r.worker.tokens.input, 0),
-        output: results.reduce((s, r) => s + r.worker.tokens.output, 0),
-        reasoning: results.reduce((s, r) => s + r.worker.tokens.reasoning, 0),
-        cacheRead: results.reduce((s, r) => s + r.worker.tokens.cacheRead, 0),
-      },
-      cost: results.reduce((s, r) => s + r.worker.cost, 0),
-    },
-    tasks: results,
-  };
-}
-
-export function renderPolishPrompt(
-  template: string,
-  relativePath: string,
-  targetPath: string,
-  inspect: InspectResult,
-  slot: { planFile: string; verifyTool: string } = { planFile: "plan.json", verifyTool: "polish_0_verify_plan" },
-): string {
-  return renderTemplate(template, {
-    relativePath,
-    targetFile: targetPath,
-    types: inspect.types.join(", "),
-    planFile: slot.planFile,
-    verifyTool: slot.verifyTool,
-    uninformativeCount: String(inspect.uninformativeCount),
-    symbolTable: formatSymbolTable(inspect),
-    neighborList: formatNeighborList(inspect),
-    incomingNeighborList: formatIncomingNeighborList(inspect),
-  });
-}
-
 async function computeUnifiedDiff(originalPath: string, polishedPath: string): Promise<string> {
   const cmd = new Deno.Command("diff", {
     args: ["-u", originalPath, polishedPath],
@@ -613,95 +555,4 @@ async function computeUnifiedDiff(originalPath: string, polishedPath: string): P
     throw new Error(`diff -u failed (exit ${out.code})${stderr ? `: ${stderr}` : ""}`);
   }
   return new TextDecoder().decode(out.stdout);
-}
-
-export function formatSymbolTable(inspect: InspectResult): string {
-  const candidates = inspect.symbols.filter((s) => s.isUninformative);
-  if (candidates.length === 0) {
-    return "(none — no uninformative locals/parameters; add high-signal <summary> comments or leave an empty plan if self-explanatory)";
-  }
-  const lines = [
-    "| line | type | method | parameterTypes | kind | old | symbolType | renameAllowed |",
-    "| ---: | --- | --- | --- | --- | --- | --- | --- |",
-  ];
-  for (const s of candidates) {
-    const params = JSON.stringify(s.parameterTypes);
-    const allowed = s.renameAllowed ? "true" : `false (${s.disallowReason ?? "blocked"})`;
-    lines.push(
-      `| ${s.line} | ${s.type} | ${s.method} | ${params} | ${s.kind} | \`${s.name}\` | \`${s.symbolType}\` | ${allowed} |`,
-    );
-  }
-  return lines.join("\n");
-}
-
-export function formatNeighborList(inspect: InspectResult): string {
-  if (inspect.neighbors.length === 0) return "(none)";
-  return inspect.neighbors.map((n) => `- \`${n.fullType}\` → \`${n.absolutePath}\``).join("\n");
-}
-
-export function formatIncomingNeighborList(inspect: InspectResult): string {
-  if (inspect.incomingNeighbors.length === 0) return "(none)";
-  return inspect.incomingNeighbors
-    .map((n) =>
-      `- \`${n.fullType}\` (${n.referenceCount} ref${n.referenceCount === 1 ? "" : "s"}) → \`${n.absolutePath}\``
-    )
-    .join("\n");
-}
-
-export function classifyPolishTask(
-  outcome: {
-    started: boolean;
-    exitCode: number | null;
-    timedOut: boolean;
-    aborted: boolean;
-    fatalProviderError?: string;
-    error?: string;
-  },
-  finalResult: { passed: boolean } | undefined,
-  verifyError: string | undefined,
-): { status: PolishTaskStatus; error?: string } {
-  let error = outcome.error ?? verifyError;
-  if (outcome.fatalProviderError) {
-    return { status: "infra-failed", error: outcome.fatalProviderError };
-  }
-  if (outcome.aborted) {
-    return { status: outcome.started ? "infra-failed" : "not-run", ...(error ? { error } : {}) };
-  }
-  if (verifyError || !outcome.started || outcome.timedOut || outcome.exitCode !== 0) {
-    return { status: "infra-failed", ...(error ? { error } : {}) };
-  }
-  if (finalResult?.passed) {
-    return { status: "passed", ...(error ? { error } : {}) };
-  }
-  error ??= "Final IL verification failed";
-  return { status: "verify-failed", error };
-}
-
-function buildNotRunResult(
-  index: number,
-  relativePath: string,
-  primaryType: string,
-  directory: string,
-  reason?: string,
-): PolishTaskResult {
-  const error = reason ?? "Batch was stopped before this task started";
-  return {
-    index,
-    relativePath,
-    primaryType,
-    directory,
-    status: "not-run",
-    finishedAt: new Date().toISOString(),
-    durationMs: 0,
-    uninformativeCandidates: 0,
-    neighborCount: 0,
-    incomingNeighborCount: 0,
-    appliedRenames: 0,
-    appliedComments: 0,
-    rejectedAttempts: 0,
-    attempts: [],
-    checkedInstructions: 0,
-    error,
-    worker: emptyWorkerSummary({ aborted: true, error }),
-  };
 }

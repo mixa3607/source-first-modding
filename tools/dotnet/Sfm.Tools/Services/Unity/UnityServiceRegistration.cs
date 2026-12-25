@@ -23,8 +23,11 @@ public static class UnityServiceRegistration
             .AddSingleton<UnityShaderDecompilerRunner>()
             .AddSingleton<UnityShaderHlslAnnotator>()
             .AddSingleton<UnityShaderOverrideStore>()
+            .AddSingleton<UnityComputeOverrideStore>()
             .AddSingleton<UnityBootstrapConfigLoader>()
             .AddSingleton<UnityProjectFixesService>()
+            .AddSingleton<UnityXrSettingsService>()
+            .AddSingleton<UnityBootstrapProcessRunner>()
             .AddSingleton<UnityPackageUnpacker>()
             .AddSingleton<UnityPluginFetcher>()
             .AddSingleton<UnityAssetIndexService>();

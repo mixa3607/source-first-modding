@@ -10,6 +10,7 @@ import {
   type ProvidersMap,
   renderTemplate,
 } from "../lib/opencode/config.ts";
+import type { InspectResult } from "./sfm_polish.ts";
 
 export interface PolishSlotConfigSpec {
   index: number;
@@ -79,4 +80,57 @@ export function buildPolishServerConfig(options: PolishServerConfigOptions): Rec
     mcpServers,
     agents,
   });
+}
+
+export function renderPolishPrompt(
+  template: string,
+  relativePath: string,
+  targetPath: string,
+  inspect: InspectResult,
+  slot: { planFile: string; verifyTool: string } = { planFile: "plan.json", verifyTool: "polish_0_verify_plan" },
+): string {
+  return renderTemplate(template, {
+    relativePath,
+    targetFile: targetPath,
+    types: inspect.types.join(", "),
+    planFile: slot.planFile,
+    verifyTool: slot.verifyTool,
+    uninformativeCount: String(inspect.uninformativeCount),
+    symbolTable: formatSymbolTable(inspect),
+    neighborList: formatNeighborList(inspect),
+    incomingNeighborList: formatIncomingNeighborList(inspect),
+  });
+}
+
+export function formatSymbolTable(inspect: InspectResult): string {
+  const candidates = inspect.symbols.filter((s) => s.isUninformative);
+  if (candidates.length === 0) {
+    return "(none — no uninformative locals/parameters; add high-signal <summary> comments or leave an empty plan if self-explanatory)";
+  }
+  const lines = [
+    "| line | type | method | parameterTypes | kind | old | symbolType | renameAllowed |",
+    "| ---: | --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  for (const s of candidates) {
+    const params = JSON.stringify(s.parameterTypes);
+    const allowed = s.renameAllowed ? "true" : `false (${s.disallowReason ?? "blocked"})`;
+    lines.push(
+      `| ${s.line} | ${s.type} | ${s.method} | ${params} | ${s.kind} | \`${s.name}\` | \`${s.symbolType}\` | ${allowed} |`,
+    );
+  }
+  return lines.join("\n");
+}
+
+export function formatNeighborList(inspect: InspectResult): string {
+  if (inspect.neighbors.length === 0) return "(none)";
+  return inspect.neighbors.map((n) => `- \`${n.fullType}\` → \`${n.absolutePath}\``).join("\n");
+}
+
+export function formatIncomingNeighborList(inspect: InspectResult): string {
+  if (inspect.incomingNeighbors.length === 0) return "(none)";
+  return inspect.incomingNeighbors
+    .map((n) =>
+      `- \`${n.fullType}\` (${n.referenceCount} ref${n.referenceCount === 1 ? "" : "s"}) → \`${n.absolutePath}\``
+    )
+    .join("\n");
 }

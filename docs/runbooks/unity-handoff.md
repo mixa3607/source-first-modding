@@ -72,7 +72,7 @@ Verify in the JSON summary:
 - `rebind.shaderOverlay`: any already-committed overrides in `extracted/reconstructed-shaders/overrides/` are verified against `unity-assets.sqlite` and overlaid in-place (preserving `.shader.meta`).
 - `rebind.remainingDummyShaders`: exact list of remaining `DummyShader` stubs under `Assets/` to handle in **2c**.
 - `verifyCompile.errors`: **`0`**.
-- **NTFS case-collision check**: Stage 1 `Sfm.AssetRipper` automatically disambiguates case-only filename collisions as `*__case<N>.<ext>`; check `extracted/unity-assets/output/asset-ripper.log` for any collision warnings under `Assets/Resources/` (since `Resources.Load` resolves by asset path).
+- **Asset collision check**: Stage 1 `Sfm.AssetRipper` places duplicate and case-colliding assets outside `Assets/Resources/` under deterministic `<guid8>/` subdirectories (preserving `Object.name` and script class names), while collisions inside `Assets/Resources/` remain disambiguated in place and are logged as `Case collision inside Resources/` in `extracted/unity-assets/output/asset-ripper.log` (check these because `Resources.Load` resolves by asset path).
 
 Resolve any remaining first-compile issues before re-running `./tools/sfm-tools.sh unity bootstrap --phase verify-compile`:
 - Third-party plugin version drift or game-specific helper methods added to vendored open-source libraries (verify exact signatures against `extracted/decompiled-cs/output/cs-code/<Plugin>/`).

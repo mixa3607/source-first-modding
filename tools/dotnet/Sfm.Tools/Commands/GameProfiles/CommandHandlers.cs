@@ -52,7 +52,7 @@ internal sealed class CommandHandlers(
     public int StopProfile(string profileDirPath, string outputPath) =>
         CommandExecution.Run(_logger, "Profile stop", () =>
         {
-            var (_, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
+            var (_, fullProfileDirPath, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
             EnsureProfileManifestExists(fullProfileDirPath);
 
             _logger.LogInformation("Stop running game");
@@ -72,7 +72,7 @@ internal sealed class CommandHandlers(
     public int StatusProfile(string profileDirPath, string outputPath) =>
         CommandExecution.Run(_logger, "Profile status", () =>
         {
-            var (_, fullProfileDirPath, profileGameFilesPath, exeName) = ResolveProfilePaths(profileDirPath);
+            var (_, fullProfileDirPath, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
             EnsureProfileManifestExists(fullProfileDirPath);
 
             _logger.LogInformation("Check running game");
@@ -97,7 +97,7 @@ internal sealed class CommandHandlers(
         out string exeName,
         out ProfilePrepareDiff? diff)
     {
-        var (repoRootPath, fullProfileDirPath, gameFilesPath, resolvedExeName) = ResolveProfilePaths(profileDirPath);
+        var (repoRootPath, fullProfileDirPath, gameFilesPath, resolvedExeName, unityProjectLocalDir) = ResolveProfilePaths(profileDirPath);
         profileGameFilesPath = gameFilesPath;
         exeName = resolvedExeName;
 
@@ -114,25 +114,25 @@ internal sealed class CommandHandlers(
         }
 
         _logger.LogInformation("Prepare profile game files");
-        diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath);
+        diff = _profileFiles.Prepare(repoRootPath, manifest, profileGameFilesPath, unityProjectLocalDir);
         return true;
     }
 
-    private (string RepoRootPath, string ProfileDirPath, string ProfileGameFilesPath, string ExeName) ResolveProfilePaths(
+    private (string RepoRootPath, string ProfileDirPath, string ProfileGameFilesPath, string ExeName, string? UnityProjectLocalDir) ResolveProfilePaths(
         string profileDirPath)
     {
         profileDirPath = Path.GetFullPath(profileDirPath);
         var repoRootPath = _configService.FindRepoRoot(profileDirPath);
 
         _profileFiles.CheckProfile(repoRootPath, profileDirPath);
-        var (exeName, localProfilesDir) = LoadProfileConfig(repoRootPath);
+        var (exeName, localProfilesDir, unityProjectLocalDir) = LoadProfileConfig(repoRootPath);
         var profileGameFilesPath = ResolveRunDirectory(repoRootPath, profileDirPath, localProfilesDir);
         _logger.LogInformation("Profile: {Profile}", profileDirPath);
         _logger.LogInformation("Run directory: {RunDir}", profileGameFilesPath);
-        return (repoRootPath, profileDirPath, profileGameFilesPath, exeName);
+        return (repoRootPath, profileDirPath, profileGameFilesPath, exeName, unityProjectLocalDir);
     }
 
-    private (string ExeName, string? LocalProfilesDir) LoadProfileConfig(string repoRootPath)
+    private (string ExeName, string? LocalProfilesDir, string? UnityProjectLocalDir) LoadProfileConfig(string repoRootPath)
     {
         var config = _configService.Load(repoRootPath);
         var exeName = config.Bind<string>("game.exeName");
@@ -152,7 +152,14 @@ internal sealed class CommandHandlers(
             localProfilesDir = config.ResolvePath(rawLocalDir);
         }
 
-        return (exeName, localProfilesDir);
+        string? unityProjectLocalDir = null;
+        if (config.TryBind<string>("unityProject.localDir", out var rawUnityDir) &&
+            !string.IsNullOrWhiteSpace(rawUnityDir))
+        {
+            unityProjectLocalDir = config.ResolvePath(rawUnityDir);
+        }
+
+        return (exeName, localProfilesDir, unityProjectLocalDir);
     }
 
     private static string ResolveRunDirectory(string repoRootPath, string profileDirPath, string? localProfilesDir)

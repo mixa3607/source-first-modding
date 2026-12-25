@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -63,7 +64,7 @@ public sealed partial class UnityPluginFetcher(
             cancellationToken.ThrowIfCancellationRequested();
             var pluginDir = Path.Combine(fullInstallRoot, plugin.Name);
 
-            if (TryVerifyInstalled(plugin, pluginDir) is { } existingCount)
+            if (TryVerifyInstalled(plugin, pluginDir, config.RepoRoot) is { } existingCount)
             {
                 _logger.LogInformation("{Name} {Version}: already installed and verified in {PluginDir}", plugin.Name, plugin.Version, pluginDir);
                 results.Add(new UnityPluginFetchItemResult(plugin.Name, plugin.Version, "cached", pluginDir, existingCount));
@@ -76,12 +77,12 @@ public sealed partial class UnityPluginFetcher(
 
             try
             {
-                await StagePluginAsync(plugin, tempRoot, stageDir, cancellationToken);
+                await StagePluginAsync(plugin, config.RepoRoot, tempRoot, stageDir, cancellationToken);
 
                 var fileCount = Directory.EnumerateFiles(stageDir, "*", SearchOption.AllDirectories).Count();
                 await File.WriteAllTextAsync(
                     Path.Combine(stageDir, SpecStampFileName),
-                    ComputeSpecHash(plugin) + "\n",
+                    ComputeSpecHash(plugin, config.RepoRoot) + "\n",
                     FileOps.Utf8NoBom,
                     cancellationToken);
 
@@ -104,6 +105,7 @@ public sealed partial class UnityPluginFetcher(
 
     private async Task StagePluginAsync(
         UnityPluginSpec plugin,
+        string repoRoot,
         string tempRoot,
         string stageDir,
         CancellationToken cancellationToken)
@@ -122,12 +124,12 @@ public sealed partial class UnityPluginFetcher(
         {
             var archive = archives[idx];
             _logger.LogInformation("Downloading archive for {Name} {Version} ({Url})...", plugin.Name, plugin.Version, archive.Url);
-            var archivePath = Path.Combine(tempRoot, $"archive-{idx}.zip");
+            var archivePath = Path.Combine(tempRoot, $"archive-{idx}.bin");
             var actual = await DownloadFileAsync(archive.Url, archivePath, cancellationToken);
             if (!string.Equals(actual, archive.Sha256, StringComparison.Ordinal))
                 throw new InvalidDataException($"SHA-256 mismatch for {plugin.Name} archive[{idx}]: expected {archive.Sha256}, got {actual}.");
 
-            ExtractZipMappings(archivePath, stageDir, archive.Extract ?? []);
+            ExtractArchiveMappings(archivePath, archive.Url, stageDir, archive.Extract ?? []);
         }
 
         if (plugin.Git is not null)
@@ -147,6 +149,25 @@ public sealed partial class UnityPluginFetcher(
                     ? stageDir
                     : Path.Combine(stageDir, mapping.To.Replace('/', Path.DirectorySeparatorChar));
                 CopyFileOrTree(srcPath, destPath, stageDir);
+            }
+        }
+
+        var patches = plugin.Patches ?? [];
+        if (patches.Count > 0)
+        {
+            await RunGitAsync(["init", "-q"], stageDir, cancellationToken);
+            try
+            {
+                foreach (var relPatch in patches)
+                {
+                    var patchPath = ResolvePatchPath(repoRoot, relPatch);
+                    _logger.LogInformation("Applying patch {Patch} to {Name}...", relPatch, plugin.Name);
+                    await RunGitAsync(["apply", "--whitespace=nowarn", "--ignore-whitespace", patchPath], stageDir, cancellationToken);
+                }
+            }
+            finally
+            {
+                FileOps.TryDeleteDirectory(Path.Combine(stageDir, ".git"));
             }
         }
     }
@@ -175,8 +196,26 @@ public sealed partial class UnityPluginFetcher(
         }
     }
 
-    private static string ComputeSpecHash(UnityPluginSpec plugin)
+    private static string ResolvePatchPath(string repoRoot, string rawPatchPath)
     {
+        var fullPath = Path.IsPathRooted(rawPatchPath)
+            ? Path.GetFullPath(rawPatchPath)
+            : Path.GetFullPath(Path.Combine(repoRoot, rawPatchPath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException($"Plugin patch file not found: '{fullPath}'.", fullPath);
+        return fullPath;
+    }
+
+    private static string ComputeSpecHash(UnityPluginSpec plugin, string repoRoot)
+    {
+        var patchHashes = (plugin.Patches ?? [])
+            .Select(p =>
+            {
+                var full = ResolvePatchPath(repoRoot, p);
+                return new { Path = p, Sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(full))) };
+            })
+            .ToList();
+
         var canonical = JsonSerializer.Serialize(new
         {
             plugin.Name,
@@ -184,6 +223,7 @@ public sealed partial class UnityPluginFetcher(
             Files = plugin.Files ?? [],
             Archives = plugin.Archives ?? [],
             plugin.Git,
+            Patches = patchHashes,
         }, CanonicalJsonOptions);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
@@ -205,6 +245,110 @@ public sealed partial class UnityPluginFetcher(
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(verifyStream, cancellationToken));
     }
 
+    private static void ExtractArchiveMappings(
+        string archivePath,
+        string archiveUrl,
+        string stageDir,
+        List<PluginExtractMapping> mappings)
+    {
+        if (IsGzipFile(archivePath) ||
+            archiveUrl.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ||
+            archiveUrl.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+        {
+            ExtractTarGzMappings(archivePath, stageDir, mappings);
+            return;
+        }
+
+        ExtractZipMappings(archivePath, stageDir, mappings);
+    }
+
+    private static bool IsGzipFile(string path)
+    {
+        Span<byte> header = stackalloc byte[2];
+        using var fs = File.OpenRead(path);
+        return fs.Read(header) == 2 && header[0] == 0x1F && header[1] == 0x8B;
+    }
+
+    private static void ExtractTarGzMappings(
+        string archivePath,
+        string stageDir,
+        List<PluginExtractMapping> mappings)
+    {
+        var matchedCounts = new int[mappings.Count];
+
+        using var fileStream = File.OpenRead(archivePath);
+        using var gzipStream = new GZipStream(fileStream, CompressionMode.Decompress);
+        using var tarReader = new TarReader(gzipStream);
+
+        while (tarReader.GetNextEntry() is { } entry)
+        {
+            if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                continue;
+
+            var member = entry.Name.Replace('\\', '/');
+            while (member.StartsWith("./", StringComparison.Ordinal))
+                member = member[2..];
+
+            List<string>? targets = null;
+            for (var i = 0; i < mappings.Count; i++)
+            {
+                if (TryMapArchiveMember(member, mappings[i], out var relOut))
+                {
+                    targets ??= [];
+                    targets.Add(relOut);
+                    matchedCounts[i]++;
+                }
+            }
+
+            if (targets is null || entry.DataStream is null)
+                continue;
+
+            using var buffer = new MemoryStream();
+            entry.DataStream.CopyTo(buffer);
+            var bytes = buffer.ToArray();
+
+            foreach (var relOut in targets)
+            {
+                var target = Path.Combine(stageDir, relOut.Replace('/', Path.DirectorySeparatorChar));
+                var parent = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(parent))
+                    Directory.CreateDirectory(parent);
+                File.WriteAllBytes(target, bytes);
+            }
+        }
+
+        for (var i = 0; i < mappings.Count; i++)
+        {
+            if (matchedCounts[i] == 0)
+            {
+                throw new InvalidDataException(
+                    $"Archive mapping 'from: {mappings[i].From.TrimEnd('/')}' matched 0 files in '{Path.GetFileName(archivePath)}'.");
+            }
+        }
+    }
+
+    private static bool TryMapArchiveMember(string member, PluginExtractMapping mapping, out string relOut)
+    {
+        var src = mapping.From.TrimEnd('/');
+        var dst = mapping.To.TrimEnd('/');
+
+        if (string.Equals(member, src, StringComparison.Ordinal))
+        {
+            relOut = string.IsNullOrEmpty(dst) ? Path.GetFileName(member) : dst;
+            return true;
+        }
+
+        if (member.StartsWith(src + "/", StringComparison.Ordinal))
+        {
+            var tail = member[(src.Length + 1)..];
+            relOut = string.IsNullOrEmpty(dst) ? tail : $"{dst}/{tail}";
+            return true;
+        }
+
+        relOut = "";
+        return false;
+    }
+
     private static void ExtractZipMappings(
         string archivePath,
         string stageDir,
@@ -215,7 +359,6 @@ public sealed partial class UnityPluginFetcher(
         foreach (var mapping in mappings)
         {
             var src = mapping.From.TrimEnd('/');
-            var dst = mapping.To.TrimEnd('/');
             var matched = 0;
 
             foreach (var entry in zip.Entries)
@@ -227,20 +370,8 @@ public sealed partial class UnityPluginFetcher(
                 while (member.StartsWith("./", StringComparison.Ordinal))
                     member = member[2..];
 
-                string relOut;
-                if (string.Equals(member, src, StringComparison.Ordinal))
-                {
-                    relOut = string.IsNullOrEmpty(dst) ? Path.GetFileName(member) : dst;
-                }
-                else if (member.StartsWith(src + "/", StringComparison.Ordinal))
-                {
-                    var tail = member[(src.Length + 1)..];
-                    relOut = string.IsNullOrEmpty(dst) ? tail : $"{dst}/{tail}";
-                }
-                else
-                {
+                if (!TryMapArchiveMember(member, mapping, out var relOut))
                     continue;
-                }
 
                 var target = Path.Combine(stageDir, relOut.Replace('/', Path.DirectorySeparatorChar));
                 var parent = Path.GetDirectoryName(target);
@@ -316,7 +447,7 @@ public sealed partial class UnityPluginFetcher(
             throw new InvalidDataException($"No files found under fetched directory: '{srcPath}'.");
     }
 
-    private static int? TryVerifyInstalled(UnityPluginSpec plugin, string pluginDir)
+    private static int? TryVerifyInstalled(UnityPluginSpec plugin, string pluginDir, string repoRoot)
     {
         var stampPath = Path.Combine(pluginDir, SpecStampFileName);
         if (!File.Exists(stampPath))
@@ -324,7 +455,7 @@ public sealed partial class UnityPluginFetcher(
 
         try
         {
-            if (!string.Equals(File.ReadAllText(stampPath).Trim(), ComputeSpecHash(plugin), StringComparison.Ordinal))
+            if (!string.Equals(File.ReadAllText(stampPath).Trim(), ComputeSpecHash(plugin, repoRoot), StringComparison.Ordinal))
                 return null;
 
             var count = Directory.EnumerateFiles(pluginDir, "*", SearchOption.AllDirectories)

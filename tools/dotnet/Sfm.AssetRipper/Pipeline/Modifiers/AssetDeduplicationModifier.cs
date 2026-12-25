@@ -13,6 +13,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_49;
 using AssetRipper.SourceGenerated.Classes.ClassID_83;
 using Microsoft.Extensions.Logging;
 using Sfm.AssetRipper.Pipeline.Modifiers.Guids;
+using Sfm.Common.Services;
 
 namespace Sfm.AssetRipper.Pipeline.Modifiers;
 
@@ -42,7 +43,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
     };
 
     private readonly ILogger<AssetDeduplicationModifier> _logger = logger;
-    private AddressablesGuidMap? _addressables;
+    private RipperPipelineContext? _context;
 
     public string Name => "asset-deduplication";
 
@@ -50,12 +51,12 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
         !string.IsNullOrWhiteSpace(context.Options.UnityProjectDir);
 
     public void OnExportStarting(RipperPipelineContext context) =>
-        _addressables = context.Addressables;
+        _context = context;
 
     public void ConfigureExporters(ProjectExporter projectExporter, RipperPipelineContext context) =>
         projectExporter.EventCollectionsCreated += OnCollectionsCreated;
 
-    public void OnExportFinished() => _addressables = null;
+    public void OnExportFinished() => _context = null;
 
     private void OnCollectionsCreated(List<IExportCollection> collections)
     {
@@ -77,15 +78,16 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
                 continue;
 
             // Never collapse Resources/ assets: distinct Resources paths may be loaded independently by path.
-            if (CaseInsensitiveExportFileSystem.IsUnderResources(asset.GetBestDirectory()))
+            if (UnityResourcePathRules.IsUnderResources(asset.GetBestDirectory()))
                 continue;
 
             // Only deduplicate single-asset collections (plus Texture2D with an empty SpriteInformationObject wrapper).
             if (!TryGetDeduplicableAssets(ec, out var assets))
                 continue;
 
-            var hasAddressables = _addressables is not null &&
-                                  _addressables.HasEntryForCollection(ec);
+            var addressables = _context?.Addressables;
+            var hasAddressables = addressables is not null &&
+                                  addressables.HasEntryForCollection(ec);
 
             var bucketKey = BuildPreBucketKey(asset);
             if (!buckets.TryGetValue(bucketKey, out var list))
@@ -141,6 +143,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
                         canonical.Asset,
                         dup.Asset,
                         dup.Assets);
+                    _context?.DeduplicatedAssets.Add(dup.Asset);
                     groupRedirected++;
                 }
 
@@ -235,15 +238,7 @@ internal sealed class AssetDeduplicationModifier(ILogger<AssetDeduplicationModif
         if (cmp != 0)
             return cmp;
 
-        cmp = string.CompareOrdinal(a.Asset.AssetBundleName ?? string.Empty, b.Asset.AssetBundleName ?? string.Empty);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = string.CompareOrdinal(a.Asset.Collection.Name, b.Asset.Collection.Name);
-        if (cmp != 0)
-            return cmp;
-
-        return a.Asset.PathID.CompareTo(b.Asset.PathID);
+        return AssetPathNaming.CompareAssetTieBreak(a.Asset, b.Asset);
     }
 
     private readonly record struct Candidate(

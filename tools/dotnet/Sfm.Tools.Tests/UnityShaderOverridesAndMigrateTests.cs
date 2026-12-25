@@ -3,7 +3,9 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
+using Sfm.Common.Services.Serialization;
 using Sfm.Tools.Commands.Unity;
+using Sfm.Tools.Services.Unity.Index;
 using Sfm.Tools.Services.Unity.Project;
 using Sfm.Tools.Services.Unity.Shaders;
 using Xunit;
@@ -229,9 +231,323 @@ public sealed class UnityShaderOverridesAndMigrateTests : IDisposable
         Assert.DoesNotContain(dupGuid, File.ReadAllText(matPath));
     }
 
+    [Fact]
+    public async Task DuplicateShaderLabNames_CorrelateFlippedSuffixesDisambiguateSlugsOverlayMigrateAndGuardRebind()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var primaryRoot = Path.Combine(_temp, "dup-assets");
+        var exportedProject = Path.Combine(primaryRoot, "unity-project", "ExportedProject");
+        var exportedShaderDir = Path.Combine(exportedProject, "Assets", "Shader");
+        Directory.CreateDirectory(exportedShaderDir);
+
+        const string guidA = "24e29583111111111111111111111111"; // 11-prop Fresnel shader -> ExportedProject Custom_Dup.shader
+        const string guidB = "6f94c57d222222222222222222222222"; // 4-prop Metallic shader -> ExportedProject Custom_Dup_0.shader
+
+        // Flipped _0 assignment vs primary-content JSONs when two distinct shaders share the same ShaderLab name:
+        // ExportedProject/Custom_Dup.shader (guidA) has {_Fresnel, _EdgeColor}
+        // ExportedProject/Custom_Dup_0.shader (guidB) has {_Metallic, _Glossiness}
+        File.WriteAllText(
+            Path.Combine(exportedShaderDir, "Custom_Dup.shader"),
+            """
+            Shader "Custom/Dup" {
+                Properties {
+                    _Fresnel ("Fresnel", Float) = 1
+                    [HDR] _EdgeColor ("Edge", Color) = (1,1,1,1)
+                }
+                // DummyShader
+            }
+            """);
+        File.WriteAllText(Path.Combine(exportedShaderDir, "Custom_Dup.shader.meta"), $"fileFormatVersion: 2\nguid: {guidA}\n");
+
+        File.WriteAllText(
+            Path.Combine(exportedShaderDir, "Custom_Dup_0.shader"),
+            """
+            Shader "Custom/Dup" {
+                Properties {
+                    _Metallic ("Metallic", Float) = 0
+                    _Glossiness ("Smoothness", Range(0,1)) = 0.5
+                }
+                // DummyShader
+            }
+            """);
+        File.WriteAllText(Path.Combine(exportedShaderDir, "Custom_Dup_0.shader.meta"), $"fileFormatVersion: 2\nguid: {guidB}\n");
+
+        // In primary-content, Custom_Dup.json has {_Metallic, _Glossiness} (matches guidB!)
+        // and Custom_Dup_0.json has {_Fresnel, _EdgeColor} (matches guidA!).
+        var dbPath = CreateShaderDbWithProps(primaryRoot, [
+            (
+                "Custom/Dup",
+                "primary-content/Assets/Shader/Custom_Dup.json",
+                "Assets/Shader/Custom_Dup.shader",
+                guidA,
+                "\"AQID\"",
+                """[{"m_Name":"_Metallic","m_Description":"Metallic","m_Type":2,"m_Flags":0,"m_DefValue_0_":0,"m_DefValue_1_":0,"m_DefValue_2_":0,"m_DefValue_3_":0},{"m_Name":"_Glossiness","m_Description":"Smoothness","m_Type":3,"m_Flags":0,"m_DefValue_0_":0.5,"m_DefValue_1_":0,"m_DefValue_2_":1,"m_DefValue_3_":0}]"""),
+            (
+                "Custom/Dup",
+                "primary-content/Assets/Shader/Custom_Dup_0.json",
+                "Assets/Shader/Custom_Dup_0.shader",
+                guidB,
+                "\"BAUG\"",
+                """[{"m_Name":"_Fresnel","m_Description":"Fresnel","m_Type":2,"m_Flags":0,"m_DefValue_0_":1,"m_DefValue_1_":0,"m_DefValue_2_":0,"m_DefValue_3_":0},{"m_Name":"_EdgeColor","m_Description":"Edge","m_Type":0,"m_Flags":16,"m_DefValue_0_":1,"m_DefValue_1_":1,"m_DefValue_2_":1,"m_DefValue_3_":1}]"""),
+        ]);
+
+        // 1. Verify UnityShaderIndexRepository returns BOTH rows with flipped suffixes accurately correlated.
+        var records = UnityShaderIndexRepository.QueryShaderRecords(dbPath, primaryRoot);
+        Assert.Equal(2, records.Count);
+        Assert.All(records, r => Assert.True(r.IsDuplicateName));
+
+        var recMetallic = Assert.Single(records, r => r.JsonPath.EndsWith("Custom_Dup.json", StringComparison.Ordinal));
+        var recFresnel = Assert.Single(records, r => r.JsonPath.EndsWith("Custom_Dup_0.json", StringComparison.Ordinal));
+        Assert.Equal(guidB, recMetallic.Guid);
+        Assert.Equal("Assets/Shader/Custom_Dup_0.shader", recMetallic.AssetPath);
+        Assert.Equal(guidA, recFresnel.Guid);
+        Assert.Equal("Assets/Shader/Custom_Dup.shader", recFresnel.AssetPath);
+
+        // 2. Verify UnityShaderExtractService emits disambiguated slugs and supports --guid filtering.
+        var extractOut = Path.Combine(_temp, "dup-extracted");
+        var extractSvc = new UnityShaderExtractService(
+            new RepoConfigService(new RepoManager()),
+            new SerializationService(NullLogger<SerializationService>.Instance),
+            new UnityShaderDumpParser(),
+            new UnityShaderDecompilerRunner(),
+            new UnityShaderHlslAnnotator(),
+            NullLogger<UnityShaderExtractService>.Instance);
+
+        var extractAll = await extractSvc.ExtractAsync(new UnityShaderExtractOptions(
+            UnityDbPath: dbPath,
+            PrimaryRoot: primaryRoot,
+            OutDir: extractOut,
+            NamePrefixes: [],
+            DecompilerPath: null,
+            ExactNames: ["Custom/Dup"],
+            NoDecompile: true), ct);
+
+        Assert.Equal(2, extractAll.ShadersExtracted);
+        Assert.Contains(extractAll.Shaders, s => s.Slug == "Custom__Dup__24e29583" && s.Guid == guidA);
+        Assert.Contains(extractAll.Shaders, s => s.Slug == "Custom__Dup__6f94c57d" && s.Guid == guidB);
+
+        var extractOne = await extractSvc.ExtractAsync(new UnityShaderExtractOptions(
+            UnityDbPath: dbPath,
+            PrimaryRoot: primaryRoot,
+            OutDir: Path.Combine(_temp, "dup-extracted-one"),
+            NamePrefixes: [],
+            DecompilerPath: null,
+            Guids: [guidA],
+            NoDecompile: true), ct);
+        Assert.Single(extractOne.Shaders);
+        Assert.Equal("Custom__Dup__24e29583", extractOne.Shaders[0].Slug);
+
+        // 3. Verify InspectOverrides, OverlayIntoProject (including ambiguous name-only guard), and Migrate.
+        var store = new UnityShaderOverrideStore();
+        var shaMetallic = UnityShaderHash.ComputeSourceSha256FromFile(Path.Combine(primaryRoot, "primary-content/Assets/Shader/Custom_Dup.json"));
+        var shaFresnel = UnityShaderHash.ComputeSourceSha256FromFile(Path.Combine(primaryRoot, "primary-content/Assets/Shader/Custom_Dup_0.json"));
+        var overridesDir = Path.Combine(_temp, "dup-overrides", "overrides");
+        Directory.CreateDirectory(overridesDir);
+
+        File.WriteAllText(Path.Combine(overridesDir, "Custom__Dup__24e29583.shader"), "Shader \"Custom/Dup\" { Properties { _Fresnel (\"F\", Float) = 1 _EdgeColor (\"E\", Color) = (1,1,1,1) } SubShader { Pass {} } }\n");
+        store.WriteSidecar(
+            Path.Combine(overridesDir, "Custom__Dup__24e29583.json"),
+            new ReconstructedShaderSidecar("Custom/Dup", "Custom__Dup__24e29583", "00000000000000000000000000000000", "Assets/Shader/Old_A.shader", shaFresnel));
+
+        File.WriteAllText(Path.Combine(overridesDir, "Custom__Dup__6f94c57d.shader"), "Shader \"Custom/Dup\" { Properties { _Metallic (\"M\", Float) = 0 _Glossiness (\"G\", Float) = 0.5 } SubShader { Pass {} } }\n");
+        store.WriteSidecar(
+            Path.Combine(overridesDir, "Custom__Dup__6f94c57d.json"),
+            new ReconstructedShaderSidecar("Custom/Dup", "Custom__Dup__6f94c57d", guidB, "Assets/Shader/Custom_Dup_0.shader", shaMetallic));
+
+        // Migrate must match shaFresnel -> guidA and update its stale GUID/AssetPath using disambiguated Slug IDs.
+        var migrateSvc = new UnityShaderMigrateService(
+            new RepoConfigService(new RepoManager()),
+            store,
+            NullLogger<UnityShaderMigrateService>.Instance);
+        var mig = migrateSvc.Migrate(new UnityShaderMigrateOptions(overridesDir, dbPath, primaryRoot, DryRun: false, RepoRootOrStartPath: null));
+        Assert.Equal(2, mig.TotalChecked);
+        Assert.Contains("Custom__Dup__24e29583", mig.UpdatedBindings);
+        Assert.Empty(mig.StashedStale);
+
+        var updatedSidecarA = store.ReadSidecar(Path.Combine(overridesDir, "Custom__Dup__24e29583.json"));
+        Assert.Equal(guidA, updatedSidecarA.Guid);
+        Assert.Equal("Assets/Shader/Custom_Dup.shader", updatedSidecarA.AssetPath);
+
+        // Overlay both overrides into a project with both shaders.
+        var projectDir = Path.Combine(_temp, "dup-proj");
+        var projShaderDir = Path.Combine(projectDir, "Assets", "Shader");
+        Directory.CreateDirectory(projShaderDir);
+        File.Copy(Path.Combine(exportedShaderDir, "Custom_Dup.shader"), Path.Combine(projShaderDir, "Custom_Dup.shader"));
+        File.Copy(Path.Combine(exportedShaderDir, "Custom_Dup.shader.meta"), Path.Combine(projShaderDir, "Custom_Dup.shader.meta"));
+        File.Copy(Path.Combine(exportedShaderDir, "Custom_Dup_0.shader"), Path.Combine(projShaderDir, "Custom_Dup_0.shader"));
+        File.Copy(Path.Combine(exportedShaderDir, "Custom_Dup_0.shader.meta"), Path.Combine(projShaderDir, "Custom_Dup_0.shader.meta"));
+
+        var overlay = store.OverlayIntoProject(projectDir, overridesDir, dbPath, primaryRoot, dryRun: false);
+        Assert.Equal(2, overlay.OverlaidCount);
+        Assert.Contains("_Fresnel", File.ReadAllText(Path.Combine(projShaderDir, "Custom_Dup.shader")));
+        Assert.Contains("_Metallic", File.ReadAllText(Path.Combine(projShaderDir, "Custom_Dup_0.shader")));
+
+        // Verify ambiguous name-only fallback is forbidden when GUID and AssetPath do not match and 2 shaders share ShaderName.
+        var ambigDir = Path.Combine(_temp, "ambig-ov");
+        Directory.CreateDirectory(ambigDir);
+        File.WriteAllText(Path.Combine(ambigDir, "Custom__Dup.shader"), "Shader \"Custom/Dup\" {}\n");
+        store.WriteSidecar(
+            Path.Combine(ambigDir, "Custom__Dup.json"),
+            new ReconstructedShaderSidecar("Custom/Dup", "Custom__Dup", null, null, shaFresnel));
+        var ambigOverlay = store.OverlayIntoProject(projectDir, ambigDir, unityDbPath: null, primaryRoot: null, dryRun: false);
+        Assert.Equal(0, ambigOverlay.OverlaidCount);
+        Assert.Single(ambigOverlay.UnmatchedOverrides);
+
+        // 4. Verify BuildDummyShaderGuidMap does NOT remap a dummy shader to a distinct sibling shader with different Properties.
+        File.WriteAllText(
+            Path.Combine(projShaderDir, "Custom_Dup_0.shader"),
+            """
+            Shader "Custom/Dup" {
+                Properties {
+                    _Metallic ("Metallic", Float) = 0
+                    _Glossiness ("Smoothness", Range(0,1)) = 0.5
+                }
+                // DummyShader
+            }
+            """);
+        var indexer = new UnityAssetIndexer();
+        var indexed = new Dictionary<string, IndexedShaderTarget>(StringComparer.Ordinal);
+        indexer.IndexShaderFile(Path.Combine(projShaderDir, "Custom_Dup.shader"), [projShaderDir], indexed);
+        var remapPlan = indexer.BuildDummyShaderGuidMap([projShaderDir], indexed);
+        Assert.Empty(remapPlan.GuidMap);
+        Assert.Empty(remapPlan.RemappedFiles);
+    }
+
+    [Fact]
+    public async Task DuplicateShadersInGuid8Subdirs_IndexQueryExtractAndOverlayRoundTripCleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dataDir = Path.Combine(_temp, "guid8-assets");
+        var exportedShaderRoot = Path.Combine(dataDir, "unity-project", "ExportedProject", "Assets", "Shader");
+        var primaryShaderRoot = Path.Combine(dataDir, "primary-content", "Assets", "Shader");
+
+        const string guidA = "24e29583111111111111111111111111";
+        const string guidB = "6f94c57d222222222222222222222222";
+        var dirA = guidA[..8];
+        var dirB = guidB[..8];
+
+        Directory.CreateDirectory(Path.Combine(exportedShaderRoot, dirA));
+        Directory.CreateDirectory(Path.Combine(exportedShaderRoot, dirB));
+        Directory.CreateDirectory(Path.Combine(primaryShaderRoot, dirA));
+        Directory.CreateDirectory(Path.Combine(primaryShaderRoot, dirB));
+
+        File.WriteAllText(
+            Path.Combine(exportedShaderRoot, dirA, "Custom_Hole.shader"),
+            "Shader \"Custom/Hole\" { Properties { _Fresnel (\"F\", Float) = 1 } // DummyShader }\n");
+        File.WriteAllText(
+            Path.Combine(exportedShaderRoot, dirA, "Custom_Hole.shader.meta"),
+            $"fileFormatVersion: 2\nguid: {guidA}\n");
+
+        File.WriteAllText(
+            Path.Combine(exportedShaderRoot, dirB, "Custom_Hole.shader"),
+            "Shader \"Custom/Hole\" { Properties { _Metallic (\"M\", Float) = 0 } // DummyShader }\n");
+        File.WriteAllText(
+            Path.Combine(exportedShaderRoot, dirB, "Custom_Hole.shader.meta"),
+            $"fileFormatVersion: 2\nguid: {guidB}\n");
+
+        File.WriteAllText(Path.Combine(primaryShaderRoot, dirA, "Custom_Hole.json"), """
+            {
+              "m_ParsedForm": {
+                "m_Name": "Custom/Hole",
+                "m_PropInfo": { "m_Props": [{ "m_Name": "_Fresnel", "m_Description": "F", "m_Type": 2, "m_Flags": 0, "m_DefValue_0_": 1, "m_DefValue_1_": 0, "m_DefValue_2_": 0, "m_DefValue_3_": 0 }] },
+                "m_SubShaders": []
+              },
+              "m_Platforms": [4],
+              "m_Offsets": [[]],
+              "m_CompressedLengths": [[]],
+              "m_DecompressedLengths": [[]],
+              "m_CompressedBlob": "AQID",
+              "m_StageCounts": [2]
+            }
+            """);
+
+        File.WriteAllText(Path.Combine(primaryShaderRoot, dirB, "Custom_Hole.json"), """
+            {
+              "m_ParsedForm": {
+                "m_Name": "Custom/Hole",
+                "m_PropInfo": { "m_Props": [{ "m_Name": "_Metallic", "m_Description": "M", "m_Type": 2, "m_Flags": 0, "m_DefValue_0_": 0, "m_DefValue_1_": 0, "m_DefValue_2_": 0, "m_DefValue_3_": 0 }] },
+                "m_SubShaders": []
+              },
+              "m_Platforms": [4],
+              "m_Offsets": [[]],
+              "m_CompressedLengths": [[]],
+              "m_DecompressedLengths": [[]],
+              "m_CompressedBlob": "BAUG",
+              "m_StageCounts": [2]
+            }
+            """);
+
+        var indexSvc = new UnityAssetIndexService(NullLogger<UnityAssetIndexService>.Instance);
+        var summary = indexSvc.Build(dataDir);
+        Assert.Equal(2, summary.Shaders);
+
+        var records = UnityShaderIndexRepository.QueryShaderRecords(summary.OutputPath, dataDir);
+        Assert.Equal(2, records.Count);
+        Assert.All(records, r => Assert.True(r.IsDuplicateName));
+        Assert.Contains(records, r => r.Guid == guidA && r.AssetPath == $"Assets/Shader/{dirA}/Custom_Hole.shader");
+        Assert.Contains(records, r => r.Guid == guidB && r.AssetPath == $"Assets/Shader/{dirB}/Custom_Hole.shader");
+
+        var extractSvc = new UnityShaderExtractService(
+            new RepoConfigService(new RepoManager()),
+            new SerializationService(NullLogger<SerializationService>.Instance),
+            new UnityShaderDumpParser(),
+            new UnityShaderDecompilerRunner(),
+            new UnityShaderHlslAnnotator(),
+            NullLogger<UnityShaderExtractService>.Instance);
+
+        var extracted = await extractSvc.ExtractAsync(new UnityShaderExtractOptions(
+            UnityDbPath: summary.OutputPath,
+            PrimaryRoot: dataDir,
+            OutDir: Path.Combine(_temp, "guid8-extract"),
+            NamePrefixes: [],
+            DecompilerPath: null,
+            ExactNames: ["Custom/Hole"],
+            NoDecompile: true), ct);
+
+        Assert.Equal(2, extracted.ShadersExtracted);
+        Assert.Contains(extracted.Shaders, s => s.Slug == $"Custom__Hole__{dirA}" && s.AssetPath == $"Assets/Shader/{dirA}/Custom_Hole.shader");
+        Assert.Contains(extracted.Shaders, s => s.Slug == $"Custom__Hole__{dirB}" && s.AssetPath == $"Assets/Shader/{dirB}/Custom_Hole.shader");
+
+        var store = new UnityShaderOverrideStore();
+        var overridesDir = Path.Combine(_temp, "guid8-overrides", "overrides");
+        Directory.CreateDirectory(overridesDir);
+        foreach (var sh in extracted.Shaders)
+        {
+            var body = sh.Guid == guidA
+                ? "Shader \"Custom/Hole\" { Properties { _Fresnel (\"F\", Float) = 1 } SubShader { Pass {} } }\n"
+                : "Shader \"Custom/Hole\" { Properties { _Metallic (\"M\", Float) = 0 } SubShader { Pass {} } }\n";
+            File.WriteAllText(Path.Combine(overridesDir, $"{sh.Slug}.shader"), body);
+            store.WriteSidecar(
+                Path.Combine(overridesDir, $"{sh.Slug}.json"),
+                new ReconstructedShaderSidecar(sh.Name, sh.Slug, sh.Guid, sh.AssetPath, sh.SourceSha256));
+        }
+
+        var projectDir = Path.Combine(_temp, "guid8-project");
+        foreach (var sub in new[] { dirA, dirB })
+        {
+            var destDir = Path.Combine(projectDir, "Assets", "Shader", sub);
+            Directory.CreateDirectory(destDir);
+            File.Copy(Path.Combine(exportedShaderRoot, sub, "Custom_Hole.shader"), Path.Combine(destDir, "Custom_Hole.shader"));
+            File.Copy(Path.Combine(exportedShaderRoot, sub, "Custom_Hole.shader.meta"), Path.Combine(destDir, "Custom_Hole.shader.meta"));
+        }
+
+        var overlay = store.OverlayIntoProject(projectDir, overridesDir, summary.OutputPath, dataDir, dryRun: false);
+        Assert.Equal(2, overlay.OverlaidCount);
+        Assert.Empty(overlay.UnmatchedOverrides);
+        Assert.Contains("_Fresnel", File.ReadAllText(Path.Combine(projectDir, "Assets", "Shader", dirA, "Custom_Hole.shader")));
+        Assert.Contains("_Metallic", File.ReadAllText(Path.Combine(projectDir, "Assets", "Shader", dirB, "Custom_Hole.shader")));
+    }
+
     private static string CreateShaderDb(
         string primaryRoot,
-        IEnumerable<(string Name, string JsonPath, string AssetPath, string Guid, string BlobJson)> rows)
+        IEnumerable<(string Name, string JsonPath, string AssetPath, string Guid, string BlobJson)> rows) =>
+        CreateShaderDbWithProps(
+            primaryRoot,
+            rows.Select(r => (r.Name, r.JsonPath, r.AssetPath, r.Guid, r.BlobJson, "[]")));
+
+    private static string CreateShaderDbWithProps(
+        string primaryRoot,
+        IEnumerable<(string Name, string JsonPath, string AssetPath, string Guid, string BlobJson, string PropsJson)> rows)
     {
         Directory.CreateDirectory(primaryRoot);
         var dbPath = Path.Combine(primaryRoot, "unity-assets.sqlite");
@@ -263,17 +579,24 @@ public sealed class UnityShaderOverridesAndMigrateTests : IDisposable
             init.ExecuteNonQuery();
         }
 
-        foreach (var (name, jsonPath, assetPath, guid, blobJson) in rows)
+        foreach (var (name, jsonPath, assetPath, guid, blobJson, propsJson) in rows)
         {
             var fullJson = Path.Combine(primaryRoot, jsonPath);
             Directory.CreateDirectory(Path.GetDirectoryName(fullJson)!);
+            var isBase64Blob = blobJson.StartsWith('"');
+            var offsetsJson = isBase64Blob ? "[[]]" : "[[0]]";
+            var lengthsJson = isBase64Blob ? "[[]]" : "[[3]]";
             File.WriteAllText(fullJson, $$"""
                 {
-                  "m_ParsedForm": { "m_Name": "{{name}}", "m_SubShaders": [] },
+                  "m_ParsedForm": {
+                    "m_Name": "{{name}}",
+                    "m_PropInfo": { "m_Props": {{propsJson}} },
+                    "m_SubShaders": []
+                  },
                   "m_Platforms": [4],
-                  "m_Offsets": [[0]],
-                  "m_CompressedLengths": [[3]],
-                  "m_DecompressedLengths": [[3]],
+                  "m_Offsets": {{offsetsJson}},
+                  "m_CompressedLengths": {{lengthsJson}},
+                  "m_DecompressedLengths": {{lengthsJson}},
                   "m_CompressedBlob": {{blobJson}},
                   "m_StageCounts": [2]
                 }
@@ -287,9 +610,10 @@ public sealed class UnityShaderOverridesAndMigrateTests : IDisposable
             assetCmd.ExecuteNonQuery();
 
             using var shaderCmd = con.CreateCommand();
-            shaderCmd.CommandText = "INSERT INTO shaders (name, json_path, fallback_name, subshader_count, keywords_json, properties_json, dependencies_json) VALUES ($n, $j, '', 1, '[]', '[]', '[]')";
+            shaderCmd.CommandText = "INSERT INTO shaders (name, json_path, fallback_name, subshader_count, keywords_json, properties_json, dependencies_json) VALUES ($n, $j, '', 1, '[]', $props, '[]')";
             shaderCmd.Parameters.AddWithValue("$n", name);
             shaderCmd.Parameters.AddWithValue("$j", jsonPath);
+            shaderCmd.Parameters.AddWithValue("$props", propsJson);
             shaderCmd.ExecuteNonQuery();
         }
 

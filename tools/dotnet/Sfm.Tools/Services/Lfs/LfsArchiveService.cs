@@ -356,6 +356,37 @@ public sealed class LfsArchiveService
         (bytes.StartsWith("version https://git-lfs.github.com/spec/v1\n"u8) ||
          bytes.StartsWith("version https://git-lfs.github.com/spec/v1\r\n"u8));
 
+    public static bool TryParseLfsPointerOid(ReadOnlySpan<byte> bytes, out string sha256Hex)
+    {
+        sha256Hex = string.Empty;
+        if (!IsLfsPointer(bytes))
+            return false;
+
+        var text = Encoding.UTF8.GetString(bytes);
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            const string prefix = "oid sha256:";
+            if (!line.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+
+            var candidate = line[prefix.Length..].Trim();
+            if (candidate.Length != 64)
+                return false;
+
+            foreach (var ch in candidate)
+            {
+                if (!Uri.IsHexDigit(ch))
+                    return false;
+            }
+
+            sha256Hex = candidate.ToLowerInvariant();
+            return true;
+        }
+
+        return false;
+    }
+
     public static bool IsLfsPointer(string path)
     {
         var info = new FileInfo(path);

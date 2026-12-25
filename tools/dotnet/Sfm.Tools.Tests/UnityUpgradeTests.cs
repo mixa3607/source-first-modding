@@ -243,6 +243,321 @@ public sealed class UnityUpgradeTests : IDisposable
         Assert.Contains("33333333333333333333333333333333", File.ReadAllText(Path.Combine(unityDir, "Assets/Scripts/PlainData.cs.meta")));
     }
 
+    [Fact]
+    public async Task Upgrade_SmudgesLfsYamlAssetsForFastForwardAnd3WayMergeAndStagesViaCleanFilter()
+    {
+        var repoRoot = Path.Combine(_tempRoot, "repo-lfs-merge");
+        var unityDir = Path.Combine(_tempRoot, "unity-lfs-merge");
+        Directory.CreateDirectory(repoRoot);
+        Directory.CreateDirectory(unityDir);
+
+        WriteFile(repoRoot, "game.yaml", $$"""
+            game:
+              name: TestGame
+              version: "1.1.0"
+              unityVersion: "2022.3.0f1"
+              scriptingBackend: mono
+            unityProject:
+              localDir: "{{unityDir}}"
+            """);
+
+        await RunGitAsync(unityDir, "init", "-b", "main");
+        await RunGitAsync(unityDir, "config", "user.name", "Test");
+        await RunGitAsync(unityDir, "config", "user.email", "test@local");
+        await RunGitAsync(unityDir, "lfs", "install", "--local");
+
+        const string unchangedBaseYaml = "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Unchanged\n  value: 1\n";
+        const string concurrentBaseYaml = "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Concurrent\n  top: 1\n  middle: 0\n  bottom: 1\n";
+
+        // Base commit (sfm/upstream-v1.0.0) stores .asset files as plain YAML without LFS.
+        WriteAssetWithMeta(unityDir, "Assets/MonoBehaviour/Unchanged.asset", unchangedBaseYaml, "11111111111111111111111111111111");
+        WriteAssetWithMeta(unityDir, "Assets/MonoBehaviour/Concurrent.asset", concurrentBaseYaml, "22222222222222222222222222222222");
+        WriteFolderMeta(unityDir, "Assets/MonoBehaviour", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.0.0 plain YAML");
+        await RunGitAsync(unityDir, "branch", "sfm/upstream");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.0.0", "-m", "sfm/upstream-v1.0.0");
+
+        // On main: enable Git LFS for *.asset, reorganize Unchanged.asset without editing content,
+        // and concurrently edit top field of Concurrent.asset.
+        WriteFile(unityDir, ".gitattributes", "*.asset filter=lfs diff=lfs merge=lfs -text\n");
+        Directory.CreateDirectory(Path.Combine(unityDir, "Assets", "Game", "Data"));
+        WriteFolderMeta(unityDir, "Assets/Game", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        WriteFolderMeta(unityDir, "Assets/Game/Data", "cccccccccccccccccccccccccccccccc");
+        File.Move(
+            Path.Combine(unityDir, "Assets/MonoBehaviour/Unchanged.asset"),
+            Path.Combine(unityDir, "Assets/Game/Data/Unchanged.asset"));
+        File.Move(
+            Path.Combine(unityDir, "Assets/MonoBehaviour/Unchanged.asset.meta"),
+            Path.Combine(unityDir, "Assets/Game/Data/Unchanged.asset.meta"));
+        WriteFile(unityDir, "Assets/MonoBehaviour/Concurrent.asset",
+            "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Concurrent\n  top: 99\n  middle: 0\n  bottom: 1\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "add", "--renormalize", ".");
+        await RunGitAsync(unityDir, "commit", "-m", "Track assets in LFS and edit top");
+
+        // Confirm HEAD stores both .asset files as LFS pointers.
+        var headUnchangedBlob = await RunGitAsync(unityDir, "show", "HEAD:Assets/Game/Data/Unchanged.asset");
+        var headConcurrentBlob = await RunGitAsync(unityDir, "show", "HEAD:Assets/MonoBehaviour/Concurrent.asset");
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", headUnchangedBlob);
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", headConcurrentBlob);
+
+        // On sfm/upstream: update both assets as plain YAML (no LFS).
+        await RunGitAsync(unityDir, "checkout", "sfm/upstream");
+        WriteFile(unityDir, "Assets/MonoBehaviour/Unchanged.asset",
+            "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Unchanged\n  value: 2\n");
+        WriteFile(unityDir, "Assets/MonoBehaviour/Concurrent.asset",
+            "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Concurrent\n  top: 1\n  middle: 0\n  bottom: 42\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.1.0 plain YAML updates");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.1.0", "-m", "sfm/upstream-v1.1.0");
+        await RunGitAsync(unityDir, "checkout", "main");
+
+        var upgRes = await RunToolAsync("unity", "upgrade", "--repo-root", repoRoot);
+        Assert.True(upgRes.ExitCode == 0, $"Upgrade failed: {upgRes.StandardError}\n{upgRes.StandardOutput}");
+
+        var json = JsonNode.Parse(upgRes.StandardOutput)!.AsObject();
+        Assert.Empty(json["conflicts"]!.AsArray());
+        Assert.Equal(1, json["fastForwarded"]!.GetValue<int>());
+        Assert.Equal(1, json["merged3Way"]!.GetValue<int>());
+
+        var diskUnchanged = File.ReadAllText(Path.Combine(unityDir, "Assets/Game/Data/Unchanged.asset"));
+        Assert.Contains("value: 2", diskUnchanged);
+
+        var diskConcurrent = File.ReadAllText(Path.Combine(unityDir, "Assets/MonoBehaviour/Concurrent.asset"));
+        Assert.Contains("top: 99", diskConcurrent);
+        Assert.Contains("bottom: 42", diskConcurrent);
+
+        // Both staged index entries must be LFS pointers (staged through .gitattributes clean filter).
+        var stagedUnchanged = await RunGitAsync(unityDir, "show", ":Assets/Game/Data/Unchanged.asset");
+        var stagedConcurrent = await RunGitAsync(unityDir, "show", ":Assets/MonoBehaviour/Concurrent.asset");
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", stagedUnchanged);
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", stagedConcurrent);
+    }
+
+    [Fact]
+    public async Task Upgrade_PreservesReorganizedPathAcrossUpstreamGuidSubdirMoveAndEmitsNoEmptyLegacyFolderMeta()
+    {
+        var repoRoot = Path.Combine(_tempRoot, "repo-reorg-meta");
+        var unityDir = Path.Combine(_tempRoot, "unity-reorg-meta");
+        Directory.CreateDirectory(repoRoot);
+        Directory.CreateDirectory(unityDir);
+
+        WriteFile(repoRoot, "game.yaml", $$"""
+            game:
+              name: TestGame
+              version: "1.1.0"
+              unityVersion: "2022.3.0f1"
+              scriptingBackend: mono
+            unityProject:
+              localDir: "{{unityDir}}"
+            """);
+
+        await RunGitAsync(unityDir, "init", "-b", "main");
+        await RunGitAsync(unityDir, "config", "user.name", "Test");
+        await RunGitAsync(unityDir, "config", "user.email", "test@local");
+
+        WriteAssetWithMeta(unityDir, "Assets/Shader/Hole.shader",
+            "Shader \"Custom/Hole\" { SubShader { Pass { /* v1 */ } } }\n",
+            "11111111111111111111111111111111");
+        WriteFolderMeta(unityDir, "Assets/Shader", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.0.0");
+        await RunGitAsync(unityDir, "branch", "sfm/upstream");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.0.0", "-m", "sfm/upstream-v1.0.0");
+
+        // Reorganize out of Assets/Shader/ into Assets/Game/Shaders/ and delete legacy folder + meta.
+        Directory.CreateDirectory(Path.Combine(unityDir, "Assets", "Game", "Shaders"));
+        WriteFolderMeta(unityDir, "Assets/Game", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        WriteFolderMeta(unityDir, "Assets/Game/Shaders", "cccccccccccccccccccccccccccccccc");
+        File.Move(
+            Path.Combine(unityDir, "Assets/Shader/Hole.shader"),
+            Path.Combine(unityDir, "Assets/Game/Shaders/Hole.shader"));
+        File.Move(
+            Path.Combine(unityDir, "Assets/Shader/Hole.shader.meta"),
+            Path.Combine(unityDir, "Assets/Game/Shaders/Hole.shader.meta"));
+        Directory.Delete(Path.Combine(unityDir, "Assets/Shader"));
+        File.Delete(Path.Combine(unityDir, "Assets/Shader.meta"));
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "Reorganize shaders into Assets/Game/Shaders");
+
+        // Upstream moves the same GUID into <guid8>/ subdir and includes an orphan legacy folder .meta (missing folderAsset: yes).
+        await RunGitAsync(unityDir, "checkout", "sfm/upstream");
+        Directory.CreateDirectory(Path.Combine(unityDir, "Assets", "Shader", "11111111"));
+        WriteFolderMeta(unityDir, "Assets/Shader/11111111", "dddddddddddddddddddddddddddddddd");
+        File.Delete(Path.Combine(unityDir, "Assets/Shader/Hole.shader"));
+        File.Delete(Path.Combine(unityDir, "Assets/Shader/Hole.shader.meta"));
+        WriteAssetWithMeta(unityDir, "Assets/Shader/11111111/Hole.shader",
+            "Shader \"Custom/Hole\" { SubShader { Pass { /* v2 */ } } }\n",
+            "11111111111111111111111111111111");
+        WriteFile(unityDir, "Assets/GameObject.meta", "fileFormatVersion: 2\nguid: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.1.0 with guid8 subdir");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.1.0", "-m", "sfm/upstream-v1.1.0");
+        await RunGitAsync(unityDir, "checkout", "main");
+
+        var upgRes = await RunToolAsync("unity", "upgrade", "--repo-root", repoRoot);
+        Assert.True(upgRes.ExitCode == 0, $"Upgrade failed: {upgRes.StandardError}\n{upgRes.StandardOutput}");
+
+        var json = JsonNode.Parse(upgRes.StandardOutput)!.AsObject();
+        Assert.Empty(json["conflicts"]!.AsArray());
+        Assert.Equal(1, json["fastForwarded"]!.GetValue<int>());
+
+        Assert.Contains("/* v2 */", File.ReadAllText(Path.Combine(unityDir, "Assets/Game/Shaders/Hole.shader")));
+        Assert.False(Directory.Exists(Path.Combine(unityDir, "Assets/Shader")));
+        Assert.False(File.Exists(Path.Combine(unityDir, "Assets/Shader.meta")));
+        Assert.False(File.Exists(Path.Combine(unityDir, "Assets/GameObject.meta")));
+
+        var stagedFiles = await RunGitAsync(unityDir, "diff", "--cached", "--name-only");
+        Assert.Equal("Assets/Game/Shaders/Hole.shader", stagedFiles.Trim());
+    }
+
+    [Fact]
+    public async Task Upgrade_LfsPathCollisionAndAddAddConflictPreserveSmudgedWorkingTreeFiles()
+    {
+        var repoRoot = Path.Combine(_tempRoot, "repo-lfs-collision");
+        var unityDir = Path.Combine(_tempRoot, "unity-lfs-collision");
+        Directory.CreateDirectory(repoRoot);
+        Directory.CreateDirectory(unityDir);
+
+        WriteFile(repoRoot, "game.yaml", $$"""
+            game:
+              name: TestGame
+              version: "1.1.0"
+              unityVersion: "2022.3.0f1"
+              scriptingBackend: mono
+            unityProject:
+              localDir: "{{unityDir}}"
+            """);
+
+        await RunGitAsync(unityDir, "init", "-b", "main");
+        await RunGitAsync(unityDir, "config", "user.name", "Test");
+        await RunGitAsync(unityDir, "config", "user.email", "test@local");
+        await RunGitAsync(unityDir, "lfs", "install", "--local");
+
+        WriteFile(unityDir, ".gitattributes", "*.asset filter=lfs diff=lfs merge=lfs -text\n*.bin filter=lfs diff=lfs merge=lfs -text\n");
+        WriteAssetWithMeta(unityDir, "Assets/Data/Base.asset", "base-content\n", "11111111111111111111111111111111");
+        WriteFolderMeta(unityDir, "Assets/Data", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.0.0");
+        await RunGitAsync(unityDir, "branch", "sfm/upstream");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.0.0", "-m", "sfm/upstream-v1.0.0");
+
+        const string mainAssetPayload = "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: MainVersion\n  payload: full-smudged-main-asset-content\n";
+        const string mainBinPayload = "FULL_SMUDGED_BINARY_PAYLOAD_FROM_MAIN_BRANCH_0123456789\n";
+
+        // On main: add a GUID-tracked LFS asset and a non-GUID LFS file.
+        WriteAssetWithMeta(unityDir, "Assets/Data/Collide.asset", mainAssetPayload, "22222222222222222222222222222222");
+        WriteFile(unityDir, "Extra/AddAdd.bin", mainBinPayload);
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "Main adds LFS files");
+
+        // Confirm HEAD stores both as LFS pointers.
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", await RunGitAsync(unityDir, "show", "HEAD:Assets/Data/Collide.asset"));
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", await RunGitAsync(unityDir, "show", "HEAD:Extra/AddAdd.bin"));
+
+        // On sfm/upstream: add different files at the exact same paths (different GUID for Collide.asset).
+        await RunGitAsync(unityDir, "checkout", "sfm/upstream");
+        WriteAssetWithMeta(unityDir, "Assets/Data/Collide.asset", "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: UpstreamVersion\n", "33333333333333333333333333333333");
+        WriteFile(unityDir, "Extra/AddAdd.bin", "UPSTREAM_DIFFERENT_BINARY_PAYLOAD\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.1.0 conflicting additions");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.1.0", "-m", "sfm/upstream-v1.1.0");
+        await RunGitAsync(unityDir, "checkout", "main");
+
+        var upgRes = await RunToolAsync("unity", "upgrade", "--repo-root", repoRoot);
+        Assert.Equal(1, upgRes.ExitCode);
+
+        var json = JsonNode.Parse(upgRes.StandardOutput)!.AsObject();
+        var conflicts = json["conflicts"]!.AsArray();
+        Assert.Equal(2, conflicts.Count);
+        Assert.Contains(conflicts, c => c!["path"]!.GetValue<string>() == "Assets/Data/Collide.asset" && c["kind"]!.GetValue<string>() == "pathCollision");
+        Assert.Contains(conflicts, c => c!["path"]!.GetValue<string>() == "Extra/AddAdd.bin" && c["kind"]!.GetValue<string>() == "addAddConflict");
+
+        // CRITICAL (R1 C2): disk MUST retain the full smudged working-tree payloads, NOT 130-byte LFS pointers!
+        var diskAsset = File.ReadAllText(Path.Combine(unityDir, "Assets/Data/Collide.asset"));
+        var diskBin = File.ReadAllText(Path.Combine(unityDir, "Extra/AddAdd.bin"));
+        Assert.Equal(mainAssetPayload, diskAsset);
+        Assert.Equal(mainBinPayload, diskBin);
+        Assert.DoesNotContain("version https://git-lfs.github.com/spec/v1", diskAsset);
+        Assert.DoesNotContain("version https://git-lfs.github.com/spec/v1", diskBin);
+
+        var unmerged = await RunGitAsync(unityDir, "ls-files", "-u");
+        Assert.Contains("Assets/Data/Collide.asset", unmerged);
+        Assert.Contains("Extra/AddAdd.bin", unmerged);
+    }
+
+    [Fact]
+    public async Task Upgrade_MixedLfsAndPlainConflictUsesUniformYamlIndexStagesAndHandlesNonAsciiPaths()
+    {
+        var repoRoot = Path.Combine(_tempRoot, "repo-lfs-mixed-conflict");
+        var unityDir = Path.Combine(_tempRoot, "unity-lfs-mixed-conflict");
+        Directory.CreateDirectory(repoRoot);
+        Directory.CreateDirectory(unityDir);
+
+        WriteFile(repoRoot, "game.yaml", $$"""
+            game:
+              name: TestGame
+              version: "1.1.0"
+              unityVersion: "2022.3.0f1"
+              scriptingBackend: mono
+            unityProject:
+              localDir: "{{unityDir}}"
+            """);
+
+        await RunGitAsync(unityDir, "init", "-b", "main");
+        await RunGitAsync(unityDir, "config", "user.name", "Test");
+        await RunGitAsync(unityDir, "config", "user.email", "test@local");
+        await RunGitAsync(unityDir, "lfs", "install", "--local");
+
+        const string baseYaml = "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Shared\n  value: 1\n";
+        const string nonAsciiPath = "Assets/Data/日本語データ.asset";
+
+        WriteAssetWithMeta(unityDir, "Assets/Data/Shared.asset", baseYaml, "11111111111111111111111111111111");
+        WriteAssetWithMeta(unityDir, nonAsciiPath, "non-ascii-v1\n", "22222222222222222222222222222222");
+        WriteFolderMeta(unityDir, "Assets/Data", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.0.0 plain YAML");
+        await RunGitAsync(unityDir, "branch", "sfm/upstream");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.0.0", "-m", "sfm/upstream-v1.0.0");
+
+        // On main: track *.asset in LFS and edit value -> 100 (conflicting with upstream value -> 200).
+        WriteFile(unityDir, ".gitattributes", "*.asset filter=lfs diff=lfs merge=lfs -text\n");
+        WriteFile(unityDir, "Assets/Data/Shared.asset",
+            "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Shared\n  value: 100\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "add", "--renormalize", ".");
+        await RunGitAsync(unityDir, "commit", "-m", "Track assets in LFS and edit Shared");
+
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", await RunGitAsync(unityDir, "show", "HEAD:Assets/Data/Shared.asset"));
+
+        // On sfm/upstream: plain YAML edits on both Shared.asset and the non-ASCII asset.
+        await RunGitAsync(unityDir, "checkout", "sfm/upstream");
+        WriteFile(unityDir, "Assets/Data/Shared.asset",
+            "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Name: Shared\n  value: 200\n");
+        WriteFile(unityDir, nonAsciiPath, "non-ascii-v2\n");
+        await RunGitAsync(unityDir, "add", "-A");
+        await RunGitAsync(unityDir, "commit", "-m", "v1.1.0 upstream edits");
+        await RunGitAsync(unityDir, "tag", "-a", "sfm/upstream-v1.1.0", "-m", "sfm/upstream-v1.1.0");
+        await RunGitAsync(unityDir, "checkout", "main");
+
+        var upgRes = await RunToolAsync("unity", "upgrade", "--repo-root", repoRoot);
+        Assert.Equal(1, upgRes.ExitCode);
+
+        // Non-ASCII path must fast-forward cleanly and get renormalized into LFS!
+        Assert.Equal("non-ascii-v2\n", File.ReadAllText(Path.Combine(unityDir, nonAsciiPath)));
+        Assert.StartsWith("version https://git-lfs.github.com/spec/v1", await RunGitAsync(unityDir, "show", $":{nonAsciiPath}"));
+
+        // Conflicting Shared.asset must have uniform YAML text across stages :1:, :2:, :3: (NO LFS pointer in :2:!).
+        var stage1 = await RunGitAsync(unityDir, "show", ":1:Assets/Data/Shared.asset");
+        var stage2 = await RunGitAsync(unityDir, "show", ":2:Assets/Data/Shared.asset");
+        var stage3 = await RunGitAsync(unityDir, "show", ":3:Assets/Data/Shared.asset");
+        Assert.Contains("value: 1", stage1);
+        Assert.Contains("value: 100", stage2);
+        Assert.Contains("value: 200", stage3);
+        Assert.DoesNotContain("version https://git-lfs.github.com/spec/v1", stage2);
+    }
+
     private static void WriteFile(string root, string relativePath, string content)
     {
         var fullPath = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));

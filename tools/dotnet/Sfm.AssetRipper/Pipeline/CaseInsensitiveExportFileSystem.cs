@@ -183,7 +183,7 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         if (shouldLogCollision)
         {
             var rel = PathSafety.GetRelativeUnixPath(_rootDir, resolved);
-            if (IsUnderResources(rel))
+            if (UnityResourcePathRules.IsUnderResources(rel))
             {
                 _logger.LogWarning(
                     "Case collision inside Resources/: '{Path}' conflicts with '{Existing}'; disambiguating for NTFS",
@@ -193,15 +193,6 @@ internal sealed class CaseInsensitiveExportFileSystem : FileSystem
         }
 
         return true;
-    }
-
-    internal static bool IsUnderResources(string path)
-    {
-        var normalized = path.Replace('\\', '/').Trim('/').ToLowerInvariant();
-        return normalized.Equals("resources", StringComparison.Ordinal) ||
-               normalized.StartsWith("resources/", StringComparison.Ordinal) ||
-               normalized.Contains("/resources/", StringComparison.Ordinal) ||
-               normalized.EndsWith("/resources", StringComparison.Ordinal);
     }
 
     private sealed class ExportFileImplementation(CaseInsensitiveExportFileSystem parent) : FileImplementation(parent)

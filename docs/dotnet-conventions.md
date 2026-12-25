@@ -14,7 +14,7 @@ Use these libraries for the corresponding functionality in repository-owned
 | JSON parsing and serialization | System.Text.Json |
 | Diagnostic logging | Microsoft.Extensions.Logging |
 
-Use the accepted library rather than an alternative package or a handwritten implementation. These choices do not apply to vendored code; when tests are warranted is defined in [`AGENTS.md`](../AGENTS.md#tests).
+Use the accepted library rather than an alternative package or a handwritten implementation. These choices do not apply to vendored code; when tests are warranted is defined in [`AGENTS.md`](../AGENTS.md#quality-and-tests).
 
 ## Logging
 
@@ -43,3 +43,7 @@ jb inspectcode --no-build --properties=Configuration=Release --severity=WARNING 
 ```
 
 Resolve all reported warnings and errors before committing; avoid comment suppressions when a clean fix exists. Annotate reflection-serialized DTOs and externally invoked types with `[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]` from `JetBrains.Annotations` instead of disabling SWEA or using `// ReSharper disable`.
+
+## Reuse and module size
+
+Check `Sfm.Common` and `Sfm.Tools/Services/` before adding new helpers or parsers. File-size ceilings and copy-paste clone limits are enforced by `./tools/check.sh hygiene` against [`tools/hygiene-baseline.json`](../tools/hygiene-baseline.json) (capped files may only shrink).

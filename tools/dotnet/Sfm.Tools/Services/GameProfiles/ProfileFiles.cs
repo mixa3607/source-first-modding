@@ -20,10 +20,14 @@ internal sealed class ProfileFiles(ILogger<ProfileFiles> logger)
         }
     }
 
-    public ProfilePrepareDiff Prepare(string repo, Profile profile, string output)
+    public ProfilePrepareDiff Prepare(
+        string repo,
+        Profile profile,
+        string output,
+        string? unityProjectLocalDir = null)
     {
         _logger.LogInformation("Stage: plan desired tree");
-        var (desiredCopies, desiredConfigs, desiredDirs) = BuildDesiredTree(repo, profile, output);
+        var (desiredCopies, desiredConfigs, desiredDirs) = BuildDesiredTree(repo, profile, output, unityProjectLocalDir);
 
         _logger.LogInformation("Stage: scan existing files");
         var actualFiles = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -68,7 +72,8 @@ internal sealed class ProfileFiles(ILogger<ProfileFiles> logger)
         HashSet<string> Directories) BuildDesiredTree(
         string repo,
         Profile profile,
-        string output)
+        string output,
+        string? unityProjectLocalDir)
     {
         var copies = new Dictionary<string, DesiredCopy>(StringComparer.Ordinal);
         var configs = new Dictionary<string, DesiredConfig>(StringComparer.Ordinal);
@@ -84,7 +89,7 @@ internal sealed class ProfileFiles(ILogger<ProfileFiles> logger)
             _logger.LogInformation("Layer: {Layer}; root: {Root}", layer.Name, layer.Root ?? "<none>");
             var layerRoot = string.IsNullOrWhiteSpace(layer.Root)
                 ? null
-                : ProfilePaths.ResolvePath(repo, layer.Root);
+                : ResolveLayerRoot(repo, layer.Root, unityProjectLocalDir);
 
             foreach (var operation in layer.Operations)
             {
@@ -137,6 +142,27 @@ internal sealed class ProfileFiles(ILogger<ProfileFiles> logger)
         }
 
         return (copies, configs, directories);
+    }
+
+    private static string ResolveLayerRoot(string repo, string rawRoot, string? unityProjectLocalDir)
+    {
+        const string unityProjectToken = "$unityProject";
+        if (rawRoot.Equals(unityProjectToken, StringComparison.Ordinal) ||
+            rawRoot.StartsWith(unityProjectToken + "/", StringComparison.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(unityProjectLocalDir))
+            {
+                throw new IOException(
+                    $"Layer root '{rawRoot}' requires 'unityProject.localDir' to be configured in game.local.yaml.");
+            }
+
+            var subPath = rawRoot.Length == unityProjectToken.Length
+                ? "/"
+                : rawRoot[unityProjectToken.Length..];
+            return ProfilePaths.ResolvePath(unityProjectLocalDir, subPath);
+        }
+
+        return ProfilePaths.ResolvePath(repo, rawRoot);
     }
 
     private static void MergeDesiredConfig(

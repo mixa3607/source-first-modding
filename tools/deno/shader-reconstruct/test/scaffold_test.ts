@@ -24,8 +24,8 @@ Deno.test("formatRenderState emits dynamic properties, separate alpha blend, col
       m_ColMask: { m_Name: "_ColorMask", m_Value: 15 },
     },
     stencilRef: { m_Name: "_Stencil", m_Value: 1 },
-    stencilReadMask: { m_Value: 0 }, // serialized unset mask -> must NOT emit ReadMask 0
-    stencilWriteMask: { m_Value: 0 }, // serialized unset mask -> must NOT emit WriteMask 0
+    stencilReadMask: { m_Value: 0 }, // dynamic Comp -> ReadMask 0 is explicit and must be emitted
+    stencilWriteMask: { m_Value: 0 }, // dynamic Comp -> WriteMask 0 is explicit and must be emitted
     stencilOp: {
       m_Comp: { m_Name: "_StencilComp", m_Value: 8 },
       m_Pass: { m_Value: 2 }, // Replace
@@ -49,10 +49,83 @@ Deno.test("formatRenderState emits dynamic properties, separate alpha blend, col
     "  Stencil",
     "  {",
     "      Ref [_Stencil]",
+    "      ReadMask 0",
+    "      WriteMask 0",
     "      Comp [_StencilComp]",
     "      Pass Replace",
     "  }",
   ]);
+
+  // Active stencil with literal non-zero Comp (Equal) and explicit WriteMask 0
+  const activeStencilZeroMaskPass: ShaderPassMeta = {
+    index: 0,
+    name: "StencilReadOnly",
+    stencilRef: { m_Name: "<noninit>", m_Value: 1 },
+    stencilReadMask: { m_Name: "<noninit>", m_Value: 255 },
+    stencilWriteMask: { m_Name: "<noninit>", m_Value: 0 },
+    stencilOp: {
+      m_Comp: { m_Name: "<noninit>", m_Value: 3 }, // Equal
+      m_Pass: { m_Name: "<noninit>", m_Value: 0 }, // Keep
+      m_Fail: { m_Name: "<noninit>", m_Value: 0 },
+      m_ZFail: { m_Name: "<noninit>", m_Value: 0 },
+    },
+    keywords: [],
+    coOccurringKeywords: [],
+    vpCount: 0,
+    fpCount: 0,
+    variants: [],
+  };
+  assertEquals(formatRenderState(activeStencilZeroMaskPass, "  "), [
+    "  Stencil",
+    "  {",
+    "      Ref 1",
+    "      WriteMask 0",
+    "      Comp Equal",
+    "  }",
+  ]);
+
+  // Unity serialized unset-stencil sentinel (Comp=0, ReadMask=0, WriteMask=0) -> must NOT emit Stencil block
+  const unsetStencilSentinelPass: ShaderPassMeta = {
+    index: 0,
+    name: "UnsetStencil",
+    stencilRef: { m_Name: "<noninit>", m_Value: 0 },
+    stencilReadMask: { m_Name: "<noninit>", m_Value: 0 },
+    stencilWriteMask: { m_Name: "<noninit>", m_Value: 0 },
+    stencilOp: {
+      m_Comp: { m_Name: "<noninit>", m_Value: 0 },
+      m_Pass: { m_Name: "<noninit>", m_Value: 0 },
+      m_Fail: { m_Name: "<noninit>", m_Value: 0 },
+      m_ZFail: { m_Name: "<noninit>", m_Value: 0 },
+    },
+    keywords: [],
+    coOccurringKeywords: [],
+    vpCount: 0,
+    fpCount: 0,
+    variants: [],
+  };
+  assertEquals(formatRenderState(unsetStencilSentinelPass, "  "), []);
+
+  // CompareFunction.Disabled (0) explicitly means ZTest Off (not default LEqual)
+  const zTestOffPass: ShaderPassMeta = {
+    index: 0,
+    name: "Default",
+    zTest: { m_Name: "<noninit>", m_Value: 0 },
+    stencilRef: { m_Name: "<noninit>", m_Value: 0 },
+    stencilReadMask: { m_Name: "<noninit>", m_Value: 255 },
+    stencilWriteMask: { m_Name: "<noninit>", m_Value: 255 },
+    stencilOp: {
+      m_Comp: { m_Name: "<noninit>", m_Value: 8 }, // Always (default no-op stencil -> must NOT emit Stencil block)
+      m_Pass: { m_Name: "<noninit>", m_Value: 0 },
+      m_Fail: { m_Name: "<noninit>", m_Value: 0 },
+      m_ZFail: { m_Name: "<noninit>", m_Value: 0 },
+    },
+    keywords: [],
+    coOccurringKeywords: [],
+    vpCount: 0,
+    fpCount: 0,
+    variants: [],
+  };
+  assertEquals(formatRenderState(zTestOffPass, "  "), ["  ZTest Off"]);
 });
 
 Deno.test("formatCustomKeywordPragmas separates always-on pass constants and avoids multi_compile explosions", () => {
