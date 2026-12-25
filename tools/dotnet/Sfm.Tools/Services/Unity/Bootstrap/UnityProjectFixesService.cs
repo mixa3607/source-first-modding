@@ -122,34 +122,14 @@ public sealed class UnityProjectFixesService
         string destRoot,
         string projectRoot,
         IReadOnlyList<Regex> excludeMatchers,
-        bool dryRun)
-    {
-        var copied = 0;
-        var skipped = 0;
-
-        foreach (var srcFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
-        {
-            var rel = PathSafety.GetRelativeUnixPath(srcDir, srcFile);
-            if (UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
-            {
-                skipped++;
-                continue;
-            }
-
-            var destFile = Path.Combine(destRoot, rel.Replace('/', Path.DirectorySeparatorChar));
-            if (!dryRun)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
-                FileOps.CopyFileIfChanged(srcFile, destFile);
-                if (rel.EndsWith(".cs", StringComparison.Ordinal))
-                    WriteCsMetaIfMissing(projectRoot, destFile);
-            }
-
-            copied++;
-        }
-
-        return (copied, skipped);
-    }
+        bool dryRun) =>
+        UnityScriptOverlayHelper.OverlayScripts(
+            srcDir,
+            destRoot,
+            projectRoot,
+            excludeMatchers,
+            WriteCsMetaIfMissing,
+            dryRun);
 
     public void InstallExternalPlugin(
         string targetDir,

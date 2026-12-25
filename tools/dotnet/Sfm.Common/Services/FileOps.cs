@@ -36,6 +36,37 @@ public static class FileOps
         File.WriteAllText(destinationPath, content, encoding ?? Utf8NoBom);
     }
 
+    public static void WriteAllTextUtf8IfChanged(string destinationPath, string content, Encoding? encoding = null)
+    {
+        var enc = encoding ?? Utf8NoBom;
+        var preamble = enc.GetPreamble();
+        var body = enc.GetBytes(content);
+        byte[] bytes;
+        if (preamble.Length == 0)
+        {
+            bytes = body;
+        }
+        else
+        {
+            bytes = new byte[preamble.Length + body.Length];
+            Buffer.BlockCopy(preamble, 0, bytes, 0, preamble.Length);
+            Buffer.BlockCopy(body, 0, bytes, preamble.Length, body.Length);
+        }
+
+        if (File.Exists(destinationPath))
+        {
+            var existing = File.ReadAllBytes(destinationPath);
+            if (existing.AsSpan().SequenceEqual(bytes))
+                return;
+        }
+
+        var dir = Path.GetDirectoryName(destinationPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        File.WriteAllBytes(destinationPath, bytes);
+    }
+
     public static void CopyFileIfChanged(string srcPath, string destPath)
     {
         if (File.Exists(destPath) && FilesAreIdentical(srcPath, destPath))

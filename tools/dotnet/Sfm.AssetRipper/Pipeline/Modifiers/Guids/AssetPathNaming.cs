@@ -15,8 +15,6 @@ internal static class AssetPathNaming
 {
     public const int UnityMaxFileNameLength = FileSystem.MaxFileNameLength - 5; // ".meta".Length
 
-    private static readonly int[] CollisionPrefixLengths = [8, 12, 16, 32];
-
     public static string NormalizePath(string path) =>
         path.Replace('\\', '/').Trim().Trim('/').ToLowerInvariant();
 
@@ -85,8 +83,8 @@ internal static class AssetPathNaming
         for (var i = 0; i < group.Count; i++)
             hexGuids[i] = guidSelector(group[i]).ToString().ToLowerInvariant();
 
-        var chosenLength = CollisionPrefixLengths[^1];
-        foreach (var length in CollisionPrefixLengths)
+        var chosenLength = UnityCollisionPathRules.CollisionPrefixLengths[^1];
+        foreach (var length in UnityCollisionPathRules.CollisionPrefixLengths)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var allUnique = true;
@@ -135,32 +133,11 @@ internal static class AssetPathNaming
         return assignedCount;
     }
 
-    public static bool TryStripCollisionSubdirectory(string normalizedDirLower, UnityGuid guid, out string parentDir)
-    {
-        var slash = normalizedDirLower.LastIndexOf('/');
-        if (slash < 0)
-        {
-            parentDir = string.Empty;
-            return false;
-        }
-
-        var lastSegment = normalizedDirLower[(slash + 1)..];
-        if (lastSegment.Length < CollisionPrefixLengths[0] || lastSegment.Length > CollisionPrefixLengths[^1])
-        {
-            parentDir = string.Empty;
-            return false;
-        }
-
-        var guidHex = guid.ToString().ToLowerInvariant();
-        if (!guidHex.StartsWith(lastSegment, StringComparison.Ordinal))
-        {
-            parentDir = string.Empty;
-            return false;
-        }
-
-        parentDir = normalizedDirLower[..slash];
-        return !UnityResourcePathRules.IsUnderResources(parentDir);
-    }
+    public static bool TryStripCollisionSubdirectory(string normalizedDirLower, UnityGuid guid, out string parentDir) =>
+        UnityCollisionPathRules.TryStripCollisionSubdirectory(
+            normalizedDirLower,
+            guid.ToString().ToLowerInvariant(),
+            out parentDir);
 
     public static int CompareAssetTieBreak(IUnityObjectBase a, IUnityObjectBase b)
     {
