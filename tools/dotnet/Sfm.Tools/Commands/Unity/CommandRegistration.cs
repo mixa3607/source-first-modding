@@ -188,33 +188,14 @@ internal static class CommandRegistration
             Description = "Directory indexed for target .cs/.shader/.compute assets and .meta GUIDs (repeatable; defaults to <project>/Assets and <project>/Library/PackageCache)",
             AllowMultipleArgumentsPerToken = false,
         });
-        var unityDataOpt = command.AddOption(new Option<DirectoryInfo?>("--unity-data")
-        {
-            Description = "Optional Unity Editor/Data directory to also index BuiltInPackages",
-        });
-        var remapShadersOpt = command.AddOption(new Option<bool>("--remap-shaders")
-        {
-            Description = "Enable dummy shader GUID remapping by Shader \"Name\"",
-        });
-        var dummyShaderDirOpt = command.AddOption(new Option<string[]>("--dummy-shader-dir")
-        {
-            Description = "Directory containing dummy .shader + .shader.meta files to remap (repeatable; implies --remap-shaders)",
-            AllowMultipleArgumentsPerToken = false,
-        });
-        var remapComputesOpt = command.AddOption(new Option<bool>("--remap-computes")
-        {
-            Description = "Enable dummy ComputeShader .asset GUID remapping to .compute by stem",
-        });
-        var dummyComputeDirOpt = command.AddOption(new Option<string[]>("--dummy-compute-dir")
-        {
-            Description = "Directory containing dummy ComputeShader .asset + .asset.meta files to remap (repeatable; implies --remap-computes)",
-            AllowMultipleArgumentsPerToken = false,
-        });
+        var unityDataOpt = command.AddOption(new Option<DirectoryInfo?>("--unity-data") { Description = "Optional Unity Editor/Data directory to also index BuiltInPackages" });
+        var remapShadersOpt = command.AddOption(new Option<bool>("--remap-shaders") { Description = "Enable dummy shader GUID remapping by Shader \"Name\"" });
+        var dummyShaderDirOpt = command.AddOption(new Option<string[]>("--dummy-shader-dir") { Description = "Directory containing dummy .shader + .shader.meta files to remap (repeatable; implies --remap-shaders)", AllowMultipleArgumentsPerToken = false });
+        var remapComputesOpt = command.AddOption(new Option<bool>("--remap-computes") { Description = "Enable dummy ComputeShader .asset GUID remapping to .compute by stem" });
+        var dummyComputeDirOpt = command.AddOption(new Option<string[]>("--dummy-compute-dir") { Description = "Directory containing dummy ComputeShader .asset + .asset.meta files to remap (repeatable; implies --remap-computes)", AllowMultipleArgumentsPerToken = false });
+        var remapSpritesOpt = command.AddOption(new Option<bool>("--remap-sprites") { Description = "Remap 1:1 tight-trimmed standalone Sprite .asset references back to native Texture2D Single sprites" });
         var dryRunOpt = AddDryRunOption(command, "Report planned GUID rewrites without modifying any files on disk");
-        var failOnUnresolvedOpt = command.AddOption(new Option<bool>("--fail-on-unresolved")
-        {
-            Description = "Return exit code 1 if any targeted DLL script reference cannot be resolved",
-        });
+        var failOnUnresolvedOpt = command.AddOption(new Option<bool>("--fail-on-unresolved") { Description = "Return exit code 1 if any targeted DLL script reference cannot be resolved" });
 
         command.SetAction<CommandHandlers>(services,
             (handler, opts) => handler.Rebind(
@@ -229,7 +210,8 @@ internal static class CommandRegistration
                     DummyShaderDirs: opts.GetValue(dummyShaderDirOpt) ?? [],
                     RemapComputes: opts.GetValue(remapComputesOpt),
                     DummyComputeDirs: opts.GetValue(dummyComputeDirOpt) ?? [],
-                    DryRun: opts.GetValue(dryRunOpt)),
+                    DryRun: opts.GetValue(dryRunOpt),
+                    RemapSprites: opts.GetValue(remapSpritesOpt)),
                 failOnUnresolved: opts.GetValue(failOnUnresolvedOpt)));
     }
 

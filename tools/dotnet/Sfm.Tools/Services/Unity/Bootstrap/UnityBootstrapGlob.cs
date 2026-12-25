@@ -4,8 +4,8 @@ namespace Sfm.Tools.Services.Unity.Bootstrap;
 
 public static class UnityBootstrapGlob
 {
-    public static List<Regex> CompileMatchers(IEnumerable<string> patterns) =>
-        patterns.Select(p => GlobToRegex(p, matchDirectorySubtree: true)).ToList();
+    public static List<Regex> CompileMatchers(IEnumerable<string> patterns, bool ignoreCase = false) =>
+        patterns.Select(p => GlobToRegex(p, matchDirectorySubtree: true, ignoreCase: ignoreCase)).ToList();
 
     public static bool IsExcluded(string relPosix, IReadOnlyList<Regex> matchers)
     {
@@ -21,9 +21,9 @@ public static class UnityBootstrapGlob
         return false;
     }
 
-    public static Regex GlobToRegex(string glob, bool matchDirectorySubtree = false)
+    public static Regex GlobToRegex(string glob, bool matchDirectorySubtree = false, bool ignoreCase = false)
     {
-        var trimmed = glob.TrimEnd('/');
+        var trimmed = glob.Replace('\\', '/').TrimEnd('/');
         var pattern = Regex.Escape(trimmed)
             .Replace(@"\*\*/", "(?:.*/)?", StringComparison.Ordinal)
             .Replace(@"\*\*", ".*", StringComparison.Ordinal)
@@ -34,6 +34,7 @@ public static class UnityBootstrapGlob
         if (matchDirectorySubtree && !trimmed.EndsWith("**", StringComparison.Ordinal))
             pattern += "(?:/.*)?";
 
-        return new Regex($"^{pattern}$", RegexOptions.CultureInvariant);
+        var options = RegexOptions.CultureInvariant | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
+        return new Regex($"^{pattern}$", options);
     }
 }

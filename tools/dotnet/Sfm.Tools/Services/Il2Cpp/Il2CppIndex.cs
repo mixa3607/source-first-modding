@@ -51,6 +51,26 @@ public sealed class Il2CppIndex : IDisposable
 
     public void Dispose() => _connection.Dispose();
 
+    public IEnumerable<string> EnumerateStrings(out bool hasStringsTable)
+    {
+        using var checkCmd = _connection.CreateCommand();
+        checkCmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'strings' LIMIT 1;";
+        hasStringsTable = checkCmd.ExecuteScalar() is not null;
+        return hasStringsTable ? ReadStringsCore() : [];
+    }
+
+    private IEnumerable<string> ReadStringsCore()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT value FROM strings;";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0))
+                yield return reader.GetString(0);
+        }
+    }
+
     public static string EscapeLike(string literal) =>
         literal
             .Replace("\\", "\\\\", StringComparison.Ordinal)

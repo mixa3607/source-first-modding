@@ -11,7 +11,7 @@
     "tools/dotnet/Sfm.ShaderVerifier/Validation/DxbcReflectionInspector.cs": 627,
     "tools/dotnet/Sfm.ShaderVerifier/Warp/SyntheticBuffers.cs": 877,
     "tools/dotnet/Sfm.ShaderVerifier/Warp/WarpEvaluator.cs": 939,
-    "tools/dotnet/Sfm.Tools/Commands/Unity/CommandRegistration.cs": 628,
+    "tools/dotnet/Sfm.Tools/Commands/Unity/CommandRegistration.cs": 610,
     "tools/dotnet/Sfm.Tools/Services/Polish/Verification/IlEquivalenceVerifier.cs": 624,
     "tools/dotnet/Sfm.Tools/Services/Reconstruction/Analysis/ArtifactScanner.cs": 747,
     "tools/dotnet/Sfm.Tools/Services/Reconstruction/Verification/SemanticFactVerifier.cs": 601,

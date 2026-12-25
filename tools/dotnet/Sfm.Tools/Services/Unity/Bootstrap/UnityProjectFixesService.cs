@@ -151,6 +151,82 @@ public sealed class UnityProjectFixesService
         return (copied, skipped);
     }
 
+    public void InstallExternalPlugin(
+        string targetDir,
+        string exportedProjectDir,
+        ExternalPluginSpec ext,
+        bool dryRun)
+    {
+        if (string.IsNullOrWhiteSpace(ext.Dest))
+            throw new InvalidDataException($"External plugin destination cannot be empty (source: '{ext.Source}').");
+
+        var destPath = Path.GetFullPath(Path.Combine(targetDir, ext.Dest.Replace('/', Path.DirectorySeparatorChar)));
+        if (!PathSafety.IsWithinRoot(targetDir, destPath))
+            throw new InvalidDataException($"External plugin destination escapes target project root: '{ext.Dest}'.");
+
+        if (Directory.Exists(ext.Source))
+        {
+            var extExclude = UnityBootstrapGlob.CompileMatchers(ext.Exclude ?? [], ignoreCase: true);
+            if (!dryRun)
+            {
+                foreach (var srcFile in Directory.EnumerateFiles(ext.Source, "*", SearchOption.AllDirectories)
+                             .OrderBy(static p => p, StringComparer.Ordinal))
+                {
+                    var rel = PathSafety.GetRelativeUnixPath(ext.Source, srcFile);
+                    if (string.Equals(rel, ".sfm-spec-sha256", StringComparison.Ordinal))
+                        continue;
+                    if (UnityBootstrapGlob.IsExcluded(rel, extExclude))
+                        continue;
+
+                    var outFile = Path.GetFullPath(Path.Combine(destPath, rel.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!PathSafety.IsWithinRoot(destPath, outFile))
+                        throw new InvalidDataException($"External plugin file escapes destination root: '{rel}'.");
+
+                    FileOps.CopyFileIfChanged(srcFile, outFile);
+                }
+
+                if (extExclude.Count > 0 && Directory.Exists(destPath))
+                    PruneExcludedEntries(destPath, extExclude);
+            }
+
+            return;
+        }
+
+        var metaPath = $"{destPath}.meta";
+        var fallbackMeta = Path.Combine(exportedProjectDir, $"{ext.Dest}.meta".Replace('/', Path.DirectorySeparatorChar));
+        if (ext.PreserveMeta && !File.Exists(metaPath) && !(dryRun && File.Exists(fallbackMeta)))
+            throw new FileNotFoundException($"Expected existing meta file to preserve GUID: '{metaPath}'.", metaPath);
+
+        if (!dryRun)
+            FileOps.CopyFileIfChanged(ext.Source, destPath);
+    }
+
+    private static void PruneExcludedEntries(string destRoot, IReadOnlyList<Regex> excludeMatchers)
+    {
+        foreach (var file in Directory.EnumerateFiles(destRoot, "*", SearchOption.AllDirectories)
+                     .OrderBy(static p => p, StringComparer.Ordinal))
+        {
+            var rel = PathSafety.GetRelativeUnixPath(destRoot, file);
+            var candidate = rel.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? rel[..^5] : rel;
+            if (UnityBootstrapGlob.IsExcluded(candidate, excludeMatchers) && File.Exists(file))
+                File.Delete(file);
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(destRoot, "*", SearchOption.AllDirectories)
+                     .OrderByDescending(static p => p.Length)
+                     .ThenBy(static p => p, StringComparer.Ordinal))
+        {
+            var rel = PathSafety.GetRelativeUnixPath(destRoot, dir);
+            if (!UnityBootstrapGlob.IsExcluded(rel, excludeMatchers))
+                continue;
+            if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                Directory.Delete(dir);
+            var dirMeta = dir + ".meta";
+            if (File.Exists(dirMeta))
+                File.Delete(dirMeta);
+        }
+    }
+
     public static void EnsureUnityScriptExecutable(string targetDir, bool dryRun)
     {
         var unitySh = Path.Combine(targetDir, "Tools", "unity.sh");

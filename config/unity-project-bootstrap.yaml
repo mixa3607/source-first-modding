@@ -13,9 +13,10 @@
 #       autoReferenced: true
 #       allowUnresolved: false
 #   externalPlugins:
-#     - source: vendor/unity-plugins/install/<plugin>/Some.dll
+#     - source: vendor/unity-plugins/install/<plugin>/Some.dll  # file or directory
 #       dest: Assets/Plugins/Some.dll
 #       preserveMeta: true
+#       exclude: []                # optional glob patterns to skip when source is a directory
 #   rebindPlugins:
 #     - dll: Assets/Plugins/SomePackage.dll
 #       allowUnresolved: false

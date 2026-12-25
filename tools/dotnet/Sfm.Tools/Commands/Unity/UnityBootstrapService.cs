@@ -14,6 +14,7 @@ internal sealed class UnityBootstrapService(
     UnityBootstrapConfigLoader configLoader,
     UnityProjectFixesService fixes,
     UnityXrSettingsService xrSettings,
+    UnityAudioMixerParamRecoveryService audioMixerRecovery,
     UnityBootstrapProcessRunner processRunner,
     UnityPackageUnpacker packageUnpacker,
     UnityRebindService rebindService,
@@ -32,6 +33,7 @@ internal sealed class UnityBootstrapService(
     private readonly UnityBootstrapConfigLoader _configLoader = configLoader;
     private readonly UnityProjectFixesService _fixes = fixes;
     private readonly UnityXrSettingsService _xrSettings = xrSettings;
+    private readonly UnityAudioMixerParamRecoveryService _audioMixerRecovery = audioMixerRecovery;
     private readonly UnityBootstrapProcessRunner _processRunner = processRunner;
     private readonly UnityPackageUnpacker _packageUnpacker = packageUnpacker;
     private readonly UnityRebindService _rebindService = rebindService;
@@ -145,7 +147,7 @@ internal sealed class UnityBootstrapService(
         foreach (var ext in config.ExternalPlugins)
         {
             if (!File.Exists(ext.Source) && !Directory.Exists(ext.Source))
-                throw new FileNotFoundException($"External plugin source missing: '{ext.Source}'. Run ./vendor/unity-plugins/fetch.sh first.", ext.Source);
+                throw new FileNotFoundException($"External plugin source missing: '{ext.Source}'.", ext.Source);
         }
 
         var excludeMatchers = UnityBootstrapGlob.CompileMatchers(config.ExcludeFiles);
@@ -187,34 +189,7 @@ internal sealed class UnityBootstrapService(
         var externalPluginsReplaced = new List<string>(config.ExternalPlugins.Count);
         foreach (var ext in config.ExternalPlugins)
         {
-            var destPath = Path.Combine(config.TargetDir, ext.Dest.Replace('/', Path.DirectorySeparatorChar));
-            if (Directory.Exists(ext.Source))
-            {
-                if (!config.DryRun)
-                {
-                    foreach (var srcFile in Directory.EnumerateFiles(ext.Source, "*", SearchOption.AllDirectories))
-                    {
-                        var rel = PathSafety.GetRelativeUnixPath(ext.Source, srcFile);
-                        if (string.Equals(rel, ".sfm-spec-sha256", StringComparison.Ordinal))
-                            continue;
-
-                        var outFile = Path.Combine(destPath, rel.Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
-                        FileOps.CopyFileIfChanged(srcFile, outFile);
-                    }
-                }
-            }
-            else
-            {
-                var metaPath = $"{destPath}.meta";
-                var fallbackMeta = Path.Combine(config.ExportedProjectDir, $"{ext.Dest}.meta".Replace('/', Path.DirectorySeparatorChar));
-                if (ext.PreserveMeta && !File.Exists(metaPath) && !(config.DryRun && File.Exists(fallbackMeta)))
-                    throw new FileNotFoundException($"Expected existing meta file to preserve GUID: '{metaPath}'.", metaPath);
-
-                if (!config.DryRun)
-                    FileOps.CopyFileIfChanged(ext.Source, destPath);
-            }
-
+            _fixes.InstallExternalPlugin(config.TargetDir, config.ExportedProjectDir, ext, config.DryRun);
             externalPluginsReplaced.Add(ext.Dest);
         }
 
@@ -228,6 +203,20 @@ internal sealed class UnityBootstrapService(
         if (!config.DryRun)
             _fixes.EnsureAssetMetas(config.TargetDir);
 
+        var mixerSourceDirs = new List<string>();
+        if (!string.IsNullOrWhiteSpace(config.DecompiledRoot))
+            mixerSourceDirs.Add(config.DecompiledRoot);
+        if (!string.IsNullOrWhiteSpace(config.PolishedRoot))
+            mixerSourceDirs.Add(config.PolishedRoot);
+        if (mixerSourceDirs.Count == 0)
+            mixerSourceDirs.Add(Path.Combine(config.TargetDir, "Assets", "Scripts"));
+
+        var audioMixerParams = _audioMixerRecovery.RecoverExposedParameterNames(
+            config.TargetDir,
+            mixerSourceDirs,
+            config.Il2CppDatabasePath,
+            config.DryRun);
+
         var xrFix = _xrSettings.EnsureXrEditorBuildSettings(config.TargetDir, config.DryRun);
         LogXrEditorSettingsFix("prepare", xrFix);
 
@@ -238,7 +227,8 @@ internal sealed class UnityBootstrapService(
             ExternalPluginsReplaced: externalPluginsReplaced,
             PackagesMerged: manifestResult.Configured,
             PluginsRemoved: pluginsRemoved,
-            LocalRebinds: localRebinds);
+            LocalRebinds: localRebinds,
+            AudioMixerParams: audioMixerParams);
     }
 
     private LocalAssemblyRebindReport? InstallLocalAssembly(
@@ -399,7 +389,7 @@ internal sealed class UnityBootstrapService(
         var dummyShaderDirs = config.RemapShaders ? ResolveExistingDirs(config.TargetDir, config.DummyShaderDirs) : [];
         var remapComputes = config.RemapComputes || (computeOverlay?.OverlaidCount > 0);
         var dummyComputeDirs = remapComputes ? ResolveExistingDirs(config.TargetDir, config.DummyComputeDirs) : [];
-        var hasAssetRemaps = dummyShaderDirs.Count > 0 || remapComputes;
+        var hasAssetRemaps = dummyShaderDirs.Count > 0 || remapComputes || config.RemapSprites;
         var runRelaxedOnly = strictMetas.Count == 0 && relaxedMetas.Count > 0;
 
         UnityRebindResult? primaryReport = null;
@@ -412,7 +402,8 @@ internal sealed class UnityBootstrapService(
                 unityDataDir: resolvedUnityData,
                 dummyShaderDirs: dummyShaderDirs,
                 dummyComputeDirs: dummyComputeDirs,
-                remapComputes: remapComputes));
+                remapComputes: remapComputes,
+                remapSprites: config.RemapSprites));
 
             if (!runRelaxedOnly && primaryReport.ScriptsUnresolved > 0)
                 throw new InvalidOperationException($"UPM plugin rebind failed ({primaryReport.ScriptsUnresolved} unresolved reference(s)).");
@@ -518,7 +509,8 @@ internal sealed class UnityBootstrapService(
         string? unityDataDir = null,
         IReadOnlyList<string>? dummyShaderDirs = null,
         IReadOnlyList<string>? dummyComputeDirs = null,
-        bool? remapComputes = null) =>
+        bool? remapComputes = null,
+        bool remapSprites = false) =>
         new(
             ProjectDir: projectDir,
             DllMetaPaths: dllMetaPaths ?? [],
@@ -530,7 +522,8 @@ internal sealed class UnityBootstrapService(
             DummyShaderDirs: dummyShaderDirs ?? [],
             RemapComputes: remapComputes ?? (dummyComputeDirs is { Count: > 0 }),
             DummyComputeDirs: dummyComputeDirs ?? [],
-            DryRun: dryRun);
+            DryRun: dryRun,
+            RemapSprites: remapSprites);
 
     private void LogXrEditorSettingsFix(string phaseName, XrEditorSettingsFixResult fix)
     {

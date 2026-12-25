@@ -41,6 +41,7 @@ public sealed class ExternalPluginSpec
     public string Source { get; set; } = "";
     public string Dest { get; set; } = "";
     public bool PreserveMeta { get; set; } = true;
+    public List<string>? Exclude { get; set; } = [];
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
@@ -70,6 +71,7 @@ public sealed class UnityBootstrapSectionConfig
     public List<string>? DummyShaderDirs { get; set; } = ["Assets/Shader"];
     public bool RemapComputes { get; set; }
     public List<string>? DummyComputeDirs { get; set; } = ["Assets/ComputeShader"];
+    public bool RemapSprites { get; set; } = true;
     public string? Phase { get; set; } = "all";
     public bool DryRun { get; set; }
 }
@@ -95,10 +97,13 @@ public sealed record ResolvedUnityBootstrapConfig
     public required IReadOnlyList<string> DummyShaderDirs { get; init; }
     public required bool RemapComputes { get; init; }
     public required IReadOnlyList<string> DummyComputeDirs { get; init; }
+    public required bool RemapSprites { get; init; }
     public string? UnityExe { get; init; }
     public required UnityBootstrapPhase Phase { get; init; }
     public required bool DryRun { get; init; }
     public string? UnityDatabasePath { get; init; }
+    public string? DecompiledRoot { get; init; }
+    public string? Il2CppDatabasePath { get; init; }
     public string? ReconstructedShadersDir { get; init; }
 }
 
@@ -112,7 +117,9 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
     private static readonly string[][] PathAnchors =
     [
         ["datasets", "exportedProjectDir"],
+        ["datasets", "decompiledRoot"],
         ["datasets", "polishedRoot"],
+        ["datasets", "il2cppDatabase"],
         ["datasets", "unityDatabase"],
         ["datasets", "reconstructedShadersRoot"],
         ["unityProject", "localDir"],
@@ -177,6 +184,8 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
                                  ?? throw new ConfigUsageException("Missing required configuration value 'datasets.exportedProjectDir'.");
         var polishedRoot = GetString(merged, "datasets", "polishedRoot")
                            ?? throw new ConfigUsageException("Missing required configuration value 'datasets.polishedRoot'.");
+        var decompiledRoot = GetString(merged, "datasets", "decompiledRoot");
+        var il2CppDatabasePath = GetString(merged, "datasets", "il2cppDatabase");
         var unityDatabasePath = GetString(merged, "datasets", "unityDatabase");
         var reconstructedShadersDir = GetString(merged, "datasets", "reconstructedShadersRoot")
                                       ?? Path.Combine(repoRoot, "extracted", "reconstructed-shaders", "overrides");
@@ -220,10 +229,13 @@ public sealed class UnityBootstrapConfigLoader(RepoConfigService configService)
             DummyShaderDirs = section.DummyShaderDirs ?? [],
             RemapComputes = section.RemapComputes,
             DummyComputeDirs = section.DummyComputeDirs ?? [],
+            RemapSprites = section.RemapSprites,
             UnityExe = GetString(merged, "unityProject", "unityExe"),
             Phase = ParsePhase(phaseOverride ?? section.Phase ?? "all"),
             DryRun = dryRunOverride ?? section.DryRun,
             UnityDatabasePath = unityDatabasePath,
+            DecompiledRoot = decompiledRoot,
+            Il2CppDatabasePath = il2CppDatabasePath,
             ReconstructedShadersDir = reconstructedShadersDir,
         };
     }

@@ -282,6 +282,7 @@ public sealed class UnityComputeShaderTests : IDisposable
             new UnityProjectFiles(),
             new UnityScriptIndexer(NullLogger<UnityScriptIndexer>.Instance),
             new UnityAssetIndexer(),
+            new UnitySpriteRemapService(),
             NullLogger<UnityRebindService>.Instance);
         var rebind = rebindSvc.Rebind(new UnityRebindOptions(
             ProjectDir: projectDir,

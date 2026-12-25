@@ -18,7 +18,8 @@ internal sealed record UnityRebindOptions(
     IReadOnlyList<string> DummyShaderDirs,
     bool RemapComputes,
     IReadOnlyList<string> DummyComputeDirs,
-    bool DryRun);
+    bool DryRun,
+    bool RemapSprites = false);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record UnityRebindUnresolvedSample(
@@ -43,17 +44,23 @@ internal sealed record UnityRebindResult(
     int ComputesRemapped,
     int DummyFilesRemoved,
     Dictionary<string, int> ScriptsRemappedByDll,
-    List<UnityRebindUnresolvedSample> UnresolvedSamples);
+    List<UnityRebindUnresolvedSample> UnresolvedSamples,
+    int SpritesIndexed = 0,
+    int SpritesRemapped = 0,
+    int SpriteTextureMetasUpdated = 0,
+    int SpritesRemoved = 0);
 
 internal sealed class UnityRebindService(
     UnityProjectFiles projectFiles,
     UnityScriptIndexer scriptIndexer,
     UnityAssetIndexer assetIndexer,
+    UnitySpriteRemapService spriteRemap,
     ILogger<UnityRebindService> logger)
 {
     private readonly UnityProjectFiles _projectFiles = projectFiles;
     private readonly UnityScriptIndexer _scriptIndexer = scriptIndexer;
     private readonly UnityAssetIndexer _assetIndexer = assetIndexer;
+    private readonly UnitySpriteRemapService _spriteRemap = spriteRemap;
     private readonly ILogger<UnityRebindService> _logger = logger;
 
     public UnityRebindResult Rebind(UnityRebindOptions options)
@@ -64,15 +71,16 @@ internal sealed class UnityRebindService(
         var dummyComputeDirs = ResolveDummyDirs(options.DummyComputeDirs, options.RemapComputes, Path.Combine(assetsDir, "ComputeShader"));
         var doShaders = options.RemapShaders || dummyShaderDirs.Count > 0;
         var doComputes = options.RemapComputes || dummyComputeDirs.Count > 0;
+        var doSprites = options.RemapSprites;
 
         // 1. Collect targeted DLL GUIDs (dllGuid -> dllName)
         var dllNameByGuid = _scriptIndexer.CollectTargetDllGuids(
             options.DllMetaPaths, options.DllMetaDirs, options.ExcludeDlls);
 
-        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes)
+        if (dllNameByGuid.Count == 0 && !doShaders && !doComputes && !doSprites)
         {
             throw new InvalidDataException(
-                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, or --remap-computes/--dummy-compute-dir.");
+                "No rebind targets specified. Pass --dll-meta, --dll-meta-dir, --remap-shaders/--dummy-shader-dir, --remap-computes/--dummy-compute-dir, or --remap-sprites.");
         }
 
         // 2. Index .cs, .shader, and .compute sources across resolved source roots
@@ -80,26 +88,29 @@ internal sealed class UnityRebindService(
         var shaderByName = new Dictionary<string, IndexedShaderTarget>(StringComparer.Ordinal);
         var computeByStem = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
-        foreach (var root in sourceRoots)
+        if (dllNameByGuid.Count > 0 || doShaders || doComputes)
         {
-            foreach (var file in _projectFiles.EnumerateSourceAssets(root))
+            var sourceRoots = ResolveSourceRoots(projectDir, assetsDir, options);
+            foreach (var root in sourceRoots)
             {
-                var ext = Path.GetExtension(file);
-                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                foreach (var file in _projectFiles.EnumerateSourceAssets(root))
                 {
-                    if (dllNameByGuid.Count == 0)
-                        continue;
-                    if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } guid)
-                        _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
-                }
-                else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
-                {
-                    _assetIndexer.IndexShaderFile(file, dummyShaderDirs, shaderByName);
-                }
-                else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
-                {
-                    _assetIndexer.IndexComputeFile(file, computeByStem);
+                    var ext = Path.GetExtension(file);
+                    if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (dllNameByGuid.Count == 0)
+                            continue;
+                        if (UnityMetaFileHelper.TryReadGuid(file + ".meta") is { } guid)
+                            _scriptIndexer.IndexCSharpFile(file, guid, scriptByFileId);
+                    }
+                    else if (ext.Equals(".shader", StringComparison.OrdinalIgnoreCase) && doShaders)
+                    {
+                        _assetIndexer.IndexShaderFile(file, dummyShaderDirs, shaderByName);
+                    }
+                    else if (ext.Equals(".compute", StringComparison.OrdinalIgnoreCase) && doComputes)
+                    {
+                        _assetIndexer.IndexComputeFile(file, computeByStem);
+                    }
                 }
             }
         }
@@ -119,97 +130,117 @@ internal sealed class UnityRebindService(
             : new DummyAssetRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), []);
         var computeGuidMap = computePlan.GuidMap;
 
+        var spritePlan = doSprites
+            ? _spriteRemap.BuildTightSpriteRemapPlan(assetsDir)
+            : new SpriteRemapPlan(new Dictionary<string, string>(StringComparer.Ordinal), [], []);
+        var spriteGuidMap = spritePlan.GuidMap;
+
         // 4. Scan and rewrite YAML assets in <project>/Assets and <project>/ProjectSettings
         var scriptsRemapped = 0;
         var scriptsUnresolved = 0;
         var shadersRemapped = 0;
         var computesRemapped = 0;
+        var spritesRemapped = 0;
         var remappedByDll = new Dictionary<string, int>(StringComparer.Ordinal);
         var unresolvedSamples = new List<UnityRebindUnresolvedSample>();
 
         var targetGuids = new HashSet<string>(dllNameByGuid.Keys, StringComparer.Ordinal);
         targetGuids.UnionWith(shaderGuidMap.Keys);
         targetGuids.UnionWith(computeGuidMap.Keys);
+        targetGuids.UnionWith(spriteGuidMap.Keys);
         var targetGuidSearch = targetGuids.Count > 0
             ? SearchValues.Create([.. targetGuids], StringComparison.Ordinal)
             : null;
 
         var projectSettingsDir = Path.Combine(projectDir, "ProjectSettings");
-        var batchStats = _projectFiles.ProcessYamlFiles(
-            [assetsDir, projectSettingsDir],
-            _projectFiles.AllYamlExtensions,
-            options.DryRun,
-            (fullPath, yaml) =>
-            {
-                if (targetGuidSearch is null)
-                    return;
-
-                var relPath = PathSafety.GetRelativeUnixPath(projectDir, fullPath);
-
-                foreach (var doc in yaml.Documents)
+        var batchStats = targetGuidSearch is null
+            ? new YamlBatchStats(0, 0)
+            : _projectFiles.ProcessYamlFiles(
+                [assetsDir, projectSettingsDir],
+                _projectFiles.AllYamlExtensions,
+                options.DryRun,
+                (fullPath, yaml) =>
                 {
-                    if (!doc.RawBodyMayContainAny(targetGuidSearch))
-                        continue;
+                    var relPath = PathSafety.GetRelativeUnixPath(projectDir, fullPath);
 
-                    var docChanged = false;
-                    foreach (var match in doc.FindObjectRefs())
+                    foreach (var doc in yaml.Documents)
                     {
-                        if (match.Reference.Guid is not { } guid)
+                        if (!doc.RawBodyMayContainAny(targetGuidSearch))
                             continue;
 
-                        var fid = match.Reference.FileId;
-
-                        if (dllNameByGuid.TryGetValue(guid, out var dllName))
+                        var docChanged = false;
+                        foreach (var match in doc.FindObjectRefs())
                         {
-                            if (scriptByFileId.TryGetValue(fid, out var script))
+                            if (match.Reference.Guid is not { } guid)
+                                continue;
+
+                            var fid = match.Reference.FileId;
+
+                            if (dllNameByGuid.TryGetValue(guid, out var dllName))
                             {
-                                scriptsRemapped++;
-                                remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
-                                new UnityObjectRef(UnityMonoScriptId.ScriptFileId, script.Guid, 3).WriteTo(match.Node);
+                                if (scriptByFileId.TryGetValue(fid, out var script))
+                                {
+                                    scriptsRemapped++;
+                                    remappedByDll[dllName] = remappedByDll.TryGetValue(dllName, out var c) ? c + 1 : 1;
+                                    new UnityObjectRef(UnityMonoScriptId.ScriptFileId, script.Guid, 3).WriteTo(match.Node);
+                                    docChanged = true;
+                                }
+                                else
+                                {
+                                    scriptsUnresolved++;
+                                    if (unresolvedSamples.Count < 50)
+                                        unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, fid));
+                                }
+
+                                continue;
+                            }
+
+                            if (shaderGuidMap.TryGetValue(guid, out var nextShader))
+                            {
+                                shadersRemapped++;
+                                new UnityObjectRef(fid, nextShader, 3).WriteTo(match.Node);
+                                docChanged = true;
+                                continue;
+                            }
+
+                            if (computeGuidMap.TryGetValue(guid, out var nextCompute))
+                            {
+                                computesRemapped++;
+                                new UnityObjectRef(fid, nextCompute, 3).WriteTo(match.Node);
+                                docChanged = true;
+                                continue;
+                            }
+
+                            if (fid == UnitySpriteRemapService.NativeSpriteFileId &&
+                                spriteGuidMap.TryGetValue(guid, out var nextSpriteTex))
+                            {
+                                spritesRemapped++;
+                                new UnityObjectRef(UnitySpriteRemapService.NativeSpriteFileId, nextSpriteTex, 3).WriteTo(match.Node);
                                 docChanged = true;
                             }
-                            else
-                            {
-                                scriptsUnresolved++;
-                                if (unresolvedSamples.Count < 50)
-                                    unresolvedSamples.Add(new UnityRebindUnresolvedSample(relPath, dllName, guid, fid));
-                            }
-
-                            continue;
                         }
 
-                        if (shaderGuidMap.TryGetValue(guid, out var nextShader))
-                        {
-                            shadersRemapped++;
-                            new UnityObjectRef(fid, nextShader, 3).WriteTo(match.Node);
-                            docChanged = true;
-                            continue;
-                        }
-
-                        if (computeGuidMap.TryGetValue(guid, out var nextCompute))
-                        {
-                            computesRemapped++;
-                            new UnityObjectRef(fid, nextCompute, 3).WriteTo(match.Node);
-                            docChanged = true;
-                        }
+                        if (docChanged)
+                            doc.MarkDirty();
                     }
-
-                    if (docChanged)
-                        doc.MarkDirty();
-                }
-            });
+                });
 
         var filesScanned = batchStats.FilesScanned;
         var filesModified = batchStats.FilesModified;
 
-        // 5. Delete remapped package .shader and ComputeShader .asset files (+ .meta) so they cannot shadow Shader.Find.
-        var filesToRemove = new List<string>(shaderPlan.RemappedFiles.Count + computePlan.RemappedFiles.Count);
-        filesToRemove.AddRange(shaderPlan.RemappedFiles);
-        filesToRemove.AddRange(computePlan.RemappedFiles);
+        // 5. Update native sprite TextureImporter .meta files first (fail-fast before removing standalone sprites),
+        // then delete remapped dummy shaders/computes and remapped standalone sprite .asset files (+ .meta).
+        var spriteMetasUpdated = spritePlan.TextureMetaUpdates.Count > 0
+            ? _spriteRemap.ApplyTextureMetaUpdates(spritePlan.TextureMetaUpdates, options.DryRun)
+            : 0;
+
+        var dummyFilesToRemove = new List<string>(shaderPlan.RemappedFiles.Count + computePlan.RemappedFiles.Count);
+        dummyFilesToRemove.AddRange(shaderPlan.RemappedFiles);
+        dummyFilesToRemove.AddRange(computePlan.RemappedFiles);
 
         if (!options.DryRun)
         {
-            foreach (var remappedFile in filesToRemove)
+            foreach (var remappedFile in dummyFilesToRemove.Concat(spritePlan.RemappedFiles))
             {
                 DeleteIfExists(remappedFile);
                 DeleteIfExists(remappedFile + ".meta");
@@ -217,7 +248,7 @@ internal sealed class UnityRebindService(
         }
 
         _logger.LogInformation(
-            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}, dummyFilesRemoved={Removed}",
+            "Unity rebind ({Mode}) on '{Project}': dlls={Dlls}, scriptsIndexed={Indexed}, scanned={Scanned}, modified={Modified}, scriptsRemapped={Remapped}, scriptsUnresolved={Unresolved}, shadersRemapped={Shaders}, computesRemapped={Computes}, spritesRemapped={Sprites}, spriteMetasUpdated={SpriteMetas}, spritesRemoved={SpritesRemoved}, dummyFilesRemoved={Removed}",
             options.DryRun ? "dry-run" : "apply",
             projectDir,
             dllNameByGuid.Count,
@@ -228,7 +259,10 @@ internal sealed class UnityRebindService(
             scriptsUnresolved,
             shadersRemapped,
             computesRemapped,
-            filesToRemove.Count);
+            spritesRemapped,
+            spriteMetasUpdated,
+            spritePlan.RemappedFiles.Count,
+            dummyFilesToRemove.Count);
 
         if (scriptsUnresolved > 0)
         {
@@ -251,11 +285,15 @@ internal sealed class UnityRebindService(
             ScriptsUnresolved: scriptsUnresolved,
             ShadersRemapped: shadersRemapped,
             ComputesRemapped: computesRemapped,
-            DummyFilesRemoved: filesToRemove.Count,
+            DummyFilesRemoved: dummyFilesToRemove.Count,
             ScriptsRemappedByDll: remappedByDll
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
-            UnresolvedSamples: unresolvedSamples);
+            UnresolvedSamples: unresolvedSamples,
+            SpritesIndexed: spriteGuidMap.Count,
+            SpritesRemapped: spritesRemapped,
+            SpriteTextureMetasUpdated: spriteMetasUpdated,
+            SpritesRemoved: spritePlan.RemappedFiles.Count);
     }
 
     private static List<string> ResolveSourceRoots(string projectDir, string assetsDir, UnityRebindOptions options)

@@ -516,6 +516,58 @@ public sealed class UnityBootstrapTests : IDisposable
         Assert.Equal("emoji-png-bytes", File.ReadAllText(Path.Combine(targetDir, "Assets", "TextMesh Pro", "Resources", "Sprite Assets", "EmojiOne.png")));
     }
 
+    [Fact]
+    public void InstallExternalPlugin_AppliesCaseInsensitiveExcludesPrunesStaleAndBlocksTraversal()
+    {
+        var fixes = new UnityProjectFixesService();
+        var srcDir = Path.Combine(_temp, "native-plugins");
+        var targetDir = Path.Combine(_temp, "ext-target");
+        Directory.CreateDirectory(Path.Combine(srcDir, "UnityOpenXR"));
+        Directory.CreateDirectory(Path.Combine(srcDir, "MicrosoftOpenXRPlugin"));
+        Directory.CreateDirectory(targetDir);
+
+        File.WriteAllText(Path.Combine(srcDir, "steam_api64.dll"), "steam");
+        File.WriteAllText(Path.Combine(srcDir, "OVRPlugin.dll"), "ovr");
+        File.WriteAllText(Path.Combine(srcDir, "UnityOpenXR", "UnitySubsystemsManifest.json"), "upm");
+        File.WriteAllText(Path.Combine(srcDir, "MicrosoftOpenXRPlugin", "UnitySubsystemsManifest.json"), "ms");
+
+        // Pre-seed stale excluded files from a prior run without exclude
+        var destDir = Path.Combine(targetDir, "Assets", "Plugins", "x86_64");
+        Directory.CreateDirectory(Path.Combine(destDir, "UnityOpenXR"));
+        File.WriteAllText(Path.Combine(destDir, "OVRPlugin.dll"), "stale-ovr");
+        File.WriteAllText(Path.Combine(destDir, "OVRPlugin.dll.meta"), "stale-meta");
+        File.WriteAllText(Path.Combine(destDir, "UnityOpenXR", "UnitySubsystemsManifest.json"), "stale-upm");
+
+        var spec = new ExternalPluginSpec
+        {
+            Source = srcDir,
+            Dest = "Assets/Plugins/x86_64",
+            PreserveMeta = false,
+            Exclude = ["ovrplugin.dll", "UnityOpenXR"],
+        };
+
+        // Dry-run must not copy or prune
+        fixes.InstallExternalPlugin(targetDir, exportedProjectDir: targetDir, spec, dryRun: true);
+        Assert.False(File.Exists(Path.Combine(destDir, "steam_api64.dll")));
+        Assert.True(File.Exists(Path.Combine(destDir, "OVRPlugin.dll")));
+
+        // Apply copies non-excluded files and prunes stale excluded files/dirs + .meta
+        fixes.InstallExternalPlugin(targetDir, exportedProjectDir: targetDir, spec, dryRun: false);
+        Assert.True(File.Exists(Path.Combine(destDir, "steam_api64.dll")));
+        Assert.True(File.Exists(Path.Combine(destDir, "MicrosoftOpenXRPlugin", "UnitySubsystemsManifest.json")));
+        Assert.False(File.Exists(Path.Combine(destDir, "OVRPlugin.dll")));
+        Assert.False(File.Exists(Path.Combine(destDir, "OVRPlugin.dll.meta")));
+        Assert.False(Directory.Exists(Path.Combine(destDir, "UnityOpenXR")));
+
+        // Path traversal / empty dest must fail even in dry-run
+        Assert.Throws<InvalidDataException>(() => fixes.InstallExternalPlugin(
+            targetDir, targetDir, new ExternalPluginSpec { Source = srcDir, Dest = "../escaped", PreserveMeta = false }, dryRun: true));
+        Assert.Throws<InvalidDataException>(() => fixes.InstallExternalPlugin(
+            targetDir, targetDir, new ExternalPluginSpec { Source = srcDir, Dest = "/tmp/abs", PreserveMeta = false }, dryRun: true));
+        Assert.Throws<InvalidDataException>(() => fixes.InstallExternalPlugin(
+            targetDir, targetDir, new ExternalPluginSpec { Source = srcDir, Dest = "  ", PreserveMeta = false }, dryRun: true));
+    }
+
     private static void WriteSyntheticUnityPackage(string path, IEnumerable<(string Name, string Content)> entries)
     {
         using var fs = File.Create(path);

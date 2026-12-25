@@ -207,6 +207,7 @@ public sealed class UnityShaderOverridesAndMigrateTests : IDisposable
             new UnityProjectFiles(),
             new UnityScriptIndexer(NullLogger<UnityScriptIndexer>.Instance),
             new UnityAssetIndexer(),
+            new UnitySpriteRemapService(),
             NullLogger<UnityRebindService>.Instance);
 
         var result = rebind.Rebind(new UnityRebindOptions(

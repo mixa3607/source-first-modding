@@ -16,7 +16,8 @@ internal sealed record BootstrapPrepareResult(
     List<string> ExternalPluginsReplaced,
     int PackagesMerged,
     List<string> PluginsRemoved,
-    List<LocalAssemblyRebindReport> LocalRebinds);
+    List<LocalAssemblyRebindReport> LocalRebinds,
+    AudioMixerParamRecoveryResult? AudioMixerParams = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal sealed record BootstrapResolvePackagesResult(

@@ -25,9 +25,9 @@ Configuration is loaded through the standard `--tool unity-project-bootstrap` la
 
 Phases and invariants:
 
-- **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template` into `targetDir` via `rsync` (never touching `.git`), overlays `primaryAssembly` (skipped when `null`) and `localAssemblies` (rebinding local assemblies in-process), replaces `externalPlugins`, merges `packages` into `Packages/manifest.json`, and deletes `removePlugins`.
+- **`prepare`**: incrementally syncs `ExportedProject/{Assets,Packages,ProjectSettings}` and `unity-project/template` into `targetDir` via `rsync` (never touching `.git`), overlays `primaryAssembly` (skipped when `null`) and `localAssemblies` (rebinding local assemblies in-process), replaces `externalPlugins` (supporting optional glob `exclude` lists on directories), merges `packages` into `Packages/manifest.json`, deletes `removePlugins`, and recovers `AudioMixer` exposed parameter names by matching AssetRipper placeholder CRC-32 hashes against C# / IL2CPP string literals.
 - **`resolve-packages`**: runs `Tools/unity.sh compile` once (passing `UNITY_EXE` from `unityProject.unityExe` or `UNITY_EXE` env) to populate `Library/PackageCache` and fails fast on UPM resolution errors.
-- **`rebind`**: unpacks `unpackPackageResources`, runs `unity rebind` in-process across `rebindPlugins` (plus `BuiltInPackages` and optional dummy shader/compute remapping, deleting remapped shadowed shader/compute copies), deletes rebound stub DLLs + `.meta`, validates `sourceSha256` and overlays committed overrides from `datasets.reconstructedShadersRoot` (`extracted/reconstructed-shaders/overrides/`, preserving `.shader.meta`), and reports `remainingDummyShaders` still needing reconstruction.
+- **`rebind`**: unpacks `unpackPackageResources`, runs `unity rebind` in-process across `rebindPlugins` (plus `BuiltInPackages`, optional dummy shader/compute remapping, and tight-trimmed 1:1 sprite remapping via `remapSprites`), deletes rebound stub DLLs + `.meta`, validates `sourceSha256` and overlays committed overrides from `datasets.reconstructedShadersRoot` (`extracted/reconstructed-shaders/overrides/`, preserving `.shader.meta`), and reports `remainingDummyShaders` still needing reconstruction.
 - **`verify-compile`**: runs `Tools/unity.sh compile` and summarizes `Logs/batch-compile.log` in-process via `unity parse-log`.
 
 Exit codes: `0` on success, `1` when final Unity compilation reports errors, `2` on invalid configuration or failed bootstrap phase.
@@ -78,7 +78,7 @@ Builds `unity-assets.sqlite` from [`Sfm.AssetRipper`](../../Sfm.AssetRipper/READ
 Rewrites Unity YAML asset references in-place inside `<project>/Assets` and `<project>/ProjectSettings`:
 
 - Precompiled DLL `MonoScript` references (`{fileID: MD4(115, ns, type), guid: <dllGuid>, type: 3}`) to `.cs` script GUIDs (`{fileID: 11500000, guid: <csGuid>, type: 3}`), targeting `--dll-meta` files and/or `--dll-meta-dir` directories (minus `--exclude-dll`) and indexing `.cs` files via Roslyn from `--source-dir` (defaults to `<project>/Library/PackageCache` + `<project>/Assets`, plus `--unity-data` `BuiltInPackages` when specified).
-- Dummy `.shader` and ComputeShader `.asset` GUIDs to real `.shader` / `.compute` assets when `--remap-shaders` / `--dummy-shader-dir` or `--remap-computes` / `--dummy-compute-dir` is passed, removing remapped dummy copies (+ `.meta`) unless `--dry-run` is set.
+- Dummy `.shader`, ComputeShader `.asset`, and 1:1 tight-trimmed standalone `Sprite` `.asset` GUIDs to real `.shader` / `.compute` / native `Texture2D` Single-mode sprites when `--remap-shaders` / `--dummy-shader-dir`, `--remap-computes` / `--dummy-compute-dir`, or `--remap-sprites` is passed, removing remapped copies (+ `.meta`) unless `--dry-run` is set.
 
 ```sh
 ./tools/sfm-tools.sh unity rebind \
@@ -88,7 +88,7 @@ Rewrites Unity YAML asset references in-place inside `<project>/Assets` and `<pr
   [--source-dir /path/to/sources] [--unity-data /path/to/Editor/Data] \
   [--remap-shaders] [--dummy-shader-dir /path/to/Assets/Shader] \
   [--remap-computes] [--dummy-compute-dir /path/to/Assets/ComputeShader] \
-  [--dry-run] [--fail-on-unresolved]
+  [--remap-sprites] [--dry-run] [--fail-on-unresolved]
 ```
 
 ### `unity extract-shaders`

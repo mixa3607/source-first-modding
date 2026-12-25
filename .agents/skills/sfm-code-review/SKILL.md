@@ -30,7 +30,7 @@ When delegating to parallel subagents:
 
 ## 3. Two-Pass Review Before Committing
 
-Run `./tools/check.sh` (including `hygiene`), then run **both** passes over the full `git diff`:
+Run `./tools/check.sh` (including `hygiene`), then launch **two independent read-only subagents in parallel** (`research` type, fresh context) to review the full `git diff` — one owning **Pass A** and one owning **Pass B**. Do not substitute an in-context self-review for independent subagents. Fix every valid Critical/High/Medium finding and re-run `./tools/check.sh` before committing.
 
 ### Pass A — Correctness & Boundaries
 - Edge cases, error propagation (no silent `catch {}`), concurrency/disposal races, and idempotency.

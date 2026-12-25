@@ -15,7 +15,7 @@ internal sealed class UnityProjectFiles
     private static readonly HashSet<string> AllYamlExtensionSet = new(StringComparer.OrdinalIgnoreCase)
     {
         ".unity", ".prefab", ".asset", ".controller", ".mat", ".anim", ".overrideController", ".playable", ".signal",
-        ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture",
+        ".mixer", ".mask", ".flare", ".lighting", ".terrainlayer", ".rendertexture", ".spriteatlas", ".spriteatlasv2",
     };
 
     public IReadOnlySet<string> AllYamlExtensions => AllYamlExtensionSet;
@@ -72,7 +72,7 @@ internal sealed class UnityProjectFiles
         return new YamlBatchStats(filesScanned, filesModified);
     }
 
-    private static void WriteYamlSafely(string fullPath, UnityYamlFile yaml)
+    internal static void WriteYamlSafely(string fullPath, UnityYamlFile yaml)
     {
         var content = yaml.ToYamlString();
         var encoding = yaml.HasBom ? FileOps.Utf8Bom : FileOps.Utf8NoBom;
