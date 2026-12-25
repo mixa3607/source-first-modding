@@ -432,16 +432,14 @@ public static class DxbcReflectionInspector
 
                 var tDesc = variable.VariableType.Description;
                 var isMatrix = tDesc.Class is ShaderVariableClass.MatrixRows or ShaderVariableClass.MatrixColumns;
-                var rows = Math.Max(1, (int)tDesc.RowCount);
-                var cols = Math.Max(1, (int)tDesc.ColumnCount);
-                var arraySize = (int)tDesc.ElementCount;
                 layout.Vars.Add(new ShaderVarBinding(
                     vDesc.Name,
                     (int)vDesc.StartOffset,
                     isMatrix,
-                    rows,
-                    cols,
-                    arraySize));
+                    Math.Max(1, (int)tDesc.RowCount),
+                    Math.Max(1, (int)tDesc.ColumnCount),
+                    (int)tDesc.ElementCount,
+                    BindingValidator.ToParamType(tDesc.Type)));
             }
 
             bindings.ConstantBuffers[cbDesc.Name] = layout;

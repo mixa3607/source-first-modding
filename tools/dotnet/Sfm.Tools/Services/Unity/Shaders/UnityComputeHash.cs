@@ -73,6 +73,24 @@ internal static class UnityComputeHash
                         }
 
                         writer.WriteEndArray();
+                        if (cb.Matrices.Count > 0)
+                        {
+                            writer.WriteStartArray("matrices");
+                            foreach (var m in cb.Matrices)
+                            {
+                                writer.WriteStartObject();
+                                writer.WriteString("name", m.Name);
+                                writer.WriteNumber("offset", m.Offset);
+                                writer.WriteNumber("rows", m.Rows);
+                                writer.WriteNumber("cols", m.Cols);
+                                writer.WriteNumber("arraySize", m.ArraySize);
+                                writer.WriteNumber("type", m.Type);
+                                writer.WriteEndObject();
+                            }
+
+                            writer.WriteEndArray();
+                        }
+
                         writer.WriteEndObject();
                     }
 

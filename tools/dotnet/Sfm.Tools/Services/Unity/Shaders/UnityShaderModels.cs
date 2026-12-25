@@ -22,7 +22,8 @@ public sealed record ShaderMatrixField(
     string Reg,
     int Rows,
     int Cols,
-    int ArraySize);
+    int ArraySize,
+    int Type = 0);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderConstantBuffer(

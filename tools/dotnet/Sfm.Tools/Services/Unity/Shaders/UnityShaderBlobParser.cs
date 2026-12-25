@@ -17,6 +17,7 @@ internal static class UnityShaderBlobParser
         int Type,
         int Rows,
         int Cols,
+        bool IsMatrix,
         int ArraySize,
         int Offset);
 
@@ -259,37 +260,25 @@ internal static class UnityShaderBlobParser
         }
     }
 
-    private static RawCbParam ReadCbParam(ref BlobReader reader, int baseOffset = 0, string? structPrefix = null)
+    private static RawCbParam ReadCbParam(ref BlobReader reader)
     {
         var name = reader.ReadAlignedString();
         var type = reader.ReadI32();
         var rows = reader.ReadI32();
         var cols = reader.ReadI32();
+        var isMatrix = reader.ReadI32() != 0;
         var arraySize = reader.ReadI32();
-        _ = reader.ReadI32(); // unknown flag
-        var offset = baseOffset + reader.ReadI32();
-        var qualified = string.IsNullOrEmpty(structPrefix) ? name : $"{structPrefix}.{name}";
-        return new RawCbParam(qualified, type, rows, cols, arraySize, offset);
+        return new RawCbParam(name, type, rows, cols, isMatrix, arraySize, reader.ReadI32());
     }
 
     private static void AddCbParam(
-        RawCbParam param,
-        List<ShaderBufferField> fields,
-        List<ShaderMatrixField> matrices,
-        bool forceMatrix = false,
-        bool forceField = false)
+        RawCbParam param, List<ShaderBufferField> fields, List<ShaderMatrixField> matrices,
+        bool forceMatrix = false, bool forceField = false)
     {
-        if (forceMatrix || (!forceField && param.Rows > 1))
-        {
-            matrices.Add(new ShaderMatrixField(
-                param.Name, param.Offset, (param.Offset / 16).ToString(), param.Rows, param.Cols, param.ArraySize));
-        }
+        if (forceMatrix || (!forceField && (param.IsMatrix || param.Rows > 1)))
+            matrices.Add(new ShaderMatrixField(param.Name, param.Offset, (param.Offset / 16).ToString(), param.Rows, param.Cols, param.ArraySize, param.Type));
         else
-        {
-            fields.Add(new ShaderBufferField(
-                param.Name, param.Offset, (param.Offset / 16).ToString(), (param.Offset % 16) / 4,
-                param.Rows, param.Cols, param.ArraySize, param.Type));
-        }
+            fields.Add(new ShaderBufferField(param.Name, param.Offset, (param.Offset / 16).ToString(), (param.Offset % 16) / 4, param.Rows, param.Cols, param.ArraySize, param.Type));
     }
 
     private static void ReadBindingTable(ref BlobReader reader, ShaderSubProgramParams result, bool deduplicate)
@@ -373,11 +362,20 @@ internal static class UnityShaderBlobParser
                 {
                     var structName = reader.ReadAlignedString();
                     var structOffset = reader.ReadI32();
-                    _ = reader.ReadI32(); // structArraySize
-                    _ = reader.ReadI32(); // structSize
+                    var structArraySize = reader.ReadI32();
+                    var structSize = reader.ReadI32();
                     var memberCount = (int)reader.ReadU32();
+                    var members = new List<RawCbParam>(memberCount);
                     for (var m = 0; m < memberCount; m++)
-                        AddCbParam(ReadCbParam(ref reader, structOffset, structName), fields, matrices);
+                        members.Add(ReadCbParam(ref reader));
+                    var count = structArraySize > 1 && structSize > 0 ? Math.Min(structArraySize, 256) : 1;
+                    for (var elem = 0; elem < count; elem++)
+                    {
+                        var prefix = count > 1 ? $"{structName}[{elem}]" : structName;
+                        var elemBase = structOffset + (elem * structSize);
+                        foreach (var mem in members)
+                            AddCbParam(mem with { Name = $"{prefix}.{mem.Name}", Offset = elemBase + mem.Offset }, fields, matrices);
+                    }
                 }
 
                 if (!string.IsNullOrEmpty(name) || fields.Count > 0 || matrices.Count > 0)
@@ -413,28 +411,48 @@ internal static class UnityShaderBlobParser
                 var fields = new List<ShaderBufferField>();
                 var matrices = new List<ShaderMatrixField>();
 
-                if (cb.TryGetProperty("m_VectorParams", out var vecs) && vecs.ValueKind == JsonValueKind.Array)
+                void ReadJsonMembers(JsonElement owner, string vecProp, string matProp, int baseOff, string? prefix)
                 {
-                    foreach (var v in vecs.EnumerateArray())
+                    if (owner.TryGetProperty(vecProp, out var vecs) && vecs.ValueKind == JsonValueKind.Array)
                     {
-                        var offset = v.TryGetProperty("m_OffsetInConstantBuffer", out var o) ? o.GetInt32() : 0;
-                        var dim = v.TryGetProperty("m_Dim", out var d) ? d.GetInt32() : 4;
-                        var arraySize = v.TryGetProperty("m_ArraySize", out var a) ? a.GetInt32() : 0;
-                        var type = v.TryGetProperty("m_Type", out var t) ? t.GetInt32() : 0;
-                        fields.Add(new ShaderBufferField(
-                            ResolveName(v), offset, (offset / 16).ToString(), (offset % 16) / 4, 1, dim, arraySize, type));
+                        foreach (var v in vecs.EnumerateArray())
+                        {
+                            var off = baseOff + (v.TryGetProperty("m_OffsetInConstantBuffer", out var o) ? o.GetInt32() : 0);
+                            var dim = v.TryGetProperty("m_Dim", out var d) ? d.GetInt32() : 4;
+                            var arr = v.TryGetProperty("m_ArraySize", out var a) ? a.GetInt32() : 0;
+                            var type = v.TryGetProperty("m_Type", out var t) ? t.GetInt32() : 0;
+                            var fn = prefix is null ? ResolveName(v) : $"{prefix}.{ResolveName(v)}";
+                            fields.Add(new ShaderBufferField(fn, off, (off / 16).ToString(), (off % 16) / 4, 1, dim, arr, type));
+                        }
+                    }
+
+                    if (owner.TryGetProperty(matProp, out var mats) && mats.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var m in mats.EnumerateArray())
+                        {
+                            var off = baseOff + (m.TryGetProperty("m_OffsetInConstantBuffer", out var o) ? o.GetInt32() : 0);
+                            var rows = m.TryGetProperty("m_RowCount", out var r) ? r.GetInt32() : 4;
+                            var arr = m.TryGetProperty("m_ArraySize", out var a) ? a.GetInt32() : 0;
+                            var type = m.TryGetProperty("m_Type", out var t) ? t.GetInt32() : 0;
+                            var mn = prefix is null ? ResolveName(m) : $"{prefix}.{ResolveName(m)}";
+                            matrices.Add(new ShaderMatrixField(mn, off, (off / 16).ToString(), rows, 4, arr, type));
+                        }
                     }
                 }
 
-                if (cb.TryGetProperty("m_MatrixParams", out var mats) && mats.ValueKind == JsonValueKind.Array)
+                ReadJsonMembers(cb, "m_VectorParams", "m_MatrixParams", 0, null);
+                if (cb.TryGetProperty("m_StructParams", out var structs) && structs.ValueKind == JsonValueKind.Array)
                 {
-                    foreach (var m in mats.EnumerateArray())
+                    foreach (var st in structs.EnumerateArray())
                     {
-                        var offset = m.TryGetProperty("m_OffsetInConstantBuffer", out var o) ? o.GetInt32() : 0;
-                        var rows = m.TryGetProperty("m_RowCount", out var r) ? r.GetInt32() : 4;
-                        var arraySize = m.TryGetProperty("m_ArraySize", out var a) ? a.GetInt32() : 0;
-                        matrices.Add(new ShaderMatrixField(
-                            ResolveName(m), offset, (offset / 16).ToString(), rows, 4, arraySize));
+                        var stName = ResolveName(st);
+                        var stOff = st.TryGetProperty("m_Index", out var idx) ? idx.GetInt32()
+                            : st.TryGetProperty("m_OffsetInConstantBuffer", out var o) ? o.GetInt32() : 0;
+                        var stArr = st.TryGetProperty("m_ArraySize", out var a) ? a.GetInt32() : 0;
+                        var stSize = st.TryGetProperty("m_StructSize", out var sz) ? sz.GetInt32() : 0;
+                        var count = stArr > 1 && stSize > 0 ? Math.Min(stArr, 256) : 1;
+                        for (var elem = 0; elem < count; elem++)
+                            ReadJsonMembers(st, "m_VectorMembers", "m_MatrixMembers", stOff + (elem * stSize), count > 1 ? $"{stName}[{elem}]" : stName);
                     }
                 }
 

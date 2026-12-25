@@ -328,7 +328,7 @@ internal static class UnityCorpusContractBuilder
             var matrices = new List<ShaderBufferField>();
             foreach (var v in cb.Vars)
             {
-                var item = new ShaderBufferField(v.Name, v.Offset, v.Rows, v.Cols, v.ArraySize);
+                var item = new ShaderBufferField(v.Name, v.Offset, v.Rows, v.Cols, v.ArraySize, Type: v.DataType is { } dt ? (int)dt : null);
                 if (v.IsMatrix)
                     matrices.Add(item);
                 else

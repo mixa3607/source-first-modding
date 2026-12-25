@@ -163,6 +163,7 @@ internal static class UnityShaderVariantSelector
 
                     var penalty = (kws.Contains("INSTANCING_ON") ? 10 : 0) +
                                   (kws.Contains("DOTS_INSTANCING_ON") ? 5 : 0) +
+                                  (kws.Contains("STEREO_INSTANCING_ON") ? 10 : 0) +
                                   kws.Count;
                     if (best is null || penalty < best.Value.Penalty)
                         best = (penalty, sp);
@@ -171,6 +172,36 @@ internal static class UnityShaderVariantSelector
                 if (best is not null)
                     AddIfNew($"kw_{targetKw}", best.Value.SubProgram);
             }
+        }
+
+        // 3. On any pass with STEREO_INSTANCING_ON, pick a minimal stereo variant (plus SOFTPARTICLES_ON + stereo if present).
+        {
+            (int Penalty, ShaderSubProgramRef SubProgram)? bestStereo = null;
+            (int Penalty, ShaderSubProgramRef SubProgram)? bestSoftStereo = null;
+            foreach (var (sp, kws) in subPrograms)
+            {
+                if (!kws.Contains("STEREO_INSTANCING_ON"))
+                    continue;
+
+                var penalty = (kws.Contains("INSTANCING_ON") ? 10 : 0) +
+                              (kws.Contains("DOTS_INSTANCING_ON") ? 5 : 0) +
+                              kws.Count;
+                if (kws.Contains("SOFTPARTICLES_ON"))
+                {
+                    if (bestSoftStereo is null || penalty < bestSoftStereo.Value.Penalty)
+                        bestSoftStereo = (penalty, sp);
+                }
+                else
+                {
+                    if (bestStereo is null || penalty < bestStereo.Value.Penalty)
+                        bestStereo = (penalty, sp);
+                }
+            }
+
+            if (bestStereo is not null)
+                AddIfNew("kw_STEREO_INSTANCING_ON", bestStereo.Value.SubProgram);
+            if (bestSoftStereo is not null)
+                AddIfNew("kw_SOFTPARTICLES_ON__STEREO_INSTANCING_ON", bestSoftStereo.Value.SubProgram);
         }
 
         return picked;

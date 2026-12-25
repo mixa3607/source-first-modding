@@ -20,7 +20,8 @@ public sealed record ShaderVarBinding(
     bool IsMatrix,
     int Rows,
     int Cols,
-    int ArraySize);
+    int ArraySize,
+    UscShaderParamType? DataType = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]

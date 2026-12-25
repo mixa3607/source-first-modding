@@ -380,7 +380,7 @@ internal static class UnityComputeAssetParser
 
                     if (rows > 1 && cols > 1)
                     {
-                        matrices.Add(new ShaderMatrixField(pName, offset, reg, rows, cols, arraySize));
+                        matrices.Add(new ShaderMatrixField(pName, offset, reg, rows, cols, arraySize, type));
                     }
                     else
                     {

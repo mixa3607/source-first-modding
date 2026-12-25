@@ -38,9 +38,9 @@ public sealed class ComputeKernelParams
                     cb.Name,
                     cb.Size,
                     cb.Fields.Select(f => new Sfm.Common.Models.ShaderBufferField(
-                        f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg)).ToList(),
+                        f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg, f.Type)).ToList(),
                     cb.Matrices.Select(m => new Sfm.Common.Models.ShaderBufferField(
-                        m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg)).ToList()))
+                        m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg, m.Type)).ToList()))
                 .ToList(),
             Textures: Textures
                 .Select(t => new Sfm.Common.Models.ShaderTextureBinding(t.Name, t.BindPoint, t.SamplerBindPoint))

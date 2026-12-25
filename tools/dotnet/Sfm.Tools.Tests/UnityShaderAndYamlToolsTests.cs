@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Sfm.Common.Models;
 using CommonModels = Sfm.Common.Models;
 using Sfm.Tools.Services.Unity.Shaders;
+using ToolsShaders = Sfm.Tools.Services.Unity.Shaders;
 using Xunit;
 
 namespace Sfm.Tools.Tests;
@@ -703,6 +704,202 @@ public sealed class UnityShaderAndYamlToolsTests : IDisposable
         Assert.NotNull(computeRoundTrip.Kernels[0].UavDiffs);
         Assert.Single(computeRoundTrip.Kernels[0].UavDiffs!);
         Assert.Equal(4, computeRoundTrip.Kernels[0].UavDiffs![0].BitwiseMismatches);
+    }
+
+    [Fact]
+    public void UnityShaderBlobParserExpandsStructParameterArraysIn2021BlobAndCommonParams()
+    {
+        // 1. Parameter blob (Unity 2021+): StructParameter array _Lights[3] (stride 16) at offset 32.
+        using var ms = new MemoryStream();
+        WriteU32(ms, 1u); // version
+        WriteU32(ms, 1u); // cbCount
+        WriteAlignedString(ms, "LightBuf");
+        WriteI32(ms, 80); // cb size
+        WriteU32(ms, 0u); // fieldCount
+        WriteU32(ms, 1u); // structCount
+        WriteAlignedString(ms, "_Lights");
+        WriteI32(ms, 32); // structOffset
+        WriteI32(ms, 3);  // structArraySize
+        WriteI32(ms, 16); // structSize
+        WriteU32(ms, 1u); // memberCount
+        // Member: color (float4) at relative offset 0
+        WriteAlignedString(ms, "color");
+        WriteI32(ms, 0); // type=Float
+        WriteI32(ms, 1); // rows
+        WriteI32(ms, 4); // cols
+        WriteI32(ms, 0); // arraySize
+        WriteI32(ms, 0); // offset
+        WriteU32(ms, 0u); // bindingCount
+
+        var paramBlob = ms.ToArray();
+        using var chunkMs = new MemoryStream();
+        WriteU32(chunkMs, 202012090u); // Unity 2021+ subprogram version
+        for (var i = 0; i < 5; i++)
+            WriteU32(chunkMs, 0u);
+        WriteU32(chunkMs, 0u); // keywords count
+        WriteU32(chunkMs, 0u); // code bytes len
+        var chunk = chunkMs.ToArray();
+
+        var merged = UnityShaderBlobParser.ParseSubProgramEntry(
+            chunk: chunk,
+            paramBlob: paramBlob);
+        var cb = Assert.Single(merged.Params.ConstantBuffers);
+        Assert.Equal(3, cb.Fields.Count);
+        Assert.Equal(32, cb.Fields[0].Offset);
+        Assert.Equal(48, cb.Fields[1].Offset);
+        Assert.Equal(64, cb.Fields[2].Offset);
+
+        // 2. CommonParameters JSON with m_StructParams (array of 2 structs, stride 16)
+        const string commonJson = """
+            {
+              "m_ConstantBuffers": [
+                {
+                  "m_NameIndex": 0,
+                  "m_Size": 64,
+                  "m_VectorParams": [],
+                  "m_MatrixParams": [],
+                  "m_StructParams": [
+                    {
+                      "m_NameIndex": 1,
+                      "m_Index": 16,
+                      "m_ArraySize": 2,
+                      "m_StructSize": 16,
+                      "m_VectorMembers": [
+                        { "m_NameIndex": 2, "m_OffsetInConstantBuffer": 0, "m_Dim": 4, "m_ArraySize": 0, "m_Type": 0 }
+                      ],
+                      "m_MatrixMembers": []
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        using var doc = JsonDocument.Parse(commonJson);
+        var names = new Dictionary<int, string> { [0] = "LightBuf", [1] = "_Lights", [2] = "pos" };
+        var fromCommon = UnityShaderBlobParser.ParseSubProgramEntry(
+            chunk: chunk,
+            paramBlob: default,
+            commonParameters: doc.RootElement,
+            invNameIndices: names);
+        var commonCb = Assert.Single(fromCommon.Params.ConstantBuffers);
+        Assert.Equal(2, commonCb.Fields.Count);
+        Assert.Equal(16, commonCb.Fields[0].Offset);
+        Assert.Equal(32, commonCb.Fields[1].Offset);
+    }
+
+    [Fact]
+    public void UnityComputeHashIncludesConstantBufferMatrices()
+    {
+        var p1 = new ComputeKernelParams();
+        p1.ConstantBuffers.Add(new ToolsShaders.ShaderConstantBuffer(
+            "$Globals", 64, [], [new ShaderMatrixField("_MatA", 0, "[0]", 4, 4, 0)]));
+        var p2 = new ComputeKernelParams();
+        p2.ConstantBuffers.Add(new ToolsShaders.ShaderConstantBuffer(
+            "$Globals", 64, [], [new ShaderMatrixField("_MatB", 0, "[0]", 4, 4, 0)]));
+
+        var k1 = new ComputeKernelMeta(0, "CSMain", [], [], [], [new ComputeVariantMeta("base", [], [8u, 8u, 1u], 0u, "a.dxbc", "a.hlsl", 4, p1)]);
+        var k2 = new ComputeKernelMeta(0, "CSMain", [], [], [], [new ComputeVariantMeta("base", [], [8u, 8u, 1u], 0u, "a.dxbc", "a.hlsl", 4, p2)]);
+
+        var h1 = UnityComputeHash.ComputeSourceSha256("Test", [(k1, [new byte[] { 1, 2, 3, 4 }])]);
+        var h2 = UnityComputeHash.ComputeSourceSha256("Test", [(k2, [new byte[] { 1, 2, 3, 4 }])]);
+        Assert.NotEqual(h1, h2);
+    }
+
+    [Fact]
+    public void UnityShaderBlobParserReadsIsMatrixAndArraySizeInParamBlob()
+    {
+        using var ms = new MemoryStream();
+        WriteU32(ms, 202012090u);
+        WriteU32(ms, 1u); // cbCount
+        WriteAlignedString(ms, "UnityStereoGlobals");
+        WriteI32(ms, 1088);
+        WriteU32(ms, 3u); // fieldCount
+
+        // Matrix array: unity_StereoMatrixVP[2] (isMatrix=1, arraySize=2, offset=384)
+        WriteAlignedString(ms, "unity_StereoMatrixVP");
+        WriteI32(ms, 0); // type=Float
+        WriteI32(ms, 4); // rows
+        WriteI32(ms, 4); // cols
+        WriteI32(ms, 1); // isMatrix
+        WriteI32(ms, 2); // arraySize
+        WriteI32(ms, 384); // offset
+
+        // Single matrix: unity_MatrixVP (isMatrix=1, arraySize=0, offset=272)
+        WriteAlignedString(ms, "unity_MatrixVP");
+        WriteI32(ms, 0);
+        WriteI32(ms, 4);
+        WriteI32(ms, 4);
+        WriteI32(ms, 1); // isMatrix
+        WriteI32(ms, 0); // arraySize
+        WriteI32(ms, 272);
+
+        // Vector array: unity_LightColor[8] (isMatrix=0, arraySize=8, offset=112)
+        WriteAlignedString(ms, "unity_LightColor");
+        WriteI32(ms, 0);
+        WriteI32(ms, 1);
+        WriteI32(ms, 4);
+        WriteI32(ms, 0); // isMatrix
+        WriteI32(ms, 8); // arraySize
+        WriteI32(ms, 112);
+
+        WriteU32(ms, 0u); // structCount
+        WriteU32(ms, 0u); // bindCount
+
+        using var chunkMs = new MemoryStream();
+        WriteU32(chunkMs, 202012090u);
+        for (var i = 0; i < 5; i++)
+            WriteU32(chunkMs, 0u);
+        WriteU32(chunkMs, 0u);
+        WriteU32(chunkMs, 0u);
+
+        var parsed = UnityShaderBlobParser.ParseSubProgramEntry(chunkMs.ToArray(), ms.ToArray());
+        var cb = Assert.Single(parsed.Params.ConstantBuffers);
+        Assert.Equal(2, cb.Matrices.Count);
+        Assert.Equal(2, cb.Matrices.Single(m => m.Name == "unity_StereoMatrixVP").ArraySize);
+        Assert.Equal(0, cb.Matrices.Single(m => m.Name == "unity_MatrixVP").ArraySize);
+        var lightColor = Assert.Single(cb.Fields);
+        Assert.Equal("unity_LightColor", lightColor.Name);
+        Assert.Equal(8, lightColor.ArraySize);
+    }
+
+    [Fact]
+    public void UnityShaderVariantSelectorPicksStereoVariantsPerPassAndSoftParticlesStereo()
+    {
+        static ResolvedShaderSubProgram MakeVariant(int blobIndex, params string[] keywords)
+        {
+            using var doc = JsonDocument.Parse($$"""{"m_BlobIndex": {{blobIndex}}}""");
+            return new ResolvedShaderSubProgram(
+                new ShaderSubProgramRef(doc.RootElement.Clone(), null),
+                [.. keywords]);
+        }
+
+        List<ResolvedShaderSubProgram> pass0 =
+        [
+            MakeVariant(1),
+            MakeVariant(2, "FOG_EXP2"),
+            MakeVariant(3, "SOFTPARTICLES_ON"),
+            MakeVariant(4, "STEREO_INSTANCING_ON"),
+            MakeVariant(5, "FOG_EXP2", "STEREO_INSTANCING_ON"),
+            MakeVariant(6, "SOFTPARTICLES_ON", "STEREO_INSTANCING_ON"),
+        ];
+
+        var picked0 = UnityShaderVariantSelector.PickVariants(pass0, passIndex: 0);
+        var byTag0 = picked0.ToDictionary(x => x.Tag, x => x.SubProgram.Element.GetProperty("m_BlobIndex").GetInt32());
+        Assert.Equal(1, byTag0["base"]);
+        Assert.Equal(3, byTag0["feat_SOFTPARTICLES_ON"]);
+        Assert.Equal(2, byTag0["kw_FOG_EXP2"]);
+        Assert.Equal(4, byTag0["kw_STEREO_INSTANCING_ON"]);
+        Assert.Equal(6, byTag0["kw_SOFTPARTICLES_ON__STEREO_INSTANCING_ON"]);
+
+        List<ResolvedShaderSubProgram> pass1 =
+        [
+            MakeVariant(10, "POINT"),
+            MakeVariant(11, "POINT", "STEREO_INSTANCING_ON"),
+        ];
+        var picked1 = UnityShaderVariantSelector.PickVariants(pass1, passIndex: 1);
+        var byTag1 = picked1.ToDictionary(x => x.Tag, x => x.SubProgram.Element.GetProperty("m_BlobIndex").GetInt32());
+        Assert.Equal(10, byTag1["base"]);
+        Assert.Equal(11, byTag1["kw_STEREO_INSTANCING_ON"]);
     }
 
     private static void WriteAlignedString(Stream s, string value)

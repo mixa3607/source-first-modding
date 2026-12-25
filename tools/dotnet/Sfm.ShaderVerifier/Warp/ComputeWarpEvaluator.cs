@@ -96,7 +96,7 @@ internal sealed class ComputeWarpEvaluator : IDisposable
                 return new ComputeWarpEvalResult { Ok = false, Error = "Compute kernel declares no UAV outputs to verify." };
 
             var (gx, gy, gz) = ResolveDispatchDimensions(origCsInfo, pairedUavs, explicitDispatch);
-            var sharedSrvFields = BuildSharedSrvStructFields(origCsB, origCsInfo, newCsB, newCsInfo);
+            var sharedSrvMeta = UavPairing.BuildSharedSrvMetadata((newCsB, newCsInfo), (origCsB, origCsInfo));
             var computeHints = ProbeUniforms.BuildComputeDimensionHints();
 
             using var origShader = _device.CreateComputeShader(origCs);
@@ -127,17 +127,17 @@ internal sealed class ComputeWarpEvaluator : IDisposable
                 {
                     foreach (var pair in pairedUavs)
                     {
-                        origUavs.Add(_buffers.CreateUav(pair.LogicalName, frame, pair.OrigReflection, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
-                        newUavs.Add(_buffers.CreateUav(pair.LogicalName, frame, pair.NewReflection, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
+                        origUavs.Add(_buffers.CreateUav(pair.LogicalName, frame, pair.OrigReflection with { ComponentCount = pair.EffectiveComponentCount }, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
+                        newUavs.Add(_buffers.CreateUav(pair.LogicalName, frame, pair.NewReflection with { ComponentCount = pair.EffectiveComponentCount }, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
                     }
 
                     var (origReadbacks, origStats) = DispatchOne(
                         origShader, origCsB, origCsInfo.Reflection, origResolvedTextures,
-                        origUavs, pairedUavs, isOrig: true, sharedSrvFields, env, frame, gx, gy, gz);
+                        origUavs, pairedUavs, isOrig: true, sharedSrvMeta, env, frame, gx, gy, gz);
 
                     var (newReadbacks, newStats) = DispatchOne(
                         newShader, newCsB, newCsInfo.Reflection, newResolvedTextures,
-                        newUavs, pairedUavs, isOrig: false, sharedSrvFields, env, frame, gx, gy, gz);
+                        newUavs, pairedUavs, isOrig: false, sharedSrvMeta, env, frame, gx, gy, gz);
 
                     csInvOrig += origStats.CSInvocations;
                     csInvNew += newStats.CSInvocations;
@@ -203,7 +203,7 @@ internal sealed class ComputeWarpEvaluator : IDisposable
         List<SyntheticUavInstance> uavs,
         List<PairedUavSpec> pairedUavs,
         bool isOrig,
-        Dictionary<string, IReadOnlyList<ReflectedBufferField>> sharedSrvFields,
+        Dictionary<string, SharedSrvMetadata> sharedSrvMeta,
         Dictionary<string, float[]> env,
         int frameIdx,
         uint gx,
@@ -255,14 +255,7 @@ internal sealed class ComputeWarpEvaluator : IDisposable
 
                 if (srvRefl.IsBuffer)
                 {
-                    var logicalName = bufferNameBySlot.TryGetValue(slot, out var contractName)
-                        ? contractName
-                        : !string.IsNullOrEmpty(srvRefl.ReflectedName)
-                            ? srvRefl.ReflectedName
-                            : $"t{slot}";
-
-                    sharedSrvFields.TryGetValue(logicalName, out var sharedFields);
-                    var bufEntry = _buffers.GetOrCreateBufferSrv(logicalName, frameIdx, srvRefl, sharedFields);
+                    var bufEntry = UavPairing.ResolveBufferSrv(_buffers, slot, srvRefl, bufferNameBySlot, sharedSrvMeta, frameIdx);
                     _context.CSSetShaderResource((uint)slot, bufEntry.Srv);
                     boundSrvs.Add(slot);
                 }
@@ -405,40 +398,6 @@ internal sealed class ComputeWarpEvaluator : IDisposable
     }
 
     private static uint CeilDiv(uint a, uint b) => (a + b - 1u) / b;
-
-    private static Dictionary<string, IReadOnlyList<ReflectedBufferField>> BuildSharedSrvStructFields(
-        CompiledStageBindings origB,
-        DxbcStageInfo origInfo,
-        CompiledStageBindings newB,
-        DxbcStageInfo newInfo)
-    {
-        var map = new Dictionary<string, IReadOnlyList<ReflectedBufferField>>(StringComparer.Ordinal);
-        Collect(newB, newInfo, map);
-        Collect(origB, origInfo, map);
-        return map;
-
-        static void Collect(
-            CompiledStageBindings bindings,
-            DxbcStageInfo info,
-            Dictionary<string, IReadOnlyList<ReflectedBufferField>> target)
-        {
-            var nameBySlot = new Dictionary<int, string>();
-            foreach (var b in bindings.Buffers)
-                nameBySlot[b.Slot] = b.Name;
-
-            foreach (var (slot, srv) in info.Reflection.Srvs)
-            {
-                if (srv.StructFields is not { Count: > 0 })
-                    continue;
-                var logicalName = nameBySlot.TryGetValue(slot, out var n)
-                    ? n
-                    : !string.IsNullOrEmpty(srv.ReflectedName)
-                        ? srv.ReflectedName
-                        : $"t{slot}";
-                target.TryAdd(logicalName, srv.StructFields);
-            }
-        }
-    }
 
     public void Dispose()
     {

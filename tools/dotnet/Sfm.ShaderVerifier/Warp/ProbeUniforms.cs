@@ -315,7 +315,7 @@ public static class ProbeUniforms
                     env,
                     probeMode);
 
-            var varType = ResolveVarType(v.Name, stageRefl, propHints);
+            var varType = ResolveVarType(v, stageRefl, propHints);
             WriteVarToBuffer(raw, v, rows, cols, arrayCount, vals, varType);
         }
 
@@ -436,14 +436,25 @@ public static class ProbeUniforms
     }
 
     private static ShaderVariableType ResolveVarType(
-        string name,
+        ShaderVarBinding v,
         StageReflectionInfo stageRefl,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints)
     {
-        if (stageRefl.VariableTypes.TryGetValue(name, out var reflected))
+        if (stageRefl.VariableTypes.TryGetValue(v.Name, out var reflected))
             return reflected;
 
-        return propHints.TryGetValue(name, out var prop) && prop.Type == 5
+        if (v.DataType is { } dataType)
+        {
+            return dataType switch
+            {
+                UscShaderParamType.Int or UscShaderParamType.Short => ShaderVariableType.Int,
+                UscShaderParamType.UInt => ShaderVariableType.UInt,
+                UscShaderParamType.Bool => ShaderVariableType.Bool,
+                _ => ShaderVariableType.Float,
+            };
+        }
+
+        return propHints.TryGetValue(v.Name, out var prop) && prop.Type == 5
             ? ShaderVariableType.Int
             : ShaderVariableType.Float;
     }
@@ -495,21 +506,14 @@ public static class ProbeUniforms
         if (off < 0 || off + 4 > raw.Length)
             return;
 
-        switch (varType)
-        {
-            case ShaderVariableType.Int:
-                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), ToBoundedInt(value));
-                break;
-            case ShaderVariableType.UInt:
-                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(off, 4), (uint)Math.Max(0, ToBoundedInt(value)));
-                break;
-            case ShaderVariableType.Bool:
-                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), value > 0.5f ? 1 : 0);
-                break;
-            default:
-                BinaryPrimitives.WriteSingleLittleEndian(raw.AsSpan(off, 4), value);
-                break;
-        }
+        if (BindingValidator.IsSignedInt(varType))
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), ToBoundedInt(value));
+        else if (BindingValidator.IsUnsignedInt(varType))
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(off, 4), (uint)Math.Max(0, ToBoundedInt(value)));
+        else if (varType == ShaderVariableType.Bool)
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(off, 4), value > 0.5f ? 1 : 0);
+        else
+            BinaryPrimitives.WriteSingleLittleEndian(raw.AsSpan(off, 4), value);
     }
 
     private static int ToBoundedInt(float value) =>

@@ -30,6 +30,8 @@ public sealed class UscResponseParserTests
 
         UscResponseParser.ParseBindingLine("cb: $Globals 64", "cb:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLine("const: _Color 16 0 0 1 4 0", "const:", bindings, ref currentCb);
+        UscResponseParser.ParseBindingLine("const: _Face 48 1 0 1 1 0", "const:", bindings, ref currentCb);
+        UscResponseParser.ParseBindingLine("const: _Mask 52 5 0 1 1 0", "const:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLine("const: unity_ObjectToWorld 32 0 1 4 4 0", "const:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLine("cbbind: $Globals 0", "cbbind:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLine("cb: $Globals 96", "cb:", bindings, ref currentCb);
@@ -38,11 +40,16 @@ public sealed class UscResponseParserTests
         Assert.True(bindings.ConstantBuffers.TryGetValue("$Globals", out var cb));
         Assert.Equal(96, cb.Size);
         Assert.Equal(0, cb.Slot);
-        Assert.Equal(2, cb.Vars.Count);
+        Assert.Equal(4, cb.Vars.Count);
         Assert.Equal("_Color", cb.Vars[0].Name);
         Assert.False(cb.Vars[0].IsMatrix);
-        Assert.Equal("unity_ObjectToWorld", cb.Vars[1].Name);
-        Assert.True(cb.Vars[1].IsMatrix);
+        Assert.Equal(UscShaderParamType.Float, cb.Vars[0].DataType);
+        Assert.Equal("_Face", cb.Vars[1].Name);
+        Assert.Equal(UscShaderParamType.Int, cb.Vars[1].DataType);
+        Assert.Equal("_Mask", cb.Vars[2].Name);
+        Assert.Equal(UscShaderParamType.UInt, cb.Vars[2].DataType);
+        Assert.Equal("unity_ObjectToWorld", cb.Vars[3].Name);
+        Assert.True(cb.Vars[3].IsMatrix);
 
         var tex = Assert.Single(bindings.Textures);
         Assert.Equal("_MainTex", tex.Name);
@@ -58,12 +65,16 @@ public sealed class UscResponseParserTests
 
         UscResponseParser.ParseBindingLineV6("cb: $Globals 64 2", "cb:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLineV6("const: _Color 16 0 0 1 4 0", "const:", bindings, ref currentCb);
+        UscResponseParser.ParseBindingLineV6("const: _Flag 32 2 0 1 1 0", "const:", bindings, ref currentCb);
+        UscResponseParser.ParseBindingLineV6("const: _Short 36 4 0 1 1 0", "const:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLineV6("cbbind: $Globals 0 3 0 0 0 0", "cbbind:", bindings, ref currentCb);
         UscResponseParser.ParseBindingLineV6("texbind: _MainTex 0 2 0 0 0 0 0 5 0 0 0 0 2 0", "texbind:", bindings, ref currentCb);
 
         Assert.True(bindings.ConstantBuffers.TryGetValue("$Globals", out var cb));
         Assert.Equal(64, cb.Size);
         Assert.Equal(3, cb.Slot);
+        Assert.Equal(UscShaderParamType.Bool, cb.Vars[1].DataType);
+        Assert.Equal(UscShaderParamType.Short, cb.Vars[2].DataType);
 
         var tex = Assert.Single(bindings.Textures);
         Assert.Equal("_MainTex", tex.Name);
@@ -119,17 +130,23 @@ public sealed class UscResponseParserTests
             bw.Write(1UL);
         }
 
-        // CB pool: 1 CB "$Globals" size 80 with 1 matrix var "_Mat"
+        // CB pool: 1 CB "$Globals" size 80 with 1 matrix var "_Mat" and 1 int var "_Count"
         bw.Write(1UL);
         WriteUnalignedString(bw, "$Globals");
         bw.Write(80);
-        bw.Write(1UL);
+        bw.Write(2UL);
         WriteUnalignedString(bw, "_Mat");
-        bw.Write(0); // type
+        bw.Write(0); // type=Float
         bw.Write(16); // offset
         bw.Write(0); // arraySize
         bw.Write(4); // rows
         bw.Write(4); // cols
+        WriteUnalignedString(bw, "_Count");
+        bw.Write(1); // type=Int
+        bw.Write(0); // offset
+        bw.Write(0); // arraySize
+        bw.Write(1); // rows
+        bw.Write(1); // cols
 
         // Kernels: 1 kernel "CSMain"
         bw.Write(1UL);
@@ -164,11 +181,15 @@ public sealed class UscResponseParserTests
         Assert.True(bindings.ConstantBuffers.TryGetValue("$Globals", out var cb));
         Assert.Equal(0, cb.Slot);
         Assert.Equal(80, cb.Size);
-        var v = Assert.Single(cb.Vars);
+        Assert.Equal(2, cb.Vars.Count);
+        var v = cb.Vars[0];
         Assert.Equal("_Mat", v.Name);
         Assert.True(v.IsMatrix);
         Assert.Equal(4, v.Rows);
         Assert.Equal(4, v.Cols);
+        Assert.Equal(UscShaderParamType.Float, v.DataType);
+        Assert.Equal("_Count", cb.Vars[1].Name);
+        Assert.Equal(UscShaderParamType.Int, cb.Vars[1].DataType);
 
         var tex = Assert.Single(bindings.Textures);
         Assert.Equal(("_Src", 1, 2), (tex.Name, tex.TSlot, tex.SSlot));

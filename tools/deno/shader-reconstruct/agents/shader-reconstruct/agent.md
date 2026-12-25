@@ -54,6 +54,15 @@ Rules:
      pass DXBC.
    - `#pragma target` directives (`#pragma target 4.5` / `5.0` for `Texture2DArray.Gather`, `sample` interpolation,
      `StructuredBuffer`, UAVs, GS/HS/DS; `#pragma target 2.5` for BRDF3) are faithfully compiled by `check_shader`.
+   - When `context.md` includes `STEREO_INSTANCING_ON` variants: inspect the stereo VS/PS diff carefully. If the
+     original stereo VS reads `SV_InstanceID` and outputs `SV_RenderTargetArrayIndex`, add
+     `UNITY_VERTEX_INPUT_INSTANCE_ID` to `appdata`, `UNITY_VERTEX_OUTPUT_STEREO` to `v2f`, and
+     `UNITY_SETUP_INSTANCE_ID(v); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);` in `vert` (and
+     `UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);` in `frag` ONLY when the original stereo PS uses the eye index, e.g.
+     `vN.x` for `Texture2DArray` slice or `unity_StereoWorldSpaceCameraPos`). If the original stereo PS declares
+     `Texture2DArray` for `_CameraDepthTexture`, declare it with `UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);`
+     instead of `sampler2D_float`. Conversely, if the original stereo VS does NOT read `SV_InstanceID` (hardcodes eye
+     0), do not inject `UNITY_SETUP_INSTANCE_ID` where the original omitted it.
    - Check 3Dmigoto's math carefully (`trunc` vs `floor`, `saturate`, `UnpackNormal`, `UnityObjectToClipPos`,
      `ComputeGrabScreenPos`, `UNITY_TRANSFER_FOG`/`UNITY_APPLY_FOG`, `UnityGet2DClipping`, packed swizzles like `w2.xzz`
      representing scalar `.x`). When 3Dmigoto shows `asint(cbX[Y].z)` or `asuint(cbX[Y].z)` on a material uniform,

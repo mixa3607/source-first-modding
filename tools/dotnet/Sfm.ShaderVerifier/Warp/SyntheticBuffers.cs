@@ -804,30 +804,23 @@ internal sealed class SyntheticBuffers : IDisposable
                 break;
 
             var h = MixHash(seed, (uint)elementIndex, (uint)(fieldBase + d));
-            switch (varType)
+            if (BindingValidator.IsSignedInt(varType))
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(off, 4), 1 + (int)(h % 15u));
+            else if (BindingValidator.IsUnsignedInt(varType))
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(off, 4), h % 16u);
+            else if (varType == ShaderVariableType.Bool)
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(off, 4), (h & 1u) == 0 ? 1 : 0);
+            else
             {
-                case ShaderVariableType.Int:
-                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(off, 4), 1 + (int)(h % 15u));
-                    break;
-                case ShaderVariableType.UInt:
-                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(off, 4), h % 16u);
-                    break;
-                case ShaderVariableType.Bool:
-                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(off, 4), (h & 1u) == 0 ? 1 : 0);
-                    break;
-                default:
+                var u = (h & 0xFFFFu) / 65535.0f;
+                var val = (d % 4) switch
                 {
-                    var u = (h & 0xFFFFu) / 65535.0f;
-                    var val = (d % 4) switch
-                    {
-                        0 => sign * (0.25f + (0.45f * u)),
-                        1 => ((elementIndex & 2) == 0 ? -1.0f : 1.0f) * (0.20f + (0.45f * u)),
-                        2 => 0.15f + (0.55f * u),
-                        _ => 0.30f + (0.55f * u),
-                    };
-                    BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(off, 4), val);
-                    break;
-                }
+                    0 => sign * (0.25f + (0.45f * u)),
+                    1 => ((elementIndex & 2) == 0 ? -1.0f : 1.0f) * (0.20f + (0.45f * u)),
+                    2 => 0.15f + (0.55f * u),
+                    _ => 0.30f + (0.55f * u),
+                };
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(off, 4), val);
             }
         }
     }

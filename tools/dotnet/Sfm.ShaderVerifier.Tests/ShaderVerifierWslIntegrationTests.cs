@@ -97,6 +97,7 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
         var goldenPsBindings = Path.Combine(goldenDir, "p0_ps_base.bindings.json");
         Assert.True(File.Exists(goldenVsDxbc), "Bootstrap compile failed to produce golden VS DXBC.");
         Assert.True(File.Exists(goldenPsDxbc), "Bootstrap compile failed to produce golden PS DXBC.");
+        Assert.Equal(-1, (await File.ReadAllBytesAsync(goldenVsDxbc, ct)).AsSpan().IndexOf("RDEF"u8));
 
         var realContract = Path.Combine(_temp, "real.contract.json");
         await WriteContractAsync(
@@ -115,6 +116,7 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
             Assert.True(passDoc.RootElement.GetProperty("passed").GetBoolean());
             var v0 = passDoc.RootElement.GetProperty("variants")[0];
             Assert.True(v0.GetProperty("warpOk").GetBoolean());
+            Assert.Equal("default", v0.GetProperty("warpProbeMode").GetString());
             Assert.Equal(0.0, v0.GetProperty("warpMae").GetDouble());
             Assert.True(v0.GetProperty("warpActivePixelsNew").GetInt32() > 0);
         }
@@ -178,6 +180,159 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task VerifiesIntUniformArrayIndexingWithFloatPropertyAndStrippedRdef()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var unityDir = TryResolveUnityDir();
+        Assert.SkipUnless(unityDir is not null, "No Unity Editor configured in game.local.yaml.");
+
+        var verifierDll = typeof(ShaderVerificationRunner).Assembly.Location;
+        Assert.True(File.Exists(verifierDll), $"Missing Sfm.ShaderVerifier.dll at '{verifierDll}'.");
+
+        const string refShader = """
+            Shader "SfmTest/IntFaceLookup"
+            {
+                Properties
+                {
+                    _Face ("Face", Float) = 0
+                    _Invert ("Invert", Float) = 0
+                }
+                SubShader
+                {
+                    Pass
+                    {
+                        CGPROGRAM
+                        #pragma vertex vert
+                        #pragma fragment frag
+                        #include "UnityCG.cginc"
+
+                        int _Face;
+                        int _Invert;
+
+                        struct appdata
+                        {
+                            float4 vertex : POSITION;
+                            float2 uv : TEXCOORD0;
+                        };
+
+                        struct v2f
+                        {
+                            float4 pos : SV_POSITION;
+                            float3 col : TEXCOORD0;
+                        };
+
+                        v2f vert(appdata v)
+                        {
+                            v2f o;
+                            o.pos = UnityObjectToClipPos(v.vertex);
+
+                            float3 palette[6];
+                            palette[0] = float3(0.9, 0.2, 0.1);
+                            palette[1] = float3(0.1, 0.8, 0.2);
+                            palette[2] = float3(0.2, 0.3, 0.9);
+                            palette[3] = float3(0.8, 0.7, 0.1);
+                            palette[4] = float3(0.7, 0.2, 0.8);
+                            palette[5] = float3(0.1, 0.7, 0.8);
+
+                            int f = _Face;
+                            // Sentinel value if _Face receives raw float bits (e.g. 0x3F051EB8 = 1057300152) instead of a bounded int.
+                            o.col = (f >= 0 && f < 6) ? palette[f] : float3(-1.0, -1.0, -1.0);
+                            return o;
+                        }
+
+                        fixed4 frag(v2f i) : SV_Target
+                        {
+                            clip(i.col.r);
+                            float3 c = (_Invert != 0) ? (1.0 - i.col) : i.col;
+                            return fixed4(c, 1.0);
+                        }
+                        ENDCG
+                    }
+                }
+            }
+            """;
+
+        var refShaderPath = Path.Combine(_temp, "int_face.shader");
+        await File.WriteAllTextAsync(refShaderPath, refShader, FileOps.Utf8NoBom, ct);
+
+        var dummyDxbc = Path.Combine(_temp, "dummy_int.dxbc");
+        await File.WriteAllBytesAsync(dummyDxbc, [0, 0, 0, 0], ct);
+        var goldenDir = Path.Combine(_temp, "golden_int");
+        Directory.CreateDirectory(goldenDir);
+
+        var bootstrapContract = Path.Combine(_temp, "bootstrap_int.contract.json");
+        await WriteContractAsync(
+            bootstrapContract,
+            dummyDxbc,
+            dummyDxbc,
+            vsParamsJson: "{}",
+            psParamsJson: "{}",
+            ct,
+            shaderName: "SfmTest/IntFaceLookup",
+            properties:
+            [
+                new JsonObject { ["name"] = "_Face", ["type"] = 2, ["def"] = new JsonArray(0) },
+                new JsonObject { ["name"] = "_Invert", ["type"] = 2, ["def"] = new JsonArray(0) },
+            ]);
+
+        _ = await RunVerifierAsync(verifierDll, unityDir, bootstrapContract, refShaderPath, goldenDir, ct);
+
+        var goldenVsDxbc = Path.Combine(goldenDir, "p0_vs_base.dxbc");
+        var goldenPsDxbc = Path.Combine(goldenDir, "p0_ps_base.dxbc");
+        var goldenVsBindings = Path.Combine(goldenDir, "p0_vs_base.bindings.json");
+        var goldenPsBindings = Path.Combine(goldenDir, "p0_ps_base.bindings.json");
+        Assert.True(File.Exists(goldenVsDxbc), "Bootstrap compile failed to produce golden VS DXBC.");
+        Assert.True(File.Exists(goldenPsDxbc), "Bootstrap compile failed to produce golden PS DXBC.");
+        Assert.Equal(-1, (await File.ReadAllBytesAsync(goldenVsDxbc, ct)).AsSpan().IndexOf("RDEF"u8));
+
+        var realContract = Path.Combine(_temp, "real_int.contract.json");
+        await WriteContractAsync(
+            realContract,
+            goldenVsDxbc,
+            goldenPsDxbc,
+            await File.ReadAllTextAsync(goldenVsBindings, Encoding.UTF8, ct),
+            await File.ReadAllTextAsync(goldenPsBindings, Encoding.UTF8, ct),
+            ct,
+            shaderName: "SfmTest/IntFaceLookup",
+            properties:
+            [
+                new JsonObject { ["name"] = "_Face", ["type"] = 2, ["def"] = new JsonArray(0) },
+                new JsonObject { ["name"] = "_Invert", ["type"] = 2, ["def"] = new JsonArray(0) },
+            ]);
+
+        // 1. Identical shader must receive valid bounded integer _Face in [0..5] (not float bits -> 0 active pixels).
+        var (passExit, passDoc) = await RunVerifierAsync(verifierDll, unityDir, realContract, refShaderPath, null, ct);
+        using (passDoc)
+        {
+            Assert.Equal(0, passExit);
+            Assert.True(passDoc.RootElement.GetProperty("passed").GetBoolean());
+            var v0 = passDoc.RootElement.GetProperty("variants")[0];
+            Assert.True(v0.GetProperty("warpOk").GetBoolean());
+            Assert.Equal("default", v0.GetProperty("warpProbeMode").GetString());
+            Assert.Equal(0.0, v0.GetProperty("warpMae").GetDouble());
+            Assert.True(v0.GetProperty("warpActivePixelsOrig").GetInt32() > 100);
+            Assert.True(v0.GetProperty("warpActivePixelsNew").GetInt32() > 100);
+        }
+
+        // 2. Mutating the palette index lookup must fail on WARP (proving bounded int _Face is genuinely exercised).
+        var mutatedPath = Path.Combine(_temp, "int_face_mutated.shader");
+        await File.WriteAllTextAsync(
+            mutatedPath,
+            refShader.Replace("palette[f]", "palette[(f + 1) % 6]", StringComparison.Ordinal),
+            FileOps.Utf8NoBom,
+            ct);
+        var (mutExit, mutDoc) = await RunVerifierAsync(verifierDll, unityDir, realContract, mutatedPath, null, ct);
+        using (mutDoc)
+        {
+            Assert.Equal(1, mutExit);
+            Assert.False(mutDoc.RootElement.GetProperty("passed").GetBoolean());
+            var v0 = mutDoc.RootElement.GetProperty("variants")[0];
+            Assert.False(v0.GetProperty("warpOk").GetBoolean());
+            Assert.True(v0.GetProperty("warpMae").GetDouble() > 0.05);
+        }
+    }
+
     private static string? TryResolveUnityDir()
     {
         try
@@ -204,15 +359,16 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
         string psDxbcPath,
         string vsParamsJson,
         string psParamsJson,
-        CancellationToken ct)
+        CancellationToken ct,
+        string shaderName = "SfmTest/MinimalColor",
+        JsonNode[]? properties = null)
     {
         var winVs = await ToWinPathAsync(vsDxbcPath, ct);
         var winPs = await ToWinPathAsync(psDxbcPath, ct);
 
-        var contract = new JsonObject
-        {
-            ["name"] = "SfmTest/MinimalColor",
-            ["properties"] = new JsonArray
+        var propArray = properties is not null
+            ? new JsonArray(properties)
+            : new JsonArray
             {
                 new JsonObject
                 {
@@ -220,7 +376,12 @@ public sealed class ShaderVerifierWslIntegrationTests : IDisposable
                     ["type"] = 0,
                     ["def"] = new JsonArray(1, 1, 1, 1),
                 },
-            },
+            };
+
+        var contract = new JsonObject
+        {
+            ["name"] = shaderName,
+            ["properties"] = propArray,
             ["passes"] = new JsonArray
             {
                 new JsonObject

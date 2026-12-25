@@ -80,6 +80,21 @@ public enum UscGraphicsTier
     Tier3 = 2,
 }
 
+/// <summary>
+/// Matches Unity's serialized <c>ShaderParamType</c> enum emitted in both AssetRipper shader/compute
+/// parameter metadata (<c>m_Type</c>) and <c>UnityShaderCompiler</c> <c>const:</c> / compute blob headers.
+/// </summary>
+[UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+public enum UscShaderParamType
+{
+    Float = 0,
+    Int = 1,
+    Bool = 2,
+    Half = 3,
+    Short = 4,
+    UInt = 5,
+}
+
 [Flags]
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public enum UscShaderRequirements : ulong

@@ -232,7 +232,9 @@ internal sealed class WarpEvaluator : IDisposable
                 return new WarpEvalResult { Ok = false, TargetCount = targets, Error = uavPairErr };
             }
 
-            var sharedSrvFields = BuildSharedSrvStructFields(orig, candidate);
+            var sharedSrvMeta = BuildSharedSrvMetadata(orig, candidate);
+            var preferIntRawSeed = orig.Ps.Info.Reflection.HasInterlockedInstructions ||
+                                   candidate.Ps.Info.Reflection.HasInterlockedInstructions;
 
             using var origVsShader = _device.CreateVertexShader(orig.Vs.Dxbc);
             using var origPsShader = _device.CreatePixelShader(orig.Ps.Dxbc);
@@ -258,9 +260,9 @@ internal sealed class WarpEvaluator : IDisposable
             {
                 var tierAcc = new FrameComparisonAccumulator(RtWidth, RtHeight, Sentinel, targets);
                 tierAcc.SetProbeMode(modeName);
-                var tierUavAccs = UavComparisonAccumulator.CreateAll(pairedPsUavs);
+                var tierUavAccs = UavComparisonAccumulator.CreateAll(pairedPsUavs, preferIntRawSeed);
                 for (var frame = 0; frame < frameCount; frame++)
-                    RunProbeFrame(tierAcc, tierUavAccs, orig, origShaders, candidate, newShaders, pairedPsUavs, sharedSrvFields, propHints, frame, mode, targets);
+                    RunProbeFrame(tierAcc, tierUavAccs, orig, origShaders, candidate, newShaders, pairedPsUavs, sharedSrvMeta, propHints, frame, mode, targets, preferIntRawSeed);
                 return (tierAcc, tierUavAccs);
             }
 
@@ -274,8 +276,8 @@ internal sealed class WarpEvaluator : IDisposable
                 (ulong)acc.Result.ActivePixelsOrig < acc.Result.PsInvocationsOrig / 2)
             {
                 RunProbeFrame(
-                    acc, uavAccs, orig, origShaders, candidate, newShaders, pairedPsUavs, sharedSrvFields,
-                    propHints, frameIdx: 0, ProbeMode.ZeroFallback, targets);
+                    acc, uavAccs, orig, origShaders, candidate, newShaders, pairedPsUavs, sharedSrvMeta,
+                    propHints, frameIdx: 0, ProbeMode.ZeroFallback, targets, preferIntRawSeed);
                 acc.SetProbeMode("default+zero");
             }
 
@@ -332,11 +334,12 @@ internal sealed class WarpEvaluator : IDisposable
         GraphicsPipelineInput candidate,
         CompiledPipelineShaders newShaders,
         List<PairedUavSpec> pairedPsUavs,
-        Dictionary<string, IReadOnlyList<ReflectedBufferField>> sharedSrvFields,
+        Dictionary<string, SharedSrvMetadata> sharedSrvMeta,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         int frameIdx,
         ProbeMode probeMode,
-        int targets)
+        int targets,
+        bool preferIntRawSeed)
     {
         // Resolve all textures across BOTH orig and candidate BEFORE building CBs so dynamic *_TexelSize is exact
         // and any MSAA RTV initialization finishes before the main draw state is bound.
@@ -346,25 +349,23 @@ internal sealed class WarpEvaluator : IDisposable
 
         var env = ProbeUniforms.BuildLogicalUniforms(frameIdx, propHints, probeMode, texelSizes);
 
-        var preferIntRawSeed = orig.Ps.Info.Reflection.HasInterlockedInstructions ||
-                               candidate.Ps.Info.Reflection.HasInterlockedInstructions;
         var origUavs = new List<SyntheticUavInstance>(pairedPsUavs.Count);
         var newUavs = new List<SyntheticUavInstance>(pairedPsUavs.Count);
         try
         {
             foreach (var pair in pairedPsUavs)
             {
-                origUavs.Add(_buffers.CreateUav(pair.LogicalName, frameIdx, pair.OrigReflection, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
-                newUavs.Add(_buffers.CreateUav(pair.LogicalName, frameIdx, pair.NewReflection, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
+                origUavs.Add(_buffers.CreateUav(pair.LogicalName, frameIdx, pair.OrigReflection with { ComponentCount = pair.EffectiveComponentCount }, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
+                newUavs.Add(_buffers.CreateUav(pair.LogicalName, frameIdx, pair.NewReflection with { ComponentCount = pair.EffectiveComponentCount }, pair.EffectiveStructFields, preferIntegerRawSeed: preferIntRawSeed));
             }
 
             var origResult = RenderOne(
                 orig, origShaders, origResolvedTextures, origUavs, pairedPsUavs, isOrig: true,
-                sharedSrvFields, env, propHints, frameIdx, probeMode, targets);
+                sharedSrvMeta, env, propHints, frameIdx, probeMode, targets);
 
             var newResult = RenderOne(
                 candidate, newShaders, newResolvedTextures, newUavs, pairedPsUavs, isOrig: false,
-                sharedSrvFields, env, propHints, frameIdx, probeMode, targets);
+                sharedSrvMeta, env, propHints, frameIdx, probeMode, targets);
 
             targetAcc.Accumulate(origResult.Rts, origResult.Depth, newResult.Rts, newResult.Depth);
             targetAcc.RecordPipelineStats(
@@ -399,7 +400,7 @@ internal sealed class WarpEvaluator : IDisposable
         List<SyntheticUavInstance> psUavs,
         List<PairedUavSpec> pairedPsUavs,
         bool isOrig,
-        Dictionary<string, IReadOnlyList<ReflectedBufferField>> sharedSrvFields,
+        Dictionary<string, SharedSrvMetadata> sharedSrvMeta,
         Dictionary<string, float[]> env,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         int frameIdx,
@@ -468,14 +469,14 @@ internal sealed class WarpEvaluator : IDisposable
             _context.GSSetShader(shaders.Gs);
             _context.PSSetShader(shaders.Ps);
 
-            BindStageResources(PipelineStage.Vertex, pipeline.Vs, resolvedTextures, sharedSrvFields, env, propHints, frameIdx, probeMode, tempBufs);
+            BindStageResources(PipelineStage.Vertex, pipeline.Vs, resolvedTextures, sharedSrvMeta, env, propHints, frameIdx, probeMode, tempBufs);
             if (pipeline.Hs is { } hs)
-                BindStageResources(PipelineStage.Hull, hs, resolvedTextures, sharedSrvFields, env, propHints, frameIdx, probeMode, tempBufs);
+                BindStageResources(PipelineStage.Hull, hs, resolvedTextures, sharedSrvMeta, env, propHints, frameIdx, probeMode, tempBufs);
             if (pipeline.Ds is { } ds)
-                BindStageResources(PipelineStage.Domain, ds, resolvedTextures, sharedSrvFields, env, propHints, frameIdx, probeMode, tempBufs);
+                BindStageResources(PipelineStage.Domain, ds, resolvedTextures, sharedSrvMeta, env, propHints, frameIdx, probeMode, tempBufs);
             if (pipeline.Gs is { } gs)
-                BindStageResources(PipelineStage.Geometry, gs, resolvedTextures, sharedSrvFields, env, propHints, frameIdx, probeMode, tempBufs);
-            BindStageResources(PipelineStage.Pixel, pipeline.Ps, resolvedTextures, sharedSrvFields, env, propHints, frameIdx, probeMode, tempBufs);
+                BindStageResources(PipelineStage.Geometry, gs, resolvedTextures, sharedSrvMeta, env, propHints, frameIdx, probeMode, tempBufs);
+            BindStageResources(PipelineStage.Pixel, pipeline.Ps, resolvedTextures, sharedSrvMeta, env, propHints, frameIdx, probeMode, tempBufs);
 
             _context.Begin(_pipeStatsQuery);
             if (pipeline.Vs.Info.UsesInstanceId)
@@ -614,7 +615,7 @@ internal sealed class WarpEvaluator : IDisposable
         PipelineStage stage,
         StageSlice slice,
         Dictionary<(PipelineStage Stage, int Slot), ID3D11ShaderResourceView> resolvedTextures,
-        Dictionary<string, IReadOnlyList<ReflectedBufferField>> sharedSrvFields,
+        Dictionary<string, SharedSrvMetadata> sharedSrvMeta,
         Dictionary<string, float[]> env,
         IReadOnlyDictionary<string, ShaderContractProperty> propHints,
         int frameIdx,
@@ -660,14 +661,7 @@ internal sealed class WarpEvaluator : IDisposable
 
             if (srvRefl.IsBuffer)
             {
-                var logicalName = bufferNameBySlot.TryGetValue(slot, out var contractName)
-                    ? contractName
-                    : !string.IsNullOrEmpty(srvRefl.ReflectedName)
-                        ? srvRefl.ReflectedName
-                        : $"t{slot}";
-
-                sharedSrvFields.TryGetValue(logicalName, out var sharedFields);
-                var bufEntry = _buffers.GetOrCreateBufferSrv(logicalName, frameIdx, srvRefl, sharedFields);
+                var bufEntry = UavPairing.ResolveBufferSrv(_buffers, slot, srvRefl, bufferNameBySlot, sharedSrvMeta, frameIdx);
                 SetStageShaderResource(stage, (uint)slot, bufEntry.Srv);
                 boundSrvs.Add(slot);
             }
@@ -735,43 +729,22 @@ internal sealed class WarpEvaluator : IDisposable
         }
     }
 
-    private static Dictionary<string, IReadOnlyList<ReflectedBufferField>> BuildSharedSrvStructFields(
+    private static Dictionary<string, SharedSrvMetadata> BuildSharedSrvMetadata(
         GraphicsPipelineInput orig,
         GraphicsPipelineInput candidate)
     {
-        var map = new Dictionary<string, IReadOnlyList<ReflectedBufferField>>(StringComparer.Ordinal);
-        CollectSrvFields(candidate, map);
-        CollectSrvFields(orig, map);
-        return map;
-    }
-
-    private static void CollectSrvFields(
-        GraphicsPipelineInput pipeline,
-        Dictionary<string, IReadOnlyList<ReflectedBufferField>> map)
-    {
-        StageSlice?[] slices = [pipeline.Vs, pipeline.Hs, pipeline.Ds, pipeline.Gs, pipeline.Ps];
-        foreach (var slice in slices)
+        var stages = new List<(CompiledStageBindings, DxbcStageInfo)>();
+        foreach (var pipeline in new[] { candidate, orig })
         {
-            if (slice is null)
-                continue;
-
-            var nameBySlot = new Dictionary<int, string>();
-            foreach (var b in slice.Value.Bindings.Buffers)
-                nameBySlot[b.Slot] = b.Name;
-
-            foreach (var (slot, srv) in slice.Value.Info.Reflection.Srvs)
+            StageSlice?[] slices = [pipeline.Vs, pipeline.Hs, pipeline.Ds, pipeline.Gs, pipeline.Ps];
+            foreach (var slice in slices)
             {
-                if (srv.StructFields is not { Count: > 0 })
-                    continue;
-
-                var logicalName = nameBySlot.TryGetValue(slot, out var n)
-                    ? n
-                    : !string.IsNullOrEmpty(srv.ReflectedName)
-                        ? srv.ReflectedName
-                        : $"t{slot}";
-                map.TryAdd(logicalName, srv.StructFields);
+                if (slice is { } s)
+                    stages.Add((s.Bindings, s.Info));
             }
         }
+
+        return UavPairing.BuildSharedSrvMetadata([.. stages]);
     }
 
     private float[] ReadBackFloatTexture(ID3D11Texture2D source, ID3D11Texture2D staging, int floatsPerPixel)

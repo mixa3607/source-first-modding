@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text.Json;
 using Sfm.Common.Models;
 using Sfm.ShaderVerifier.Validation;
 using Sfm.ShaderVerifier.Warp;
@@ -285,6 +286,200 @@ public sealed class WarpMathAndComparatorTests
         var appBadAcc = new UavComparisonAccumulator("_Append", 0, 0, "AppendStructuredBuffer", appRefl, null, 8u, 0u);
         appBadAcc.Accumulate(new byte[16], appOrig, appNew, counterOrig: 2u, counterNew: 1u);
         Assert.False(appBadAcc.FinalizeReport().Ok);
+    }
+
+    [Fact]
+    public void ConstantBufferPackingRespectsUnityShaderParamTypeWithoutRdef()
+    {
+        const string stageParamsJson = """
+            {
+              "cbBindings": [{ "name": "$Globals", "cbSlot": 0 }],
+              "constantBuffers": [
+                {
+                  "name": "$Globals",
+                  "size": 32,
+                  "fields": [
+                    { "name": "_Face", "offset": 0, "rows": 1, "cols": 1, "arraySize": 0, "type": 1 },
+                    { "name": "_Flip", "offset": 4, "rows": 1, "cols": 1, "arraySize": 0, "type": 2 },
+                    { "name": "_Mask", "offset": 8, "rows": 1, "cols": 1, "arraySize": 0, "type": 5 },
+                    { "name": "_HalfScale", "offset": 12, "rows": 1, "cols": 1, "arraySize": 0, "type": 3 },
+                    { "name": "_Gain", "offset": 16, "rows": 1, "cols": 1, "arraySize": 0, "type": 0 }
+                  ],
+                  "matrices": []
+                }
+              ],
+              "textures": []
+            }
+            """;
+
+        var jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var stageParams = JsonSerializer.Deserialize<ShaderStageParams>(stageParamsJson, jsonOpts)!;
+        var bindings = BindingValidator.ToStageBindings(stageParams);
+        var cb = bindings.ConstantBuffers["$Globals"];
+
+        // Unity legacy Properties declares Float (type=2) even when HLSL uses int/uint/bool.
+        var props = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal)
+        {
+            ["_Face"] = new("_Face", type: 2, def: [0.0]),
+            ["_Flip"] = new("_Flip", type: 2, def: [0.0]),
+            ["_Mask"] = new("_Mask", type: 2, def: [0.0]),
+            ["_HalfScale"] = new("_HalfScale", type: 2, def: [0.0]),
+            ["_Gain"] = new("_Gain", type: 2, def: [0.0]),
+        };
+
+        var env = ProbeUniforms.BuildLogicalUniforms(frame: 0, props, ProbeMode.Default);
+        var raw = ProbeUniforms.BuildConstantBufferBytes(cb, DxbcStageInfo.Empty.Reflection, env, props, ProbeMode.Default);
+
+        var faceInt = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(0, 4));
+        var flipBool = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(4, 4));
+        var maskUInt = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(8, 4));
+        var halfFloat = BinaryPrimitives.ReadSingleLittleEndian(raw.AsSpan(12, 4));
+        var gainFloat = BinaryPrimitives.ReadSingleLittleEndian(raw.AsSpan(16, 4));
+
+        Assert.InRange(faceInt, 0, 3);
+        Assert.InRange(flipBool, 0, 1);
+        Assert.InRange(maskUInt, 0u, 3u);
+        Assert.InRange(halfFloat, 0.1f, 2.0f);
+        Assert.InRange(gainFloat, 0.1f, 2.0f);
+    }
+
+    [Fact]
+    public void ConstantBufferPackingExplicitFloatOverridesIntegerPropertyAndHandlesMinPrecisionInts()
+    {
+        const string stageParamsJson = """
+            {
+              "cbBindings": [{ "name": "$Globals", "cbSlot": 0 }],
+              "constantBuffers": [
+                {
+                  "name": "$Globals",
+                  "size": 32,
+                  "fields": [
+                    { "name": "_ModeAsFloat", "offset": 0, "rows": 1, "cols": 1, "arraySize": 0, "type": 0 },
+                    { "name": "_MinSigned", "offset": 4, "rows": 1, "cols": 1, "arraySize": 0, "type": 4 },
+                    { "name": "_MinUnsigned", "offset": 8, "rows": 1, "cols": 1, "arraySize": 0, "type": 5 }
+                  ],
+                  "matrices": []
+                }
+              ],
+              "textures": []
+            }
+            """;
+
+        var jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var stageParams = JsonSerializer.Deserialize<ShaderStageParams>(stageParamsJson, jsonOpts)!;
+        var cb = BindingValidator.ToStageBindings(stageParams).ConstantBuffers["$Globals"];
+
+        // _ModeAsFloat is declared Integer (type=5) in Properties, but HLSL declares float (type=0).
+        var props = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal)
+        {
+            ["_ModeAsFloat"] = new("_ModeAsFloat", type: 5, def: [1.0]),
+            ["_MinSigned"] = new("_MinSigned", type: 2, def: [0.0]),
+            ["_MinUnsigned"] = new("_MinUnsigned", type: 2, def: [0.0]),
+        };
+        var env = ProbeUniforms.BuildLogicalUniforms(frame: 0, props, ProbeMode.Default);
+
+        // Stripped RDEF: explicit type=0 must NOT fall through to Integer property (must write IEEE-754 1.0f, not int 1).
+        var strippedBytes = ProbeUniforms.BuildConstantBufferBytes(cb, DxbcStageInfo.Empty.Reflection, env, props, ProbeMode.Default);
+        var modeFloat = BinaryPrimitives.ReadSingleLittleEndian(strippedBytes.AsSpan(0, 4));
+        Assert.Equal(1.0f, modeFloat);
+
+        // RDEF with min-precision integer types must write integer bits (matching stripped Short/UInt), not float bits.
+        var rdefRefl = new StageReflectionInfo(
+            [],
+            [],
+            [],
+            new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal)
+            {
+                ["_ModeAsFloat"] = ShaderVariableType.Float,
+                ["_MinSigned"] = ShaderVariableType.Minint16,
+                ["_MinUnsigned"] = ShaderVariableType.Minuint16,
+            });
+        var rdefBytes = ProbeUniforms.BuildConstantBufferBytes(cb, rdefRefl, env, props, ProbeMode.Default);
+        Assert.Equal(strippedBytes, rdefBytes);
+        Assert.InRange(BinaryPrimitives.ReadInt32LittleEndian(rdefBytes.AsSpan(4, 4)), 0, 3);
+        Assert.InRange(BinaryPrimitives.ReadUInt32LittleEndian(rdefBytes.AsSpan(8, 4)), 0u, 3u);
+    }
+
+    [Fact]
+    public void UavPairingHarmonizesTypedComponentCountAcrossStrippedRdefAndRejectsRealMismatch()
+    {
+        var bindings = new CompiledStageBindings();
+        bindings.Uavs.Add(new ShaderUavSlot("_OutTex", Slot: 0));
+
+        // Stripped DXBC decoder reports ComponentCount=4 (FXC 0x5555 mask) with empty ReflectedName;
+        // RDEF-bearing candidate reports exact ComponentCount=1 for RWTexture2D<float>.
+        var strippedOrig = new StageReflectionInfo(
+            [],
+            new Dictionary<int, ReflectedUavBinding>
+            {
+                [0] = new(0, "", ShaderInputType.UnorderedAccessViewRWTyped, ShaderResourceViewDimension.Texture2D,
+                    ResourceReturnType.Float, Stride: 0u, ComponentCount: 4, HasCounter: false, IsAppendOrConsume: false),
+            },
+            [],
+            new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal));
+
+        var rdefCand1 = new StageReflectionInfo(
+            [],
+            new Dictionary<int, ReflectedUavBinding>
+            {
+                [0] = new(0, "_OutTex", ShaderInputType.UnorderedAccessViewRWTyped, ShaderResourceViewDimension.Texture2D,
+                    ResourceReturnType.Float, Stride: 0u, ComponentCount: 1, HasCounter: false, IsAppendOrConsume: false),
+            },
+            [],
+            new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal));
+
+        Assert.True(UavPairing.TryPairUavs(bindings, strippedOrig, bindings, rdefCand1, out var paired, out var err), err);
+        var acc = Assert.Single(UavComparisonAccumulator.CreateAll(paired));
+
+        // 4 single-channel float texels (16 bytes total): if accumulator still used orig's stride=16 instead of harmonized 4,
+        // TotalElements would be 1 instead of 4.
+        var seed = new byte[16];
+        var data = new byte[16];
+        for (var i = 0; i < 4; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(i * 4, 4), i + 1.0f);
+        acc.Accumulate(seed, data, data, null, null);
+        var report = acc.FinalizeReport();
+        Assert.True(report.Ok);
+        Assert.Equal(4, report.TotalElements);
+
+        // When BOTH sides have RDEF and disagree on ComponentCount (4 vs 1), pairing must fail!
+        var rdefOrig4 = new StageReflectionInfo(
+            [],
+            new Dictionary<int, ReflectedUavBinding>
+            {
+                [0] = new(0, "_OutTex", ShaderInputType.UnorderedAccessViewRWTyped, ShaderResourceViewDimension.Texture2D,
+                    ResourceReturnType.Float, Stride: 0u, ComponentCount: 4, HasCounter: false, IsAppendOrConsume: false),
+            },
+            [],
+            new Dictionary<string, ShaderVariableType>(StringComparer.Ordinal));
+
+        Assert.False(UavPairing.TryPairUavs(bindings, rdefOrig4, bindings, rdefCand1, out _, out var mismatchErr));
+        Assert.Contains("component count", mismatchErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void UavRawByteAddressRespectsPreferBitwiseRawForNormalFloatBitPatterns()
+    {
+        var rawRefl = new ReflectedUavBinding(
+            0, "_Raw", ShaderInputType.UnorderedAccessViewRWByteAddress,
+            ShaderResourceViewDimension.BufferExtended, ResourceReturnType.Mixed,
+            Stride: 4u, ComponentCount: 1, HasCounter: false, IsAppendOrConsume: false);
+
+        // Two uint values whose IEEE-754 float bit patterns differ by < 1e-6 (1.0f vs 1.0000001f).
+        // Under preferBitwiseRaw=true (InterlockedAdd), this MUST be flagged as a bitwise mismatch.
+        var seed = new byte[4];
+        var orig = new byte[4];
+        var cand = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(orig, 0x3F800000u);
+        BinaryPrimitives.WriteUInt32LittleEndian(cand, 0x3F800001u);
+
+        var acc = new UavComparisonAccumulator(
+            "_Raw", 0, 0, "RWByteAddressBuffer", rawRefl, null, 4u, SyntheticBuffers.KeepCounterSentinel,
+            preferBitwiseRaw: true);
+        acc.Accumulate(seed, orig, cand, null, null);
+        var report = acc.FinalizeReport();
+        Assert.False(report.Ok);
+        Assert.Equal(1, report.BitwiseMismatches);
     }
 
     private static float[] MakeSolidRt(int w, int h, float r, float g, float b, float a)

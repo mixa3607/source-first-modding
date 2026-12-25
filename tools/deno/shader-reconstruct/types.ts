@@ -203,6 +203,7 @@ const computeMatrixFieldSchema = z.object({
   rows: z.number().int(),
   cols: z.number().int(),
   arraySize: z.number().int(),
+  type: z.number().int().default(0),
 });
 
 const computeConstantBufferSchema = z.object({

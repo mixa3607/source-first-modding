@@ -211,8 +211,8 @@ internal sealed partial class UnityShaderHlslAnnotator
             ConstantBuffers: p.ConstantBuffers.Select(cb => new Sfm.Common.Models.ShaderConstantBuffer(
                 cb.Name,
                 cb.Size,
-                cb.Fields.Select(f => new Sfm.Common.Models.ShaderBufferField(f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg)).ToList(),
-                cb.Matrices.Select(m => new Sfm.Common.Models.ShaderBufferField(m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg)).ToList())).ToList(),
+                cb.Fields.Select(f => new Sfm.Common.Models.ShaderBufferField(f.Name, f.Offset, f.Rows, f.Cols, f.ArraySize, f.Reg, f.Type)).ToList(),
+                cb.Matrices.Select(m => new Sfm.Common.Models.ShaderBufferField(m.Name, m.Offset, m.Rows, m.Cols, m.ArraySize, m.Reg, m.Type)).ToList())).ToList(),
             Textures: p.Textures.Select(t => new Sfm.Common.Models.ShaderTextureBinding(t.Name, t.TSlot, t.SSlot)).ToList(),
             Buffers: p.Buffers.Select(b => new Sfm.Common.Models.ShaderSlotBinding(b.Name, b.Slot)).ToList(),
             Uavs: p.Uavs.Select(u => new Sfm.Common.Models.ShaderSlotBinding(u.Name, u.Slot)).ToList());

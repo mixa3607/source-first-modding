@@ -31,7 +31,9 @@ public sealed record ShaderBufferField(
     int Cols,
     int ArraySize,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Reg = null);
+    string? Reg = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Type = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ShaderConstantBuffer(

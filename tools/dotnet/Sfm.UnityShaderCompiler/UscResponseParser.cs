@@ -236,7 +236,8 @@ public static class UscResponseParser
                 IsMatrix: int.Parse(parts[4], CultureInfo.InvariantCulture) != 0,
                 Rows: int.Parse(parts[5], CultureInfo.InvariantCulture),
                 Cols: int.Parse(parts[6], CultureInfo.InvariantCulture),
-                ArraySize: int.Parse(parts[7], CultureInfo.InvariantCulture)));
+                ArraySize: int.Parse(parts[7], CultureInfo.InvariantCulture),
+                DataType: (UscShaderParamType)int.Parse(parts[3], CultureInfo.InvariantCulture)));
             return true;
         }
 

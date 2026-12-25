@@ -256,7 +256,7 @@ internal static class UscComputeBlobParser
             for (var p = 0; p < paramCount; p++)
             {
                 if (!reader.TryReadString(alignStrings4, out var paramName) ||
-                    !reader.TryReadInt32(out _) || // dataType
+                    !reader.TryReadInt32(out var dataType) ||
                     !reader.TryReadInt32(out var offset) ||
                     !reader.TryReadInt32(out var arraySize) ||
                     !reader.TryReadInt32(out var rows) ||
@@ -271,7 +271,14 @@ internal static class UscComputeBlobParser
                 var effRows = Math.Max(1, rows);
                 var effCols = Math.Max(1, cols);
                 var isMatrix = effRows > 1 && effCols > 1;
-                layout.Vars.Add(new ShaderVarBinding(paramName, offset, isMatrix, effRows, effCols, arraySize));
+                layout.Vars.Add(new ShaderVarBinding(
+                    paramName,
+                    offset,
+                    isMatrix,
+                    effRows,
+                    effCols,
+                    arraySize,
+                    (UscShaderParamType)dataType));
             }
 
             pool.Add(layout);

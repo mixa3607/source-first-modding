@@ -1,5 +1,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { join } from "@std/path";
 import { classifyArchitecture } from "../classifier.ts";
+import { prepareComputeBundle } from "../compute_context.ts";
 import { generateComputeScaffold } from "../compute_scaffold.ts";
 import { buildPassContractState } from "../context.ts";
 import { compactLineDiff } from "../diff.ts";
@@ -393,4 +395,84 @@ Deno.test("buildPassContractState converts literal and dynamic m_State values fa
       zFail: { val: 0 },
     },
   });
+});
+
+Deno.test("compute scaffold and contract preserve Unity ShaderParamType codes", async () => {
+  const tmpDir = await Deno.makeTempDir({ prefix: "sfm-compute-type-" });
+  try {
+    const meta = {
+      name: "TypedCompute",
+      slug: "TypedCompute",
+      guid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      assetPath: "Assets/ComputeShader/TypedCompute.asset",
+      sourceSha256: "def",
+      kernels: [
+        {
+          index: 0,
+          name: "CSMain",
+          globalKeywords: [],
+          localKeywords: [],
+          dynamicKeywords: [],
+          variants: [
+            {
+              tag: "base",
+              keywords: [],
+              threadGroupSize: [8, 8, 1],
+              requirements: 16385,
+              dxbcFile: "k0_CSMain_base.dxbc",
+              hlslFile: "k0_CSMain_base.annotated.hlsl",
+              dxbcBytes: 128,
+              params: {
+                cbBindings: [{ name: "$Globals", cbSlot: 0 }],
+                constantBuffers: [
+                  {
+                    name: "$Globals",
+                    size: 96,
+                    fields: [
+                      { name: "_Gain", offset: 0, rows: 1, cols: 1, arraySize: 0, type: 0 },
+                      { name: "_Count", offset: 4, rows: 1, cols: 1, arraySize: 0, type: 1 },
+                      { name: "_Flag", offset: 8, rows: 1, cols: 1, arraySize: 0, type: 2 },
+                      { name: "_HalfVal", offset: 12, rows: 1, cols: 2, arraySize: 0, type: 3 },
+                      { name: "_ShortVal", offset: 20, rows: 1, cols: 1, arraySize: 0, type: 4 },
+                      { name: "_Mask", offset: 24, rows: 1, cols: 1, arraySize: 0, type: 5 },
+                    ],
+                    matrices: [],
+                  },
+                ],
+                textures: [],
+                builtinSamplers: [],
+                inBuffers: [],
+                outBuffers: [],
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    await Deno.writeTextFile(join(tmpDir, "meta.json"), JSON.stringify(meta));
+    const bundle = await prepareComputeBundle({ extractedComputeDir: tmpDir, slug: "TypedCompute" });
+
+    assertStringIncludes(bundle.scaffoldText, "float _Gain;");
+    assertStringIncludes(bundle.scaffoldText, "int _Count;");
+    assertStringIncludes(bundle.scaffoldText, "bool _Flag;");
+    assertStringIncludes(bundle.scaffoldText, "half2 _HalfVal;");
+    assertStringIncludes(bundle.scaffoldText, "min16int _ShortVal;");
+    assertStringIncludes(bundle.scaffoldText, "uint _Mask;");
+
+    const csParams = bundle.contract.kernels[0].csParams as {
+      constantBuffers: Array<{ fields: Array<{ name: string; type?: number }> }>;
+    };
+    const typesByName = Object.fromEntries(csParams.constantBuffers[0].fields.map((f) => [f.name, f.type]));
+    assertEquals(typesByName, {
+      _Gain: 0,
+      _Count: 1,
+      _Flag: 2,
+      _HalfVal: 3,
+      _ShortVal: 4,
+      _Mask: 5,
+    });
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
 });

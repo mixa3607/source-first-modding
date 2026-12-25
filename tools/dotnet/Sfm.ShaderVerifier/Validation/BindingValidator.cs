@@ -1,10 +1,30 @@
 using Sfm.Common.Models;
 using Sfm.UnityShaderCompiler;
+using Vortice.Direct3D;
 
 namespace Sfm.ShaderVerifier.Validation;
 
 public static class BindingValidator
 {
+    public static bool IsSignedInt(ShaderVariableType type) =>
+        type is ShaderVariableType.Int or ShaderVariableType.Minint12 or ShaderVariableType.Minint16 or ShaderVariableType.Int16;
+
+    public static bool IsUnsignedInt(ShaderVariableType type) =>
+        type is ShaderVariableType.UInt or ShaderVariableType.Minuint16 or ShaderVariableType.UInt16 or ShaderVariableType.UInt8;
+
+    public static bool IsIntegerOrBool(ShaderVariableType type) =>
+        type == ShaderVariableType.Bool || IsSignedInt(type) || IsUnsignedInt(type);
+
+    public static UscShaderParamType ToParamType(ShaderVariableType type) => type switch
+    {
+        ShaderVariableType.Bool => UscShaderParamType.Bool,
+        ShaderVariableType.Minint12 or ShaderVariableType.Minint16 or ShaderVariableType.Int16 => UscShaderParamType.Short,
+        ShaderVariableType.Int => UscShaderParamType.Int,
+        ShaderVariableType.UInt or ShaderVariableType.Minuint16 or ShaderVariableType.UInt16 or ShaderVariableType.UInt8 => UscShaderParamType.UInt,
+        ShaderVariableType.Minfloat16 or ShaderVariableType.Minfloat10 or ShaderVariableType.Minfloat8 or ShaderVariableType.Float16 => UscShaderParamType.Half,
+        _ => UscShaderParamType.Float,
+    };
+
     public static CompiledStageBindings ToStageBindings(ShaderStageParams? stageParams)
     {
         var bindings = new CompiledStageBindings();
@@ -39,7 +59,8 @@ public static class BindingValidator
                             IsMatrix: false,
                             Math.Max(1, field.Rows),
                             Math.Max(1, field.Cols),
-                            Math.Max(0, field.ArraySize)));
+                            Math.Max(0, field.ArraySize),
+                            field.Type is { } ft ? (UscShaderParamType)ft : null));
                     }
                 }
 
@@ -53,7 +74,8 @@ public static class BindingValidator
                             IsMatrix: true,
                             Math.Max(1, matrix.Rows),
                             Math.Max(1, matrix.Cols),
-                            Math.Max(0, matrix.ArraySize)));
+                            Math.Max(0, matrix.ArraySize),
+                            matrix.Type is { } mt ? (UscShaderParamType)mt : null));
                     }
                 }
 

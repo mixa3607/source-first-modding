@@ -31,6 +31,7 @@ function toStageParamsJson(p: ComputeKernelParams): Record<string, unknown> {
         rows: f.rows,
         cols: f.cols,
         arraySize: f.arraySize,
+        type: f.type,
         ...(f.reg ? { reg: f.reg } : {}),
       })),
       matrices: cb.matrices.map((m) => ({
@@ -39,6 +40,7 @@ function toStageParamsJson(p: ComputeKernelParams): Record<string, unknown> {
         rows: m.rows,
         cols: m.cols,
         arraySize: m.arraySize,
+        type: m.type,
         ...(m.reg ? { reg: m.reg } : {}),
       })),
     })),

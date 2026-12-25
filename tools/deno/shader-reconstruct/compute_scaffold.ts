@@ -11,9 +11,20 @@ interface MergedField {
 }
 
 function formatScalarType(type: number): string {
-  if (type === 1) return "int";
-  if (type === 2) return "uint";
-  return "float";
+  switch (type) {
+    case 1:
+      return "int";
+    case 2:
+      return "bool";
+    case 3:
+      return "half";
+    case 4:
+      return "min16int";
+    case 5:
+      return "uint";
+    default:
+      return "float";
+  }
 }
 
 function formatFieldType(f: MergedField): string {
@@ -128,7 +139,7 @@ export function generateComputeScaffold(meta: ComputeExtractMeta): string {
             rows: m.rows,
             cols: m.cols,
             arraySize: m.arraySize,
-            type: 0,
+            type: m.type,
             isMatrix: true,
           });
         }
