@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Sfm.Common.Models;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
@@ -162,7 +163,7 @@ internal static class UnityCorpusHarness
                     shadersDir.Replace('\\', '/'),
                     computesDir.Replace('\\', '/'),
                 ];
-                var emptyRedirects = new Dictionary<string, string>(StringComparer.Ordinal);
+                var emptyRedirects = ReadOnlyDictionary<string, string>.Empty;
                 uscTier3.InitializeCompiler(includePaths, emptyRedirects);
                 uscTier1.InitializeCompiler(includePaths, emptyRedirects);
 

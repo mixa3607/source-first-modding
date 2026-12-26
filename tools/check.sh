@@ -223,6 +223,7 @@ if (( run_jb )); then
     jb inspectcode \
         --no-build \
         --no-updates \
+        --disable-settings-layers="GlobalAll;GlobalPerProduct;SolutionPersonal;ProjectPersonal" \
         --properties=Configuration=Release \
         --severity=WARNING \
         --project="Sfm.*" \

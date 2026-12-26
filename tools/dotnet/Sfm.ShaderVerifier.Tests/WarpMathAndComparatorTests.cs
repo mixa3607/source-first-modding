@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Text.Json;
 using Sfm.Common.Models;
@@ -165,7 +166,7 @@ public sealed class WarpMathAndComparatorTests
     [Fact]
     public void CustomMatrixUniformsSynthesizeInvertibleNearIdentityAffineMatrices()
     {
-        var props = new Dictionary<string, ShaderContractProperty>(StringComparer.Ordinal);
+        var props = ReadOnlyDictionary<string, ShaderContractProperty>.Empty;
         var env = ProbeUniforms.BuildLogicalUniforms(frame: 1, props, ProbeMode.Default);
         var cb = new ShaderCbLayout
         {
