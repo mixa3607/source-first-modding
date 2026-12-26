@@ -1,6 +1,7 @@
 using System.Text;
 using CliWrap;
 using CliWrap.Buffered;
+using CliWrap.Builders;
 using Microsoft.Extensions.Logging;
 
 namespace Sfm.Common.Services;
@@ -36,7 +37,47 @@ public static class WslInterop
         || path.StartsWith(@"\\", StringComparison.Ordinal);
 
     public static string EscapePowerShellSingleQuoted(string value) =>
-        value.Replace("'", "''", StringComparison.Ordinal);
+        value
+            .Replace("'", "''", StringComparison.Ordinal)
+            .Replace("\u2018", "\u2018\u2018", StringComparison.Ordinal)
+            .Replace("\u2019", "\u2019\u2019", StringComparison.Ordinal)
+            .Replace("\u201A", "\u201A\u201A", StringComparison.Ordinal)
+            .Replace("\u201B", "\u201B\u201B", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Validates a single Windows command-line argument against null and embedded NUL/newline characters.
+    /// </summary>
+    public static void ValidateWindowsArgument(string? argument, string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(argument, paramName);
+        if (argument.IndexOfAny(['\0', '\r', '\n']) >= 0)
+            throw new ArgumentException("Windows command-line argument cannot contain NUL or newline characters.", paramName);
+    }
+
+    /// <summary>
+    /// Validates a sequence of Windows command-line arguments.
+    /// </summary>
+    public static void ValidateWindowsArguments(IEnumerable<string> arguments, string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(arguments, paramName);
+        foreach (var argument in arguments)
+            ValidateWindowsArgument(argument, paramName);
+    }
+
+    /// <summary>
+    /// Formats a single argument for Windows <c>CommandLineToArgvW</c> parsing.
+    /// </summary>
+    public static string QuoteWindowsArgument(string argument)
+    {
+        ValidateWindowsArgument(argument, nameof(argument));
+        return ArgumentsBuilder.Escape(argument);
+    }
+
+    /// <summary>
+    /// Joins arguments into a single Windows <c>CommandLineToArgvW</c>-compatible command line.
+    /// </summary>
+    public static string JoinWindowsArguments(IEnumerable<string> arguments) =>
+        string.Join(' ', arguments.Select(QuoteWindowsArgument));
 
     public static Task<BufferedCommandResult> RunWindowsExeAsync(
         string executablePath,

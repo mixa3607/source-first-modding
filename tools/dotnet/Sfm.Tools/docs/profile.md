@@ -6,7 +6,7 @@ Sync, launch, inspect, control, and stop layered Windows game profiles under `pr
 
 ```sh
 ./tools/sfm-tools.sh profile sync       profiles/baseline [-o <path>]
-./tools/sfm-tools.sh profile run        profiles/baseline [-o <path>]
+./tools/sfm-tools.sh profile run        profiles/baseline [-o <path>] [-- <exe-args...>]
 ./tools/sfm-tools.sh profile status     profiles/baseline [--scenes] [-o <path>]
 ./tools/sfm-tools.sh profile stop       profiles/baseline [-o <path>]
 ./tools/sfm-tools.sh profile logs       profiles/baseline [--limit N] [--level all|error|warning|info|debug] [--since-id ID] [--raw] [-o <path>]
@@ -14,11 +14,11 @@ Sync, launch, inspect, control, and stop layered Windows game profiles under `pr
 ./tools/sfm-tools.sh profile exec-cs    profiles/baseline [-i -|<script.cs>] [-o <path>]
 ```
 
-Lifecycle subcommands (`sync`, `run`, `status`, `stop`) write a structured JSON result (`status`, `pid`, `runDir`, plus `diff` for `sync`/`run` and `runtime` on `status` when `Sfm.Mods.RuntimeControl` responds) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
+Lifecycle subcommands (`sync`, `run`, `status`, `stop`) write a structured JSON result (`status`, `pid`, `runDir`, plus `diff` for `sync`/`run`, `exeArgs` for `run`, and `runtime` on `status` when `Sfm.Mods.RuntimeControl` responds) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
 
 When `profiles.localDir` is configured (required on Windows NTFS `/mnt/<drive>/...` in `game.local.yaml` because BepInEx/Doorstop fails to initialize from WSL UNC paths `\\wsl.localhost\...`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links. When `profiles.localDir` is `null` or omitted, the runner falls back to `<profile>/.run`.
 
-`profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit.
+`profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit. Optional default launch arguments can be declared at the root of `profile.yaml` via `exeArgs: ["-screen-width", "1280", ...]`. Passing `-- <exe-args...>` to `profile run` replaces `profile.yaml`'s `exeArgs` wholesale (pass a bare `--` to launch with no arguments).
 
 ## Live runtime control (`Sfm.Mods.RuntimeControl`)
 

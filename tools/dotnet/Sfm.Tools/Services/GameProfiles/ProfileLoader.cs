@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Sfm.Tools.Services.GameProfiles.Handlers;
 using Sfm.Tools.Services.GameProfiles.Manifest;
@@ -29,6 +31,8 @@ internal sealed class ProfileLoader
         var yaml = _files.ReadString(manifestPath);
         var manifest = _serializer.DeserializeYaml<ProfileManifest>(yaml);
 
+        var exeArgs = ValidateExeArgs(manifest.ExeArgs);
+
         var layers = new List<Layer>(manifest.Layers.Count);
         foreach (var entry in manifest.Layers)
         {
@@ -37,8 +41,35 @@ internal sealed class ProfileLoader
 
         return new Profile
         {
+            ExeArgs = exeArgs,
             Layers = layers,
         };
+    }
+
+    private static List<string> ValidateExeArgs(List<JsonNode?>? rawArgs)
+    {
+        if (rawArgs is null || rawArgs.Count == 0)
+            return [];
+
+        var result = new List<string>(rawArgs.Count);
+        for (var i = 0; i < rawArgs.Count; i++)
+        {
+            if (rawArgs[i] is not JsonValue value)
+                throw new ArgumentException($"Profile 'exeArgs' entry [{i}] must be a scalar string, number, or boolean.");
+
+            var element = value.GetValue<JsonElement>();
+            var text = element.ValueKind switch
+            {
+                JsonValueKind.String => element.GetString()!,
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => element.GetRawText(),
+                _ => throw new ArgumentException($"Profile 'exeArgs' entry [{i}] must be a scalar string, number, or boolean."),
+            };
+
+            WslInterop.ValidateWindowsArgument(text, "exeArgs");
+            result.Add(text);
+        }
+
+        return result;
     }
 
     private Layer ResolveLayer(string repoRootPath, ProfileLayerManifest entry)

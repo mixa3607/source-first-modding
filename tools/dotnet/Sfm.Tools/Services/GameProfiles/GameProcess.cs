@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Sfm.Common.Services;
 
@@ -109,15 +110,25 @@ internal sealed class GameProcess
         return true;
     }
 
-    public int RunGameFromDir(string workDir, string exeName)
+    public int RunGameFromDir(string workDir, string exeName, IReadOnlyList<string>? exeArgs = null)
     {
         var (_, executableName) = SplitExeName(exeName);
         var psExecutableName = WslInterop.EscapePowerShellSingleQuoted(executableName);
+        var argSetup = string.Empty;
+        var argClause = string.Empty;
+        if (exeArgs is { Count: > 0 })
+        {
+            var joinedArgs = WslInterop.JoinWindowsArguments(exeArgs);
+            var argsBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(joinedArgs));
+            argSetup = $"\n$gameArgs = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{argsBase64}'))";
+            argClause = " -ArgumentList $gameArgs";
+        }
+
         var script = $"""
                       $env:SEE_MASK_NOZONECHECKS = '1'
                       $directory = '{WslInterop.EscapePowerShellSingleQuoted(WslInterop.ToWindowsPath(workDir))}'
-                      $exe = Join-Path $directory '{psExecutableName}'
-                      $game = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
+                      $exe = Join-Path $directory '{psExecutableName}'{argSetup}
+                      $game = Start-Process -FilePath $exe -WorkingDirectory $directory{argClause} -PassThru
                       $game.Id
                       """;
         return int.Parse(WslInterop.RunPowerShell(script, logger: _logger), CultureInfo.InvariantCulture);

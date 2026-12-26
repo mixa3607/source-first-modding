@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using Microsoft.Extensions.DependencyInjection;
 using Sfm.Common.CommandLine;
 
@@ -14,14 +15,107 @@ public static class CommandRegistration
         var command = parentCommand.AddCommand("profile", "SFM game profile commands");
         RegisterProfileCommand(command, services, "sync", "sync game profile files",
             (h, path, output) => h.SyncProfile(path, output));
-        RegisterProfileCommand(command, services, "run", "run game profile (with sync)",
-            (h, path, output) => h.RunProfile(path, output));
+        RegisterRun(command, services);
         RegisterProfileCommand(command, services, "stop", "stop game profile",
             (h, path, output) => h.StopProfile(path, output));
         RegisterStatus(command, services);
         RegisterLogs(command, services);
         RegisterScreenshot(command, services);
         RegisterExecCs(command, services);
+    }
+
+    private static void RegisterRun(Command parentCommand, IServiceCollection services)
+    {
+        var command = parentCommand.AddCommand(
+            "run",
+            "run game profile (with sync); pass '-- <exe-args...>' to replace profile.yaml exeArgs wholesale (or bare '--' for none)");
+        command.TreatUnmatchedTokensAsErrors = false;
+        var profilePathArg = AddProfileArgument(command);
+        var outputOpt = command.AddOutputOption();
+
+        command.SetAction<CommandHandlers>(services,
+            (handler, opts) =>
+            {
+                if (!TryExtractExeArgsOverride(opts, profilePathArg, out var exeArgsOverride, out var error))
+                {
+                    Console.Error.WriteLine(error);
+                    return 2;
+                }
+
+                return handler.RunProfile(
+                    opts.GetRequiredValue(profilePathArg),
+                    exeArgsOverride,
+                    opts.GetRequiredValue(outputOpt));
+            });
+    }
+
+    internal static bool TryExtractExeArgsOverride(
+        ParseResult parseResult,
+        Argument<string> profilePathArg,
+        out IReadOnlyList<string>? exeArgsOverride,
+        out string? error)
+    {
+        exeArgsOverride = null;
+        error = null;
+
+        var doubleDashIndex = -1;
+        for (var i = 0; i < parseResult.Tokens.Count; i++)
+        {
+            if (parseResult.Tokens[i].Type == TokenType.DoubleDash)
+            {
+                doubleDashIndex = i;
+                break;
+            }
+        }
+
+        if (doubleDashIndex < 0)
+        {
+            if (parseResult.UnmatchedTokens.Count > 0)
+            {
+                error = $"Unrecognized argument(s): {string.Join(' ', parseResult.UnmatchedTokens)}. Pass game executable arguments after '--'.";
+                return false;
+            }
+
+            return true;
+        }
+
+        var pathResult = parseResult.GetResult(profilePathArg);
+        var pathTokenIndex = pathResult is { Tokens.Count: > 0 }
+            ? FindTokenIndex(parseResult.Tokens, pathResult.Tokens[0])
+            : -1;
+        if (pathTokenIndex < 0 || pathTokenIndex > doubleDashIndex)
+        {
+            error = "Profile <path> must be specified before '--'.";
+            return false;
+        }
+
+        var postDashArgs = new List<string>(parseResult.Tokens.Count - doubleDashIndex - 1);
+        for (var i = doubleDashIndex + 1; i < parseResult.Tokens.Count; i++)
+            postDashArgs.Add(parseResult.Tokens[i].Value);
+
+        if (!parseResult.UnmatchedTokens.SequenceEqual(postDashArgs, StringComparer.Ordinal))
+        {
+            var unexpectedCount = Math.Max(0, parseResult.UnmatchedTokens.Count - postDashArgs.Count);
+            var detail = unexpectedCount > 0
+                ? string.Join(' ', parseResult.UnmatchedTokens.Take(unexpectedCount))
+                : string.Join(' ', parseResult.UnmatchedTokens);
+            error = $"Unrecognized argument(s) before '--': {detail}.";
+            return false;
+        }
+
+        exeArgsOverride = postDashArgs;
+        return true;
+    }
+
+    private static int FindTokenIndex(IReadOnlyList<Token> tokens, Token target)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (ReferenceEquals(tokens[i], target))
+                return i;
+        }
+
+        return -1;
     }
 
     private static void RegisterStatus(Command parentCommand, IServiceCollection services)

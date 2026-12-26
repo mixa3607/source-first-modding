@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using JetBrains.Annotations;
 
 namespace Sfm.Tools.Services.GameProfiles.Manifest;
@@ -5,6 +6,7 @@ namespace Sfm.Tools.Services.GameProfiles.Manifest;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed class ProfileManifest
 {
+    public List<JsonNode?>? ExeArgs { get; set; }
     public required List<ProfileLayerManifest> Layers { get; set; }
 }
 

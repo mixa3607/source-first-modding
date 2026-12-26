@@ -11,7 +11,8 @@ public sealed record ProfileCommandResult(
     int? Pid,
     string RunDir,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProfilePrepareDiff? Diff = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonNode? Runtime = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonNode? Runtime = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ExeArgs = null);
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public sealed record ProfileScreenshotResult(

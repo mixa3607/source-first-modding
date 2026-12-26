@@ -84,9 +84,13 @@ Triage findings, apply confirmed fixes in the NTFS Unity repo, re-run `compile`,
 
 ### Phase B — Live visual & behavioral parity (separate operator approval)
 
-Sync a clean vanilla NTFS profile (e.g. `profiles/vanilla/profile.yaml` referencing only `/original/layer.yaml`) via `./tools/sfm-tools.sh profile sync profiles/vanilla`, and launch the original game only from that NTFS run directory.
+Run Original (via [`profiles/vanilla/profile.yaml`](../../profiles/vanilla/profile.yaml) on NTFS — never from `original/files/`) and Rebuilt **sequentially** (never simultaneously) at identical windowed resolution:
 
-Run Original and Rebuilt **sequentially** (never simultaneously) at identical windowed resolution (`-screen-width 1280 -screen-height 720 -screen-fullscreen 0 -logFile <log>`):
+```bash
+./tools/sfm-tools.sh profile run profiles/vanilla -- -screen-width 1280 -screen-height 720 -screen-fullscreen 0 -logFile player-orig.log
+```
+
+(Pass the same Unity flags when launching the rebuilt player, or wire a `profiles/rebuilt/profile.yaml` pointing at `$unityProject/Builds/<target>`.)
 
 1. Capture client-area PNG screenshots of the main screens and key modals on both builds (back up/restore shared `PlayerPrefs` layout keys if needed; confirm `0` leftover processes).
 2. Compare screenshots visually and compute per-pixel diff heatmaps + MAE (see [`docs/tested-stack.md`](../tested-stack.md) for recurring AssetRipper UI sprite/rendering pitfalls).

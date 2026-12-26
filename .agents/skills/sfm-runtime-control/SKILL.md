@@ -14,8 +14,8 @@ Profiles with `Sfm.Mods.RuntimeControl` expose a per-instance loopback HTTP endp
 ## Commands
 
 ```bash
-# Sync + launch, inspect status (+ live runtime & scenes), stop cleanly
-./tools/sfm-tools.sh profile run    profiles/<name>
+# Sync + launch (optional `-- <exe-args...>` replaces profile.yaml exeArgs wholesale; bare `--` launches with none), inspect status (+ live runtime & scenes), stop cleanly
+./tools/sfm-tools.sh profile run    profiles/<name> [-- <exe-args...>]
 ./tools/sfm-tools.sh profile status profiles/<name> [--scenes]
 ./tools/sfm-tools.sh profile stop   profiles/<name>
 

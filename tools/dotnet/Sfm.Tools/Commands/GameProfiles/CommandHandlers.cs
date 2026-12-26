@@ -33,24 +33,28 @@ internal sealed class CommandHandlers(
     public int SyncProfile(string profileDirPath, string outputPath) =>
         CommandExecution.Run(_logger, "Profile sync", () =>
         {
-            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out _, out var diff))
+            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out _, out _, out var diff))
                 return 1;
 
             WriteResult(new ProfileCommandResult(ProfileCommandStatus.Synced, null, profileGameFilesPath, diff), outputPath);
             return 0;
         });
 
-    public int RunProfile(string profileDirPath, string outputPath) =>
+    public int RunProfile(string profileDirPath, IReadOnlyList<string>? exeArgsOverride, string outputPath) =>
         CommandExecution.Run(_logger, "Profile run", () =>
         {
-            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out var exeName, out var diff))
+            if (exeArgsOverride is not null)
+                WslInterop.ValidateWindowsArguments(exeArgsOverride, nameof(exeArgsOverride));
+
+            if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out var exeName, out var profileExeArgs, out var diff))
                 return 1;
 
+            var effectiveExeArgs = exeArgsOverride ?? profileExeArgs;
             _runtimeClient.DeleteStaleEndpoint(profileGameFilesPath);
-            _logger.LogInformation("Launch game");
-            var processId = _game.RunGameFromDir(profileGameFilesPath, exeName);
+            _logger.LogInformation("Launch game (args: {ExeArgs})", effectiveExeArgs.Count == 0 ? "<none>" : WslInterop.JoinWindowsArguments(effectiveExeArgs));
+            var processId = _game.RunGameFromDir(profileGameFilesPath, exeName, effectiveExeArgs);
             _logger.LogInformation("Game started: PID={ProcessId}", processId);
-            WriteResult(new ProfileCommandResult(ProfileCommandStatus.Started, processId, profileGameFilesPath, diff), outputPath);
+            WriteResult(new ProfileCommandResult(ProfileCommandStatus.Started, processId, profileGameFilesPath, diff, ExeArgs: effectiveExeArgs), outputPath);
             return 0;
         });
 
@@ -228,6 +232,7 @@ internal sealed class CommandHandlers(
         string outputPath,
         out string profileGameFilesPath,
         out string exeName,
+        out IReadOnlyList<string> exeArgs,
         out ProfilePrepareDiff? diff)
     {
         var (repoRootPath, fullProfileDirPath, gameFilesPath, resolvedExeName, unityProjectLocalDir) = ResolveProfilePaths(profileDirPath);
@@ -235,6 +240,7 @@ internal sealed class CommandHandlers(
         exeName = resolvedExeName;
 
         var manifest = _profileLoader.Load(repoRootPath, fullProfileDirPath);
+        exeArgs = manifest.ExeArgs;
 
         _logger.LogInformation("Check running game");
         var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
