@@ -1,10 +1,10 @@
 # Stage 3a Runbook — Unity Project Recovery & Bug Hunting
 
-Turn the shader-complete handoff baseline from Hard-Lock #2 into a visually faithful, launchable `StandaloneWindows64` rebuild.
+Turn the shader-complete handoff baseline from Hard-Lock #2 into a visually faithful, launchable Windows Standalone (`StandaloneWindows64` for `x64`, or `StandaloneWindows` with `BUILD_ARCH=x86` for `x86`) rebuild.
 
 All project edits happen directly inside `unityProject.localDir` on Windows NTFS and are committed via `./tools/win-exe.sh -t 300 git.exe -C "<WIN_UNITY_DIR>"` (see [WSL ↔ Windows Interop](wsl-windows-interop.md)). Unity commands live in `Tools/unity.sh` (requiring `Tools/.env` with `UNITY_EXE`, see [`unity-project/README.md`](../../unity-project/README.md)); CLI helpers live in [`tools/dotnet/Sfm.Tools/docs/unity.md`](../../tools/dotnet/Sfm.Tools/docs/unity.md).
 
-For interactive scene/material inspection or screenshots, launch Unity Editor with `./Tools/unity.sh open` (enables the `unity-editor` MCP bridge configured in [`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)). Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`). **Never invoke `Unity.exe` inside parallel subagents** — Unity locks the project folder; run verification once in the coordinator.
+For interactive scene/material inspection in the GUI, launch Unity Editor with `./Tools/unity.sh open`. Batchmode commands (`compile`, `verify-shaders`, `audit`, `build`) require the GUI Editor to be stopped first (`./Tools/unity.sh status` / `./Tools/unity.sh stop`). **Never invoke `Unity.exe` inside parallel subagents** — Unity locks the project folder; run verification once in the coordinator.
 
 ## 1. Repair dynamic `TMP_FontAsset` atlases & presets (if needed)
 
@@ -46,7 +46,7 @@ Dummy shader and compute cleanup plus custom shader reconstruction run during **
    ./Tools/unity.sh verify-shaders          # expect errorShaders=0, totalErrors=0
    ```
 
-## 4. Build & smoke-test `StandaloneWindows64`
+## 4. Build & smoke-test Windows Standalone (`StandaloneWindows64` / `StandaloneWindows`)
 
 1. Commit shader and asset recovery cleanly in the NTFS Unity repo.
 2. Build the player (and run `./Tools/unity.sh smoke-test` if a PlayMode test is configured):
@@ -78,7 +78,7 @@ Delegate three disjoint read-only audit domains to subagents so the coordinator'
    - Verify SHA-256 parity of `Assets/StreamingAssets/` vs `original/files/<DataDir>/StreamingAssets/` (excluding `aa/` when Addressables are enabled).
    - Audit `ProjectSettings/*.asset`, `TagManager` sorting layers, `Resources.Load` targets (including any case-collision renames inside `Assets/Resources/` logged in `extracted/unity-assets/output/asset-ripper.log`), and dangling GUIDs in active scenes/prefabs.
    - Check AssetRipper `.png.meta` `platformSettings` for lossy compression on cursors, LUTs, blue noise, and static `Alpha8` TMP SDF atlases (see [`docs/tested-stack.md`](../tested-stack.md#recurring-unity--assetripper-pitfalls)).
-   - Copy native x64 plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
+   - Copy native `x64` / `x86` plugins / XR `UnitySubsystems/*/UnitySubsystemsManifest.json` + XR `boot.config` keys when present in `original/files/`.
 
 Triage findings, apply confirmed fixes in the NTFS Unity repo, re-run `compile`, `verify-shaders`, and `build`, and commit.
 

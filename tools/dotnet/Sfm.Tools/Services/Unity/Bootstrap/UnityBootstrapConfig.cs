@@ -26,6 +26,7 @@ public sealed class LocalAssemblySpec
     public bool AllowUnsafeCode { get; set; }
     public bool AutoReferenced { get; set; } = true;
     public bool AllowUnresolved { get; set; }
+    public bool CreateAsmdef { get; set; } = true;
 }
 
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]

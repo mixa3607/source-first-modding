@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using BepInEx.Logging;
 
-namespace Sfm.Mods.RuntimeMcp;
+namespace Sfm.Mods.RuntimeControl;
 
 internal sealed record RuntimeLogEntry(
     long Id,
@@ -58,9 +58,9 @@ internal sealed class RuntimeLogBuffer : ILogListener
         }
     }
 
-    public JsonObject Query(int limit, string? levelFilter, string? textFilter, long? sinceId, bool clear)
+    public JsonObject Query(int limit, string? levelFilter, long? sinceId)
     {
-        var clampedLimit = Math.Clamp(limit, 1, Capacity);
+        var clampedLimit = Math.Min(Math.Max(limit, 1), Capacity);
         List<RuntimeLogEntry> snapshot;
         long nextId;
         long errors;
@@ -72,8 +72,6 @@ internal sealed class RuntimeLogBuffer : ILogListener
             nextId = _nextId;
             errors = _errorCount;
             warnings = _warningCount;
-            if (clear)
-                _entries.Clear();
         }
 
         IEnumerable<RuntimeLogEntry> query = snapshot;
@@ -85,14 +83,6 @@ internal sealed class RuntimeLogBuffer : ILogListener
         {
             var normalizedFilter = levelFilter.Trim();
             query = query.Where(e => MatchesLevel(e.Level, normalizedFilter));
-        }
-
-        if (!string.IsNullOrWhiteSpace(textFilter))
-        {
-            var needle = textFilter.Trim();
-            query = query.Where(e =>
-                e.Message.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                e.Source.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         var matched = query.ToList();

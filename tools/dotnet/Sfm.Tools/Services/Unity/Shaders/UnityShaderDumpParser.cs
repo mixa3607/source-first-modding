@@ -10,7 +10,7 @@ internal sealed class UnityShaderDumpParser
 {
     public ShaderDumpParseResult Parse(JsonElement shaderRoot, string name, string fallback)
     {
-        var decompressed = UnityShaderBlobParser.DecompressPlatformBlobSegments(shaderRoot);
+        var decompressed = UnityShaderBlobParser.DecompressPlatformBlob(shaderRoot);
         var parsedForm = shaderRoot.GetProperty("m_ParsedForm");
         var subShaders = parsedForm.TryGetProperty("m_SubShaders", out var ss) && ss.ValueKind == JsonValueKind.Array
             ? ss

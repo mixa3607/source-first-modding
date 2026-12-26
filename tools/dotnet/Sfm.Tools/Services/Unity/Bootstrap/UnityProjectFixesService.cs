@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -258,15 +259,7 @@ public sealed class UnityProjectFixesService
         var root = JsonNode.Parse(File.ReadAllText(readPath)) as JsonObject
                    ?? throw new InvalidDataException($"Packages/manifest.json must be a JSON object: '{readPath}'.");
 
-        var deps = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (root.TryGetPropertyValue("dependencies", out var depsNode) && depsNode is JsonObject depsObj)
-        {
-            foreach (var (key, val) in depsObj)
-            {
-                if (val is JsonValue jv && jv.TryGetValue<string>(out var str))
-                    deps[key] = str;
-            }
-        }
+        var deps = ExtractManifestDependencies(root);
 
         var updated = 0;
         foreach (var (pkg, version) in packages)
@@ -399,6 +392,107 @@ public sealed class UnityProjectFixesService
                 if (!UnityResourcePathRules.HasIgnoredUnitySegment(Path.GetFileName(sub)))
                     pending.Push(sub);
             }
+        }
+    }
+
+    public static bool IsUnityVersionAtLeast(string? unityVersion, int minMajor, int minMinor)
+    {
+        if (string.IsNullOrWhiteSpace(unityVersion))
+            return true;
+        var parts = unityVersion.Trim().Split('.');
+        if (parts.Length < 2)
+            return true;
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var major))
+            return true;
+        var minorDigits = new string(parts[1].TakeWhile(char.IsDigit).ToArray());
+        if (!int.TryParse(minorDigits, NumberStyles.None, CultureInfo.InvariantCulture, out var minor))
+            return true;
+        return major > minMajor || (major == minMajor && minor >= minMinor);
+    }
+
+    public static List<string> GetTemplateExcludes(
+        string unityVersion,
+        IReadOnlyDictionary<string, string> packages,
+        string? exportedProjectDir = null)
+    {
+        // Unity < 2019.1 ignores defineConstraints/versionDefines in .asmdef files, so
+        // optional TMP/Addressables editor assemblies fail compilation unless matching packages exist.
+        if (IsUnityVersionAtLeast(unityVersion, 2019, 1))
+            return [];
+
+        var declaredPackages = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(exportedProjectDir))
+        {
+            var manifestPath = Path.Combine(exportedProjectDir, "Packages", "manifest.json");
+            if (File.Exists(manifestPath))
+            {
+                try
+                {
+                    if (JsonNode.Parse(File.ReadAllText(manifestPath)) is JsonObject root)
+                    {
+                        foreach (var (key, value) in ExtractManifestDependencies(root))
+                            declaredPackages[key] = value;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Ignore malformed manifest here; PatchManifestJson reports it explicitly.
+                }
+            }
+        }
+
+        foreach (var (key, value) in packages)
+            declaredPackages[key] = value;
+
+        var excludes = new List<string>();
+        // SfmFixDynamicFonts uses Dynamic SDF APIs introduced in com.unity.textmeshpro 1.4.0.
+        if (!declaredPackages.TryGetValue("com.unity.textmeshpro", out var tmpVersion) ||
+            !IsUnityVersionAtLeast(tmpVersion, 1, 4))
+        {
+            excludes.Add("Assets/Editor/Sfm/TMP");
+            excludes.Add("Assets/Editor/Sfm/TMP.meta");
+        }
+
+        if (!declaredPackages.ContainsKey("com.unity.addressables"))
+        {
+            excludes.Add("Assets/Editor/Sfm/Addressables");
+            excludes.Add("Assets/Editor/Sfm/Addressables.meta");
+        }
+
+        return excludes;
+    }
+
+    private static Dictionary<string, string> ExtractManifestDependencies(JsonObject root)
+    {
+        var deps = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (root.TryGetPropertyValue("dependencies", out var depsNode) && depsNode is JsonObject depsObj)
+        {
+            foreach (var (key, val) in depsObj)
+            {
+                if (val is JsonValue jv && jv.TryGetValue<string>(out var str))
+                    deps[key] = str;
+            }
+        }
+
+        return deps;
+    }
+
+    public static void RemoveExcludedTemplateEntries(string targetDir, IReadOnlyList<string> excludes)
+    {
+        var fullTargetRoot = Path.GetFullPath(targetDir);
+        foreach (var rel in excludes)
+        {
+            if (string.IsNullOrWhiteSpace(rel))
+                throw new InvalidDataException("Excluded template entry must not be empty.");
+
+            var full = Path.GetFullPath(Path.Combine(fullTargetRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+            if (!PathSafety.IsWithinRoot(fullTargetRoot, full))
+                throw new InvalidDataException($"Excluded template entry escapes target directory: '{rel}'.");
+
+            if (Directory.Exists(full))
+                Directory.Delete(full, recursive: true);
+            else if (File.Exists(full))
+                File.Delete(full);
         }
     }
 

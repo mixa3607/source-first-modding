@@ -18,6 +18,16 @@ case "$scripting_backend" in
         ;;
 esac
 
+game_arch="$("$root/tools/sfm-tools.sh" config get game.architecture)"
+case "$game_arch" in
+    x64|x86)
+        ;;
+    *)
+        echo "Unsupported game.architecture '$game_arch' (expected 'x64' or 'x86')." >&2
+        exit 1
+        ;;
+esac
+
 if [[ ! -f sources/.git ]]; then
     git submodule update --init -- sources
 fi
@@ -37,6 +47,7 @@ trap 'rm -rf -- "$work"' EXIT
 docker buildx build --platform linux/amd64 \
     --build-arg "COMMIT=$commit" \
     --build-arg "BACKEND=$scripting_backend" \
+    --build-arg "ARCH=$game_arch" \
     --output "type=local,dest=$work/output/payload" .
 test -f "$work/output/payload/winhttp.dll"
 test -f "$work/output/payload/doorstop_config.ini"
@@ -49,4 +60,4 @@ else
     test -f "$work/output/payload/BepInEx/core/BepInEx.Unity.Mono.Preloader.dll"
 fi
 mv -- "$work/output" output
-echo "Built BepInEx ($scripting_backend) $commit in $(pwd)/output/payload"
+echo "Built BepInEx ($scripting_backend, $game_arch) $commit in $(pwd)/output/payload"

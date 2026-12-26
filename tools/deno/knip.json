@@ -1,7 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "mcp-bridge/cli.ts!",
     "mcp-reconstruct/cli.ts!",
     "class-reconstruct/cli.ts!",
     "class-polish/cli.ts!",
@@ -9,7 +8,7 @@
     "docs-check/cli.ts!"
   ],
   "project": [
-    "{lib,mcp-bridge,mcp-reconstruct,class-reconstruct,class-polish,shader-reconstruct,docs-check}/**/*.ts!",
+    "{lib,mcp-reconstruct,class-reconstruct,class-polish,shader-reconstruct,docs-check}/**/*.ts!",
     "!**/test/**"
   ],
   "ignoreExportsUsedInFile": true,

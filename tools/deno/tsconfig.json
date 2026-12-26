@@ -14,7 +14,6 @@
     ".audit/deno-types.d.ts",
     "audit.ts",
     "lib/**/*.ts",
-    "mcp-bridge/**/*.ts",
     "mcp-reconstruct/**/*.ts",
     "class-reconstruct/**/*.ts",
     "class-polish/**/*.ts",

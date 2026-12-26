@@ -19,7 +19,7 @@
     "versionDefines": [
         {
             "name": "com.unity.textmeshpro",
-            "expression": "",
+            "expression": "1.4.0",
             "define": "SFM_HAS_TMP"
         },
         {

@@ -1,0 +1,5 @@
+name: Sfm.Mods.RuntimeControl
+root: /mods/mixa3607--SfmMods/src/Mods.RuntimeControl/Sfm.Mods.RuntimeControl/bin/publish
+operations:
+  - mode: copy
+    path: /

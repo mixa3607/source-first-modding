@@ -102,7 +102,7 @@ Run read-only queries against the extracted SQLite indexes:
 
 ## 4. LFS packing & exit check
 
-1. Because `extracted/bepinex-libs/output/` is gitignored, pack it into its Git LFS archive if you want fresh clones to skip re-running `bepinex-libs` (needed for `decompiled-cs`, `mods sync`, or `profile compile-eval`; building `SfmMods` itself only needs the committed `refs/*.nupkg` and `Game.props`; confirm with the operator if `output.tar` exceeds 50 MB):
+1. Because `extracted/bepinex-libs/output/` is gitignored, pack it into its Git LFS archive if you want fresh clones to skip re-running `bepinex-libs` (needed for `decompiled-cs`, `mods sync`, or `profile exec-cs`; building `SfmMods` itself only needs the committed `refs/*.nupkg` and `Game.props`; confirm with the operator if `output.tar` exceeds 50 MB):
    ```bash
    ./tools/sfm-tools.sh lfs pack bepinex-libs
    ```

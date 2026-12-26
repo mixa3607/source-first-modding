@@ -26,7 +26,8 @@ public static class SfmAddressablesSetup
             return true;
 
         Debug.Log("[SfmBuild] Building Addressables player content...");
-        AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult addrResult);
+        AddressablesPlayerBuildResult addrResult;
+        AddressableAssetSettings.BuildPlayerContent(out addrResult);
         if (!string.IsNullOrEmpty(addrResult.Error))
         {
             Debug.LogError($"[SfmBuild] Addressables build FAILED: {addrResult.Error}");
@@ -137,7 +138,8 @@ public static class SfmAddressablesSetup
         foreach (var kv in groups)
         {
             var g = kv.Value;
-            if (groupBundleModes.TryGetValue(kv.Key, out var targetMode))
+            BundledAssetGroupSchema.BundlePackingMode targetMode;
+            if (groupBundleModes.TryGetValue(kv.Key, out targetMode))
             {
                 var schema = g.GetSchema<BundledAssetGroupSchema>();
                 if (schema != null)
@@ -160,10 +162,11 @@ public static class SfmAddressablesSetup
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        var localesGroup = groups.TryGetValue("Localization-Locales", out var lg) ? lg.entries.Count : -1;
+        AddressableAssetGroup lg;
+        var localesGroup = groups.TryGetValue("Localization-Locales", out lg) ? lg.entries.Count : -1;
         Debug.Log($"[SfmAddressables] Applied manifest: groups={groups.Count}, packSeparatelyGroups={packSeparatelyGroups}, entriesAdded={added}, skipped={skipped}, labelsApplied={labelsApplied}, localesGroupEntries={localesGroup}, localizationRegistered={registeredLoc}");
 
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(skipped > 0 || (requireLoc && !registeredLoc) ? 1 : 0);
     }
 
@@ -199,20 +202,22 @@ public static class SfmAddressablesSetup
             if (localeAsset == null || !string.Equals(localeAsset.GetType().FullName, LocaleTypeName, StringComparison.Ordinal))
                 continue;
 
-            using var so = new SerializedObject(localeAsset);
-            var code = so.FindProperty("m_Identifier.m_Code")?.stringValue?.Trim();
-            var localeName = so.FindProperty("m_LocaleName")?.stringValue?.Trim();
-            if (string.IsNullOrEmpty(localeName))
-                localeName = localeAsset.name?.Trim();
-            if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(localeName))
-                continue;
+            using (var so = new SerializedObject(localeAsset))
+            {
+                var code = so.FindProperty("m_Identifier.m_Code")?.stringValue?.Trim();
+                var localeName = so.FindProperty("m_LocaleName")?.stringValue?.Trim();
+                if (string.IsNullOrEmpty(localeName))
+                    localeName = localeAsset.name?.Trim();
+                if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(localeName))
+                    continue;
 
-            var suffix = $"({code})";
-            var label = localeName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-                ? localeName
-                : $"{localeName} ({code})";
-            if (!labelsByCode.ContainsKey(code))
-                labelsByCode[code] = label;
+                var suffix = $"({code})";
+                var label = localeName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                    ? localeName
+                    : $"{localeName} ({code})";
+                if (!labelsByCode.ContainsKey(code))
+                    labelsByCode[code] = label;
+            }
         }
 
         return labelsByCode;
@@ -253,7 +258,8 @@ public static class SfmAddressablesSetup
             return rawName;
 
         var localeCode = rest.Substring(openParen + 1, rest.Length - openParen - 2).Trim();
-        if (localeLabelsByCode.TryGetValue(localeCode, out var localeLabel))
+        string localeLabel;
+        if (localeLabelsByCode.TryGetValue(localeCode, out localeLabel))
             return $"Localization-{kind}-Tables-{localeLabel}";
 
         var rawLocaleName = rest.Substring(0, openParen).Trim();
@@ -298,7 +304,8 @@ public static class SfmAddressablesSetup
         Dictionary<string, AddressableAssetGroup> cache,
         string groupName)
     {
-        if (cache.TryGetValue(groupName, out var group))
+        AddressableAssetGroup group;
+        if (cache.TryGetValue(groupName, out group))
             return group;
 
         foreach (var existing in settings.groups)
@@ -325,7 +332,7 @@ public static class SfmAddressablesSetup
     private static void Fail(string message)
     {
         Debug.LogError($"[SfmAddressables] {message}");
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(1);
     }
 }

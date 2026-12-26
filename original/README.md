@@ -6,10 +6,12 @@ release, an optional `original/fetch.sh` downloads, SHA-256-verifies, and unpack
 gitignored `files/`; otherwise `files/` is tracked directly in Git LFS (or kept local-only).
 [layer.yaml](layer.yaml) defines the baseline game layer manifest for profiles.
 
-`extra/` preserves third-party additions separately by source. They are stored
-in Git LFS as `.tar` archives via [`config/lfs.yaml`](../config/lfs.yaml)
-(`./tools/sfm-tools.sh lfs unpack`), while their unpacked directories stay out
-of Git and baseline verification; they must not be merged into `files/`.
+`extra/` preserves third-party additions separately by source. Large or binary
+additions are stored in Git LFS as `.tar` archives via
+[`config/lfs.yaml`](../config/lfs.yaml) (`./tools/sfm-tools.sh lfs unpack`),
+while their unpacked directories stay out of Git and baseline verification;
+small plain-text layers (such as `steam/steam_appid.txt` + `layer.yaml`) may be
+tracked directly in Git. Nothing in `extra/` may be merged into `files/`.
 
 `manifest.json` records each file's relative path, size in bytes, and SHA-256.
 Empty directories, modification times, and permissions are not recorded.

@@ -38,16 +38,8 @@ internal sealed class RuntimeEvalCompiler(
     private readonly RepoConfigService _configService = configService;
     private readonly ILogger<RuntimeEvalCompiler> _logger = logger;
 
-    public RuntimeEvalCompileResult CompileFile(string scriptFilePath, string? startPath = null)
+    public RuntimeEvalCompileResult CompileSource(string sourceText, string scriptLabel, string repoRootPath)
     {
-        var fullScriptPath = Path.GetFullPath(scriptFilePath);
-        if (!File.Exists(fullScriptPath))
-            throw new FileNotFoundException($"C# script file not found: {fullScriptPath}", fullScriptPath);
-
-        var anchorPath = string.IsNullOrWhiteSpace(startPath)
-            ? Directory.GetCurrentDirectory()
-            : Path.GetFullPath(startPath);
-        var repoRootPath = _configService.FindRepoRoot(anchorPath);
         var config = _configService.Load(repoRootPath);
 
         var backend = config.TryBind<string>("game.scriptingBackend", out var rawBackend) &&
@@ -65,10 +57,9 @@ internal sealed class RuntimeEvalCompiler(
             "Compiling runtime C# script ({Backend}, {RefCount} references): {ScriptPath}",
             backend,
             references.Count,
-            fullScriptPath);
+            scriptLabel);
 
-        var sourceText = File.ReadAllText(fullScriptPath, Encoding.UTF8);
-        return CompileSource(sourceText, fullScriptPath, backend, references, loadedAssemblies);
+        return CompileSource(sourceText, scriptLabel, backend, references, loadedAssemblies);
     }
 
     internal static RuntimeEvalCompileResult CompileSource(
@@ -133,7 +124,6 @@ internal sealed class RuntimeEvalCompiler(
         {
             return new RuntimeEvalCompileResult(
                 Ok: false,
-                AssemblyName: null,
                 EntryType: null,
                 EntryMethod: null,
                 AssemblyBase64: null,
@@ -143,7 +133,6 @@ internal sealed class RuntimeEvalCompiler(
 
         return new RuntimeEvalCompileResult(
             Ok: true,
-            AssemblyName: assemblyName,
             EntryType: entryType,
             EntryMethod: entryMethod,
             AssemblyBase64: Convert.ToBase64String(peStream.ToArray()),
@@ -500,8 +489,8 @@ internal sealed class RuntimeEvalCompiler(
         if (loadedAssemblies.Contains("Il2CppInterop.Runtime"))
             defaultNamespaces.Add("Il2CppInterop.Runtime");
 
-        if (loadedAssemblies.Contains("Sfm.Mods.RuntimeMcp"))
-            defaultNamespaces.Add("Sfm.Mods.RuntimeMcp");
+        if (loadedAssemblies.Contains("Sfm.Mods.RuntimeControl"))
+            defaultNamespaces.Add("Sfm.Mods.RuntimeControl");
 
         var existingNames = userUsings
             .Where(u => u.Alias is null && u.StaticKeyword.IsKind(SyntaxKind.None))

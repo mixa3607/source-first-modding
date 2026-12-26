@@ -58,6 +58,7 @@ check_repo() {
     local data_dir=""
     local managed_dir_cfg=""
     local game_assembly_cfg=""
+    local game_arch=""
     scripting_backend="il2cpp"
 
     if [[ -f "$repo_root/game.yaml" ]]; then
@@ -65,6 +66,7 @@ check_repo() {
         if command -v dotnet >/dev/null 2>&1 && [[ -n "${net10_sdk:-}" ]]; then
             unity_version="$("$tools_dir/sfm-tools.sh" config get game.unityVersion --repo-root "$repo_root" 2>/dev/null || true)"
             scripting_backend="$("$tools_dir/sfm-tools.sh" config get game.scriptingBackend --repo-root "$repo_root" 2>/dev/null || true)"
+            game_arch="$("$tools_dir/sfm-tools.sh" config get game.architecture --repo-root "$repo_root" 2>/dev/null || true)"
             data_dir="$("$tools_dir/sfm-tools.sh" config get game.dataDir --repo-root "$repo_root" 2>/dev/null || true)"
             managed_dir_cfg="$("$tools_dir/sfm-tools.sh" config get datasets.managedDir --default "" --repo-root "$repo_root" 2>/dev/null || true)"
             game_assembly_cfg="$("$tools_dir/sfm-tools.sh" config get datasets.gameAssembly --default "" --repo-root "$repo_root" 2>/dev/null || true)"
@@ -74,6 +76,18 @@ check_repo() {
                     ;;
                 *)
                     fail "game.scriptingBackend must be 'mono' or 'il2cpp', got: $scripting_backend"
+                    ;;
+            esac
+            case "$game_arch" in
+                x64|x86)
+                    if [[ "$scripting_backend" == "il2cpp" && "$game_arch" == "x86" ]]; then
+                        warn "game.architecture = x86 with il2cpp (BepInEx supports x86, but IL2CPP static RE tooling targets Windows x64)"
+                    else
+                        ok "game.architecture = $game_arch"
+                    fi
+                    ;;
+                *)
+                    fail "game.architecture must be 'x64' or 'x86', got: $game_arch"
                     ;;
             esac
         fi

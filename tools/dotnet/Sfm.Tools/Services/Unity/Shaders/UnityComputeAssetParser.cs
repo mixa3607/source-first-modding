@@ -98,8 +98,7 @@ internal static class UnityComputeAssetParser
                     var kName = GetScalar(kNode, KeyKernelName);
                     if (!string.IsNullOrWhiteSpace(kName))
                         kernelNames.Add(kName);
-                    if (TryGetSequence(kNode, KeyUniqueVariants, out var uvSeq))
-                        variantCount += uvSeq.Children.Count;
+                    variantCount += GetKernelVariantNodes(kNode).Count;
                 }
             }
 
@@ -147,47 +146,44 @@ internal static class UnityComputeAssetParser
                 var variantMetas = new List<ComputeVariantMeta>();
                 var variantBlobs = new List<byte[]>();
 
-                if (TryGetSequence(kNode, KeyUniqueVariants, out var uvSeq))
+                var uvIndex = 0;
+                foreach (var uvNode in GetKernelVariantNodes(kNode))
                 {
-                    var uvIndex = 0;
-                    foreach (var uvNode in uvSeq.Children.OfType<YamlMappingNode>())
-                    {
-                        var keywords = ReadStringList(uvNode, KeyKeywords);
-                        keywords.Sort(StringComparer.Ordinal);
+                    var keywords = ReadStringList(uvNode, KeyKeywords);
+                    keywords.Sort(StringComparer.Ordinal);
 
-                        var baseTag = keywords.Count == 0
-                            ? "base"
-                            : "kw_" + string.Join("__", keywords.Select(SanitizeToken));
-                        var safeKernel = SanitizeToken(kernelName);
-                        var fileName = MakeUniqueDxbcFileName(kernelIndex, safeKernel, baseTag, uvIndex, usedFileNames);
-                        var tag = ExtractTagFromFileName(fileName, kernelIndex, safeKernel, baseTag);
+                    var baseTag = keywords.Count == 0
+                        ? "base"
+                        : "kw_" + string.Join("__", keywords.Select(SanitizeToken));
+                    var safeKernel = SanitizeToken(kernelName);
+                    var fileName = MakeUniqueDxbcFileName(kernelIndex, safeKernel, baseTag, uvIndex, usedFileNames);
+                    var tag = ExtractTagFromFileName(fileName, kernelIndex, safeKernel, baseTag);
 
-                        var threadGroupSize = DecodeThreadGroupSize(GetScalar(uvNode, KeyThreadGroupSize));
-                        var requirements = GetUInt64(uvNode, KeyRequirements);
-                        var codeHex = GetScalar(uvNode, KeyCode) ?? string.Empty;
-                        var dxbc = DecodeHexBytes(codeHex);
+                    var threadGroupSize = DecodeThreadGroupSize(GetScalar(uvNode, KeyThreadGroupSize));
+                    var requirements = GetUInt64(uvNode, KeyRequirements);
+                    var codeHex = GetScalar(uvNode, KeyCode) ?? string.Empty;
+                    var dxbc = DecodeHexBytes(codeHex);
 
-                        var kernelParams = ParseKernelParams(uvNode, cbPool);
+                    var kernelParams = ParseKernelParams(uvNode, cbPool);
 
-                        if (dxbc.Length > 0)
-                            dxbcVariants.Add(new ExtractedComputeDxbcVariant(fileName, dxbc, kernelParams, threadGroupSize));
+                    if (dxbc.Length > 0)
+                        dxbcVariants.Add(new ExtractedComputeDxbcVariant(fileName, dxbc, kernelParams, threadGroupSize));
 
-                        variantBlobs.Add(dxbc);
-                        variantMetas.Add(new ComputeVariantMeta(
-                            Tag: tag,
-                            Keywords: keywords,
-                            ThreadGroupSize: threadGroupSize,
-                            Requirements: requirements,
-                            DxbcFile: dxbc.Length > 0 ? fileName : "",
-                            HlslFile: dxbc.Length > 0
-                                ? UnityShaderFileNames.ReplaceDxbcSuffix(fileName, UnityShaderFileNames.AnnotatedHlslSuffix)
-                                : "",
-                            DxbcBytes: dxbc.Length,
-                            Params: kernelParams));
+                    variantBlobs.Add(dxbc);
+                    variantMetas.Add(new ComputeVariantMeta(
+                        Tag: tag,
+                        Keywords: keywords,
+                        ThreadGroupSize: threadGroupSize,
+                        Requirements: requirements,
+                        DxbcFile: dxbc.Length > 0 ? fileName : "",
+                        HlslFile: dxbc.Length > 0
+                            ? UnityShaderFileNames.ReplaceDxbcSuffix(fileName, UnityShaderFileNames.AnnotatedHlslSuffix)
+                            : "",
+                        DxbcBytes: dxbc.Length,
+                        Params: kernelParams));
 
-                        totalVariants++;
-                        uvIndex++;
-                    }
+                    totalVariants++;
+                    uvIndex++;
                 }
 
                 var kernelMeta = new ComputeKernelMeta(
@@ -331,6 +327,13 @@ internal static class UnityComputeAssetParser
         return dxbcFallback;
     }
 
+    private static List<YamlMappingNode> GetKernelVariantNodes(YamlMappingNode kNode)
+    {
+        if (TryGetSequence(kNode, KeyUniqueVariants, out var uvSeq))
+            return uvSeq.Children.OfType<YamlMappingNode>().ToList();
+        return GetScalar(kNode, KeyCode) is not null ? [kNode] : [];
+    }
+
     private static bool VariantContainsDxbc(YamlMappingNode variantNode)
     {
         if (!TryGetSequence(variantNode, KeyKernels, out var kernelsSeq))
@@ -338,10 +341,7 @@ internal static class UnityComputeAssetParser
 
         foreach (var kNode in kernelsSeq.Children.OfType<YamlMappingNode>())
         {
-            if (!TryGetSequence(kNode, KeyUniqueVariants, out var uvSeq))
-                continue;
-
-            foreach (var uvNode in uvSeq.Children.OfType<YamlMappingNode>())
+            foreach (var uvNode in GetKernelVariantNodes(kNode))
             {
                 var code = GetScalar(uvNode, KeyCode);
                 if (code is not null && code.StartsWith(DxbcHexMagic, StringComparison.OrdinalIgnoreCase))
@@ -464,7 +464,14 @@ internal static class UnityComputeAssetParser
         {
             var name = GetScalar(node, KeyKernelName) ?? "";
             var bindPoint = GetInt(node, KeyBindPoint);
+            var hasExplicitSampler = node.Children.ContainsKey(KeySamplerBindPoint);
             var samplerBindPoint = GetInt(node, KeySamplerBindPoint, -1);
+            if (!hasExplicitSampler && Equals(key, KeyTextures))
+            {
+                samplerBindPoint = (short)((bindPoint >> 16) & 0xFFFF);
+                bindPoint = unchecked((short)bindPoint);
+            }
+
             var texDim = GetInt(node, KeyTexDimension, -1);
             target.Add(new ComputeResourceBinding(name, bindPoint, samplerBindPoint, texDim));
         }

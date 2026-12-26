@@ -6,10 +6,10 @@ using JbAnnotations::JetBrains.Annotations;
 using Il2CppInterop.Runtime.InteropTypes;
 #endif
 
-namespace Sfm.Mods.RuntimeMcp;
+namespace Sfm.Mods.RuntimeControl;
 
 /// <summary>
-///     Shared in-memory key-value stash and logging helper available to <c>execute_csharp</c> scripts across calls.
+///     Shared in-memory key-value stash and logging helper available to <c>profile exec-cs</c> scripts across calls.
 /// </summary>
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public static class RuntimeStash
@@ -108,7 +108,7 @@ public static class RuntimeStash
         Values.Clear();
 
     /// <summary>
-    ///     Writes an informational message to the BepInEx log and captures it in the active <c>execute_csharp</c> result.
+    ///     Writes an informational message to the BepInEx log and captures it in the active <c>profile exec-cs</c> result.
     /// </summary>
     /// <param name="message">Value or text to log.</param>
     public static void Log(object? message)

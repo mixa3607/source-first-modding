@@ -35,7 +35,8 @@ public static class SfmAudioMixerAudit
     public static int AuditAudioMixers()
     {
         var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        var installedEffects = GetInstalledAudioMixerEffects(out var hasAuthoritativeRegistry);
+        bool hasAuthoritativeRegistry;
+        var installedEffects = GetInstalledAudioMixerEffects(out hasAuthoritativeRegistry);
         var hasNativePlugins = !hasAuthoritativeRegistry && HasNativeAudioPlugins(projectRoot);
 
         int mixerCount = 0;
@@ -49,8 +50,8 @@ public static class SfmAudioMixerAudit
                 continue;
 
             mixerCount++;
-            var (lines, _, _) = SplitLinesPreservingFormat(text);
-            var parsed = ParseAudioMixerYaml(lines);
+            var split = SplitLinesPreservingFormat(text);
+            var parsed = ParseAudioMixerYaml(split.Lines);
             var missingEntries = FindMissingPluginExposedParameters(parsed, installedEffects);
 
             foreach (var entry in missingEntries)
@@ -74,7 +75,8 @@ public static class SfmAudioMixerAudit
     public static void RepairAudioMixers()
     {
         var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        var installedEffects = GetInstalledAudioMixerEffects(out var hasAuthoritativeRegistry);
+        bool hasAuthoritativeRegistry;
+        var installedEffects = GetInstalledAudioMixerEffects(out hasAuthoritativeRegistry);
         var hasNativePlugins = !hasAuthoritativeRegistry && HasNativeAudioPlugins(projectRoot);
 
         int mixersChecked = 0;
@@ -89,8 +91,8 @@ public static class SfmAudioMixerAudit
                 continue;
 
             mixersChecked++;
-            var (lines, newline, trailingNewline) = SplitLinesPreservingFormat(text);
-            var parsed = ParseAudioMixerYaml(lines);
+            var split = SplitLinesPreservingFormat(text);
+            var parsed = ParseAudioMixerYaml(split.Lines);
             var missingEntries = FindMissingPluginExposedParameters(parsed, installedEffects);
             if (missingEntries.Count == 0)
                 continue;
@@ -104,8 +106,8 @@ public static class SfmAudioMixerAudit
                 continue;
             }
 
-            var updatedLines = RemoveExposedParameterEntries(lines, parsed.ExposedBlocks, missingEntries);
-            var updatedText = JoinLinesPreservingFormat(updatedLines, newline, trailingNewline);
+            var updatedLines = RemoveExposedParameterEntries(split.Lines, parsed.ExposedBlocks, missingEntries);
+            var updatedText = JoinLinesPreservingFormat(updatedLines, split.Newline, split.TrailingNewline);
             File.WriteAllText(mixerFullPath, updatedText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
             mixersRepaired++;
@@ -120,7 +122,7 @@ public static class SfmAudioMixerAudit
             AssetDatabase.Refresh();
 
         Debug.Log($"[SfmRepairAudioMixers] Done: mixersChecked={mixersChecked}, repairedMixers={mixersRepaired}, removedExposedParams={paramsRemoved}");
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(0);
     }
 
@@ -390,16 +392,19 @@ public static class SfmAudioMixerAudit
                     if (trimmed.StartsWith("- ", StringComparison.Ordinal))
                         trimmed = trimmed.Substring(2).TrimStart();
 
-                    if (TryReadYamlScalar(trimmed, "m_EffectName:", out var parsedName))
+                    string parsedName;
+                    string mixGuid;
+                    string paramGuid;
+                    if (TryReadYamlScalar(trimmed, "m_EffectName:", out parsedName))
                     {
                         effectName = parsedName;
                     }
-                    else if (TryReadYamlScalar(trimmed, "m_MixLevel:", out var mixGuid))
+                    else if (TryReadYamlScalar(trimmed, "m_MixLevel:", out mixGuid))
                     {
                         if (IsNonZeroGuid(mixGuid))
                             effectGuids.Add(mixGuid);
                     }
-                    else if (TryReadYamlScalar(trimmed, "m_GUID:", out var paramGuid))
+                    else if (TryReadYamlScalar(trimmed, "m_GUID:", out paramGuid))
                     {
                         if (IsNonZeroGuid(paramGuid))
                             effectGuids.Add(paramGuid);
@@ -432,7 +437,8 @@ public static class SfmAudioMixerAudit
             {
                 if (string.IsNullOrEmpty(entry.Guid))
                     continue;
-                if (!parsed.ParamGuidToEffect.TryGetValue(entry.Guid, out var effectName))
+                string effectName;
+                if (!parsed.ParamGuidToEffect.TryGetValue(entry.Guid, out effectName))
                     continue;
                 if (installedEffects.Contains(effectName))
                     continue;
@@ -497,14 +503,17 @@ public static class SfmAudioMixerAudit
         int end = start;
         while (end < docHeaderLine.Length && char.IsDigit(docHeaderLine[end]))
             end++;
-        return end > start && int.TryParse(docHeaderLine.Substring(start, end - start), out var id) ? id : 0;
+        int id;
+        return end > start && int.TryParse(docHeaderLine.Substring(start, end - start), out id) ? id : 0;
     }
 
     private static void ParseExposedParamKeyValue(string trimmed, ExposedParameterEntry entry)
     {
-        if (TryReadYamlScalar(trimmed, "guid:", out var guid))
+        string guid;
+        string name;
+        if (TryReadYamlScalar(trimmed, "guid:", out guid))
             entry.Guid = guid;
-        else if (TryReadYamlScalar(trimmed, "name:", out var name))
+        else if (TryReadYamlScalar(trimmed, "name:", out name))
             entry.Name = name;
     }
 
@@ -543,7 +552,14 @@ public static class SfmAudioMixerAudit
         return count;
     }
 
-    private static (string[] Lines, string Newline, bool TrailingNewline) SplitLinesPreservingFormat(string text)
+    private sealed class SplitLinesResult
+    {
+        public string[] Lines;
+        public string Newline;
+        public bool TrailingNewline;
+    }
+
+    private static SplitLinesResult SplitLinesPreservingFormat(string text)
     {
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
         var trailingNewline = text.EndsWith("\n", StringComparison.Ordinal);
@@ -551,7 +567,7 @@ public static class SfmAudioMixerAudit
         if (trailingNewline)
             normalized = normalized.Substring(0, normalized.Length - 1);
         var lines = normalized.Length == 0 ? Array.Empty<string>() : normalized.Split('\n');
-        return (lines, newline, trailingNewline);
+        return new SplitLinesResult { Lines = lines, Newline = newline, TrailingNewline = trailingNewline };
     }
 
     private static string JoinLinesPreservingFormat(List<string> lines, string newline, bool trailingNewline)

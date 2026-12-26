@@ -169,7 +169,10 @@ internal sealed class UnityBootstrapService(
                 cancellationToken);
         }
 
-        await _processRunner.SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, [], deleteExtraneous: false, cancellationToken);
+        var templateExcludes = UnityProjectFixesService.GetTemplateExcludes(config.UnityVersion, config.Packages, config.ExportedProjectDir);
+        await _processRunner.SyncDirectoryAsync(config.TemplateDir, config.TargetDir, config.DryRun, templateExcludes, deleteExtraneous: false, cancellationToken);
+        if (!config.DryRun)
+            UnityProjectFixesService.RemoveExcludedTemplateEntries(config.TargetDir, templateExcludes);
         UnityProjectFixesService.EnsureUnityScriptExecutable(config.TargetDir, config.DryRun);
 
         var (primaryCopied, primarySkipped) = primarySrc is not null
@@ -250,29 +253,38 @@ internal sealed class UnityBootstrapService(
 
         _fixes.OverlayScripts(srcDir, destRoot, config.TargetDir, excludeMatchers, config.DryRun);
 
+        var srcAsmdefPath = Path.Combine(srcDir, $"{spec.Name}.asmdef");
         var asmdefPath = Path.Combine(destRoot, $"{spec.Name}.asmdef");
-        if (!File.Exists(Path.Combine(srcDir, $"{spec.Name}.asmdef")) && !config.DryRun)
+        if (spec.CreateAsmdef)
         {
-            var asmdefObj = new
+            if (!File.Exists(srcAsmdefPath) && !config.DryRun)
             {
-                name = spec.Name,
-                rootNamespace = "",
-                references = spec.References ?? [],
-                includePlatforms = Array.Empty<string>(),
-                excludePlatforms = Array.Empty<string>(),
-                allowUnsafeCode = spec.AllowUnsafeCode,
-                overrideReferences = false,
-                precompiledReferences = Array.Empty<string>(),
-                autoReferenced = spec.AutoReferenced,
-                defineConstraints = Array.Empty<string>(),
-                versionDefines = Array.Empty<string>(),
-                noEngineReferences = false,
-            };
-            FileOps.WriteAllTextUtf8(asmdefPath, JsonSerializer.Serialize(asmdefObj, AsmdefJsonOptions) + "\n");
-        }
+                var asmdefObj = new
+                {
+                    name = spec.Name,
+                    rootNamespace = "",
+                    references = spec.References ?? [],
+                    includePlatforms = Array.Empty<string>(),
+                    excludePlatforms = Array.Empty<string>(),
+                    allowUnsafeCode = spec.AllowUnsafeCode,
+                    overrideReferences = false,
+                    precompiledReferences = Array.Empty<string>(),
+                    autoReferenced = spec.AutoReferenced,
+                    defineConstraints = Array.Empty<string>(),
+                    versionDefines = Array.Empty<string>(),
+                    noEngineReferences = false,
+                };
+                FileOps.WriteAllTextUtf8(asmdefPath, JsonSerializer.Serialize(asmdefObj, AsmdefJsonOptions) + "\n");
+            }
 
-        if (!config.DryRun)
-            _fixes.WriteAsmdefMetaIfMissing(config.TargetDir, asmdefPath);
+            if (!config.DryRun)
+                _fixes.WriteAsmdefMetaIfMissing(config.TargetDir, asmdefPath);
+        }
+        else if (!File.Exists(srcAsmdefPath) && !config.DryRun)
+        {
+            var relAsmdef = PathSafety.GetRelativeUnixPath(config.TargetDir, asmdefPath);
+            UnityProjectFixesService.RemoveExcludedTemplateEntries(config.TargetDir, [relAsmdef, $"{relAsmdef}.meta"]);
+        }
 
         if (string.IsNullOrWhiteSpace(spec.StubDll)) return null;
         var stubMeta = Path.Combine(config.TargetDir, $"{spec.StubDll}.meta".Replace('/', Path.DirectorySeparatorChar));
@@ -305,7 +317,9 @@ internal sealed class UnityBootstrapService(
         var packageCacheEntries = Directory.Exists(cacheDir)
             ? Directory.EnumerateFileSystemEntries(cacheDir).Count()
             : 0;
-        if (!config.DryRun && packageCacheEntries == 0)
+        var expectsPackageCache = UnityProjectFixesService.IsUnityVersionAtLeast(config.UnityVersion, 2018, 3) &&
+            (config.Packages.Count > 0 || config.UnpackPackageResources.Count > 0 || config.RebindPlugins.Count > 0);
+        if (!config.DryRun && expectsPackageCache && packageCacheEntries == 0)
         {
             throw new InvalidOperationException(
                 $"Unity compile #1 did not populate '{cacheDir}'. Inspect '{Path.Combine(config.TargetDir, "Logs", "batch-compile.log")}'.");

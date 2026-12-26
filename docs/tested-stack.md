@@ -5,7 +5,7 @@
 
 ## Target game & engine
 
-- **Distribution**: Windows x64 Standalone Unity **IL2CPP** (`GameAssembly.dll` + `global-metadata.dat`) or **Mono** (`MonoBleedingEdge/` + `<DataDir>/Managed/*.dll`).
+- **Distribution**: Windows Standalone Unity **IL2CPP** (`x64`: `GameAssembly.dll` + `global-metadata.dat`) or **Mono** (`x64` / `x86`: `MonoBleedingEdge/` or `Mono/` + `<DataDir>/Managed/*.dll`).
 - **Unity lines**: **Unity `2020.3 LTS`** (`2020.3.17f1`, IL2CPP `v27.1`, C# 8.0) and **Unity `2022.3 LTS`** (`2022.3.62f2` IL2CPP `v31.1` and `2022.3.26f1` Mono, C# 9.0, `netstandard2.1`), with `Cpp2IL` recovery canary coverage through **Unity `6000.7`** (`v112`).
   - [`sfm-tools reconstruct decompile`](../tools/dotnet/Sfm.Tools/docs/reconstruct.md) and `reconstruct check` target `game.langVersion` declared in [`game.yaml`](../game.yaml) directly via embedded `ICSharpCode.Decompiler` and Roslyn.
   - Stages 0–2 (`extracted/`, `reconstruct`, `polish`) are mostly Unity-version-agnostic as long as `LibCpp2IL` (`Sfm.Il2Cpp`), `Kuna`, `Cpp2IL`, and `AssetRipper` support the metadata/asset version.
@@ -61,5 +61,5 @@ Field notes observed across recovered Unity projects (useful during Stage 3a bug
 ## Known boundaries and non-goals
 
 - **No pure-Linux or pure-Windows host mode**: the supported environment is Windows + WSL2.
-- **No Android / ARM64 `libil2cpp.so` support**: Windows x64 standalone builds (`GameAssembly.dll` or `MonoBleedingEdge/`) are assumed throughout.
+- **No Android / ARM64 `libil2cpp.so` support**: Windows standalone builds (`x64` `GameAssembly.dll` or `x64`/`x86` `MonoBleedingEdge/`/`Mono/`) are assumed throughout.
 - **No reverse sync from Unity project to `extracted/`**: once Unity Handoff occurs, `extracted/` stays frozen (upstream game patch deltas move forward via `./tools/bump-baseline.sh` -> `sfm-tools unity upgrade`).

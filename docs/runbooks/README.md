@@ -1,6 +1,6 @@
 # SFM Operator Runbooks
 
-Operational playbooks for driving a Windows x64 Unity game (`game.scriptingBackend: il2cpp | mono`) end-to-end through Source-First Modding — from raw game binaries to recovered C# sources, a standalone Unity Editor project, and runtime BepInEx mods.
+Operational playbooks for driving a Windows Unity game (`game.scriptingBackend: il2cpp | mono`, `game.architecture: x64 | x86`) end-to-end through Source-First Modding — from raw game binaries to recovered C# sources, a standalone Unity Editor project, and runtime BepInEx mods.
 
 Architectural rules and stage lock contracts live in [`docs/workflow.md`](../workflow.md); host prerequisites live in [`docs/setup.md`](../setup.md); CLI flags and config schemas live beside their owning components.
 
@@ -23,7 +23,7 @@ Follow the runbook matching the first incomplete gate in [`STATUS.md`](../../STA
 | **Stage 1 — Static Extraction** | `decompiled-cs`, `unity-assets`, `bepinex-libs` (plus `il2cpp-metadata`, `cpp2il` on `il2cpp`) | [Stage 1: Static Extraction](stage1-extraction.md) |
 | **Stage 2 — Source Loop** | `reconstructed-cs`, `polished-cs` | [Stage 2: Source Loop](stage2-source-loop.md) |
 | **Hard-Lock #2 — Unity Handoff** | `2a` Freeze Git tag & init repo → `2b` `unity bootstrap` (`0` compile errors) → `2c` `reconstructed-shaders` (`0` DummyShaders) → `2d` Anchor `sfm/upstream` | [Hard-Lock #2: Unity Handoff](unity-handoff.md) |
-| **Stage 3a — Unity Recovery** | Dynamic TMP fonts, Addressables, `StandaloneWindows64` build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
+| **Stage 3a — Unity Recovery** | Dynamic TMP fonts, Addressables, Windows Standalone (`x64`/`x86`) build, Phase A + Phase B bug hunting | [Stage 3a: Unity Recovery](stage3-unity-recovery.md) |
 | **Stage 3b — Runtime Mods** | BepInEx mod (`IL2CPP` or `Mono`) in `mods/` + verified NTFS profile in `profiles/` | [Stage 3b: Runtime Mods](stage3-mods.md) |
 
 > [!TIP]

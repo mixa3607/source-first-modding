@@ -82,7 +82,10 @@ Resolve any remaining first-compile issues before re-running `./tools/sfm-tools.
 Configure `Tools/.env` inside `unityProject.localDir` for standalone `./Tools/unity.sh` commands and run a baseline audit:
 
 ```bash
-printf 'UNITY_EXE="%s"\n' "$(./tools/sfm-tools.sh config get unityProject.unityExe)" > "<unityProject.localDir>/Tools/.env"
+printf 'UNITY_EXE="%s"\nBUILD_ARCH="%s"\n' \
+  "$(./tools/sfm-tools.sh config get unityProject.unityExe)" \
+  "$(./tools/sfm-tools.sh config get game.architecture)" \
+  > "<unityProject.localDir>/Tools/.env"
 ```
 
 Then from `unityProject.localDir`:

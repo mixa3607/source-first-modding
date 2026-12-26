@@ -4,9 +4,12 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
+#if UNITY_2018_1_OR_NEWER
 using UnityEditor.Build.Reporting;
+#endif
 using UnityEngine;
 
+#if UNITY_2018_1_OR_NEWER
 public sealed class SfmPreprocessBuildHooks : IPreprocessBuildWithReport
 {
     public int callbackOrder => -1000;
@@ -26,10 +29,36 @@ public sealed class SfmPostprocessBuildHooks : IPostprocessBuildWithReport
     public void OnPostprocessBuild(BuildReport report)
     {
         if (report == null) return;
-        if (!IsStandaloneDesktopTarget(report.summary.platform))
+        SyncUnitySubsystems(report.summary.platform, report.summary.outputPath);
+    }
+#else
+public sealed class SfmPreprocessBuildHooks : IPreprocessBuild
+{
+    public int callbackOrder => -1000;
+
+    public void OnPreprocessBuild(BuildTarget target, string path)
+    {
+        var targetGroup = BuildPipeline.GetBuildTargetGroup(target);
+        SfmXrAudit.ValidateXrBuildSettings(logAsWarning: true, targetGroupOverride: targetGroup);
+    }
+}
+
+public sealed class SfmPostprocessBuildHooks : IPostprocessBuild
+{
+    public int callbackOrder => 100;
+
+    public void OnPostprocessBuild(BuildTarget target, string path)
+    {
+        SyncUnitySubsystems(target, path);
+    }
+#endif
+
+    private static void SyncUnitySubsystems(BuildTarget platform, string outputPath)
+    {
+        if (!IsStandaloneDesktopTarget(platform))
             return;
 
-        var dataDir = ResolveStandaloneDataDir(report.summary.outputPath, report.summary.platform);
+        var dataDir = ResolveStandaloneDataDir(outputPath, platform);
         if (string.IsNullOrEmpty(dataDir) || !Directory.Exists(dataDir))
             return;
 
@@ -160,10 +189,16 @@ public sealed class SfmPostprocessBuildHooks : IPostprocessBuildWithReport
         }
     }
 
+    private sealed class DirEntry
+    {
+        public string Original;
+        public string Normalized;
+    }
+
     private static List<string> DeduplicateNestedDirs(HashSet<string> dirs)
     {
         var sorted = dirs
-            .Select(d => (Original: d, Normalized: d.Replace('\\', '/').TrimEnd('/')))
+            .Select(d => new DirEntry { Original = d, Normalized = d.Replace('\\', '/').TrimEnd('/') })
             .OrderBy(item => item.Normalized.Length)
             .ThenBy(item => item.Normalized, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -229,22 +264,24 @@ public sealed class SfmPostprocessBuildHooks : IPostprocessBuildWithReport
         if (infoA.Length != infoB.Length)
             return false;
 
-        using var streamA = File.OpenRead(pathA);
-        using var streamB = File.OpenRead(pathB);
-        var bufA = new byte[8192];
-        var bufB = new byte[8192];
-        while (true)
+        using (var streamA = File.OpenRead(pathA))
+        using (var streamB = File.OpenRead(pathB))
         {
-            int readA = streamA.Read(bufA, 0, bufA.Length);
-            int readB = streamB.Read(bufB, 0, bufB.Length);
-            if (readA != readB)
-                return false;
-            if (readA == 0)
-                return true;
-            for (int i = 0; i < readA; i++)
+            var bufA = new byte[8192];
+            var bufB = new byte[8192];
+            while (true)
             {
-                if (bufA[i] != bufB[i])
+                int readA = streamA.Read(bufA, 0, bufA.Length);
+                int readB = streamB.Read(bufB, 0, bufB.Length);
+                if (readA != readB)
                     return false;
+                if (readA == 0)
+                    return true;
+                for (int i = 0; i < readA; i++)
+                {
+                    if (bufA[i] != bufB[i])
+                        return false;
+                }
             }
         }
     }

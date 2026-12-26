@@ -24,8 +24,9 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
         exit 1; \
       fi \
     '
+ARG ARCH=x64
 COPY package.sh /package.sh
-RUN bash /package.sh "$BACKEND"
+RUN bash /package.sh "$BACKEND" "$ARCH"
 
 FROM scratch
 COPY --from=build /payload/ /

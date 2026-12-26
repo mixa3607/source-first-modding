@@ -34,7 +34,7 @@ transiently (it caches rejected promises permanently); use
 
 ## Configuration and CLI
 
-Every Deno CLI uses [the shared config loader](../tools/deno/lib/config.ts) (`loadRepoToolConfig`) and
+Every Deno CLI uses [the shared config loader](../tools/deno/lib/config.ts) (`loadRepoToolConfigWithRoot`) and
 [CLI helper](../tools/deno/lib/cli.ts):
 
 - Base repository layers are resolved through `Sfm.Tools config dump --tool <name> --format json` (see

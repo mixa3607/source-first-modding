@@ -2,7 +2,7 @@
 
 ## Hard requirements
 
-SFM targets **Windows x64 Unity** games (`IL2CPP` and `Mono`) on a **Windows + WSL2** host:
+SFM targets **Windows Unity** games (`IL2CPP` on `x64`, `Mono` on `x64` or `x86`) on a **Windows + WSL2** host:
 
 - **WSL2 (Linux, `ext4`)** hosts the main repository and runs Bash recipes, Docker Buildx vendor builds, `.NET 10` tools, `Deno`, `Python`, layered profile sync, and isolated `OpenCode` workers.
 - **Windows (NTFS `/mnt/<drive>/...`)** hosts `profiles.localDir` (BepInEx/Doorstop fails on WSL UNC paths `\\wsl.localhost\...`), `unityProject.localDir`, native Windows `git.exe`, PowerShell process management, and the matching Unity Editor.

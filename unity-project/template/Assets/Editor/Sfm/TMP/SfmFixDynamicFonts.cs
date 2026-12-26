@@ -118,7 +118,7 @@ public static class SfmFixDynamicFonts
         AssetDatabase.Refresh();
         Debug.Log($"[SfmFixDynamicFonts] Done: fixedFonts={fixedCount}, fixedPresets={fixedPresets}, unresolvedPresets={unresolvedPresets}");
 
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(0);
     }
 }

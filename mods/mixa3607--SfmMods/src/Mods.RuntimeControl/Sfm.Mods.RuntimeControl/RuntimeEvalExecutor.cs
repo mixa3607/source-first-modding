@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using System.Runtime.Loader;
 #endif
 
-namespace Sfm.Mods.RuntimeMcp;
+namespace Sfm.Mods.RuntimeControl;
 
 internal static class RuntimeEvalExecutor
 {
@@ -38,7 +38,7 @@ internal static class RuntimeEvalExecutor
             catch (TargetInvocationException tie) when (tie.InnerException is not null)
             {
                 throw new InvalidOperationException(
-                    $"Runtime exception in execute_csharp ({tie.InnerException.GetType().FullName}): {tie.InnerException.Message}\n{tie.InnerException.StackTrace}",
+                    $"Runtime exception in eval ({tie.InnerException.GetType().FullName}): {tie.InnerException.Message}\n{tie.InnerException.StackTrace}",
                     tie.InnerException);
             }
         }

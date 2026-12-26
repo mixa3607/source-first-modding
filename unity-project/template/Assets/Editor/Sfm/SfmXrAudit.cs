@@ -33,22 +33,22 @@ public static class SfmXrAudit
         var openXrConfigKey = ResolveOpenXrConfigKey();
         var prefix = logAsWarning ? "[SfmBuildHooks] WARN" : "[SfmAudit] ERROR";
         int issues = 0;
-
-        void ReportIssue(string message)
+        Action<string> reportIssue = message =>
         {
             issues++;
             if (logAsWarning)
                 Debug.LogWarning($"{prefix} {message}");
             else
                 Debug.LogError($"{prefix} {message}");
-        }
+        };
 
         if (perBuildTargetAssets.Count > 0 || generalSettingsAssets.Count > 0)
         {
             var foundAssets = perBuildTargetAssets.Count > 0 ? perBuildTargetAssets : generalSettingsAssets;
-            if (!EditorBuildSettings.TryGetConfigObject(XrManagementConfigKey, out UnityEngine.Object loaderConfig) || loaderConfig == null)
+            UnityEngine.Object loaderConfig;
+            if (!SfmProjectAudit.TryGetEditorBuildConfigObject(XrManagementConfigKey, out loaderConfig) || loaderConfig == null)
             {
-                ReportIssue($"Found XRManagement settings asset(s) ({string.Join(", ", foundAssets)}) but EditorBuildSettings is missing '{XrManagementConfigKey}'.");
+                reportIssue($"Found XRManagement settings asset(s) ({string.Join(", ", foundAssets)}) but EditorBuildSettings is missing '{XrManagementConfigKey}'.");
             }
             else
             {
@@ -56,7 +56,7 @@ public static class SfmXrAudit
                 var targetSettings = InvokeMethod(loaderConfig, "SettingsForBuildTarget", targetGroup);
                 if (targetSettings == null)
                 {
-                    ReportIssue($"XRManagement config '{configPath}' has no {targetGroup} XRGeneralSettings entry.");
+                    reportIssue($"XRManagement config '{configPath}' has no {targetGroup} XRGeneralSettings entry.");
                 }
                 else
                 {
@@ -65,7 +65,7 @@ public static class SfmXrAudit
                         ?? GetPropertyOrFieldValue(targetSettings, "m_LoaderManagerInstance");
                     if (IsUnityNull(manager))
                     {
-                        ReportIssue($"XRManagement config '{configPath}' has null {targetGroup} XRManagerSettings (may have been wiped by XRGeneralSettingsUpgrade).");
+                        reportIssue($"XRManagement config '{configPath}' has null {targetGroup} XRManagerSettings (may have been wiped by XRGeneralSettingsUpgrade).");
                     }
                     else
                     {
@@ -74,7 +74,7 @@ public static class SfmXrAudit
                             ?? GetPropertyOrFieldValue(manager, "m_Loaders"));
                         if (activeLoaders < 1)
                         {
-                            ReportIssue($"XRManagement config '{configPath}' has 0 active {targetGroup} XR loaders (expected >= 1).");
+                            reportIssue($"XRManagement config '{configPath}' has 0 active {targetGroup} XR loaders (expected >= 1).");
                         }
                     }
                 }
@@ -84,9 +84,10 @@ public static class SfmXrAudit
         if (openXrSettingsAssets.Count > 0 || openXrPackageSettingsAssets.Count > 0)
         {
             var foundAssets = openXrSettingsAssets.Count > 0 ? openXrSettingsAssets : openXrPackageSettingsAssets;
-            if (!EditorBuildSettings.TryGetConfigObject(openXrConfigKey, out UnityEngine.Object openXrConfig) || openXrConfig == null)
+            UnityEngine.Object openXrConfig;
+            if (!SfmProjectAudit.TryGetEditorBuildConfigObject(openXrConfigKey, out openXrConfig) || openXrConfig == null)
             {
-                ReportIssue($"Found OpenXR settings asset(s) ({string.Join(", ", foundAssets)}) but EditorBuildSettings is missing '{openXrConfigKey}'.");
+                reportIssue($"Found OpenXR settings asset(s) ({string.Join(", ", foundAssets)}) but EditorBuildSettings is missing '{openXrConfigKey}'.");
             }
             else
             {
@@ -94,7 +95,7 @@ public static class SfmXrAudit
                 var targetOpenXr = InvokeMethod(openXrConfig, "GetSettingsForBuildTargetGroup", targetGroup);
                 if (IsUnityNull(targetOpenXr))
                 {
-                    ReportIssue($"OpenXR config '{configPath}' has null {targetGroup} OpenXRSettings.");
+                    reportIssue($"OpenXR config '{configPath}' has null {targetGroup} OpenXRSettings.");
                 }
             }
         }
@@ -114,7 +115,8 @@ public static class SfmXrAudit
 
         var targetGroup = ResolveBuildTargetGroup();
         var openXrConfigKey = ResolveOpenXrConfigKey();
-        if (EditorBuildSettings.TryGetConfigObject(openXrConfigKey, out UnityEngine.Object openXrConfig) && openXrConfig != null)
+        UnityEngine.Object openXrConfig;
+        if (SfmProjectAudit.TryGetEditorBuildConfigObject(openXrConfigKey, out openXrConfig) && openXrConfig != null)
         {
             var targetSettings = InvokeMethod(openXrConfig, "GetSettingsForBuildTargetGroup", targetGroup);
             var renderMode = GetPropertyOrFieldValue(targetSettings, "renderMode");
@@ -234,11 +236,12 @@ public static class SfmXrAudit
     }
 
     private static bool IsUnityNull(object obj) =>
-        obj == null || (obj is UnityEngine.Object unityObj && unityObj == null);
+        obj == null || (obj is UnityEngine.Object && ((UnityEngine.Object)obj) == null);
 
     private static int CountNonNullEnumerableItems(object maybeEnumerable)
     {
-        if (!(maybeEnumerable is IEnumerable enumerable))
+        var enumerable = maybeEnumerable as IEnumerable;
+        if (enumerable == null)
             return 0;
 
         int count = 0;

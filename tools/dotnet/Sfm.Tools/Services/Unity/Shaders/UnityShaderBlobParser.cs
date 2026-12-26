@@ -1,16 +1,15 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
-using K4os.Compression.LZ4;
 
 namespace Sfm.Tools.Services.Unity.Shaders;
 
 internal readonly record struct ShaderSubProgramRef(JsonElement Element, int? ParameterBlobIndex);
 
-internal static class UnityShaderBlobParser
+internal static partial class UnityShaderBlobParser
 {
+    private const uint Unity2019LocalKeywordsVersion = 201806140;
     private const uint Unity2021SubProgramVersion = 202012090;
-    private const int D3D11PlatformId = 4;
 
     private readonly record struct RawCbParam(
         string Name,
@@ -56,67 +55,6 @@ internal static class UnityShaderBlobParser
             Position += (length + 3) & ~3;
             return slice;
         }
-    }
-
-    public static int FindD3D11PlatformIndex(JsonElement shaderJson)
-    {
-        if (shaderJson.TryGetProperty("m_Platforms", out var platforms) &&
-            platforms.ValueKind == JsonValueKind.Array)
-        {
-            var idx = 0;
-            foreach (var p in platforms.EnumerateArray())
-            {
-                if (p.ValueKind == JsonValueKind.Number && p.GetInt32() == D3D11PlatformId)
-                    return idx;
-                idx++;
-            }
-        }
-
-        return 0;
-    }
-
-    public static byte[][] DecompressPlatformBlobSegments(JsonElement shaderJson, int? platformIndex = null)
-    {
-        var pi = platformIndex ?? FindD3D11PlatformIndex(shaderJson);
-        var raw = Convert.FromBase64String(shaderJson.GetProperty("m_CompressedBlob").GetString() ?? "");
-        var offsets = shaderJson.GetProperty("m_Offsets")[pi];
-        var compLens = shaderJson.GetProperty("m_CompressedLengths")[pi];
-        var decompLens = shaderJson.GetProperty("m_DecompressedLengths")[pi];
-
-        var segCount = offsets.GetArrayLength();
-        var segments = new byte[segCount][];
-        for (var i = 0; i < segCount; i++)
-        {
-            var off = offsets[i].GetInt32();
-            var clen = compLens[i].GetInt32();
-            var dlen = decompLens[i].GetInt32();
-            var segment = new byte[dlen];
-            var decoded = LZ4Codec.Decode(raw, off, clen, segment, 0, dlen);
-            if (decoded != dlen)
-                throw new InvalidDataException($"LZ4 segment {i} decoded {decoded} bytes, expected {dlen}.");
-            segments[i] = segment;
-        }
-
-        return segments;
-    }
-
-    public static ReadOnlySpan<byte> ReadBlobEntry(byte[][] segments, int blobIndex)
-    {
-        if (segments.Length == 0)
-            throw new InvalidDataException("Shader platform blob contains no segments.");
-        var tableOffset = 4 + blobIndex * 12;
-        var table = segments[0].AsSpan();
-        if (blobIndex < 0 || tableOffset + 12 > table.Length)
-            throw new InvalidDataException($"Shader blobIndex {blobIndex} is out of bounds (table size={table.Length}).");
-
-        var off = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset, 4));
-        var length = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset + 4, 4));
-        var segIdx = (int)BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(tableOffset + 8, 4));
-        if (segIdx >= 0 && segIdx < segments.Length && off >= 0 && length >= 0 && off + length <= segments[segIdx].Length)
-            return segments[segIdx].AsSpan(off, length);
-
-        throw new InvalidDataException(
-            $"Shader blob entry {blobIndex} (seg={segIdx}, off={off}, len={length}) exceeds decompressed segment bounds.");
     }
 
     public static List<ShaderSubProgramRef> GetSubPrograms(JsonElement progElement)
@@ -223,7 +161,7 @@ internal static class UnityShaderBlobParser
         }
 
         var globalKeywords = ReadAlignedStringList(ref reader);
-        var localKeywords = ReadAlignedStringList(ref reader);
+        var localKeywords = version >= Unity2019LocalKeywordsVersion ? ReadAlignedStringList(ref reader) : [];
 
         var code = reader.ReadAlignedBytes();
         var dxbc = ExtractDxbcBytes(code);

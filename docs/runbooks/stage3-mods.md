@@ -1,6 +1,6 @@
 # Stage 3b Runbook — Runtime Mods & Profiles
 
-Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against the immutable baseline in `original/files/` using layered Windows NTFS profiles. The BepInEx build script selects the backend from `game.scriptingBackend` in [`game.yaml`](../../game.yaml), and [`sfm-tools mods sync`](../../tools/dotnet/Sfm.Tools/docs/mods.md) generates the mod reference package and `Game.props`.
+Author, build, and verify live BepInEx Unity mods (`IL2CPP` or `Mono`) against the immutable baseline in `original/files/` using layered Windows NTFS profiles. The BepInEx build script selects the backend and architecture from `game.scriptingBackend` and `game.architecture` in [`game.yaml`](../../game.yaml), and [`sfm-tools mods sync`](../../tools/dotnet/Sfm.Tools/docs/mods.md) generates the mod reference package and `Game.props`.
 
 Component contracts live in [`mods/README.md`](../../mods/README.md), [`mods/mixa3607--SfmMods/README.md`](../../mods/mixa3607--SfmMods/README.md), [`profiles/README.md`](../../profiles/README.md), [`tools/dotnet/Sfm.Tools/docs/mods.md`](../../tools/dotnet/Sfm.Tools/docs/mods.md), and [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md).
 
@@ -42,7 +42,7 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
 
 ## 4. Wire a layered profile & verify live on Windows NTFS
 
-1. Create `profiles/<profile-name>/profile.yaml` starting from [`profiles/baseline/profile.yaml`](../../profiles/baseline/profile.yaml) (which already wires `/original/layer.yaml`, BepInEx, `Sfm.Mods.Shared`, `ConfigReloader`, and `RuntimeMcp`), and append your mod's `layer.yaml`.
+1. Create `profiles/<profile-name>/profile.yaml` starting from [`profiles/baseline/profile.yaml`](../../profiles/baseline/profile.yaml) (which already wires `/original/layer.yaml`, BepInEx, `Sfm.Mods.Shared`, `ConfigReloader`, and `RuntimeControl`), and append your mod's `layer.yaml`.
 2. Sync and launch on NTFS:
    ```bash
    ./tools/sfm-tools.sh profile run profiles/<profile-name>
@@ -53,7 +53,7 @@ Confirm `0 Warning(s), 0 Error(s)` and published payloads under `bin/publish/Bep
    cat "<runDir>/BepInEx/LogOutput.log"
    ./tools/sfm-tools.sh profile stop profiles/<profile-name>
    ```
-4. While the game is running with `Sfm.Mods.RuntimeMcp` enabled, use the `unity-runtime` MCP bridge ([`config/mcp-bridge.yaml`](../../config/mcp-bridge.yaml)) to inspect live scene objects, read buffered logs, capture screenshots, and execute C# snippets directly in-game.
+4. While the game is running with `Sfm.Mods.RuntimeControl` enabled, use `./tools/sfm-tools.sh profile status|logs|screenshot|exec-cs profiles/<profile-name>` (see [`tools/dotnet/Sfm.Tools/docs/profile.md`](../../tools/dotnet/Sfm.Tools/docs/profile.md)) to inspect live status/scenes, read buffered logs, capture screenshots, and execute C# snippets directly on Unity's main thread.
 5. Confirm in `BepInEx/LogOutput.log` that `Chainloader startup complete` appears, the plugin loaded with `0` exceptions, and the Harmony patch or runtime feature actually fired in-game.
 
 ## 5. Stage 3b exit check

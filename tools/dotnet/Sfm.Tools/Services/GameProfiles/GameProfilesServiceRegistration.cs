@@ -9,5 +9,6 @@ public static class GameProfilesServiceRegistration
             .AddSingleton<ProfileLoader>()
             .AddSingleton<ProfileFiles>()
             .AddSingleton<GameProcess>()
-            .AddSingleton<RuntimeEvalCompiler>();
+            .AddSingleton<RuntimeEvalCompiler>()
+            .AddSingleton<RuntimeControlClient>();
 }

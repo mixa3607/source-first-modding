@@ -1,5 +1,7 @@
 using System.Collections;
+#if !SFM_MONO
 using System.Collections.Concurrent;
+#endif
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -11,55 +13,16 @@ using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
 #endif
 
-namespace Sfm.Mods.RuntimeMcp;
+namespace Sfm.Mods.RuntimeControl;
 
 internal static class UnityValueSerializer
 {
+#if !SFM_MONO
     private static readonly ConcurrentDictionary<string, Type?> ClrTypeCache = new(StringComparer.Ordinal);
+#endif
 
     public static JsonNode? SerializeValue(object? value, int depth = 2) =>
         SerializeValueCore(value, depth, []);
-
-    public static JsonObject SerializeObjectMembers(
-        object target,
-        bool includeNonPublic,
-        int maxMembers,
-        out int added,
-        out int total)
-    {
-        var membersObj = new JsonObject();
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
-        added = 0;
-        total = 0;
-
-        foreach (var (name, getter) in EnumerateReadableMembers(target.GetType(), includeNonPublic))
-        {
-            if (!seenNames.Add(name))
-                continue;
-
-            total++;
-            if (added >= maxMembers)
-                continue;
-
-            try
-            {
-                var memberVal = getter(target);
-                membersObj[name] = SerializeValueCore(memberVal, depth: 1, []);
-                added++;
-            }
-            catch (Exception ex)
-            {
-                var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
-                membersObj[name] = $"<error: {inner.GetType().Name}: {inner.Message}>";
-                added++;
-            }
-        }
-
-        return membersObj;
-    }
-
-    public static JsonObject FormatVector3(Vector3 v) =>
-        new() { ["x"] = v.x, ["y"] = v.y, ["z"] = v.z };
 
     internal static string GetRuntimeTypeName(object obj)
     {
@@ -70,7 +33,15 @@ internal static class UnityValueSerializer
         return obj.GetType().FullName ?? obj.GetType().Name;
     }
 
-    internal static object RewrapToConcreteClrType(object obj)
+    private static JsonNode SafeFloat(float v) =>
+        float.IsNaN(v) || float.IsInfinity(v)
+            ? JsonValue.Create(v.ToString(CultureInfo.InvariantCulture))
+            : JsonValue.Create(v);
+
+    private static JsonObject FormatVector3(Vector3 v) =>
+        new() { ["x"] = SafeFloat(v.x), ["y"] = SafeFloat(v.y), ["z"] = SafeFloat(v.z) };
+
+    private static object RewrapToConcreteClrType(object obj)
     {
 #if !SFM_MONO
         if (obj is Il2CppObjectBase cppObj &&
@@ -92,7 +63,8 @@ internal static class UnityValueSerializer
         return obj;
     }
 
-    internal static Type? FindClrType(string fullName) =>
+#if !SFM_MONO
+    private static Type? FindClrType(string fullName) =>
         ClrTypeCache.GetOrAdd(fullName, static key =>
         {
             foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -118,7 +90,6 @@ internal static class UnityValueSerializer
             return null;
         });
 
-#if !SFM_MONO
     private static string? GetIl2CppRuntimeFullName(object obj)
     {
         if (obj is not Il2CppObjectBase cppObj || cppObj.Pointer == IntPtr.Zero)
@@ -129,12 +100,9 @@ internal static class UnityValueSerializer
     }
 #endif
 
-    private static IEnumerable<(string Name, Func<object, object?> Getter)> EnumerateReadableMembers(
-        Type type,
-        bool includeNonPublic)
+    private static IEnumerable<(string Name, Func<object, object?> Getter)> EnumerateReadableMembers(Type type)
     {
-        var accessFlags = BindingFlags.Instance | BindingFlags.DeclaredOnly | BindingFlags.Public |
-                          (includeNonPublic ? BindingFlags.NonPublic : BindingFlags.Default);
+        const BindingFlags AccessFlags = BindingFlags.Instance | BindingFlags.DeclaredOnly | BindingFlags.Public;
 
         var hierarchy = new List<Type>();
         for (var current = type;
@@ -146,24 +114,23 @@ internal static class UnityValueSerializer
 
         foreach (var declaring in hierarchy)
         {
-            foreach (var prop in declaring.GetProperties(accessFlags).OrderBy(p => p.Name, StringComparer.Ordinal))
+            foreach (var prop in declaring.GetProperties(AccessFlags).OrderBy(p => p.Name, StringComparer.Ordinal))
             {
                 if (prop.GetIndexParameters().Length > 0 || !prop.CanRead)
                     continue;
                 if (IsDeprecatedOrDangerousProperty(declaring, prop.Name))
                     continue;
-                var getMethod = prop.GetGetMethod(nonPublic: includeNonPublic);
-                if (getMethod is null)
+                if (prop.GetGetMethod(nonPublic: false) is null)
                     continue;
 
                 yield return (prop.Name, instance => prop.GetValue(instance));
             }
 
-            foreach (var field in declaring.GetFields(accessFlags).OrderBy(f => f.Name, StringComparer.Ordinal))
+            foreach (var field in declaring.GetFields(AccessFlags).OrderBy(f => f.Name, StringComparer.Ordinal))
             {
                 if (field.Name.StartsWith("NativeFieldInfoPtr_", StringComparison.Ordinal) ||
                     field.Name.StartsWith("NativeMethodInfoPtr_", StringComparison.Ordinal) ||
-                    field.Name.Contains("k__BackingField", StringComparison.Ordinal))
+                    field.Name.IndexOf("k__BackingField", StringComparison.Ordinal) >= 0)
                 {
                     continue;
                 }
@@ -176,7 +143,7 @@ internal static class UnityValueSerializer
     private static bool IsDeprecatedOrDangerousProperty(Type declaringType, string propertyName)
     {
         // Accessing Renderer.material / MeshFilter.mesh instantiates clones in Unity; prefer sharedMaterial / sharedMesh.
-        if (propertyName is "material" or "materials" && declaringType.Name.Contains("Renderer", StringComparison.Ordinal))
+        if (propertyName is "material" or "materials" && declaringType.Name.IndexOf("Renderer", StringComparison.Ordinal) >= 0)
             return true;
         if (propertyName is "mesh" && declaringType.Name == "MeshFilter")
             return true;
@@ -215,6 +182,32 @@ internal static class UnityValueSerializer
 
         try
         {
+            if (value is IDictionary dict)
+            {
+                if (depth <= 0)
+                    return JsonValue.Create($"{GetRuntimeTypeName(value)} (count = {dict.Count})");
+
+                var arr = new JsonArray();
+                var count = 0;
+                foreach (DictionaryEntry entry in dict)
+                {
+                    if (count >= 32)
+                    {
+                        arr.Add("... (truncated)");
+                        break;
+                    }
+
+                    arr.Add(new JsonObject
+                    {
+                        ["key"] = SerializeValueCore(entry.Key, depth - 1, visitedIds),
+                        ["value"] = SerializeValueCore(entry.Value, depth - 1, visitedIds),
+                    });
+                    count++;
+                }
+
+                return arr;
+            }
+
             if (TryEnumerateItems(value, maxItems: 32, out var items, out var truncated))
             {
                 if (depth <= 0)
@@ -236,10 +229,10 @@ internal static class UnityValueSerializer
             {
                 ["$type"] = GetRuntimeTypeName(value),
             };
-            var count = 0;
-            foreach (var (name, getter) in EnumerateReadableMembers(value.GetType(), includeNonPublic: false))
+            var memberCount = 0;
+            foreach (var (name, getter) in EnumerateReadableMembers(value.GetType()))
             {
-                if (count >= 25)
+                if (memberCount >= 25)
                 {
                     objNode["$truncated"] = true;
                     break;
@@ -249,7 +242,7 @@ internal static class UnityValueSerializer
                 {
                     var memberValue = getter(value);
                     objNode[name] = SerializeValueCore(memberValue, depth - 1, visitedIds);
-                    count++;
+                    memberCount++;
                 }
                 catch (Exception ex) when (ex is TargetInvocationException or NotSupportedException or InvalidOperationException or FieldAccessException
 #if !SFM_MONO
@@ -266,7 +259,7 @@ internal static class UnityValueSerializer
                 }
             }
 
-            return count > 0 ? objNode : JsonValue.Create(value.ToString() ?? GetRuntimeTypeName(value));
+            return memberCount > 0 ? objNode : JsonValue.Create(value.ToString() ?? GetRuntimeTypeName(value));
         }
         finally
         {
@@ -279,6 +272,7 @@ internal static class UnityValueSerializer
     {
         node = value switch
         {
+            JsonNode jn => jn.DeepClone(),
             string s => JsonValue.Create(s),
             bool b => JsonValue.Create(b),
             char c => JsonValue.Create(c.ToString()),
@@ -290,19 +284,19 @@ internal static class UnityValueSerializer
             uint v => JsonValue.Create(v),
             long v => JsonValue.Create(v),
             ulong v => JsonValue.Create(v),
-            float v => float.IsNaN(v) || float.IsInfinity(v) ? JsonValue.Create(v.ToString(CultureInfo.InvariantCulture)) : JsonValue.Create(v),
+            float v => SafeFloat(v),
             double v => double.IsNaN(v) || double.IsInfinity(v) ? JsonValue.Create(v.ToString(CultureInfo.InvariantCulture)) : JsonValue.Create(v),
             decimal v => JsonValue.Create(v),
             Enum e => JsonValue.Create(e.ToString()),
-            Vector2 v => new JsonObject { ["x"] = v.x, ["y"] = v.y },
+            Vector2 v => new JsonObject { ["x"] = SafeFloat(v.x), ["y"] = SafeFloat(v.y) },
             Vector3 v => FormatVector3(v),
-            Vector4 v => new JsonObject { ["x"] = v.x, ["y"] = v.y, ["z"] = v.z, ["w"] = v.w },
+            Vector4 v => new JsonObject { ["x"] = SafeFloat(v.x), ["y"] = SafeFloat(v.y), ["z"] = SafeFloat(v.z), ["w"] = SafeFloat(v.w) },
             Vector2Int v => new JsonObject { ["x"] = v.x, ["y"] = v.y },
             Vector3Int v => new JsonObject { ["x"] = v.x, ["y"] = v.y, ["z"] = v.z },
-            Quaternion q => new JsonObject { ["x"] = q.x, ["y"] = q.y, ["z"] = q.z, ["w"] = q.w },
-            Color col => new JsonObject { ["r"] = col.r, ["g"] = col.g, ["b"] = col.b, ["a"] = col.a },
+            Quaternion q => new JsonObject { ["x"] = SafeFloat(q.x), ["y"] = SafeFloat(q.y), ["z"] = SafeFloat(q.z), ["w"] = SafeFloat(q.w) },
+            Color col => new JsonObject { ["r"] = SafeFloat(col.r), ["g"] = SafeFloat(col.g), ["b"] = SafeFloat(col.b), ["a"] = SafeFloat(col.a) },
             Color32 col => new JsonObject { ["r"] = col.r, ["g"] = col.g, ["b"] = col.b, ["a"] = col.a },
-            Rect r => new JsonObject { ["x"] = r.x, ["y"] = r.y, ["width"] = r.width, ["height"] = r.height },
+            Rect r => new JsonObject { ["x"] = SafeFloat(r.x), ["y"] = SafeFloat(r.y), ["width"] = SafeFloat(r.width), ["height"] = SafeFloat(r.height) },
             Bounds b => new JsonObject { ["center"] = FormatVector3(b.center), ["size"] = FormatVector3(b.size) },
             Scene sc => new JsonObject { ["name"] = sc.name, ["path"] = sc.path, ["isLoaded"] = sc.isLoaded },
             Type t => JsonValue.Create(t.FullName ?? t.Name),
@@ -345,26 +339,6 @@ internal static class UnityValueSerializer
     {
         items = [];
         truncated = false;
-
-        if (value is IDictionary dict)
-        {
-            foreach (DictionaryEntry entry in dict)
-            {
-                if (items.Count >= maxItems)
-                {
-                    truncated = true;
-                    break;
-                }
-
-                items.Add(new JsonObject
-                {
-                    ["key"] = SerializeValueCore(entry.Key, 1, []),
-                    ["value"] = SerializeValueCore(entry.Value, 1, []),
-                });
-            }
-
-            return true;
-        }
 
         if (value is IEnumerable enumerable and not string)
         {

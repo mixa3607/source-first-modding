@@ -1,24 +1,33 @@
 # `profile`
 
-Sync, launch, inspect, and stop layered Windows game profiles under `profiles/`.
+Sync, launch, inspect, control, and stop layered Windows game profiles under `profiles/`.
 
 ## Usage
 
 ```sh
-./tools/sfm-tools.sh profile sync profiles/baseline [-o <path>]
-./tools/sfm-tools.sh profile run profiles/baseline [-o <path>]
-./tools/sfm-tools.sh profile status profiles/baseline [-o <path>]
-./tools/sfm-tools.sh profile stop profiles/baseline [-o <path>]
-./tools/sfm-tools.sh profile compile-eval --file <script.cs> [--repo-root <path>] [-o <path>]
+./tools/sfm-tools.sh profile sync       profiles/baseline [-o <path>]
+./tools/sfm-tools.sh profile run        profiles/baseline [-o <path>]
+./tools/sfm-tools.sh profile status     profiles/baseline [--scenes] [-o <path>]
+./tools/sfm-tools.sh profile stop       profiles/baseline [-o <path>]
+./tools/sfm-tools.sh profile logs       profiles/baseline [--limit N] [--level all|error|warning|info|debug] [--since-id ID] [--raw] [-o <path>]
+./tools/sfm-tools.sh profile screenshot profiles/baseline [--super-size 1..4] [-o <png-path>]
+./tools/sfm-tools.sh profile exec-cs    profiles/baseline [-i -|<script.cs>] [-o <path>]
 ```
 
-Each subcommand writes a structured JSON result (`status`, `pid`, `runDir`, and `diff` for `sync`/`run`) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
+Lifecycle subcommands (`sync`, `run`, `status`, `stop`) write a structured JSON result (`status`, `pid`, `runDir`, plus `diff` for `sync`/`run` and `runtime` on `status` when `Sfm.Mods.RuntimeControl` responds) to `stdout` by default, or to `--output` / `-o`. Relative profile paths resolve from the working directory. The runner finds the repository by walking upward from the profile path; profiles outside it are not supported.
 
 When `profiles.localDir` is configured (required on Windows NTFS `/mnt/<drive>/...` in `game.local.yaml` because BepInEx/Doorstop fails to initialize from WSL UNC paths `\\wsl.localhost\...`), the run directory is `<profiles.localDir>/<repo-relative-profile-path>` and must lie outside the repository without symbolic links. When `profiles.localDir` is `null` or omitted, the runner falls back to `<profile>/.run`.
 
 `profile run` syncs first, starts the Windows game, and returns immediately with its Windows PID without waiting for exit.
 
-`profile compile-eval` compiles a C# snippet, expression, or script file in memory via Roslyn against the target game's runtime assemblies (`il2cpp` interop + BepInEx CoreCLR, or `mono` Managed + BepInEx Mono, plus published `SfmMods` plugins) and emits `{ ok, assemblyName, entryType, entryMethod, assemblyBase64, pdbBase64, diagnostics }` JSON with exit code `0` even when Roslyn reports diagnostics (`ok: false`).
+## Live runtime control (`Sfm.Mods.RuntimeControl`)
+
+When a profile includes `Sfm.Mods.RuntimeControl`, the plugin binds a loopback HTTP server (ephemeral port by default, `Port = 0`) and writes `<runDir>/BepInEx/cache/sfm-runtime-control.json` containing `{ pid, port, token, startedAtUtc, protocolVersion }`. Each profile run directory is isolated, so multiple profiles or games can run simultaneously without port collisions.
+
+- `profile status <path> [--scenes]` — checks process PID and, when running, queries live status (active scene, loaded scenes, FPS, screen size, log counts, `RuntimeStash` keys; pass `--scenes` to include unloaded Build Settings scenes).
+- `profile logs <path>` — fetches recent buffered BepInEx/Unity logs (`--limit`, `--level`, `--since-id`). Pass `--raw` for plain lines suitable for `grep`/`tail`.
+- `profile screenshot <path>` — captures a PNG frame from the running game (`--super-size 1..4`), writes it to `-o <png-path>` (or `<runDir>/BepInEx/screenshots/screenshot-<timestamp>.png` by default), and prints `{ path, width, height, byteLength }` JSON to `stdout`.
+- `profile exec-cs <path>` — reads C# from `-i -` (default, `stdin`) or `-i <script.cs>`, compiles it in memory via Roslyn against the target game's runtime assemblies (`il2cpp` interop + BepInEx CoreCLR, or `mono` Managed + BepInEx Mono, plus published `SfmMods` plugins), executes it on Unity's main thread, and returns `{ returnValue, returnType, durationMs, logs }` JSON. Scripts can share state across calls via `RuntimeStash.Set(key, value)` / `RuntimeStash.Get<T>(key)` and emit captured logs via `RuntimeStash.Log(msg)`.
 
 ## Layers and operations
 
@@ -45,6 +54,6 @@ Supported operation modes are `copy` and `bepinexConfigSet`. An operation's `pat
 
 ## Exit codes
 
-- `0` — command succeeded (`Synced`, `Started`, `Stopped`, `Running`, or `NotRunning`).
-- `1` — refused because the game is already running from this profile (`AlreadyRunning` on `sync`/`run`).
-- `2` — invalid arguments, missing manifest/config, symlink/path violation, or preparation/process error.
+- `0` — command succeeded.
+- `1` — refused because the game is already running (`AlreadyRunning` on `sync`/`run`), or C# compilation failed on `exec-cs` (diagnostics written to output and `stderr`).
+- `2` — invalid arguments, missing manifest/config/endpoint, symlink/path violation, or runtime/process error.

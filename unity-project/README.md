@@ -15,7 +15,8 @@ standalone Unity Git LFS repository:
 - `Tools/unity.sh` and `Tools/.env.example` — WSL-to-Windows batchmode wrapper (`compile`,
   `verify-shaders`, `audit`, `repair-audio-mixers`, `fix-dynamic-fonts`, `smoke-test`,
   `build`, `build-il2cpp`, `open`, `status`, `stop`). Copy `Tools/.env.example` to gitignored
-  `Tools/.env` and set `UNITY_EXE` (or export `UNITY_EXE`) before running `./Tools/unity.sh` directly.
+  `Tools/.env` and set `UNITY_EXE` (plus `BUILD_ARCH=x86` for 32-bit Windows `StandaloneWindows`
+  games; defaults to `x64` / `StandaloneWindows64`) before running `./Tools/unity.sh` directly.
 - `Assets/Editor/Sfm/` — conditional editor assemblies (`Sfm.Editor`, plus
   optional `Addressables/` and `TMP/` sub-assemblies) for shader verification,
   full-scene/material/clip audit, AudioMixer missing-plugin parameter audit/repair

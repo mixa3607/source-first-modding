@@ -10,4 +10,4 @@ layers:
             Enabled: "false"
   - from: /mods/mixa3607--SfmMods/src/Shared/Sfm.Mods.Shared/layer.yaml
   - from: /mods/mixa3607--SfmMods/src/Mods.ConfigReloader/Sfm.Mods.ConfigReloader/layer.yaml
-  - from: /mods/mixa3607--SfmMods/src/Mods.RuntimeMcp/Sfm.Mods.RuntimeMcp/layer.yaml
+  - from: /mods/mixa3607--SfmMods/src/Mods.RuntimeControl/Sfm.Mods.RuntimeControl/layer.yaml

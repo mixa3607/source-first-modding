@@ -12,6 +12,7 @@
 #       allowUnsafeCode: false
 #       autoReferenced: true
 #       allowUnresolved: false
+#       createAsmdef: true         # set false for Unity predefined assemblies (e.g. Assembly-CSharp-firstpass)
 #   externalPlugins:
 #     - source: vendor/unity-plugins/install/<plugin>/Some.dll  # file or directory
 #       dest: Assets/Plugins/Some.dll

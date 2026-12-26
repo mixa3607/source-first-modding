@@ -7,8 +7,8 @@
   <Folder Name="/Mods.ConfigReloader/">
     <Project Path="Mods.ConfigReloader/Sfm.Mods.ConfigReloader/Sfm.Mods.ConfigReloader.csproj" />
   </Folder>
-  <Folder Name="/Mods.RuntimeMcp/">
-    <Project Path="Mods.RuntimeMcp/Sfm.Mods.RuntimeMcp/Sfm.Mods.RuntimeMcp.csproj" />
+  <Folder Name="/Mods.RuntimeControl/">
+    <Project Path="Mods.RuntimeControl/Sfm.Mods.RuntimeControl/Sfm.Mods.RuntimeControl.csproj" />
   </Folder>
   <Folder Name="/Mods.Shared/">
     <Project Path="Shared/Sfm.Mods.Shared.Tests/Sfm.Mods.Shared.Tests.csproj" />

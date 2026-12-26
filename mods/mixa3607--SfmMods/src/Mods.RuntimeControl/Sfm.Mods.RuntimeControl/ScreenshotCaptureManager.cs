@@ -1,11 +1,9 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Text.Json.Nodes;
 using BepInEx;
 using BepInEx.Logging;
 using UnityEngine;
 
-namespace Sfm.Mods.RuntimeMcp;
+namespace Sfm.Mods.RuntimeControl;
 
 internal sealed class ScreenshotCaptureManager(ManualLogSource log)
 {
@@ -16,43 +14,39 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
     private readonly ManualLogSource _log = log;
     private readonly object _sync = new();
     private readonly List<PendingCapture> _pending = [];
+    private bool _cancelled;
 
-    public void StartCapture(
-        string? requestedPath,
-        int superSize,
-        bool returnImage,
-        Action<McpToolOutcome> complete)
+    public void StartCapture(int superSize, Action<RuntimeResponse> complete)
     {
-        var clampedSuperSize = Math.Clamp(superSize, 1, 4);
-        var screenshotsDir = Path.Combine(Paths.BepInExRootPath, "screenshots");
-        Directory.CreateDirectory(screenshotsDir);
-
-        string finalPath;
-        if (string.IsNullOrWhiteSpace(requestedPath))
-        {
-            finalPath = Path.Combine(screenshotsDir, $"screenshot-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.png");
-        }
-        else if (Path.IsPathRooted(requestedPath))
-        {
-            finalPath = Path.GetFullPath(requestedPath);
-            var parent = Path.GetDirectoryName(finalPath);
-            if (!string.IsNullOrEmpty(parent))
-                Directory.CreateDirectory(parent);
-        }
-        else
-        {
-            finalPath = Path.GetFullPath(Path.Combine(screenshotsDir, requestedPath));
-            var parent = Path.GetDirectoryName(finalPath);
-            if (!string.IsNullOrEmpty(parent))
-                Directory.CreateDirectory(parent);
-        }
-
-        var tempPath = Path.Combine(screenshotsDir, $".tmp-{Guid.NewGuid():N}.png");
-        ScreenCapture.CaptureScreenshot(tempPath, clampedSuperSize);
-        var capture = new PendingCapture(tempPath, finalPath, returnImage, Stopwatch.StartNew(), complete);
         lock (_sync)
         {
-            _pending.Add(capture);
+            if (_cancelled)
+            {
+                complete(RuntimeResponse.Error(503, "RuntimeControl server stopped while starting screenshot capture."));
+                return;
+            }
+        }
+
+        var clampedSuperSize = Math.Min(Math.Max(superSize, 1), 4);
+        var cacheDir = Paths.CachePath;
+        Directory.CreateDirectory(cacheDir);
+
+        var tempPath = Path.Combine(cacheDir, $".sfm-screenshot-{Guid.NewGuid():N}.png");
+        ScreenCapture.CaptureScreenshot(tempPath, clampedSuperSize);
+        var capture = new PendingCapture(tempPath, Stopwatch.StartNew(), complete);
+        var rejected = false;
+        lock (_sync)
+        {
+            if (_cancelled)
+                rejected = true;
+            else
+                _pending.Add(capture);
+        }
+
+        if (rejected)
+        {
+            TryDeleteFile(tempPath);
+            complete(RuntimeResponse.Error(503, "RuntimeControl server stopped while waiting for screenshot capture."));
         }
     }
 
@@ -82,8 +76,8 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
                 if (TryRemovePending(item))
                 {
                     TryDeleteFile(item.TempPath);
-                    _log.LogError($"Runtime MCP screenshot poll error for '{item.FinalPath}': {ex}");
-                    item.Complete(McpToolOutcome.Failure($"Failed to read screenshot '{item.FinalPath}': {ex.GetType().Name}: {ex.Message}"));
+                    _log.LogError($"RuntimeControl screenshot poll error: {ex}");
+                    item.Complete(RuntimeResponse.Error(500, $"Failed to read screenshot: {ex.GetType().Name}: {ex.Message}"));
                 }
 
                 continue;
@@ -92,14 +86,19 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
             if (ready)
             {
                 if (TryRemovePending(item))
-                    CompleteCapture(item, pngBytes, width, height);
+                {
+                    TryDeleteFile(item.TempPath);
+                    item.Complete(RuntimeResponse.Png(pngBytes, width, height));
+                }
+
                 continue;
             }
 
             if (item.Timer.Elapsed.TotalSeconds >= TimeoutSeconds && TryRemovePending(item))
             {
                 TryDeleteFile(item.TempPath);
-                item.Complete(McpToolOutcome.Failure(
+                item.Complete(RuntimeResponse.Error(
+                    504,
                     $"Timed out after {TimeoutSeconds:0.#}s waiting for Unity ScreenCapture to write PNG (ensure the game window is not minimized or headless-nographics)."));
             }
         }
@@ -110,6 +109,7 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
         PendingCapture[] cancelled;
         lock (_sync)
         {
+            _cancelled = true;
             if (_pending.Count == 0)
                 return;
             cancelled = _pending.ToArray();
@@ -119,7 +119,7 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
         foreach (var item in cancelled)
         {
             TryDeleteFile(item.TempPath);
-            item.Complete(McpToolOutcome.Failure("Runtime MCP server stopped while waiting for screenshot capture."));
+            item.Complete(RuntimeResponse.Error(503, "RuntimeControl server stopped while waiting for screenshot capture."));
         }
     }
 
@@ -128,50 +128,6 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
         lock (_sync)
         {
             return _pending.Remove(item);
-        }
-    }
-
-    private void CompleteCapture(PendingCapture item, byte[] pngBytes, int width, int height)
-    {
-        try
-        {
-            File.Copy(item.TempPath, item.FinalPath, overwrite: true);
-            TryDeleteFile(item.TempPath);
-
-            var metadata = new JsonObject
-            {
-                ["path"] = item.FinalPath,
-                ["width"] = width,
-                ["height"] = height,
-                ["byteLength"] = pngBytes.Length,
-            };
-
-            var content = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["type"] = "text",
-                    ["text"] = metadata.ToJsonString(),
-                },
-            };
-
-            if (item.ReturnImage)
-            {
-                content.Add(new JsonObject
-                {
-                    ["type"] = "image",
-                    ["data"] = Convert.ToBase64String(pngBytes),
-                    ["mimeType"] = "image/png",
-                });
-            }
-
-            item.Complete(McpToolOutcome.Success(metadata, content));
-        }
-        catch (Exception ex)
-        {
-            _log.LogError($"Runtime MCP screenshot finalization failed for '{item.FinalPath}': {ex}");
-            TryDeleteFile(item.TempPath);
-            item.Complete(McpToolOutcome.Failure($"Failed to finalize screenshot '{item.FinalPath}': {ex.Message}"));
         }
     }
 
@@ -203,14 +159,14 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
             if (offset != buffer.Length)
                 return false;
 
-            if (!buffer.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature) ||
-                !buffer.AsSpan(buffer.Length - PngIendTrailer.Length, PngIendTrailer.Length).SequenceEqual(PngIendTrailer))
+            if (!MatchesBytes(buffer, 0, PngSignature) ||
+                !MatchesBytes(buffer, buffer.Length - PngIendTrailer.Length, PngIendTrailer))
             {
                 return false;
             }
 
-            width = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(16, 4));
-            height = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(20, 4));
+            width = ReadInt32BigEndian(buffer, 16);
+            height = ReadInt32BigEndian(buffer, 20);
             bytes = buffer;
             return true;
         }
@@ -223,6 +179,26 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
             return false;
         }
     }
+
+    private static bool MatchesBytes(byte[] buffer, int offset, byte[] expected)
+    {
+        if (offset < 0 || offset + expected.Length > buffer.Length)
+            return false;
+
+        for (var i = 0; i < expected.Length; i++)
+        {
+            if (buffer[offset + i] != expected[i])
+                return false;
+        }
+
+        return true;
+    }
+
+    private static int ReadInt32BigEndian(byte[] buffer, int offset) =>
+        (buffer[offset] << 24) |
+        (buffer[offset + 1] << 16) |
+        (buffer[offset + 2] << 8) |
+        buffer[offset + 3];
 
     private void TryDeleteFile(string path)
     {
@@ -237,14 +213,12 @@ internal sealed class ScreenshotCaptureManager(ManualLogSource log)
         }
         catch (Exception ex)
         {
-            _log.LogWarning($"Runtime MCP failed to delete temporary screenshot '{path}': {ex}");
+            _log.LogWarning($"RuntimeControl failed to delete temporary screenshot '{path}': {ex}");
         }
     }
 
     private sealed record PendingCapture(
         string TempPath,
-        string FinalPath,
-        bool ReturnImage,
         Stopwatch Timer,
-        Action<McpToolOutcome> Complete);
+        Action<RuntimeResponse> Complete);
 }

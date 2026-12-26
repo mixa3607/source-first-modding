@@ -37,7 +37,7 @@ public static class SfmPlayModeSmokeRunner
         if (firstScene == null)
         {
             Debug.LogError("[SfmSmoke] No enabled scenes in EditorBuildSettings.");
-            if (Application.isBatchMode)
+            if (SfmBuildTools.IsBatchMode)
                 EditorApplication.Exit(1);
             return;
         }
@@ -46,7 +46,11 @@ public static class SfmPlayModeSmokeRunner
 
         SessionState.SetBool(ActiveKey, true);
         Debug.Log("[SfmSmoke] Entering PlayMode for automated runtime smoke test...");
+#if UNITY_2019_1_OR_NEWER
         EditorApplication.EnterPlaymode();
+#else
+        EditorApplication.isPlaying = true;
+#endif
     }
 
     private static void OnPlayModeStateChanged(PlayModeStateChange state)
@@ -184,7 +188,11 @@ public static class SfmPlayModeSmokeRunner
         Debug.Log($"[SfmSmoke] SUMMARY: scenes={count}, customFailures={_customFailures}, totalExceptions={_totalExceptions}, totalErrors={_totalErrors}");
         EditorApplication.update -= OnUpdate;
         Application.logMessageReceived -= OnLogMessage;
+#if UNITY_2019_1_OR_NEWER
         EditorApplication.ExitPlaymode();
+#else
+        EditorApplication.isPlaying = false;
+#endif
     }
 
     private static void CleanupAndExit()
@@ -194,7 +202,7 @@ public static class SfmPlayModeSmokeRunner
         Application.logMessageReceived -= OnLogMessage;
         _hooked = false;
         var failed = _customFailures > 0 || _totalExceptions > 0 || _totalErrors > 0;
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(failed ? 1 : 0);
     }
 }

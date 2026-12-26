@@ -8,6 +8,7 @@ using UnityEngine.Rendering;
 
 public static class SfmShaderAudit
 {
+#if UNITY_2020_1_OR_NEWER
     private enum PassKind
     {
         ForwardBase,
@@ -69,11 +70,26 @@ public static class SfmShaderAudit
         null,
         new[] { typeof(Shader) },
         null);
+#endif
+
+#if !UNITY_2019_1_OR_NEWER
+    private static readonly MethodInfo GetShaderErrorsMethod = typeof(ShaderUtil).GetMethod(
+        "GetShaderErrors",
+        BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
+        null,
+        new[] { typeof(Shader) },
+        null);
+#endif
 
     public static void VerifyShaders()
     {
         var buildTarget = SfmXrAudit.ResolveBuildTarget();
+#if UNITY_2020_1_OR_NEWER
         var compilerPlatform = ResolveShaderCompilerPlatform(buildTarget);
+        var platformLabel = compilerPlatform.ToString();
+#else
+        const string platformLabel = "legacy";
+#endif
         var stereoInstancing = SfmXrAudit.IsStereoInstancingActive();
 
         int total = 0, errorShaders = 0, totalErrors = 0, totalWarnings = 0, variantsChecked = 0;
@@ -85,21 +101,9 @@ public static class SfmShaderAudit
             if (shader == null) continue;
             total++;
 
-            int errs = 0;
-            foreach (var msg in ShaderUtil.GetShaderMessages(shader))
-            {
-                if (msg.severity == ShaderCompilerMessageSeverity.Error)
-                {
-                    errs++;
-                    totalErrors++;
-                    Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}) line {msg.line}: {msg.message} ({msg.messageDetails})");
-                }
-                else
-                {
-                    totalWarnings++;
-                }
-            }
+            int errs = CollectShaderImportErrors(shader, path, ref totalErrors, ref totalWarnings);
 
+#if UNITY_2020_1_OR_NEWER
             if (errs == 0)
             {
                 errs += VerifyShaderBuildVariants(
@@ -112,14 +116,87 @@ public static class SfmShaderAudit
                     ref totalErrors,
                     ref totalWarnings);
             }
+#endif
 
             if (errs > 0) errorShaders++;
         }
 
-        Debug.Log($"[SfmVerifyShaders] Checked {total} shaders ({variantsChecked} build variant stage(s), target={buildTarget}, platform={compilerPlatform}, stereoInstancing={stereoInstancing}): errorShaders={errorShaders}, totalErrors={totalErrors}, totalWarnings={totalWarnings}");
-        if (Application.isBatchMode && errorShaders > 0)
+        Debug.Log($"[SfmVerifyShaders] Checked {total} shaders ({variantsChecked} build variant stage(s), target={buildTarget}, platform={platformLabel}, stereoInstancing={stereoInstancing}): errorShaders={errorShaders}, totalErrors={totalErrors}, totalWarnings={totalWarnings}");
+        if (SfmBuildTools.IsBatchMode && errorShaders > 0)
             EditorApplication.Exit(1);
     }
+
+    private static int CollectShaderImportErrors(Shader shader, string path, ref int totalErrors, ref int totalWarnings)
+    {
+        int errs = 0;
+#if UNITY_2019_1_OR_NEWER
+        foreach (var msg in ShaderUtil.GetShaderMessages(shader))
+        {
+            if (msg.severity == ShaderCompilerMessageSeverity.Error)
+            {
+                errs++;
+                totalErrors++;
+                Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}) line {msg.line}: {msg.message} ({msg.messageDetails})");
+            }
+            else
+            {
+                totalWarnings++;
+            }
+        }
+#else
+        if (GetShaderErrorsMethod != null)
+        {
+            Array items = null;
+            try
+            {
+                items = GetShaderErrorsMethod.Invoke(null, new object[] { shader }) as Array;
+            }
+            catch (Exception ex)
+            {
+                errs++;
+                totalErrors++;
+                Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}): failed to inspect legacy shader errors: {ex.Message}");
+                return errs;
+            }
+
+            if (items != null)
+            {
+                const BindingFlags fieldFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (var item in items)
+                {
+                    if (item == null) continue;
+                    var itemType = item.GetType();
+                    var warningField = itemType.GetField("warning", fieldFlags);
+                    bool isWarning = warningField != null && Convert.ToInt32(warningField.GetValue(item)) != 0;
+                    if (isWarning)
+                    {
+                        totalWarnings++;
+                        continue;
+                    }
+
+                    errs++;
+                    totalErrors++;
+                    var lineField = itemType.GetField("line", fieldFlags);
+                    var msgField = itemType.GetField("message", fieldFlags);
+                    var detailsField = itemType.GetField("messageDetails", fieldFlags);
+                    var line = lineField != null ? lineField.GetValue(item) : 0;
+                    var msg = msgField != null ? msgField.GetValue(item) : "";
+                    var details = detailsField != null ? detailsField.GetValue(item) : "";
+                    Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}) line {line}: {msg} ({details})");
+                }
+            }
+        }
+        else if (!shader.isSupported)
+        {
+            errs++;
+            totalErrors++;
+            Debug.LogError($"[SfmVerifyShaders] ERROR {path} ({shader.name}): shader is not supported");
+        }
+#endif
+        return errs;
+    }
+
+#if UNITY_2020_1_OR_NEWER
 
     private static int VerifyShaderBuildVariants(
         Shader shader,
@@ -337,7 +414,8 @@ public static class SfmShaderAudit
         if (method == null) return;
         try
         {
-            if (method.Invoke(null, new object[] { shader }) is string[] list)
+            var list = method.Invoke(null, new object[] { shader }) as string[];
+            if (list != null)
             {
                 foreach (var kw in list)
                 {
@@ -360,13 +438,13 @@ public static class SfmShaderAudit
         var sets = new List<string[]>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        void AddSet(params string[] kws)
+        Action<string[]> addSet = kws =>
         {
             Array.Sort(kws, StringComparer.Ordinal);
             var key = string.Join(" ", kws);
             if (seen.Add(key))
                 sets.Add(kws);
-        }
+        };
 
         string forwardAddAnchor = null;
         if (passKind == PassKind.ForwardAdd)
@@ -383,11 +461,11 @@ public static class SfmShaderAudit
                 forwardAddAnchor = "POINT_COOKIE";
         }
 
-        void AddAnchoredSet(params string[] extraKws)
+        Action<string[]> addAnchoredSet = extraKws =>
         {
             if (forwardAddAnchor == null)
             {
-                AddSet(extraKws);
+                addSet(extraKws);
                 return;
             }
 
@@ -397,10 +475,10 @@ public static class SfmShaderAudit
                 if (!string.Equals(kw, forwardAddAnchor, StringComparison.Ordinal))
                     combined.Add(kw);
             }
-            AddSet(combined.ToArray());
-        }
+            addSet(combined.ToArray());
+        };
 
-        AddAnchoredSet();
+        addAnchoredSet(Array.Empty<string>());
 
         bool hasDirectional = passKeywords.Contains("DIRECTIONAL");
         var matchedProbes = new List<string>();
@@ -420,38 +498,38 @@ public static class SfmShaderAudit
                 continue;
 
             matchedProbes.Add(kw);
-            AddAnchoredSet(kw);
+            addAnchoredSet(new[] { kw });
         }
 
         if (passKind != PassKind.ForwardAdd && hasDirectional && passKeywords.Contains("SHADOWS_SCREEN"))
-            AddAnchoredSet("DIRECTIONAL", "SHADOWS_SCREEN");
+            addAnchoredSet(new[] { "DIRECTIONAL", "SHADOWS_SCREEN" });
         if (passKind != PassKind.ForwardAdd && hasDirectional && passKeywords.Contains("LIGHTMAP_ON"))
-            AddAnchoredSet("DIRECTIONAL", "LIGHTMAP_ON");
+            addAnchoredSet(new[] { "DIRECTIONAL", "LIGHTMAP_ON" });
 
         if (includeStereoInstancing)
         {
-            AddAnchoredSet("STEREO_INSTANCING_ON");
+            addAnchoredSet(new[] { "STEREO_INSTANCING_ON" });
 
             if (matchedProbes.Count >= 2)
             {
                 var combined = new List<string>(matchedProbes.Count + 1) { "STEREO_INSTANCING_ON" };
                 combined.AddRange(matchedProbes);
-                AddAnchoredSet(combined.ToArray());
+                addAnchoredSet(combined.ToArray());
 
                 foreach (var kw in StereoOrthogonalKeywords)
                 {
                     if (passKeywords.Contains(kw))
-                        AddAnchoredSet("STEREO_INSTANCING_ON", kw);
+                        addAnchoredSet(new[] { "STEREO_INSTANCING_ON", kw });
                 }
             }
             else if (matchedProbes.Count == 1)
             {
-                AddAnchoredSet("STEREO_INSTANCING_ON", matchedProbes[0]);
+                addAnchoredSet(new[] { "STEREO_INSTANCING_ON", matchedProbes[0] });
             }
         }
         else if (matchedProbes.Count >= 2)
         {
-            AddAnchoredSet(matchedProbes.ToArray());
+            addAnchoredSet(matchedProbes.ToArray());
         }
 
         return sets;
@@ -494,4 +572,5 @@ public static class SfmShaderAudit
 
         return ShaderCompilerPlatform.D3D;
     }
+#endif
 }

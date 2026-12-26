@@ -15,17 +15,17 @@ Commands:
   repair-audio-mixers Remove exposed AudioMixer parameters targeting missing audio effect plugins
   fix-dynamic-fonts   Restore cleared Alpha8 atlases on dynamic TMP_FontAsset assets and material presets
   smoke-test        Run automated PlayMode smoke test across subsystems and scenes
-  build           Build StandaloneWindows64 Mono player (Builds/StandaloneWindows64)
-  build-il2cpp    Build StandaloneWindows64 IL2CPP player (Builds/StandaloneWindows64-IL2CPP)
-  open            Launch Unity Editor GUI with Unity MCP enabled
+  build           Build Windows Mono player (default: x64 -> Builds/StandaloneWindows64; BUILD_ARCH=x86 -> Builds/StandaloneWindows)
+  build-il2cpp    Build Windows IL2CPP player (default: x64 -> Builds/StandaloneWindows64-IL2CPP; BUILD_ARCH=x86 -> Builds/StandaloneWindows-IL2CPP)
+  open            Launch Unity Editor GUI
   status          Show running Unity Editor processes for this project and lockfile state
   stop            Stop running Unity Editor processes for this project
 
 Environment overrides (also loaded from Tools/.env if present; caller env wins):
   UNITY_EXE       Path to Unity.exe (required; WSL or Windows path)
-  BUILD_DIR       Output directory for 'build' (default: <repo>/Builds/StandaloneWindows64)
+  BUILD_ARCH      Target Windows architecture for 'build' / 'build-il2cpp': x64 (default) or x86
+  BUILD_DIR       Output directory for 'build' / 'build-il2cpp' (default: <repo>/Builds/StandaloneWindows64[-IL2CPP] or StandaloneWindows[-IL2CPP])
   LOGS_DIR        Output directory for batch/editor logs (default: <repo>/Logs)
-  UNITY_MCP_PORT  Unity MCP HTTP port for 'open' (default: 18080)
 EOF
 }
 
@@ -40,17 +40,17 @@ shift || true
 
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
   _caller_unity_exe="${UNITY_EXE:-}"
+  _caller_build_arch="${BUILD_ARCH:-}"
   _caller_build_dir="${BUILD_DIR:-}"
   _caller_logs_dir="${LOGS_DIR:-}"
-  _caller_mcp_port="${UNITY_MCP_PORT:-}"
   set -a
-  # shellcheck disable=SC1091
-  source "$SCRIPT_DIR/.env"
+  # shellcheck disable=SC1090
+  source <(tr -d '\r' < "$SCRIPT_DIR/.env")
   set +a
   [[ -n "$_caller_unity_exe" ]] && UNITY_EXE="$_caller_unity_exe"
+  [[ -n "$_caller_build_arch" ]] && BUILD_ARCH="$_caller_build_arch"
   [[ -n "$_caller_build_dir" ]] && BUILD_DIR="$_caller_build_dir"
   [[ -n "$_caller_logs_dir" ]] && LOGS_DIR="$_caller_logs_dir"
-  [[ -n "$_caller_mcp_port" ]] && UNITY_MCP_PORT="$_caller_mcp_port"
 fi
 
 UNITY_VERSION="$(awk -F': ' '/^m_EditorVersion:/ { gsub(/\r/, "", $2); print $2; exit }' "$REPO_ROOT/ProjectSettings/ProjectVersion.txt")"
@@ -66,8 +66,6 @@ fi
 WIN_UNITY_EXE="$(wslpath -w "$UNITY_EXE")"
 WIN_PROJECT="$(wslpath -w "$REPO_ROOT")"
 WSL_LOG_DIR="${LOGS_DIR:-$REPO_ROOT/Logs}"
-WSL_BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/Builds/StandaloneWindows64}"
-MCP_PORT="${UNITY_MCP_PORT:-18080}"
 
 prepare_log_dir() {
   mkdir -p "$WSL_LOG_DIR"
@@ -128,18 +126,18 @@ run_unity_batch() {
     cmd_prefix=(timeout -k 5 "$timeout_sec")
   fi
 
-  local wslenv_val="${WSLENV:+$WSLENV:}UNITY_MCP_DISABLE"
+  local wslenv_val="${WSLENV:-}"
   if [[ -n "${SFM_BUILD_DIR:-}" ]]; then
-    wslenv_val="${wslenv_val}:SFM_BUILD_DIR"
+    wslenv_val="${wslenv_val:+$wslenv_val:}SFM_BUILD_DIR"
   fi
   if [[ -n "${SFM_EXE_NAME:-}" ]]; then
-    wslenv_val="${wslenv_val}:SFM_EXE_NAME"
+    wslenv_val="${wslenv_val:+$wslenv_val:}SFM_EXE_NAME"
   fi
 
   set +e
   (
     cd "$REPO_ROOT"
-    UNITY_MCP_DISABLE=1 WSLENV="$wslenv_val" "${cmd_prefix[@]}" "$UNITY_EXE" \
+    WSLENV="$wslenv_val" "${cmd_prefix[@]}" "$UNITY_EXE" \
       -batchmode \
       -disable-assembly-updater \
       -projectPath "$WIN_PROJECT" \
@@ -154,11 +152,12 @@ run_unity_batch() {
 case "$cmd" in
   compile)
     run_unity_batch "batch-compile.log" 0 -nographics -quit
-    errs="$(grep -cE 'error CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true)"
+    err_pattern="error CS[0-9]+:|Assembly has reference to non-existent assembly|Assembly '[^']+' has cyclic references|Assembly with name '[^']+' already exists|Assembly definition file '[^']+' has invalid|(PrecompiledAssembly|AssemblyDefinition)Exception:"
+    errs="$(grep -cE "$err_pattern" "$WSL_LOG_DIR/batch-compile.log" || true)"
     warns="$(grep -cE 'warning CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true)"
     echo "compile_summary: errors=$errs warnings=$warns"
     if [[ "$errs" -gt 0 ]]; then
-      grep -m 40 -E 'error CS[0-9]+:' "$WSL_LOG_DIR/batch-compile.log" || true
+      grep -m 40 -E "$err_pattern" "$WSL_LOG_DIR/batch-compile.log" || true
     fi
     exit "$unity_rc"
     ;;
@@ -188,19 +187,39 @@ case "$cmd" in
     exit "$unity_rc"
     ;;
   build|build-il2cpp)
+    build_arch="${BUILD_ARCH:-x64}"
+    case "$build_arch" in
+      x64)
+        build_subdir="StandaloneWindows64"
+        build_method_prefix="BuildWindows64"
+        build_log_prefix="build-win64"
+        unity_build_target="Win64"
+        ;;
+      x86)
+        build_subdir="StandaloneWindows"
+        build_method_prefix="BuildWindows32"
+        build_log_prefix="build-win32"
+        unity_build_target="Win"
+        ;;
+      *)
+        echo "Invalid BUILD_ARCH '$build_arch'. Expected 'x64' or 'x86'." >&2
+        exit 2
+        ;;
+    esac
     if [[ "$cmd" == "build-il2cpp" ]]; then
-      build_method="SfmBuildTools.BuildWindows64Il2Cpp"
-      build_log_name="build-win64-il2cpp.log"
-      target_wsl_build_dir="${BUILD_DIR:-$REPO_ROOT/Builds/StandaloneWindows64-IL2CPP}"
+      build_method="SfmBuildTools.${build_method_prefix}Il2Cpp"
+      build_log_name="${build_log_prefix}-il2cpp.log"
+      build_suffix="-IL2CPP"
     else
-      build_method="SfmBuildTools.BuildWindows64"
-      build_log_name="build-win64.log"
-      target_wsl_build_dir="$WSL_BUILD_DIR"
+      build_method="SfmBuildTools.${build_method_prefix}"
+      build_log_name="${build_log_prefix}.log"
+      build_suffix=""
     fi
+    target_wsl_build_dir="${BUILD_DIR:-$REPO_ROOT/Builds/${build_subdir}${build_suffix}}"
     mkdir -p "$target_wsl_build_dir"
     SFM_BUILD_DIR="$(wslpath -w "$target_wsl_build_dir")"
     export SFM_BUILD_DIR
-    run_unity_batch "$build_log_name" 0 -nographics -quit -executeMethod "$build_method"
+    run_unity_batch "$build_log_name" 0 -nographics -quit -buildTarget "$unity_build_target" -executeMethod "$build_method"
     grep -m 40 -E "\[SfmBuildHooks\]|\[SfmSceneFix\]|Error building Player|BuildFailedException|Shader error" "$WSL_LOG_DIR/$build_log_name" || true
     grep "\[SfmBuild\]" "$WSL_LOG_DIR/$build_log_name" || true
     exit "$unity_rc"
@@ -220,13 +239,7 @@ case "$cmd" in
       \$args = @(
         '-disable-assembly-updater',
         '-projectPath', '${ps_win_project}',
-        '-logFile', '${ps_win_log_dir}\\editor.log',
-        '-UNITY_MCP_CONNECTION_MODE=Custom',
-        '-UNITY_MCP_CLOUD_URL=http://127.0.0.1:$MCP_PORT',
-        '-UNITY_MCP_AUTH_OPTION=none',
-        '-UNITY_MCP_TRANSPORT=streamableHttp',
-        '-UNITY_MCP_KEEP_CONNECTED=true',
-        '-UNITY_MCP_START_SERVER=true'
+        '-logFile', '${ps_win_log_dir}\\editor.log'
       )
       \$p = Start-Process -FilePath '${ps_win_unity_exe}' -WorkingDirectory '${ps_win_project}' -ArgumentList \$args -PassThru
       \$p.Id

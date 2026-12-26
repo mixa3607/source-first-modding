@@ -21,7 +21,7 @@ public static class SfmProjectAudit
         AuditShadowedResources();
         AuditRenderPipelineAssets();
         AuditInputSystemSettings();
-        if (Application.isBatchMode)
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(hardErrors > 0 ? 1 : 0);
     }
 
@@ -29,6 +29,7 @@ public static class SfmProjectAudit
 
     public static void CleanMissingScripts()
     {
+#if UNITY_2019_1_OR_NEWER
         int removedFromScenes = 0;
         foreach (var scenePath in CollectProjectScenes())
         {
@@ -45,6 +46,7 @@ public static class SfmProjectAudit
         }
 
         int removedFromPrefabs = 0;
+#if UNITY_2020_1_OR_NEWER
         foreach (var guid in AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" }))
         {
             var path = AssetDatabase.GUIDToAssetPath(guid);
@@ -55,20 +57,42 @@ public static class SfmProjectAudit
                 .Sum(tr => GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(tr.gameObject));
             if (count == 0) continue;
 
-            using var scope = new PrefabUtility.EditPrefabContentsScope(path);
-            int removed = scope.prefabContentsRoot.GetComponentsInChildren<Transform>(true)
-                .Sum(tr => GameObjectUtility.RemoveMonoBehavioursWithMissingScript(tr.gameObject));
-            if (removed > 0)
+            using (var scope = new PrefabUtility.EditPrefabContentsScope(path))
             {
-                removedFromPrefabs += removed;
-                Debug.Log($"[SfmClean] Prefab '{path}': removed {removed} missing script(s).");
+                int removed = scope.prefabContentsRoot.GetComponentsInChildren<Transform>(true)
+                    .Sum(tr => GameObjectUtility.RemoveMonoBehavioursWithMissingScript(tr.gameObject));
+                if (removed > 0)
+                {
+                    removedFromPrefabs += removed;
+                    Debug.Log($"[SfmClean] Prefab '{path}': removed {removed} missing script(s).");
+                }
             }
         }
+#endif
 
         AssetDatabase.SaveAssets();
         Debug.Log($"[SfmClean] Done: scenesRemoved={removedFromScenes}, prefabsRemoved={removedFromPrefabs}");
-        if (Application.isBatchMode)
+#else
+        Debug.LogWarning("[SfmClean] Automatic missing-script removal requires Unity 2019.1 or newer.");
+#endif
+        if (SfmBuildTools.IsBatchMode)
             EditorApplication.Exit(0);
+    }
+
+    private static int CountMissingScripts(GameObject go)
+    {
+#if UNITY_2019_1_OR_NEWER
+        return GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);
+#else
+        int count = 0;
+        var comps = go.GetComponents<Component>();
+        for (int i = 0; i < comps.Length; i++)
+        {
+            if (comps[i] == null)
+                count++;
+        }
+        return count;
+#endif
     }
 
     internal static List<string> FindAssetPathsByType(string typeName)
@@ -79,6 +103,16 @@ public static class SfmProjectAudit
             .Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
+    }
+
+    internal static bool TryGetEditorBuildConfigObject(string key, out UnityEngine.Object obj)
+    {
+#if UNITY_2018_1_OR_NEWER
+        return EditorBuildSettings.TryGetConfigObject(key, out obj);
+#else
+        obj = null;
+        return false;
+#endif
     }
 
     internal static string GetRelativeUnixPath(string root, string fullPath)
@@ -170,7 +204,7 @@ public static class SfmProjectAudit
             foreach (var root in scene.GetRootGameObjects())
             {
                 sceneMissing += root.GetComponentsInChildren<Transform>(true)
-                    .Sum(tr => GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(tr.gameObject));
+                    .Sum(tr => CountMissingScripts(tr.gameObject));
 
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 {
@@ -205,6 +239,12 @@ public static class SfmProjectAudit
         return hardErrors;
     }
 
+    private sealed class ResourceEntry
+    {
+        public string Key;
+        public string RelPath;
+    }
+
     private static void AuditShadowedResources()
     {
         var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -212,14 +252,15 @@ public static class SfmProjectAudit
         if (!Directory.Exists(assetsDir)) return;
 
         var assetResources = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, relPath) in EnumerateRuntimeResources(projectRoot, assetsDir, skipTestsDir: false))
+        foreach (var entry in EnumerateRuntimeResources(projectRoot, assetsDir, skipTestsDir: false))
         {
-            if (!assetResources.TryGetValue(key, out var list))
+            List<string> list;
+            if (!assetResources.TryGetValue(entry.Key, out list))
             {
                 list = new List<string>();
-                assetResources[key] = list;
+                assetResources[entry.Key] = list;
             }
-            list.Add(relPath);
+            list.Add(entry.RelPath);
         }
 
         if (assetResources.Count == 0)
@@ -234,13 +275,14 @@ public static class SfmProjectAudit
             if (!Directory.Exists(parent)) continue;
             foreach (var pkgRoot in Directory.EnumerateDirectories(parent))
             {
-                foreach (var (key, pkgRel) in EnumerateRuntimeResources(projectRoot, pkgRoot, skipTestsDir: true))
+                foreach (var entry in EnumerateRuntimeResources(projectRoot, pkgRoot, skipTestsDir: true))
                 {
-                    if (!assetResources.TryGetValue(key, out var assetPaths)) continue;
+                    List<string> assetPaths;
+                    if (!assetResources.TryGetValue(entry.Key, out assetPaths)) continue;
                     foreach (var assetRel in assetPaths)
                     {
                         collisions++;
-                        Debug.LogWarning($"[SfmAudit] WARN UPM package resource shadows Assets resource '{key}': package='{pkgRel}', asset='{assetRel}'");
+                        Debug.LogWarning($"[SfmAudit] WARN UPM package resource shadows Assets resource '{entry.Key}': package='{entry.RelPath}', asset='{assetRel}'");
                     }
                 }
             }
@@ -257,7 +299,8 @@ public static class SfmProjectAudit
             var path = AssetDatabase.GUIDToAssetPath(guid);
             if (string.IsNullOrEmpty(path)) continue;
             var name = Path.GetFileNameWithoutExtension(path);
-            if (!byName.TryGetValue(name, out var list))
+            List<string> list;
+            if (!byName.TryGetValue(name, out list))
             {
                 list = new List<string>();
                 byName[name] = list;
@@ -289,7 +332,8 @@ public static class SfmProjectAudit
         var inputAssets = FindAssetPathsByType("InputSettings");
         if (inputAssets.Count == 0) return;
 
-        bool hasConfig = EditorBuildSettings.TryGetConfigObject("com.unity.input.settings", out UnityEngine.Object registered) && registered != null;
+        UnityEngine.Object registered;
+        bool hasConfig = TryGetEditorBuildConfigObject("com.unity.input.settings", out registered) && registered != null;
         var registeredPath = hasConfig ? AssetDatabase.GetAssetPath(registered) : "(none)";
         if (!hasConfig)
         {
@@ -303,7 +347,7 @@ public static class SfmProjectAudit
         Debug.Log($"[SfmAudit] InputSettings checked: assets={inputAssets.Count}, registered='{registeredPath}'");
     }
 
-    private static IEnumerable<(string Key, string RelPath)> EnumerateRuntimeResources(string projectRoot, string scanRoot, bool skipTestsDir)
+    private static IEnumerable<ResourceEntry> EnumerateRuntimeResources(string projectRoot, string scanRoot, bool skipTestsDir)
     {
         var pending = new Stack<string>();
         pending.Push(scanRoot);
@@ -338,7 +382,7 @@ public static class SfmProjectAudit
                             continue;
                         var ext = Path.GetExtension(relUnderRes);
                         var key = string.IsNullOrEmpty(ext) ? relUnderRes : relUnderRes.Substring(0, relUnderRes.Length - ext.Length);
-                        yield return (key, GetRelativeUnixPath(projectRoot, file));
+                        yield return new ResourceEntry { Key = key, RelPath = GetRelativeUnixPath(projectRoot, file) };
                     }
                     continue;
                 }

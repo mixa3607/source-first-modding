@@ -1,9 +1,11 @@
+using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
+using Sfm.Common.CommandLine;
 using Sfm.Common.Services;
 using Sfm.Common.Services.Config;
-using Sfm.Tools.Services.GameProfiles;
 using Sfm.Common.Services.Serialization;
-using Sfm.Common.CommandLine;
+using Sfm.Tools.Services.GameProfiles;
 
 namespace Sfm.Tools.Commands.GameProfiles;
 
@@ -15,6 +17,7 @@ internal sealed class CommandHandlers(
     ProfileFiles profileFiles,
     GameProcess game,
     RuntimeEvalCompiler evalCompiler,
+    RuntimeControlClient runtimeClient,
     ILogger<CommandHandlers> logger)
 {
     private readonly RepoConfigService _configService = configService;
@@ -24,6 +27,7 @@ internal sealed class CommandHandlers(
     private readonly ProfileFiles _profileFiles = profileFiles;
     private readonly GameProcess _game = game;
     private readonly RuntimeEvalCompiler _evalCompiler = evalCompiler;
+    private readonly RuntimeControlClient _runtimeClient = runtimeClient;
     private readonly ILogger<CommandHandlers> _logger = logger;
 
     public int SyncProfile(string profileDirPath, string outputPath) =>
@@ -42,6 +46,7 @@ internal sealed class CommandHandlers(
             if (!TryPrepareProfile(profileDirPath, outputPath, out var profileGameFilesPath, out var exeName, out var diff))
                 return 1;
 
+            _runtimeClient.DeleteStaleEndpoint(profileGameFilesPath);
             _logger.LogInformation("Launch game");
             var processId = _game.RunGameFromDir(profileGameFilesPath, exeName);
             _logger.LogInformation("Game started: PID={ProcessId}", processId);
@@ -52,11 +57,11 @@ internal sealed class CommandHandlers(
     public int StopProfile(string profileDirPath, string outputPath) =>
         CommandExecution.Run(_logger, "Profile stop", () =>
         {
-            var (_, fullProfileDirPath, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
-            EnsureProfileManifestExists(fullProfileDirPath);
+            var (_, _, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
 
             _logger.LogInformation("Stop running game");
             var pid = _game.StopGameFromDir(profileGameFilesPath, exeName);
+            _runtimeClient.DeleteStaleEndpoint(profileGameFilesPath);
             if (pid is null)
             {
                 _logger.LogInformation("Game is not running");
@@ -69,26 +74,154 @@ internal sealed class CommandHandlers(
             return 0;
         });
 
-    public int StatusProfile(string profileDirPath, string outputPath) =>
-        CommandExecution.Run(_logger, "Profile status", () =>
+    public Task<int> StatusProfileAsync(
+        string profileDirPath,
+        bool includeUnloadedScenes,
+        string outputPath,
+        CancellationToken ct) =>
+        CommandExecution.RunAsync(_logger, "Profile status", async () =>
         {
-            var (_, fullProfileDirPath, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
-            EnsureProfileManifestExists(fullProfileDirPath);
+            var (_, _, profileGameFilesPath, exeName, _) = ResolveProfilePaths(profileDirPath);
 
             _logger.LogInformation("Check running game");
             var pid = _game.GetPidOfGame(profileGameFilesPath, exeName);
             var status = pid is null ? ProfileCommandStatus.NotRunning : ProfileCommandStatus.Running;
-            WriteResult(new ProfileCommandResult(status, pid, profileGameFilesPath), outputPath);
+            var runtime = pid is not null
+                ? await _runtimeClient.TryGetStatusAsync(profileGameFilesPath, includeUnloadedScenes, pid, ct)
+                : null;
+            WriteResult(new ProfileCommandResult(status, pid, profileGameFilesPath, Runtime: runtime), outputPath);
             return 0;
         });
 
-    public int CompileEval(string scriptFilePath, string? repoRootPath, string outputPath) =>
-        CommandExecution.Run(_logger, "Profile compile-eval", () =>
+    public Task<int> LogsProfileAsync(
+        string profileDirPath,
+        int limit,
+        string level,
+        long? sinceId,
+        bool raw,
+        string outputPath,
+        CancellationToken ct) =>
+        CommandExecution.RunAsync(_logger, "Profile logs", async () =>
         {
-            var result = _evalCompiler.CompileFile(scriptFilePath, repoRootPath);
-            CommandExecution.WriteJson(_files, _serializer, result, outputPath, overrideOutput: true);
+            var (_, _, profileGameFilesPath, _, _) = ResolveProfilePaths(profileDirPath);
+
+            var payload = await _runtimeClient.GetLogsAsync(profileGameFilesPath, limit, level, sinceId, ct);
+            if (raw)
+            {
+                _files.Write(FormatRawLogs(payload), outputPath, overrideOutput: true);
+            }
+            else
+            {
+                CommandExecution.WriteJson(_files, _serializer, payload, outputPath, overrideOutput: true);
+            }
+
             return 0;
         });
+
+    public Task<int> ScreenshotProfileAsync(
+        string profileDirPath,
+        int superSize,
+        string? pngOutputPath,
+        CancellationToken ct) =>
+        CommandExecution.RunAsync(_logger, "Profile screenshot", async () =>
+        {
+            var (_, _, profileGameFilesPath, _, _) = ResolveProfilePaths(profileDirPath);
+
+            if (string.Equals(pngOutputPath, "-", StringComparison.Ordinal))
+                throw new ArgumentException("Screenshot output path cannot be '-' (PNG bytes must be written to a file).");
+
+            var capture = await _runtimeClient.CaptureScreenshotAsync(profileGameFilesPath, superSize, ct);
+            var targetPath = string.IsNullOrWhiteSpace(pngOutputPath)
+                ? Path.Combine(
+                    profileGameFilesPath,
+                    "BepInEx",
+                    "screenshots",
+                    $"screenshot-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.png")
+                : Path.GetFullPath(pngOutputPath);
+
+            var parentDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrWhiteSpace(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            await File.WriteAllBytesAsync(targetPath, capture.PngBytes, ct);
+            var metadata = new ProfileScreenshotResult(targetPath, capture.Width, capture.Height, capture.PngBytes.Length);
+            CommandExecution.WriteJson(_files, _serializer, metadata, overrideOutput: true);
+            return 0;
+        });
+
+    public Task<int> ExecCsProfileAsync(
+        string profileDirPath,
+        string inputPath,
+        string outputPath,
+        CancellationToken ct) =>
+        CommandExecution.RunAsync(_logger, "Profile exec-cs", async () =>
+        {
+            var (repoRootPath, _, profileGameFilesPath, _, _) = ResolveProfilePaths(profileDirPath);
+
+            string sourceText;
+            string scriptLabel;
+            string? sourceFile;
+            if (string.Equals(inputPath, "-", StringComparison.Ordinal))
+            {
+                sourceText = await Console.In.ReadToEndAsync(ct);
+                scriptLabel = "<stdin>";
+                sourceFile = null;
+            }
+            else
+            {
+                var fullScriptPath = Path.GetFullPath(inputPath);
+                sourceText = _files.ReadString(fullScriptPath);
+                scriptLabel = fullScriptPath;
+                sourceFile = fullScriptPath;
+            }
+
+            if (string.IsNullOrWhiteSpace(sourceText))
+                throw new ArgumentException("C# input is empty. Provide code on stdin or via --input <file.cs>.");
+
+            var compiled = _evalCompiler.CompileSource(sourceText, scriptLabel, repoRootPath);
+            if (!compiled.Ok)
+            {
+                foreach (var diagnostic in compiled.Diagnostics)
+                    _logger.LogError("C# compile error: {Diagnostic}", diagnostic);
+
+                CommandExecution.WriteJson(
+                    _files,
+                    _serializer,
+                    new ProfileExecCompileErrorResult(false, compiled.Diagnostics),
+                    outputPath,
+                    overrideOutput: true);
+                return 1;
+            }
+
+            var response = await _runtimeClient.ExecuteEvalAsync(profileGameFilesPath, compiled, sourceFile, ct);
+            CommandExecution.WriteJson(_files, _serializer, response, outputPath, overrideOutput: true);
+            return 0;
+        });
+
+    private static string FormatRawLogs(JsonNode payload)
+    {
+        if (payload is not JsonObject obj || obj["entries"] is not JsonArray entries)
+            return string.Empty;
+
+        var sb = new StringBuilder();
+        foreach (var item in entries)
+        {
+            if (item is not JsonObject entry)
+                continue;
+
+            if (sb.Length > 0)
+                sb.AppendLine();
+
+            var id = entry["id"]?.ToJsonString() ?? "?";
+            var ts = entry["timestampUtc"]?.GetValue<string>() ?? "";
+            var level = entry["level"]?.GetValue<string>() ?? "";
+            var source = entry["source"]?.GetValue<string>() ?? "";
+            var msg = entry["message"]?.GetValue<string>() ?? "";
+            sb.Append('[').Append(id).Append("] [").Append(ts).Append("] [").Append(level).Append("] [").Append(source).Append("] ").Append(msg);
+        }
+
+        return sb.ToString();
+    }
 
     private bool TryPrepareProfile(
         string profileDirPath,
@@ -125,6 +258,7 @@ internal sealed class CommandHandlers(
         var repoRootPath = _configService.FindRepoRoot(profileDirPath);
 
         _profileFiles.CheckProfile(repoRootPath, profileDirPath);
+        EnsureProfileManifestExists(profileDirPath);
         var (exeName, localProfilesDir, unityProjectLocalDir) = LoadProfileConfig(repoRootPath);
         var profileGameFilesPath = ResolveRunDirectory(repoRootPath, profileDirPath, localProfilesDir);
         _logger.LogInformation("Profile: {Profile}", profileDirPath);

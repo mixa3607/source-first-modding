@@ -135,11 +135,6 @@ export async function loadRepoToolConfigWithRoot<T>(
   return { repoRoot, config: validateSettings(options.schema, settings) };
 }
 
-export async function loadRepoToolConfig<T>(options: RepoToolConfigOptions<T>): Promise<T> {
-  const { config } = await loadRepoToolConfigWithRoot(options);
-  return config;
-}
-
 function resolvePathAnchors(
   settings: Settings,
   anchors: Record<string, string>,
